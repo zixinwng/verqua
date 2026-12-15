@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Verqua — 一体化搜索质量平台：离线评测、问题治理、规则干预、流量实验与在线搜索网关。" />
+    <title>Verqua · 一体化搜索质量平台</title>
+    <script>
+      (() => {
+        let stored = null;
+        try {
+          stored = localStorage.getItem("verqua-theme");
+        } catch {
+          /* storage unavailable */
+        }
+        document.documentElement.classList.toggle("dark", stored === "dark");
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

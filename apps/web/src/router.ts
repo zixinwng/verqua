@@ -1,0 +1,242 @@
+import {
+  createRouter,
+  createWebHistory,
+  type NavigationGuard,
+  type Router,
+  type RouterHistory,
+  type RouteRecordRaw,
+} from "vue-router";
+import type { EnabledModule } from "./api/client";
+import { i18n } from "./i18n";
+import { useAuthStore } from "./stores/auth";
+import { useTenantStore } from "./stores/tenant";
+import AppLayout from "./layout/AppLayout.vue";
+import LoginPage from "./pages/LoginPage.vue";
+import OverviewPage from "./pages/OverviewPage.vue";
+import AutopilotPage from "./pages/AutopilotPage.vue";
+import EvalProjectsPage from "./pages/eval/EvalProjectsPage.vue";
+import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
+import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
+import CasesClustersPage from "./pages/cases/CasesClustersPage.vue";
+import CasesItemsPage from "./pages/cases/CasesItemsPage.vue";
+import CasesImportPage from "./pages/cases/CasesImportPage.vue";
+import RulesRulesetsPage from "./pages/rules/RulesRulesetsPage.vue";
+import RulesSandboxPage from "./pages/rules/RulesSandboxPage.vue";
+import RulesBlocklistPage from "./pages/rules/RulesBlocklistPage.vue";
+import RulesReleasesPage from "./pages/rules/RulesReleasesPage.vue";
+import ExperimentsListPage from "./pages/experiments/ExperimentsListPage.vue";
+import ExperimentsNewPage from "./pages/experiments/ExperimentsNewPage.vue";
+import ExperimentsGuardrailsPage from "./pages/experiments/ExperimentsGuardrailsPage.vue";
+import AdminModulesPage from "./pages/admin/AdminModulesPage.vue";
+import AdminConnectorsPage from "./pages/admin/AdminConnectorsPage.vue";
+import AdminLlmPage from "./pages/admin/AdminLlmPage.vue";
+import AdminTokensPage from "./pages/admin/AdminTokensPage.vue";
+import AdminWebhooksPage from "./pages/admin/AdminWebhooksPage.vue";
+import AdminAuditPage from "./pages/admin/AdminAuditPage.vue";
+import ModuleDisabledPage from "./pages/ModuleDisabledPage.vue";
+import NotFoundPage from "./pages/NotFoundPage.vue";
+
+declare module "vue-router" {
+  interface RouteMeta {
+    module?: EnabledModule;
+    public?: boolean;
+    layout?: boolean;
+    admin?: boolean;
+  }
+}
+
+export function buildRoutes(): RouteRecordRaw[] {
+  return [
+    { path: "/login", name: "login", component: LoginPage, meta: { public: true } },
+    {
+      path: "/",
+      component: AppLayout,
+      children: [
+        { path: "", redirect: "/overview" },
+        { path: "overview", name: "overview", component: OverviewPage },
+        { path: "overview/autopilot", name: "overview-autopilot", component: AutopilotPage },
+        {
+          path: "eval/projects",
+          name: "eval-projects",
+          component: EvalProjectsPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/rounds",
+          name: "eval-rounds",
+          component: EvalRoundsPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/gates",
+          name: "eval-gates",
+          component: EvalGatesPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "cases/clusters",
+          name: "cases-clusters",
+          component: CasesClustersPage,
+          meta: { module: "cases" },
+        },
+        {
+          path: "cases/items",
+          name: "cases-items",
+          component: CasesItemsPage,
+          meta: { module: "cases" },
+        },
+        {
+          path: "cases/import",
+          name: "cases-import",
+          component: CasesImportPage,
+          meta: { module: "cases" },
+        },
+        {
+          path: "rules/rulesets",
+          name: "rules-rulesets",
+          component: RulesRulesetsPage,
+          meta: { module: "rules" },
+        },
+        {
+          path: "rules/sandbox",
+          name: "rules-sandbox",
+          component: RulesSandboxPage,
+          meta: { module: "rules" },
+        },
+        {
+          path: "rules/blocklist",
+          name: "rules-blocklist",
+          component: RulesBlocklistPage,
+          meta: { module: "rules" },
+        },
+        {
+          path: "rules/releases",
+          name: "rules-releases",
+          component: RulesReleasesPage,
+          meta: { module: "rules" },
+        },
+        {
+          path: "experiments/list",
+          name: "experiments-list",
+          component: ExperimentsListPage,
+          meta: { module: "experiments" },
+        },
+        {
+          path: "experiments/new",
+          name: "experiments-new",
+          component: ExperimentsNewPage,
+          meta: { module: "experiments" },
+        },
+        {
+          path: "experiments/guardrails",
+          name: "experiments-guardrails",
+          component: ExperimentsGuardrailsPage,
+          meta: { module: "experiments" },
+        },
+        {
+          path: "admin/modules",
+          name: "admin-modules",
+          component: AdminModulesPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/connectors",
+          name: "admin-connectors",
+          component: AdminConnectorsPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/llm",
+          name: "admin-llm",
+          component: AdminLlmPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/tokens",
+          name: "admin-tokens",
+          component: AdminTokensPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/webhooks",
+          name: "admin-webhooks",
+          component: AdminWebhooksPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/audit",
+          name: "admin-audit",
+          component: AdminAuditPage,
+          meta: { admin: true },
+        },
+        {
+          path: "module-disabled/:module",
+          name: "module-disabled",
+          component: ModuleDisabledPage,
+        },
+      ],
+    },
+    { path: "/:pathMatch(.*)*", component: NotFoundPage },
+  ];
+}
+
+export function createRequireAuthGuard(): NavigationGuard {
+  return async (to) => {
+    if (to.meta.public) return true;
+    const auth = useAuthStore();
+    if (!auth.hasToken) {
+      return { name: "login", query: { redirect: to.fullPath } };
+    }
+    const tenant = useTenantStore();
+    if (!tenant.loaded) {
+      await tenant.load();
+    }
+    if (!auth.hasToken) {
+      return { name: "login", query: { redirect: to.fullPath } };
+    }
+    return true;
+  };
+}
+
+export function createModuleGuard(): NavigationGuard {
+  return (to) => {
+    const moduleKey = to.meta.module;
+    if (!moduleKey) return true;
+    const tenant = useTenantStore();
+    if (tenant.isModuleEnabled(moduleKey)) return true;
+    if (to.name === "module-disabled" && to.params.module === moduleKey) return true;
+    return {
+      name: "module-disabled",
+      params: { module: moduleKey },
+      query: { from: to.fullPath },
+      replace: true,
+    };
+  };
+}
+
+export function installGuards(router: Router): void {
+  router.beforeEach(createRequireAuthGuard());
+  router.beforeEach(createModuleGuard());
+}
+
+export function createVerquaRouter(history: RouterHistory = createWebHistory()): Router {
+  const router = createRouter({
+    history,
+    routes: buildRoutes(),
+    scrollBehavior: () => ({ top: 0 }),
+  });
+  installGuards(router);
+  return router;
+}
+
+export function moduleLabelKey(module: string): string {
+  return `modules.${module}.name`;
+}
+
+export function localizedModuleLabel(module: string): string {
+  const key = moduleLabelKey(module);
+  const translated = i18n.global.t(key);
+  return translated === key ? module : translated;
+}
+
+export const router = createVerquaRouter();

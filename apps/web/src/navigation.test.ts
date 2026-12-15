@@ -1,0 +1,73 @@
+import { flushPromises } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createTestApp,
+  defaultMockHandler,
+  installFetchMock,
+  mountAt,
+} from "./test/helpers";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("two-level navigation (top nav + sidebar)", () => {
+  it("renders all six top-level entries and overview sidebar for an all-module tenant", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview");
+
+    const topLinks = wrapper.findAll('[data-test="top-nav"] .sl-topnav__link');
+    expect(topLinks.map((link) => link.text())).toEqual([
+      "总览",
+      "离线评测",
+      "问题治理",
+      "干预与规则",
+      "流量实验",
+      "系统设置",
+    ]);
+
+    const sidebar = wrapper.findAll(".sl-nav__link").map((link) => link.text());
+    expect(sidebar).toEqual(["健康度总览", "AI 自动修复驾驶舱"]);
+  });
+
+  it("switches sidebar items when navigating between top-level modules", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview");
+
+    const expectations: Array<[string, string[]]> = [
+      ["/eval/projects", ["评测项目", "标注与仲裁", "回归门禁"]],
+      ["/cases/clusters", ["AI 问题簇", "明细 Badcase", "多源导入"]],
+      ["/rules/rulesets", ["规则集管理", "沙箱预览", "全局黑名单", "发布与审批"]],
+      ["/experiments/list", ["实验列表", "AI 建实验向导", "护栏与结题"]],
+      ["/admin/modules", ["模块开关", "连接器", "LLM 提供方", "API Token", "外部 Webhook", "审计日志"]],
+    ];
+
+    for (const [path, expected] of expectations) {
+      await ctx.router.push(path);
+      await flushPromises();
+      const labels = wrapper.findAll(".sl-nav__link").map((link) => link.text());
+      expect(labels, path).toEqual(expected);
+    }
+  });
+
+  it("marks the active module in the top nav and navigates on click", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview");
+
+    const evalLink = wrapper.find('[data-test="topnav-eval"]');
+    await evalLink.trigger("click");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/eval/projects");
+    expect(wrapper.find('[data-test="topnav-eval"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="topnav-overview"]').classes()).not.toContain("is-active");
+
+    await wrapper.find('[data-test="topnav-rules"]').trigger("click");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/rules/rulesets");
+    expect(wrapper.findAll(".sl-nav__link").map((l) => l.text())).toContain("沙箱预览");
+  });
+});
