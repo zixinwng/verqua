@@ -18,6 +18,8 @@ import type {
 
 export interface TrafficLabClientOptions {
   baseUrl: string;
+  /** Path prefix for assignment/event endpoints. Defaults to `/v1`. */
+  apiBasePath?: string;
   token: string;
   layerId?: string;
   pollIntervalMs?: number;
@@ -169,6 +171,7 @@ function toWireTelemetryEvent(
 
 export function createTrafficLabClient(options: TrafficLabClientOptions): TrafficLabClient {
   const baseUrl = options.baseUrl;
+  const apiBasePath = (options.apiBasePath ?? "/v1").trim().replace(/\/+$/u, "") || "/v1";
   const token = options.token;
   const layerId = options.layerId ?? "default";
   const pollIntervalMs = options.pollIntervalMs ?? 30_000;
@@ -195,7 +198,7 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
 
   const configUrl = `${joinUrl(
     baseUrl,
-    "/v1/assignment/config",
+    `${apiBasePath}/assignment/config`,
   )}?layer_id=${encodeURIComponent(layerId)}&capabilities=local_resolve`;
 
   function normalizeTargeting(raw: unknown): TargetingConfig | null {
@@ -494,7 +497,7 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
     try {
       const response = await fetchWithTimeout(
         fetchImpl,
-        joinUrl(baseUrl, "/v1/assignment/resolve"),
+        joinUrl(baseUrl, `${apiBasePath}/assignment/resolve`),
         {
           method: "POST",
           headers: {
@@ -582,7 +585,7 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
       if (wireEvents.length === 0) return 0;
       const response = await fetchWithTimeout(
         fetchImpl,
-        joinUrl(baseUrl, "/v1/events"),
+        joinUrl(baseUrl, `${apiBasePath}/events`),
         {
           method: "POST",
           headers: {

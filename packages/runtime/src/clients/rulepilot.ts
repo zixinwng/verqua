@@ -15,6 +15,8 @@ import type {
 
 export interface RulePilotClientOptions {
   baseUrl: string;
+  /** Path prefix for delivery endpoints. Defaults to `/v1/delivery`. */
+  apiBasePath?: string;
   deliveryToken: string;
   rulesetId?: string;
   defaultRulesetSlug?: string;
@@ -46,6 +48,8 @@ export interface RulePilotClient {
 
 export function createRulePilotClient(options: RulePilotClientOptions): RulePilotClient {
   const baseUrl = options.baseUrl;
+  const apiBasePath =
+    (options.apiBasePath ?? "/v1/delivery").trim().replace(/\/+$/u, "") || "/v1/delivery";
   const deliveryToken = options.deliveryToken;
   const rulesetId = options.rulesetId ?? "rs_main";
   const blocklistPollMs = options.blocklistPollMs ?? 5_000;
@@ -102,7 +106,7 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
       const headers: Record<string, string> = { ...authHeaders };
       const response = await fetchWithTimeout(
         fetchImpl,
-        joinUrl(baseUrl, `/v1/delivery/rulesets/${encodeURIComponent(version)}`),
+        joinUrl(baseUrl, `${apiBasePath}/rulesets/${encodeURIComponent(version)}`),
         { method: "GET", headers },
         requestTimeoutMs,
       );
@@ -149,7 +153,7 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
       if (activePointer?.etag) headers["if-none-match"] = activePointer.etag;
       const response = await fetchWithTimeout(
         fetchImpl,
-        `${joinUrl(baseUrl, "/v1/delivery/rulesets/active")}?ruleset_id=${encodeURIComponent(rulesetId)}`,
+        `${joinUrl(baseUrl, `${apiBasePath}/rulesets/active`)}?ruleset_id=${encodeURIComponent(rulesetId)}`,
         { method: "GET", headers },
         requestTimeoutMs,
       );
@@ -195,7 +199,7 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
       if (blocklistEtag) headers["if-none-match"] = blocklistEtag;
       const response = await fetchWithTimeout(
         fetchImpl,
-        joinUrl(baseUrl, "/v1/delivery/blocklist/active"),
+        joinUrl(baseUrl, `${apiBasePath}/blocklist/active`),
         { method: "GET", headers },
         requestTimeoutMs,
       );

@@ -67,6 +67,28 @@ describe("gateway configuration", () => {
     expect(loaded.sources.rulepilot).toBe("env");
   });
 
+  it("accepts custom apiBasePath prefixes for the unified Verqua API", () => {
+    const loaded = loadConfig({
+      yaml: `
+adapter:
+  type: demo
+trafficlab:
+  baseUrl: https://api.verqua.test
+  token: tl-token
+  apiBasePath: /v1/experiments
+rulepilot:
+  baseUrl: https://api.verqua.test
+  deliveryToken: rp-token
+  apiBasePath: /v1/rules/delivery
+server:
+  internalToken: internal
+`,
+      env: {},
+    });
+    expect(loaded.config.trafficlab?.apiBasePath).toBe("/v1/experiments");
+    expect(loaded.config.rulepilot?.apiBasePath).toBe("/v1/rules/delivery");
+  });
+
   it("supports every subset of the three optional upstream blocks", () => {
     const rulepilotOnly = loadConfig({
       yaml: `

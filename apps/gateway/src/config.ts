@@ -23,6 +23,8 @@ export type GatewayAdapterConfig =
 
 export interface TrafficLabConfig {
   baseUrl: string;
+  /** Optional path prefix for the unified Verqua API (e.g. `/v1/experiments`). */
+  apiBasePath?: string;
   token: string;
   layerId?: string;
   pollIntervalMs?: number;
@@ -36,6 +38,8 @@ export interface TrafficLabConfig {
 
 export interface RulePilotConfig {
   baseUrl: string;
+  /** Optional path prefix for the unified Verqua API (e.g. `/v1/rules/delivery`). */
+  apiBasePath?: string;
   deliveryToken: string;
   rulesetId?: string;
   defaultRulesetSlug?: string;
@@ -333,6 +337,21 @@ function normalizeAdapter(raw: unknown, issues: ConfigIssue[]): GatewayAdapterCo
   return { ...record, type } as GatewayAdapterConfig;
 }
 
+function validateApiBasePath(
+  record: Record<string, unknown>,
+  path: string,
+  issues: ConfigIssue[],
+): void {
+  const value = record.apiBasePath;
+  if (value === undefined) return;
+  if (typeof value !== "string" || !value.trim().startsWith("/")) {
+    issues.push({
+      path: `${path}.apiBasePath`,
+      message: `${path}.apiBasePath must be a path starting with "/"`,
+    });
+  }
+}
+
 function normalizeTrafficLab(raw: unknown, issues: ConfigIssue[]): TrafficLabConfig | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw)) {
@@ -341,6 +360,7 @@ function normalizeTrafficLab(raw: unknown, issues: ConfigIssue[]): TrafficLabCon
   }
   const baseUrl = requireString(raw, "baseUrl", "trafficlab.baseUrl", issues);
   const token = requireString(raw, "token", "trafficlab.token", issues);
+  validateApiBasePath(raw, "trafficlab", issues);
   optionalNumber(raw, "pollIntervalMs", "trafficlab.pollIntervalMs", issues, { min: 0 });
   optionalNumber(raw, "resolveTimeoutMs", "trafficlab.resolveTimeoutMs", issues, { min: 1 });
   optionalNumber(raw, "requestTimeoutMs", "trafficlab.requestTimeoutMs", issues, { min: 1 });
@@ -358,6 +378,7 @@ function normalizeRulePilot(raw: unknown, issues: ConfigIssue[]): RulePilotConfi
   }
   const baseUrl = requireString(raw, "baseUrl", "rulepilot.baseUrl", issues);
   const deliveryToken = requireString(raw, "deliveryToken", "rulepilot.deliveryToken", issues);
+  validateApiBasePath(raw, "rulepilot", issues);
   optionalNumber(raw, "blocklistPollMs", "rulepilot.blocklistPollMs", issues, { min: 0 });
   optionalNumber(raw, "activeTtlMs", "rulepilot.activeTtlMs", issues, { min: 0 });
   optionalNumber(raw, "rulesetCacheSize", "rulepilot.rulesetCacheSize", issues, { min: 1, integer: true });

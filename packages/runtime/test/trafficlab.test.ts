@@ -107,6 +107,37 @@ describe("TrafficLab assignment client", () => {
     client.stop();
   });
 
+  it("honours a custom apiBasePath for unified Verqua API mounts", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      urls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.includes("/assignment/config")) return jsonResponse(configOf([experiment()]));
+      return jsonResponse({ accepted: 1, invalid: 0, invalid_samples: [] });
+    }) as typeof fetch;
+
+    const client = clientWith(fetchImpl, {
+      baseUrl: "https://api.verqua.test",
+      apiBasePath: "/v1/experiments/",
+    });
+    expect(await client.refreshConfig()).toBe(true);
+    client.trackEvent({
+      event: "exposure",
+      experiment_id: "exp_101",
+      variant_key: "control",
+      query_hash: queryHash("phone"),
+      trace_id: "trace",
+      unit_id: "u_1",
+    });
+    expect(await client.flushEvents()).toBe(1);
+
+    expect(urls).toEqual([
+      "GET https://api.verqua.test/v1/experiments/assignment/config?layer_id=default&capabilities=local_resolve",
+      "POST https://api.verqua.test/v1/experiments/events",
+    ]);
+    client.stop();
+  });
+
   it("sends layer_id with capabilities and parses the real TrafficLab camelCase config", async () => {
     const urls: string[] = [];
     const fetchImpl = (async (input: RequestInfo | URL) => {

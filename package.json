@@ -15,6 +15,7 @@
     "build:pg": "node scripts/build-pg.mjs",
     "clean": "rm -rf packages/*/dist apps/*/dist .build packages/*/*.tsbuildinfo apps/*/*.tsbuildinfo *.tsbuildinfo",
     "test:e2e": "pnpm build && node scripts/e2e-smoke.mjs",
+    "test:e2e:fullstack": "pnpm build && node scripts/e2e-fullstack.mjs",
     "demo": "node scripts/demo.mjs"
   },
   "devDependencies": {

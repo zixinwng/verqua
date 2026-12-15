@@ -86,6 +86,37 @@ describe("RulePilot delivery client", () => {
     client.stop();
   });
 
+  it("honours a custom apiBasePath for unified Verqua API mounts", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      urls.push(url);
+      if (url.includes("/blocklist/active")) return jsonResponse(compiledBlocklistOf());
+      if (url.includes("/rulesets/active")) {
+        return jsonResponse({ ruleset_id: "rs_1", ruleset_version: "rp-main-v1" });
+      }
+      return jsonResponse(compiledRulesetOf([], "rp-main-v1"));
+    }) as typeof fetch;
+
+    const client = createRulePilotClient({
+      baseUrl: "https://api.verqua.test",
+      deliveryToken: "token",
+      apiBasePath: "/v1/rules/delivery/",
+      startPolling: false,
+      fetch: fetchImpl,
+    });
+    await client.getBlocklist();
+    await client.getActiveRulesetVersion();
+    await client.getRuleset("rp-main-v1");
+
+    expect(urls).toEqual([
+      "https://api.verqua.test/v1/rules/delivery/blocklist/active",
+      "https://api.verqua.test/v1/rules/delivery/rulesets/active?ruleset_id=rs_main",
+      "https://api.verqua.test/v1/rules/delivery/rulesets/rp-main-v1",
+    ]);
+    client.stop();
+  });
+
   it("resolves the active pointer with ruleset_id and caches it briefly", async () => {
     const urls: string[] = [];
     let pointer = "rp-main-v12";
