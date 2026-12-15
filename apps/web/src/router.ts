@@ -11,6 +11,7 @@ import { i18n } from "./i18n";
 import { useAuthStore } from "./stores/auth";
 import { useTenantStore } from "./stores/tenant";
 import AppLayout from "./layout/AppLayout.vue";
+import LandingPage from "./pages/LandingPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import OverviewPage from "./pages/OverviewPage.vue";
 import AutopilotPage from "./pages/AutopilotPage.vue";
@@ -47,12 +48,12 @@ declare module "vue-router" {
 
 export function buildRoutes(): RouteRecordRaw[] {
   return [
+    { path: "/", name: "landing", component: LandingPage, meta: { public: true } },
     { path: "/login", name: "login", component: LoginPage, meta: { public: true } },
     {
       path: "/",
       component: AppLayout,
       children: [
-        { path: "", redirect: "/overview" },
         { path: "overview", name: "overview", component: OverviewPage },
         { path: "overview/autopilot", name: "overview-autopilot", component: AutopilotPage },
         {

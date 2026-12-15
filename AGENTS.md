@@ -21,10 +21,10 @@
   - `@verqua/rules`：规则集与 7 类规则、编译沙箱预览、冲突检测、`rp-<slug>-v<n>` 发布版本、门禁与双人审批、发布/回滚/交付（ETag/304）、全局黑名单、AI 建议与 Autopilot、事件消费者。
   - `@verqua/experiments`：分层实验、流量区间与定向、`/assignment/config`（支持 `local_resolve`）与 `/assignment/resolve`、遥测事件入库、报告/告警、结题确认与 `experiments.concluded` 事件发布。
   - `@verqua/gateway`（`apps/gateway`）：Hono `app.ts`、`bootstrap.ts`、`config.ts`（YAML + env + Workers binding，支持 `trafficlab/rulepilot.apiBasePath` 指向统一 API 的 `/v1/experiments`、`/v1/rules/delivery`）、Node/Workers 入口、`cli.ts`；`POST /v1/search`、点击/转化事件转发、内部黑名单失效、`/healthz` + `/readyz`；`examples/` 三套模板、根 `Dockerfile`、`scripts/e2e-smoke.mjs`、`scripts/e2e-fullstack.mjs` 与 `scripts/demo.mjs`。
-  - `@verqua/api`（`apps/api`）：统一 Hono HTTP 宿主，挂载 `/v1` 与 `/api` 双前缀的 platform/eval/cases/rules/experiments 路由，启动时按序执行 5 包迁移并注入 `DomainEventBus`；提供 Node HTTP 与 Cloudflare Workers/D1 入口。
+  - `@verqua/api`（`apps/api`）：统一 Hono HTTP 宿主，挂载 `/v1` 与 `/api` 双前缀的 platform/eval/cases/rules/experiments 路由，启动时按序执行 5 包迁移并注入 `DomainEventBus`；提供 Node HTTP 与 Cloudflare Workers/D1 入口。Node 启动时自动幂等初始化默认 Demo 数据（`tenants.slug=demo`、管理员 `admin@verqua.dev` / `verqua123`（owner）、评审员 `reviewer@verqua.dev` / `verqua123`（editor）、指向 `DEMO_SEARCH_URL ?? http://127.0.0.1:7801` 的 demo 连接器），设置 `VERQUA_AUTO_SEED=false` 可禁用，启动日志会输出 Demo 账号提示。
   - `@verqua/sdk` / `@verqua/cli` / `@verqua/mcp`：公共 TypeScript API SDK、命令行客户端与 MCP 服务端，覆盖核心 API 能力并带单测。
-  - `@verqua/web`（`apps/web`）：Vue 3 + Pinia + Vue Router + Vue I18n 控制台，纯 `ui-kit` 原语、顶部 Nav + 左侧 Sidebar、模块开关路由守卫，支持 `vite build`。
-  - 验证：`pnpm test`（436 用例：shared 11、platform 38、runtime 135、adapters 45、demo-search 26、eval 19、cases 21、rules 22、experiments 17、sdk 6、cli 5、mcp 4、api 6、gateway 54、web 27）、`pnpm -r typecheck`（15 包）、`pnpm build`、`pnpm --filter @verqua/web build`、`pnpm build:pg`（5 包 33 张表 PostgreSQL/SQLite 等价及迁移一致）、`pnpm test:e2e`（18 检查）、`pnpm test:e2e:fullstack`（34 检查，真实 3 服务 HTTP 闭环）全部通过。
+  - `@verqua/web`（`apps/web`）：Vue 3 + Pinia + Vue Router + Vue I18n 控制台，纯 `ui-kit` 原语、顶部 Nav + 左侧 Sidebar、模块开关路由守卫；`/` 为公开落地页（5 大能力卡片 + Demo 一键登录 + 账号登录），`/login` 提供 Demo 账号提示与快捷登录；Vite 开发代理将 `/api` 与 `/v1` 转发至 `VERQUA_API_URL ?? http://127.0.0.1:8790`；支持 `vite build`。
+  - 验证：`pnpm test`（443 用例：shared 11、platform 38、runtime 135、adapters 45、demo-search 26、eval 19、cases 21、rules 22、experiments 17、sdk 6、cli 5、mcp 4、api 9、gateway 54、web 31）、`pnpm -r typecheck`（15 包）、`pnpm build`、`pnpm --filter @verqua/web build`、`pnpm build:pg`（5 包 33 张表 PostgreSQL/SQLite 等价及迁移一致）、`pnpm test:e2e`（18 检查）、`pnpm test:e2e:fullstack`（34 检查，真实 3 服务 HTTP 闭环）全部通过。
 - **目录结构**：
   - 根配置：`.gitignore`、`package.json`、`pnpm-workspace.yaml`、`tsconfig.base.json`（严格模式 / project references 支持 / `ES2022` + `NodeNext`）、`tsconfig.json`（15 个包 references）
   - `packages/shared` (`@verqua/shared`)：跨模块共享契约类型与枚举、`queryHash`/`normalizeQuery`（纯 TS SHA-256）、HMAC-SHA256 签名/验签
@@ -39,9 +39,9 @@
   - `packages/sdk` (`@verqua/sdk`)：TypeScript 公共 API SDK
   - `packages/cli` (`@verqua/cli`)：Verqua 命令行客户端
   - `packages/mcp` (`@verqua/mcp`)：MCP 服务端（暴露 Verqua 能力）
-  - `apps/api` (`@verqua/api`)：Verqua HTTP API 宿主（Hono，`/v1` 与 `/api` 双前缀，SQLite/D1 + PostgreSQL 双方言，Node/Workers 入口）
+  - `apps/api` (`@verqua/api`)：Verqua HTTP API 宿主（Hono，`/v1` 与 `/api` 双前缀，SQLite/D1 + PostgreSQL 双方言，Node/Workers 入口；`src/seed.ts` 幂等初始化默认 Demo 租户/账号/连接器）
   - `apps/gateway` (`@verqua/gateway`)：在线搜索接管网关（Hono `app.ts`、`bootstrap.ts`、`config.ts`、`node.ts`、`worker.ts`、`cli.ts`；Node 22 与 Cloudflare Workers 双运行时）
-  - `apps/web` (`@verqua/web`)：Vue 3 控制台（Pinia + Vue Router + Vue I18n + 纯 `ui-kit`；顶部 Nav + 左侧 Sidebar）
+  - `apps/web` (`@verqua/web`)：Vue 3 控制台（Pinia + Vue Router + Vue I18n + 纯 `ui-kit`；顶部 Nav + 左侧 Sidebar；`pages/LandingPage.vue` 公开落地页与 Demo 一键登录）
   - `scripts/build-pg.mjs`：PostgreSQL 门禁，独立编译 `schema.pg.ts` 并校验 5 包 33 张表的 PG/SQLite Schema、`drizzle-pg/` 与 `drizzle/` 迁移表/列/索引一致及双方言等价
   - `contracts/vectors/`：`query-hash.json`、`bucketing.json`、`pipeline.json`、`fail-open.json` 与覆盖矩阵 `README.md`（黄金向量契约基线）
   - `examples/`：`ruleset-only.yaml`、`trafficlab-only.yaml`、`full-stack.yaml` 网关配置模板；根 `Dockerfile` 与 `.dockerignore`
@@ -58,6 +58,8 @@
   - `pnpm test:e2e:fullstack`：构建后运行 `scripts/e2e-fullstack.mjs`，随机端口启动 demo-search + @verqua/api（临时 SQLite + 5 包迁移 + DomainEventBus）+ @verqua/gateway，真实 HTTP 跑通 Badcase 归簇 → handoff 草案 → 规则集 `rp-*-v1` → Eval 门禁 → 双人审批 → 实验分流 → Gateway 拉取 `/v1/experiments/assignment/config` 与 `/v1/rules/delivery/rulesets/:version` → 查询修复 → rollout 晋升 active + CaseLoop verified 闭环（34 检查）
   - `pnpm demo`：一键拉起 demo-search 与 gateway 本地演示
   - `pnpm --filter @verqua/demo-search start`：单独启动 demo-search（默认 `127.0.0.1:7801`）
+  - `pnpm --filter @verqua/api start`：启动统一 API（默认 `127.0.0.1:8790`，自动 seed 默认 Demo 账号；`VERQUA_AUTO_SEED=false` 可关闭，`DEMO_SEARCH_URL` 可覆盖 demo 连接器地址）
+  - `pnpm --filter @verqua/web dev`：启动前端开发服务器（Vite 代理 `/api` 与 `/v1` 到 `VERQUA_API_URL ?? http://127.0.0.1:8790`）
   - `pnpm --filter @verqua/gateway start` / `GATEWAY_CONFIG=examples/full-stack.yaml node apps/gateway/dist/cli.js`：启动 Node 网关
   - `node scripts/generate-vectors.mjs`：重新生成 `query-hash.json` 与 `bucketing.json` 黄金向量
   - `pnpm clean`：清理 `dist` 与 `*.tsbuildinfo`

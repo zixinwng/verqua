@@ -9,6 +9,12 @@ import {
   DEFAULT_ENCRYPTION_KEY,
   DEFAULT_SESSION_SECRET,
 } from "./defaults.js";
+import {
+  DEMO_ADMIN_EMAIL,
+  DEMO_ADMIN_PASSWORD,
+  DEMO_TENANT_SLUG,
+  seedDemoData,
+} from "./seed.js";
 
 export {
   DEFAULT_API_HOST,
@@ -141,6 +147,11 @@ export async function startNodeApi(
       : {}),
   });
 
+  const env = options.env ?? process.env;
+  if (env.VERQUA_AUTO_SEED !== "false") {
+    await seedDemoData(api.db, options.now ? { now: options.now } : {});
+  }
+
   const server = serve({ fetch: api.app.fetch, port, hostname: host });
 
   await new Promise<void>((resolve, reject) => {
@@ -181,11 +192,16 @@ const entry = process.argv[1];
 if (entry && import.meta.url === pathToFileURL(entry).href) {
   startNodeApi()
     .then((api) => {
+      const demoHint =
+        process.env.VERQUA_AUTO_SEED === "false"
+          ? ""
+          : `  demo   : ${DEMO_ADMIN_EMAIL} / ${DEMO_ADMIN_PASSWORD} (tenant: ${DEMO_TENANT_SLUG})`;
       process.stdout.write(
         [
           `verqua-api listening on ${api.url} (dialect: ${api.dialect})`,
           `  health : curl -s ${api.url}/healthz`,
           `  ready  : curl -s ${api.url}/readyz`,
+          ...(demoHint ? [demoHint] : []),
           "",
         ].join("\n"),
       );

@@ -187,4 +187,111 @@ describe("core pages render", () => {
     await mountAt(ctx, "/overview");
     expect(ctx.router.currentRoute.value.name).toBe("login");
   });
+
+  it("renders the public landing page with five capability cards without login", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ authenticated: false });
+    const wrapper = await mountAt(ctx, "/");
+
+    expect(ctx.router.currentRoute.value.path).toBe("/");
+    expect(wrapper.find('[data-test="landing-page"]').exists()).toBe(true);
+    expect(wrapper.find("h1").text()).toContain("Verqua");
+    expect(wrapper.find('[data-test="landing-demo-login"]').text()).toContain(
+      "一键体验 Demo 控制台",
+    );
+    expect(wrapper.find('[data-test="landing-login"]').text()).toContain("账号登录");
+    for (const key of ["eval", "cases", "rules", "experiments", "gateway"]) {
+      expect(wrapper.find(`[data-test="landing-feature-${key}"]`).exists()).toBe(true);
+    }
+  });
+
+  it("logs in as the demo admin from the landing one-click entry", async () => {
+    const tenant: Tenant = {
+      id: "tenant-demo",
+      slug: "demo",
+      name: "Verqua Demo",
+      enabled_modules: ["eval", "cases", "rules", "experiments"],
+    };
+    const fetchMock = installFetchMock((url, init) => {
+      if (url === "/api/platform/auth/login" && init.method === "POST") {
+        return {
+          body: {
+            token: "demo-token",
+            token_type: "bearer",
+            expires_in: 3600,
+            user: { id: "u-demo", email: "admin@verqua.dev", name: "Demo Admin" },
+            tenant,
+            role: "owner",
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp({ authenticated: false });
+    const wrapper = await mountAt(ctx, "/");
+
+    await wrapper.find('[data-test="landing-demo-login"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/platform/auth/login",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          email: "admin@verqua.dev",
+          password: "verqua123",
+          tenant_slug: "demo",
+        }),
+      }),
+    );
+    expect(ctx.auth.token).toBe("demo-token");
+    expect(ctx.tenant.tenantSlug).toBe("demo");
+    expect(ctx.router.currentRoute.value.path).toBe("/overview");
+  });
+
+  it("logs in with the demo account shortcut from the login page", async () => {
+    const tenant: Tenant = {
+      id: "tenant-demo",
+      slug: "demo",
+      name: "Verqua Demo",
+      enabled_modules: ["eval", "cases", "rules", "experiments"],
+    };
+    const fetchMock = installFetchMock((url, init) => {
+      if (url === "/api/platform/auth/login" && init.method === "POST") {
+        return {
+          body: {
+            token: "demo-token",
+            token_type: "bearer",
+            expires_in: 3600,
+            user: { id: "u-demo", email: "admin@verqua.dev", name: "Demo Admin" },
+            tenant,
+            role: "owner",
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp({ authenticated: false });
+    const wrapper = await mountAt(ctx, "/login");
+
+    expect(wrapper.find('[data-test="login-demo-hint"]').text()).toContain("admin@verqua.dev");
+    expect(wrapper.find('[data-test="login-demo-hint"]').text()).toContain("verqua123");
+    expect(wrapper.find('[data-test="login-demo-hint"]').text()).toContain("demo");
+
+    await wrapper.find('[data-test="login-demo"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/platform/auth/login",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          email: "admin@verqua.dev",
+          password: "verqua123",
+          tenant_slug: "demo",
+        }),
+      }),
+    );
+    expect(ctx.router.currentRoute.value.path).toBe("/overview");
+  });
 });

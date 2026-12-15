@@ -58,6 +58,19 @@ describe("enabled_modules nav hiding and route guard", () => {
     expect(ctx.router.currentRoute.value.name).toBe("module-disabled");
   });
 
+  it("keeps the landing page public while unauthenticated /overview still redirects to login", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ authenticated: false });
+    const wrapper = await mountAt(ctx, "/");
+    expect(ctx.router.currentRoute.value.path).toBe("/");
+    expect(wrapper.find('[data-test="landing-page"]').exists()).toBe(true);
+
+    await ctx.router.push("/overview");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.name).toBe("login");
+    expect(ctx.router.currentRoute.value.query.redirect).toBe("/overview");
+  });
+
   it("toggling module switches persists to API and updates nav visibility live", async () => {
     let serverModules: EnabledModule[] = ["eval"];
     const fetchMock = installFetchMock((url, init) => {

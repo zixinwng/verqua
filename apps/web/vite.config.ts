@@ -2,12 +2,14 @@
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
+const apiTarget = process.env.VERQUA_API_URL ?? "http://127.0.0.1:8790";
+
 export default defineConfig({
   plugins: [vue()],
   server: {
     proxy: {
-      "/api": "http://localhost:8787",
-      "/v1": "http://localhost:8787",
+      "/api": apiTarget,
+      "/v1": apiTarget,
     },
   },
   test: {

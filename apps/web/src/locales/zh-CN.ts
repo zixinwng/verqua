@@ -137,6 +137,43 @@ export default {
       description: "模块开关、连接器、LLM、Token、Webhook 与审计日志。",
     },
   },
+  landing: {
+    navAria: "落地页导航",
+    eyebrow: "一体化搜索质量平台",
+    title: "Verqua 一体化搜索质量闭环",
+    subtitle: "把离线评估、Badcase 治理、规则干预、流量实验与在线搜索接管统一在一个工作台，覆盖从发现问题到线上验证的完整闭环。",
+    demoAction: "一键体验 Demo 控制台",
+    demoLoading: "正在进入 Demo 控制台…",
+    loginAction: "账号登录",
+    consoleAction: "进入控制台",
+    demoError: "Demo 登录失败，请确认 verqua-api 已启动并完成默认账号初始化后重试",
+    featuresTitle: "五大核心能力",
+    featuresSubtitle: "每个模块各司其职，又通过统一数据与事件闭环协同运转。",
+    demoCardTitle: "开箱即用的本地 Demo",
+    demoCardDescription: "内置 Demo 租户与预置管理员账号，一键登录即可体验完整控制台。",
+    features: {
+      eval: {
+        title: "离线评测",
+        description: "管理评测项目、标注仲裁、LLM 预标注与回归门禁，量化搜索相关性。",
+      },
+      cases: {
+        title: "问题治理",
+        description: "汇聚多源 Badcase，自动聚类归因并推进分诊与治理闭环。",
+      },
+      rules: {
+        title: "干预与规则",
+        description: "生成与编译改写、同义词、加权等规则，沙箱回放后审批发布。",
+      },
+      experiments: {
+        title: "流量实验",
+        description: "配置分层实验、流量分流、遥测分析与护栏结题，验证线上收益。",
+      },
+      gateway: {
+        title: "在线搜索接管",
+        description: "通过运行时内核与在线网关无侵入接管搜索流量，支持 Fail-Open。",
+      },
+    },
+  },
   login: {
     title: "登录 Verqua",
     subtitle: "使用平台账号进入一体化搜索质量工作台",
@@ -153,6 +190,10 @@ export default {
     tenantField: "租户标识（可选）",
     tenantPlaceholder: "租户 slug 或 ID",
     failed: "登录失败，请稍后重试",
+    demoTitle: "Demo 账号",
+    demoHint: "邮箱 admin{'@'}verqua.dev，密码 verqua123，租户 demo",
+    demoAction: "使用 Demo 账号登录",
+    demoSubmitting: "正在登录 Demo 账号…",
   },
   moduleDisabled: {
     title: "模块未启用",

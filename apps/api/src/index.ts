@@ -2,6 +2,7 @@ export const API_PACKAGE = "@verqua/api";
 export * from "./bootstrap.js";
 export * from "./app.js";
 export * from "./defaults.js";
+export * from "./seed.js";
 export {
   loadNodeApiConfig,
   startNodeApi,
