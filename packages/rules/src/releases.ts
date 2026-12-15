@@ -1,0 +1,702 @@
+import { randomId, type VerquaEventEnvelope } from "@verqua/platform";
+import type {
+  CompiledRulesetEnvelope,
+  RuleType,
+} from "@verqua/shared";
+import { RulesError } from "./errors.js";
+import {
+  isRecord,
+  rowToConflictRule,
+  rowToRuleSource,
+  rulesNow,
+  rulesNowIso,
+  safeJson,
+  serializeRelease,
+  type RuleApprovalRow,
+  type RuleItemRow,
+  type RuleReleaseRow,
+  type RuleSetRow,
+  type RulesRuntime,
+} from "./model.js";
+import {
+  ALLOWED_RELEASE_TRANSITIONS,
+  type ReleaseStatus,
+} from "./db/schema.shared.js";
+import { compileRuleset, type RuleSource } from "./rules/compiler.js";
+import { detectConflicts, type ConflictSummary } from "./rules/conflicts.js";
+import {
+  getActiveBlocklistEnvelope,
+  getRulesetRow,
+  loadRulesetItemRows,
+} from "./rulesets.js";
+
+export async function getReleaseRow(
+  runtime: RulesRuntime,
+  tenantId: string,
+  version: string,
+): Promise<RuleReleaseRow> {
+  const row = await runtime.db.get<RuleReleaseRow>(
+    "SELECT * FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
+    [tenantId, version],
+  );
+  if (!row) throw new RulesError(404, "release_not_found", "Ruleset release not found");
+  return row;
+}
+
+export async function listReleaseRows(
+  runtime: RulesRuntime,
+  tenantId: string,
+  filters: { ruleset_id?: string; statuses?: string[] } = {},
+): Promise<RuleReleaseRow[]> {
+  const clauses = ["tenant_id = ?"];
+  const params: unknown[] = [tenantId];
+  if (filters.ruleset_id) {
+    clauses.push("ruleset_id = ?");
+    params.push(filters.ruleset_id);
+  }
+  if (filters.statuses && filters.statuses.length > 0) {
+    clauses.push(`status IN (${filters.statuses.map(() => "?").join(", ")})`);
+    params.push(...filters.statuses);
+  }
+  return runtime.db.all<RuleReleaseRow>(
+    `SELECT * FROM rule_releases
+     WHERE ${clauses.join(" AND ")}
+     ORDER BY created_at DESC, seq DESC, id DESC`,
+    params,
+  );
+}
+
+export async function listReleases(
+  runtime: RulesRuntime,
+  tenantId: string,
+  filters: { ruleset_id?: string; statuses?: string[] } = {},
+) {
+  const rows = await listReleaseRows(runtime, tenantId, filters);
+  return rows.map((row) => serializeRelease(row));
+}
+
+export async function getRelease(runtime: RulesRuntime, tenantId: string, version: string) {
+  const row = await getReleaseRow(runtime, tenantId, version);
+  const approval = await runtime.db.get<RuleApprovalRow>(
+    "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
+    [tenantId, version],
+  );
+  return serializeRelease(row, { approval: approval ?? null });
+}
+
+export function assertReleaseTransition(from: string, to: ReleaseStatus): void {
+  const allowed = ALLOWED_RELEASE_TRANSITIONS[from as ReleaseStatus] ?? [];
+  if (!allowed.includes(to)) {
+    throw new RulesError(
+      409,
+      "invalid_transition",
+      `Release cannot transition from ${from} to ${to}`,
+      { from, to },
+    );
+  }
+}
+
+async function updateReleaseFields(
+  runtime: RulesRuntime,
+  tenantId: string,
+  version: string,
+  fields: Record<string, unknown>,
+): Promise<RuleReleaseRow> {
+  const keys = Object.keys(fields);
+  if (keys.length === 0) return getReleaseRow(runtime, tenantId, version);
+  const assignments = keys.map((key) => `${key} = ?`).join(", ");
+  const params = keys.map((key) => fields[key]);
+  await runtime.db.run(
+    `UPDATE rule_releases SET ${assignments} WHERE tenant_id = ? AND ruleset_version = ?`,
+    [...params, tenantId, version],
+  );
+  return getReleaseRow(runtime, tenantId, version);
+}
+
+async function collectSourceRefs(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+): Promise<{ cluster_ids: string[]; case_ids: string[] }> {
+  const rows = await runtime.db.all<{ source_cluster_id: string | null; source_case_id: string | null }>(
+    "SELECT source_cluster_id, source_case_id FROM rule_items WHERE tenant_id = ? AND ruleset_id = ?",
+    [tenantId, rulesetId],
+  );
+  return {
+    cluster_ids: [
+      ...new Set(rows.map((row) => row.source_cluster_id).filter((value): value is string => Boolean(value))),
+    ],
+    case_ids: [
+      ...new Set(rows.map((row) => row.source_case_id).filter((value): value is string => Boolean(value))),
+    ],
+  };
+}
+
+export async function createReleaseDraft(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+  options: { target?: string; status?: ReleaseStatus } = {},
+) {
+  const ruleset = await getRulesetRow(runtime, tenantId, rulesetId);
+  const itemRows = await loadRulesetItemRows(runtime, tenantId, rulesetId);
+  const sources: RuleSource[] = itemRows.map(rowToRuleSource);
+  const seq = Number(ruleset.next_seq ?? 1);
+  const version = `rp-${ruleset.slug}-v${seq}`;
+  const target = options.target === "production" ? "production" : "trafficlab";
+  const status = options.status ?? "draft";
+  const now = rulesNow(runtime);
+  const nowIso = now.toISOString();
+  const compiled: CompiledRulesetEnvelope = compileRuleset({
+    ruleset_id: ruleset.id,
+    ruleset_slug: ruleset.slug,
+    ruleset_version: version,
+    status,
+    compiled_at: nowIso,
+    rules: sources,
+  });
+  const blocklist = await getActiveBlocklistEnvelope(runtime, tenantId);
+  const conflicts = detectConflicts(
+    itemRows.map(rowToConflictRule),
+    { now, blocklist },
+  );
+
+  await runtime.db.transaction(async (tx) => {
+    await tx.run(
+      "UPDATE rule_sets SET next_seq = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+      [seq + 1, nowIso, ruleset.id, tenantId],
+    );
+    await tx.run(
+      `INSERT INTO rule_releases (
+         id, tenant_id, ruleset_id, ruleset_slug, ruleset_version, seq, target, status,
+         compiled_payload_json, conflict_summary_json, preview_snapshot_json,
+         gate_run_id, gate_mode, gate_verdict, gate_result_json, linked_experiment_id,
+         approval_requested_by, approved_by, published_by, created_at, published_at, rolled_back_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL)`,
+      [
+        randomId("rel"),
+        tenantId,
+        ruleset.id,
+        ruleset.slug,
+        version,
+        seq,
+        target,
+        status,
+        JSON.stringify(compiled),
+        JSON.stringify(conflicts),
+        nowIso,
+      ],
+    );
+  });
+  return getRelease(runtime, tenantId, version);
+}
+
+export async function requestGate(
+  runtime: RulesRuntime,
+  tenantId: string,
+  version: string,
+  actorId: string,
+): Promise<{
+  release: ReturnType<typeof serializeRelease>;
+  event_id?: string;
+}> {
+  let row = await getReleaseRow(runtime, tenantId, version);
+  if (row.status === "draft") {
+    assertReleaseTransition(row.status, "pending_gate");
+    const conflicts = safeJson<ConflictSummary>(row.conflict_summary_json, {
+      blocking: [],
+      warnings: [],
+      conflicts: [],
+    });
+    if (conflicts.blocking.length > 0) {
+      throw new RulesError(409, "blocking_conflicts", "Release has blocking conflicts", conflicts);
+    }
+    row = await updateReleaseFields(runtime, tenantId, version, {
+      status: "pending_gate",
+      approval_requested_by: row.approval_requested_by ?? actorId,
+    });
+  } else if (row.status !== "pending_gate") {
+    throw new RulesError(
+      409,
+      "invalid_transition",
+      `Cannot request gate from status ${row.status}`,
+    );
+  } else if (!row.approval_requested_by) {
+    row = await updateReleaseFields(runtime, tenantId, version, {
+      approval_requested_by: actorId,
+    });
+  }
+
+  const compiled = safeJson<CompiledRulesetEnvelope | null>(row.compiled_payload_json, null);
+  let eventId: string | undefined;
+  if (runtime.eventBus) {
+    const result = await runtime.eventBus.publish({
+      type: "rules.gate.requested",
+      tenantId,
+      source: "rules",
+      payload: {
+        ruleset_id: row.ruleset_id,
+        ruleset_slug: row.ruleset_slug,
+        ruleset_version: row.ruleset_version,
+        target: row.target,
+        mode: "fast_llm",
+        source_ref: {
+          system: "rulepilot",
+          ruleset_id: row.ruleset_id,
+          ruleset_version: row.ruleset_version,
+        },
+        rules: compiled?.rules?.map((rule) => ({
+          query: rule.match.pattern,
+          role: "target",
+        })) ?? [],
+        requested_by: actorId,
+      },
+    });
+    eventId = result.event.id;
+  }
+  return {
+    release: await getRelease(runtime, tenantId, version),
+    ...(eventId ? { event_id: eventId } : {}),
+  };
+}
+
+async function ensureApprovalRequest(
+  runtime: RulesRuntime,
+  tenantId: string,
+  release: RuleReleaseRow,
+  requestedBy: string,
+  gateRunId: string,
+  gateMode: string,
+  gateVerdict: string,
+  gateResult: unknown,
+) {
+  const now = rulesNowIso(runtime);
+  const updated = await updateReleaseFields(runtime, tenantId, release.ruleset_version, {
+    status: "pending_approval",
+    gate_run_id: gateRunId,
+    gate_mode: gateMode,
+    gate_verdict: gateVerdict,
+    gate_result_json: gateResult === undefined ? null : JSON.stringify(gateResult),
+    approval_requested_by: release.approval_requested_by ?? requestedBy,
+  });
+  const existing = await runtime.db.get<RuleApprovalRow>(
+    "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
+    [tenantId, release.ruleset_version],
+  );
+  if (!existing) {
+    await runtime.db.run(
+      `INSERT INTO rule_approvals (
+         id, tenant_id, ruleset_id, ruleset_version, status, requested_by, requested_at,
+         approver_id, decided_at, comment
+       ) VALUES (?, ?, ?, ?, 'pending', ?, ?, NULL, NULL, NULL)`,
+      [
+        randomId("apr"),
+        tenantId,
+        release.ruleset_id,
+        release.ruleset_version,
+        updated.approval_requested_by ?? requestedBy,
+        now,
+      ],
+    );
+  }
+  return updated;
+}
+
+export async function applyGateCompleted(
+  runtime: RulesRuntime,
+  event: VerquaEventEnvelope<unknown>,
+): Promise<{ release: ReturnType<typeof serializeRelease> | null; verdict: string | null }> {
+  if (!isRecord(event.payload)) return { release: null, verdict: null };
+  const payload = event.payload;
+  const gateRunId =
+    typeof payload.gate_run_id === "string" ? payload.gate_run_id : "";
+  let version =
+    typeof payload.ruleset_version === "string" ? payload.ruleset_version : "";
+  if (!version && isRecord(payload.source_ref) && typeof payload.source_ref.ruleset_version === "string") {
+    version = payload.source_ref.ruleset_version;
+  }
+  const verdictRaw = payload.verdict;
+  const verdict =
+    verdictRaw === "pass" || verdictRaw === "fail" || verdictRaw === "inconclusive"
+      ? verdictRaw
+      : null;
+  if (!verdict) return { release: null, verdict: null };
+
+  let row: RuleReleaseRow | undefined;
+  if (version) {
+    row = await runtime.db.get<RuleReleaseRow>(
+      "SELECT * FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
+      [event.tenantId, version],
+    );
+  }
+  if (!row && gateRunId) {
+    row = await runtime.db.get<RuleReleaseRow>(
+      "SELECT * FROM rule_releases WHERE tenant_id = ? AND gate_run_id = ?",
+      [event.tenantId, gateRunId],
+    );
+  }
+  if (!row) return { release: null, verdict };
+
+  const gateMode =
+    typeof payload.mode === "string" ? payload.mode : row.gate_mode ?? "fast_llm";
+  const gateResult = isRecord(payload.metrics) || Array.isArray(payload.failed_checks)
+    ? payload
+    : payload.result ?? { verdict };
+  if (verdict === "pass") {
+    if (row.status === "pending_gate" || row.status === "draft") {
+      const updated = await ensureApprovalRequest(
+        runtime,
+        event.tenantId,
+        row,
+        row.approval_requested_by ?? "system",
+        gateRunId || row.gate_run_id || "",
+        gateMode,
+        verdict,
+        gateResult,
+      );
+      return { release: await getRelease(runtime, event.tenantId, updated.ruleset_version), verdict };
+    }
+    const updated = await updateReleaseFields(runtime, event.tenantId, row.ruleset_version, {
+      gate_run_id: gateRunId || row.gate_run_id,
+      gate_verdict: verdict,
+      gate_result_json: JSON.stringify(gateResult),
+    });
+    return { release: await getRelease(runtime, event.tenantId, updated.ruleset_version), verdict };
+  }
+  if (verdict === "fail") {
+    const updated = await updateReleaseFields(runtime, event.tenantId, row.ruleset_version, {
+      status: row.status === "pending_gate" ? "draft" : row.status,
+      gate_run_id: gateRunId || row.gate_run_id,
+      gate_mode: gateMode,
+      gate_verdict: verdict,
+      gate_result_json: JSON.stringify(gateResult),
+    });
+    return { release: await getRelease(runtime, event.tenantId, updated.ruleset_version), verdict };
+  }
+  const updated = await updateReleaseFields(runtime, event.tenantId, row.ruleset_version, {
+    gate_run_id: gateRunId || row.gate_run_id,
+    gate_mode: gateMode,
+    gate_verdict: verdict,
+    gate_result_json: JSON.stringify(gateResult),
+  });
+  return { release: await getRelease(runtime, event.tenantId, updated.ruleset_version), verdict };
+}
+
+export async function approveRelease(
+  runtime: RulesRuntime,
+  tenantId: string,
+  version: string,
+  approverId: string,
+  comment?: string,
+): Promise<{
+  release: ReturnType<typeof serializeRelease>;
+  event_id?: string;
+}> {
+  const row = await getReleaseRow(runtime, tenantId, version);
+  if (row.status !== "pending_approval") {
+    throw new RulesError(
+      409,
+      "invalid_transition",
+      `Release must be pending_approval (current: ${row.status})`,
+    );
+  }
+  if (!approverId || approverId.trim() === "") {
+    throw new RulesError(422, "invalid_params", "approverId is required");
+  }
+  const approval = await runtime.db.get<RuleApprovalRow>(
+    "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
+    [tenantId, version],
+  );
+  if (!approval) {
+    throw new RulesError(409, "approval_not_requested", "Approval request is missing");
+  }
+  if (approval.status !== "pending") {
+    throw new RulesError(409, "approval_already_decided", "Approval has already been decided");
+  }
+  if (
+    approverId === approval.requested_by ||
+    approverId === row.approval_requested_by
+  ) {
+    throw new RulesError(
+      409,
+      "dual_approval_required",
+      "The approver must differ from the requester",
+    );
+  }
+  const now = rulesNowIso(runtime);
+  await runtime.db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE rule_approvals SET status = 'approved', approver_id = ?, decided_at = ?, comment = ?
+       WHERE tenant_id = ? AND ruleset_version = ?`,
+      [approverId, now, comment ?? null, tenantId, version],
+    );
+    await tx.run(
+      `UPDATE rule_releases SET
+         status = 'published_experiment', approved_by = ?, published_by = ?,
+         published_at = ? WHERE tenant_id = ? AND ruleset_version = ?`,
+      [approverId, approverId, now, tenantId, version],
+    );
+  });
+  const refs = await collectSourceRefs(runtime, tenantId, row.ruleset_id);
+  let eventId: string | undefined;
+  if (runtime.eventBus) {
+    const result = await runtime.eventBus.publish({
+      type: "rules.ruleset.published",
+      tenantId,
+      source: "rules",
+      payload: {
+        event: "ruleset.published",
+        ruleset_id: row.ruleset_id,
+        ruleset_slug: row.ruleset_slug,
+        ruleset_version: version,
+        target: row.target,
+        cluster_ids: refs.cluster_ids,
+        case_ids: refs.case_ids,
+        published_at: now,
+      },
+    });
+    eventId = result.event.id;
+  }
+  return {
+    release: await getRelease(runtime, tenantId, version),
+    ...(eventId ? { event_id: eventId } : {}),
+  };
+}
+
+export async function rejectRelease(
+  runtime: RulesRuntime,
+  tenantId: string,
+  version: string,
+  approverId: string,
+  comment?: string,
+) {
+  const row = await getReleaseRow(runtime, tenantId, version);
+  if (row.status !== "pending_approval") {
+    throw new RulesError(409, "invalid_transition", "Release must be pending_approval");
+  }
+  const approval = await runtime.db.get<RuleApprovalRow>(
+    "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
+    [tenantId, version],
+  );
+  if (!approval || approval.status !== "pending") {
+    throw new RulesError(409, "approval_not_requested", "No pending approval");
+  }
+  const now = rulesNowIso(runtime);
+  await runtime.db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE rule_approvals SET status = 'rejected', approver_id = ?, decided_at = ?, comment = ?
+       WHERE tenant_id = ? AND ruleset_version = ?`,
+      [approverId, now, comment ?? null, tenantId, version],
+    );
+    await tx.run(
+      "UPDATE rule_releases SET status = 'draft' WHERE tenant_id = ? AND ruleset_version = ?",
+      [tenantId, version],
+    );
+  });
+  return getRelease(runtime, tenantId, version);
+}
+
+export async function activateRelease(
+  runtime: RulesRuntime,
+  tenantId: string,
+  version: string,
+) {
+  let row = await getReleaseRow(runtime, tenantId, version);
+  if (row.status === "active") {
+    await runtime.db.run(
+      "UPDATE rule_sets SET active_ruleset_version = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+      [version, rulesNowIso(runtime), row.ruleset_id, tenantId],
+    );
+    return getRelease(runtime, tenantId, version);
+  }
+  assertReleaseTransition(row.status, "active");
+  const now = rulesNowIso(runtime);
+  await runtime.db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE rule_releases SET status = 'superseded'
+       WHERE tenant_id = ? AND ruleset_id = ? AND status = 'active' AND ruleset_version <> ?`,
+      [tenantId, row.ruleset_id, version],
+    );
+    await tx.run(
+      "UPDATE rule_releases SET status = 'active' WHERE tenant_id = ? AND ruleset_version = ?",
+      [tenantId, version],
+    );
+    await tx.run(
+      "UPDATE rule_sets SET active_ruleset_version = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+      [version, now, row.ruleset_id, tenantId],
+    );
+  });
+  return getRelease(runtime, tenantId, version);
+}
+
+export async function rollbackRelease(
+  runtime: RulesRuntime,
+  tenantId: string,
+  version: string,
+  reason?: string,
+): Promise<{
+  release: ReturnType<typeof serializeRelease>;
+  reverted_to: string | null;
+  event_id?: string;
+}> {
+  let row = await getReleaseRow(runtime, tenantId, version);
+  if (row.status === "rolled_back") {
+    return { release: await getRelease(runtime, tenantId, version), reverted_to: null };
+  }
+  if (row.status !== "published_experiment" && row.status !== "active") {
+    throw new RulesError(
+      409,
+      "invalid_transition",
+      `Release cannot be rolled back from ${row.status}`,
+    );
+  }
+  const now = rulesNowIso(runtime);
+  let revertedTo: string | null = null;
+  await runtime.db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE rule_releases SET status = 'rolled_back', rolled_back_at = ?
+       WHERE tenant_id = ? AND ruleset_version = ?`,
+      [now, tenantId, version],
+    );
+    const ruleset = await tx.get<RuleSetRow>(
+      "SELECT * FROM rule_sets WHERE id = ? AND tenant_id = ?",
+      [row.ruleset_id, tenantId],
+    );
+    if (ruleset?.active_ruleset_version === version) {
+      const previous = await tx.get<RuleReleaseRow>(
+        `SELECT * FROM rule_releases
+         WHERE tenant_id = ? AND ruleset_id = ? AND seq < ? AND status IN ('active', 'superseded')
+         ORDER BY seq DESC LIMIT 1`,
+        [tenantId, row.ruleset_id, row.seq],
+      );
+      if (previous) {
+        revertedTo = previous.ruleset_version;
+        await tx.run(
+          "UPDATE rule_releases SET status = 'active' WHERE tenant_id = ? AND ruleset_version = ?",
+          [tenantId, previous.ruleset_version],
+        );
+      }
+      await tx.run(
+        "UPDATE rule_sets SET active_ruleset_version = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+        [revertedTo, now, row.ruleset_id, tenantId],
+      );
+    }
+  });
+  row = await getReleaseRow(runtime, tenantId, version);
+  const refs = await collectSourceRefs(runtime, tenantId, row.ruleset_id);
+  let eventId: string | undefined;
+  if (runtime.eventBus) {
+    const result = await runtime.eventBus.publish({
+      type: "rules.ruleset.rolled_back",
+      tenantId,
+      source: "rules",
+      payload: {
+        event: "ruleset.rolled_back",
+        ruleset_id: row.ruleset_id,
+        ruleset_slug: row.ruleset_slug,
+        ruleset_version: version,
+        target: row.target,
+        cluster_ids: refs.cluster_ids,
+        case_ids: refs.case_ids,
+        reason: reason ?? null,
+        reverted_to: revertedTo,
+        rolled_back_at: now,
+      },
+    });
+    eventId = result.event.id;
+  }
+  return {
+    release: await getRelease(runtime, tenantId, version),
+    reverted_to: revertedTo,
+    ...(eventId ? { event_id: eventId } : {}),
+  };
+}
+
+export async function applyExperimentConcluded(
+  runtime: RulesRuntime,
+  event: VerquaEventEnvelope<unknown>,
+): Promise<void> {
+  if (!isRecord(event.payload)) return;
+  const payload = event.payload;
+  const decision = payload.decision;
+  if (decision !== "rollout" && decision !== "rollback") return;
+  const experimentId =
+    typeof payload.experiment_id === "string" ? payload.experiment_id : "";
+  const version =
+    typeof payload.ruleset_version === "string" ? payload.ruleset_version : "";
+  let row: RuleReleaseRow | undefined;
+  if (version) {
+    row = await runtime.db.get<RuleReleaseRow>(
+      "SELECT * FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
+      [event.tenantId, version],
+    );
+  }
+  if (!row && experimentId) {
+    row = await runtime.db.get<RuleReleaseRow>(
+      `SELECT * FROM rule_releases
+       WHERE tenant_id = ? AND linked_experiment_id = ?
+       ORDER BY seq DESC LIMIT 1`,
+      [event.tenantId, experimentId],
+    );
+  }
+  if (!row) return;
+  if (decision === "rollout") {
+    await updateReleaseFields(runtime, event.tenantId, row.ruleset_version, {
+      linked_experiment_id: experimentId || row.linked_experiment_id,
+    });
+    if (row.status === "published_experiment") {
+      await activateRelease(runtime, event.tenantId, row.ruleset_version);
+    }
+  } else if (row.status === "published_experiment" || row.status === "active") {
+    await rollbackRelease(
+      runtime,
+      event.tenantId,
+      row.ruleset_version,
+      typeof payload.reason === "string" ? payload.reason : undefined,
+    );
+  }
+}
+
+export function parseCompiledEnvelope(row: RuleReleaseRow): CompiledRulesetEnvelope | null {
+  return safeJson<CompiledRulesetEnvelope | null>(row.compiled_payload_json, null);
+}
+
+export async function findReleaseByLinkedExperiment(
+  runtime: RulesRuntime,
+  tenantId: string,
+  experimentId: string,
+): Promise<RuleReleaseRow | undefined> {
+  return runtime.db.get<RuleReleaseRow>(
+    `SELECT * FROM rule_releases
+     WHERE tenant_id = ? AND linked_experiment_id = ?
+     ORDER BY seq DESC LIMIT 1`,
+    [tenantId, experimentId],
+  );
+}
+
+export function rulesetVersionFor(slug: string, seq: number): string {
+  return `rp-${slug}-v${seq}`;
+}
+
+export function isRuleType(value: string): value is RuleType {
+  return ["rewrite", "synonym", "fallback", "boost", "bury", "pin", "block"].includes(value);
+}
+
+export async function getReleaseRowByGate(
+  runtime: RulesRuntime,
+  tenantId: string,
+  gateRunId: string,
+): Promise<RuleReleaseRow | undefined> {
+  return runtime.db.get<RuleReleaseRow>(
+    "SELECT * FROM rule_releases WHERE tenant_id = ? AND gate_run_id = ?",
+    [tenantId, gateRunId],
+  );
+}
+
+export async function getItemRowsForRelease(
+  runtime: RulesRuntime,
+  tenantId: string,
+  row: RuleReleaseRow,
+): Promise<RuleItemRow[]> {
+  return loadRulesetItemRows(runtime, tenantId, row.ruleset_id);
+}

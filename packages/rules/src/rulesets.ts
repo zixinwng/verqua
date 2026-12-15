@@ -1,0 +1,293 @@
+import { randomId, type PlatformDatabase } from "@verqua/platform";
+import type { CompiledGlobalBlocklistEnvelope } from "@verqua/shared";
+import { RulesError } from "./errors.js";
+import {
+  rulesNowIso,
+  safeJson,
+  serializeRuleItem,
+  serializeRuleSet,
+  type RuleBlocklistEntryRow,
+  type RuleItemRow,
+  type RuleSetRow,
+  type RulesRuntime,
+} from "./model.js";
+import {
+  compileBlocklistEnvelope,
+  emptyBlocklistEnvelope,
+  type BlocklistEntrySnapshot,
+} from "./rules/blocklist.js";
+import { parseRuleInput } from "./rules/schemas.js";
+import { BLOCKLIST_DIMENSIONS, type BlocklistDimension } from "./db/schema.shared.js";
+
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
+
+export async function createRuleset(
+  runtime: RulesRuntime,
+  tenantId: string,
+  input: { slug?: string; name?: string } = {},
+): Promise<ReturnType<typeof serializeRuleSet>> {
+  const slug = (input.slug ?? "main").trim().toLowerCase();
+  if (!SLUG_PATTERN.test(slug)) {
+    throw new RulesError(422, "invalid_params", "slug must match [a-z0-9][a-z0-9-]*");
+  }
+  const name = (input.name ?? slug).trim() || slug;
+  const existing = await runtime.db.get<RuleSetRow>(
+    "SELECT * FROM rule_sets WHERE tenant_id = ? AND slug = ?",
+    [tenantId, slug],
+  );
+  if (existing) throw new RulesError(409, "ruleset_exists", "Ruleset slug already exists");
+  const now = rulesNowIso(runtime);
+  const id = randomId("rs");
+  await runtime.db.run(
+    `INSERT INTO rule_sets (id, tenant_id, slug, name, active_ruleset_version, next_seq, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, 1, ?, ?)`,
+    [id, tenantId, slug, name, now, now],
+  );
+  const row = await getRulesetRow(runtime, tenantId, id);
+  return serializeRuleSet(row);
+}
+
+export async function getRulesetRow(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+): Promise<RuleSetRow> {
+  const row = await runtime.db.get<RuleSetRow>(
+    "SELECT * FROM rule_sets WHERE id = ? AND tenant_id = ?",
+    [rulesetId, tenantId],
+  );
+  if (!row) throw new RulesError(404, "ruleset_not_found", "Ruleset not found");
+  return row;
+}
+
+export async function listRulesets(runtime: RulesRuntime, tenantId: string) {
+  const rows = await runtime.db.all<RuleSetRow>(
+    "SELECT * FROM rule_sets WHERE tenant_id = ? ORDER BY created_at ASC, id ASC",
+    [tenantId],
+  );
+  const out = [];
+  for (const row of rows) {
+    const count = await runtime.db.get<{ total: number | string }>(
+      "SELECT COUNT(*) AS total FROM rule_items WHERE tenant_id = ? AND ruleset_id = ?",
+      [tenantId, row.id],
+    );
+    out.push(serializeRuleSet(row, { rule_count: Number(count?.total ?? 0) }));
+  }
+  return out;
+}
+
+export async function addRule(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+  rawRule: unknown,
+) {
+  await getRulesetRow(runtime, tenantId, rulesetId);
+  const input = parseRuleInput(rawRule);
+  const now = rulesNowIso(runtime);
+  const id = randomId("rul");
+  await runtime.db.run(
+    `INSERT INTO rule_items (
+       id, tenant_id, ruleset_id, type, match_mode, match_pattern, priority,
+       payload_json, starts_at, expires_at, enabled, source_cluster_id, source_case_id,
+       created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      tenantId,
+      rulesetId,
+      input.type,
+      input.match.mode,
+      input.match.pattern,
+      input.priority,
+      JSON.stringify(input.payload),
+      input.starts_at,
+      input.expires_at,
+      input.enabled,
+      input.source_cluster_id,
+      input.source_case_id,
+      now,
+      now,
+    ],
+  );
+  const row = await runtime.db.get<RuleItemRow>(
+    "SELECT * FROM rule_items WHERE id = ? AND tenant_id = ?",
+    [id, tenantId],
+  );
+  return serializeRuleItem(row!);
+}
+
+export async function listRules(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+) {
+  await getRulesetRow(runtime, tenantId, rulesetId);
+  const rows = await runtime.db.all<RuleItemRow>(
+    `SELECT * FROM rule_items
+     WHERE tenant_id = ? AND ruleset_id = ?
+     ORDER BY priority DESC, id ASC`,
+    [tenantId, rulesetId],
+  );
+  return rows.map(serializeRuleItem);
+}
+
+export async function loadRulesetItemRows(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+): Promise<RuleItemRow[]> {
+  return runtime.db.all<RuleItemRow>(
+    `SELECT * FROM rule_items
+     WHERE tenant_id = ? AND ruleset_id = ?
+     ORDER BY priority DESC, id ASC`,
+    [tenantId, rulesetId],
+  );
+}
+
+export async function deleteRule(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+  ruleId: string,
+): Promise<boolean> {
+  const result = await runtime.db.run(
+    "DELETE FROM rule_items WHERE tenant_id = ? AND ruleset_id = ? AND id = ?",
+    [tenantId, rulesetId, ruleId],
+  );
+  return result.changes > 0;
+}
+
+export async function getActiveBlocklistEnvelope(
+  runtime: RulesRuntime,
+  tenantId: string,
+): Promise<CompiledGlobalBlocklistEnvelope> {
+  const latest = await runtime.db.get<{ max_seq: number | string | null }>(
+    "SELECT MAX(seq) AS max_seq FROM rule_blocklist_entries WHERE tenant_id = ?",
+    [tenantId],
+  );
+  if (latest?.max_seq === null || latest?.max_seq === undefined) {
+    return emptyBlocklistEnvelope(rulesNowIso(runtime));
+  }
+  const seq = Number(latest.max_seq);
+  const version = `gb-v${seq}`;
+  const rows = await runtime.db.all<RuleBlocklistEntryRow>(
+    `SELECT * FROM rule_blocklist_entries
+     WHERE tenant_id = ? AND blocklist_version = ?
+     ORDER BY dimension ASC, value ASC`,
+    [tenantId, version],
+  );
+  if (rows.length === 0) return emptyBlocklistEnvelope(rulesNowIso(runtime));
+  const entries: BlocklistEntrySnapshot[] = rows.map((row) => ({
+    id: row.id,
+    dimension: row.dimension as BlocklistDimension,
+    value: row.value,
+    match_mode: row.match_mode === "contains" ? "contains" : "exact",
+    reason: row.reason,
+    created_by: row.created_by,
+    created_at: row.created_at,
+  }));
+  return compileBlocklistEnvelope({
+    blocklist_version: version,
+    compiled_at: rows[0]!.created_at,
+    entries,
+  });
+}
+
+export async function addBlocklistVersion(
+  runtime: RulesRuntime,
+  tenantId: string,
+  input: {
+    entries: Array<{
+      dimension: BlocklistDimension;
+      value: string;
+      match_mode?: "exact" | "contains";
+      reason?: string;
+    }>;
+    created_by?: string;
+  },
+): Promise<{
+  blocklist_version: string;
+  envelope: CompiledGlobalBlocklistEnvelope;
+  entry_ids: string[];
+}> {
+  if (!Array.isArray(input.entries) || input.entries.length === 0) {
+    throw new RulesError(422, "invalid_params", "entries must be a non-empty array");
+  }
+  const latest = await runtime.db.get<{ max_seq: number | string | null }>(
+    "SELECT MAX(seq) AS max_seq FROM rule_blocklist_entries WHERE tenant_id = ?",
+    [tenantId],
+  );
+  const prevSeq =
+    latest?.max_seq === null || latest?.max_seq === undefined ? 0 : Number(latest.max_seq);
+  const seq = prevSeq + 1;
+  const version = `gb-v${seq}`;
+  const previousRows =
+    prevSeq > 0
+      ? await runtime.db.all<RuleBlocklistEntryRow>(
+          `SELECT * FROM rule_blocklist_entries
+           WHERE tenant_id = ? AND blocklist_version = ?`,
+          [tenantId, `gb-v${prevSeq}`],
+        )
+      : [];
+  const merged = new Map<string, {
+    dimension: BlocklistDimension;
+    value: string;
+    match_mode: "exact" | "contains";
+    reason: string;
+  }>();
+  for (const row of previousRows) {
+    merged.set(`${row.dimension}\u0000${row.value}`, {
+      dimension: row.dimension as BlocklistDimension,
+      value: row.value,
+      match_mode: row.match_mode === "contains" ? "contains" : "exact",
+      reason: row.reason,
+    });
+  }
+  const createdBy = input.created_by ?? "system";
+  const now = rulesNowIso(runtime);
+  for (const entry of input.entries) {
+    if (!BLOCKLIST_DIMENSIONS.includes(entry.dimension)) {
+      throw new RulesError(422, "invalid_params", `Invalid blocklist dimension: ${entry.dimension}`);
+    }
+    const value = typeof entry.value === "string" ? entry.value.trim() : "";
+    if (!value) throw new RulesError(422, "invalid_params", "Blocklist value is required");
+    merged.set(`${entry.dimension}\u0000${value}`, {
+      dimension: entry.dimension,
+      value,
+      match_mode: entry.match_mode === "contains" ? "contains" : "exact",
+      reason: (entry.reason ?? "manual blocklist entry").trim() || "manual",
+    });
+  }
+  const entryIds: string[] = [];
+  const snapshots: BlocklistEntrySnapshot[] = [];
+  for (const entry of merged.values()) {
+    const id = randomId("gbe");
+    entryIds.push(id);
+    snapshots.push({
+      id,
+      dimension: entry.dimension,
+      value: entry.value,
+      match_mode: entry.match_mode,
+      reason: entry.reason,
+      created_by: createdBy,
+      created_at: now,
+    });
+    await runtime.db.run(
+      `INSERT INTO rule_blocklist_entries (
+         id, tenant_id, blocklist_version, seq, dimension, value, match_mode, reason, created_by, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, tenantId, version, seq, entry.dimension, entry.value, entry.match_mode, entry.reason, createdBy, now],
+    );
+  }
+  const envelope = compileBlocklistEnvelope({
+    blocklist_version: version,
+    compiled_at: now,
+    entries: snapshots,
+  });
+  return { blocklist_version: version, envelope, entry_ids: entryIds };
+}
+
+export function parseStoredPayload<T>(raw: string | null): T | null {
+  return raw ? safeJson<T | null>(raw, null) : null;
+}

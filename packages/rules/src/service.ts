@@ -1,0 +1,271 @@
+import {
+  handleClusterHandoff,
+  handleEvalGateCompleted,
+  handleExperimentConcludedEvent,
+} from "./events.js";
+import type {
+  RuleReleaseRow,
+  RulesRuntime,
+  RuleSetRow,
+} from "./model.js";
+import {
+  acceptSuggestion,
+  dismissSuggestion,
+  generateSuggestion,
+  getSuggestion,
+  listSuggestions,
+  type GenerateSuggestionInput,
+} from "./ai/suggest.js";
+import {
+  addBlocklistVersion,
+  addRule,
+  createRuleset,
+  deleteRule,
+  getActiveBlocklistEnvelope,
+  getRulesetRow,
+  listRules,
+  listRulesets,
+} from "./rulesets.js";
+import {
+  activateRelease,
+  approveRelease,
+  createReleaseDraft,
+  getRelease,
+  listReleases,
+  rejectRelease,
+  requestGate,
+  rollbackRelease,
+} from "./releases.js";
+import {
+  getActiveDeliveryRuleset,
+  getActiveBlocklistDelivery,
+  getDeliveryRulesetByVersion,
+  listDeliveryRulesets,
+} from "./delivery.js";
+import { previewRuleset, type SandboxPreviewInput } from "./sandbox.js";
+import {
+  advanceAutopilotRun,
+  cancelAutopilotRun,
+  getAutopilotRun,
+  listAutopilotRuns,
+  resumeAutopilot,
+  startAutopilot,
+  type StartAutopilotInput,
+} from "./autopilot/pipeline.js";
+import type { ReleaseStatus } from "./db/schema.shared.js";
+
+export interface RulesRouteDeps extends RulesRuntime {
+  sessionSecret: string;
+}
+
+export class RulesService {
+  readonly runtime: RulesRuntime;
+  private readonly unsubscribers: Array<() => void> = [];
+  private started = false;
+
+  constructor(deps: RulesRuntime) {
+    this.runtime = deps;
+    this.start();
+  }
+
+  start(): void {
+    if (this.started || !this.runtime.eventBus) return;
+    this.started = true;
+    const bus = this.runtime.eventBus;
+    this.unsubscribers.push(
+      bus.on("cases.cluster.handoff", (event) =>
+        handleClusterHandoff(this.runtime, event).catch(() => undefined),
+      ),
+      bus.on("eval.gate.completed", (event) =>
+        handleEvalGateCompleted(this.runtime, event).catch(() => undefined),
+      ),
+      bus.on("experiments.concluded", (event) =>
+        handleExperimentConcludedEvent(this.runtime, event).catch(() => undefined),
+      ),
+    );
+  }
+
+  stop(): void {
+    for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
+    this.started = false;
+  }
+
+  createRuleset(tenantId: string, input?: { slug?: string; name?: string }) {
+    return createRuleset(this.runtime, tenantId, input);
+  }
+
+  listRulesets(tenantId: string) {
+    return listRulesets(this.runtime, tenantId);
+  }
+
+  getRuleset(tenantId: string, rulesetId: string): Promise<RuleSetRow> {
+    return getRulesetRow(this.runtime, tenantId, rulesetId);
+  }
+
+  addRule(tenantId: string, rulesetId: string, rawRule: unknown) {
+    return addRule(this.runtime, tenantId, rulesetId, rawRule);
+  }
+
+  listRules(tenantId: string, rulesetId: string) {
+    return listRules(this.runtime, tenantId, rulesetId);
+  }
+
+  deleteRule(tenantId: string, rulesetId: string, ruleId: string) {
+    return deleteRule(this.runtime, tenantId, rulesetId, ruleId);
+  }
+
+  createReleaseDraft(
+    tenantId: string,
+    rulesetId: string,
+    options?: { target?: string; status?: ReleaseStatus },
+  ) {
+    return createReleaseDraft(this.runtime, tenantId, rulesetId, options);
+  }
+
+  listReleases(tenantId: string, filters?: { ruleset_id?: string; statuses?: string[] }) {
+    return listReleases(this.runtime, tenantId, filters);
+  }
+
+  getRelease(tenantId: string, version: string) {
+    return getRelease(this.runtime, tenantId, version);
+  }
+
+  requestGate(tenantId: string, version: string, actorId: string) {
+    return requestGate(this.runtime, tenantId, version, actorId);
+  }
+
+  approveRelease(tenantId: string, version: string, approverId: string, comment?: string) {
+    return approveRelease(this.runtime, tenantId, version, approverId, comment);
+  }
+
+  rejectRelease(tenantId: string, version: string, approverId: string, comment?: string) {
+    return rejectRelease(this.runtime, tenantId, version, approverId, comment);
+  }
+
+  activateRelease(tenantId: string, version: string) {
+    return activateRelease(this.runtime, tenantId, version);
+  }
+
+  rollbackRelease(tenantId: string, version: string, reason?: string) {
+    return rollbackRelease(this.runtime, tenantId, version, reason);
+  }
+
+  addBlocklistEntries(
+    tenantId: string,
+    input: Parameters<typeof addBlocklistVersion>[2],
+  ) {
+    return addBlocklistVersion(this.runtime, tenantId, input);
+  }
+
+  getActiveBlocklist(tenantId: string) {
+    return getActiveBlocklistEnvelope(this.runtime, tenantId);
+  }
+
+  preview(input: SandboxPreviewInput) {
+    return previewRuleset(this.runtime, input);
+  }
+
+  generateSuggestion(tenantId: string, input: GenerateSuggestionInput) {
+    return generateSuggestion(this.runtime, tenantId, input);
+  }
+
+  listSuggestions(tenantId: string, filters?: { source_cluster_id?: string; status?: string; limit?: number }) {
+    return listSuggestions(this.runtime, tenantId, filters);
+  }
+
+  getSuggestion(tenantId: string, suggestionId: string) {
+    return getSuggestion(this.runtime, tenantId, suggestionId);
+  }
+
+  acceptSuggestion(
+    tenantId: string,
+    suggestionId: string,
+    input?: { ruleset_id?: string; accepted_indexes?: number[]; actor_id?: string },
+  ) {
+    return acceptSuggestion(this.runtime, tenantId, suggestionId, input);
+  }
+
+  dismissSuggestion(tenantId: string, suggestionId: string) {
+    return dismissSuggestion(this.runtime, tenantId, suggestionId);
+  }
+
+  startAutopilot(tenantId: string, input: StartAutopilotInput) {
+    return startAutopilot(this.runtime, tenantId, input);
+  }
+
+  advanceAutopilotRun(
+    tenantId: string,
+    runId: string,
+    actorId: string,
+    options?: { forceGate?: boolean; resetFailed?: boolean },
+  ) {
+    return advanceAutopilotRun(this.runtime, tenantId, runId, actorId, options);
+  }
+
+  resumeAutopilot(
+    tenantId: string,
+    runId: string,
+    actorId: string,
+    options?: { forceGate?: boolean },
+  ) {
+    return resumeAutopilot(this.runtime, tenantId, runId, actorId, options);
+  }
+
+  getAutopilotRun(tenantId: string, runId: string) {
+    return getAutopilotRun(this.runtime, tenantId, runId);
+  }
+
+  listAutopilotRuns(tenantId: string, filters?: { ruleset_id?: string; status?: string; limit?: number }) {
+    return listAutopilotRuns(this.runtime, tenantId, filters);
+  }
+
+  cancelAutopilotRun(tenantId: string, runId: string) {
+    return cancelAutopilotRun(this.runtime, tenantId, runId);
+  }
+
+  deliveryRuleset(tenantId: string, version: string) {
+    return getDeliveryRulesetByVersion(this.runtime, tenantId, version);
+  }
+
+  deliveryActiveRuleset(
+    tenantId: string,
+    selector?: { ruleset_id?: string; ruleset_slug?: string },
+  ) {
+    return getActiveDeliveryRuleset(this.runtime, tenantId, selector);
+  }
+
+  deliveryListRulesets(tenantId: string, statuses?: string[]) {
+    return listDeliveryRulesets(this.runtime, tenantId, statuses);
+  }
+
+  deliveryBlocklist(tenantId: string) {
+    return getActiveBlocklistDelivery(this.runtime, tenantId);
+  }
+
+  handleClusterHandoff(event: Parameters<typeof handleClusterHandoff>[1]) {
+    return handleClusterHandoff(this.runtime, event);
+  }
+
+  handleEvalGateCompleted(event: Parameters<typeof handleEvalGateCompleted>[1]) {
+    return handleEvalGateCompleted(this.runtime, event);
+  }
+
+  handleGateCompleted(event: Parameters<typeof handleEvalGateCompleted>[1]) {
+    return handleEvalGateCompleted(this.runtime, event);
+  }
+
+  handleExperimentConcluded(event: Parameters<typeof handleExperimentConcludedEvent>[1]) {
+    return handleExperimentConcludedEvent(this.runtime, event);
+  }
+
+  async getReleaseRowForGate(tenantId: string, gateRunId: string): Promise<RuleReleaseRow | undefined> {
+    return this.runtime.db.get<RuleReleaseRow>(
+      "SELECT * FROM rule_releases WHERE tenant_id = ? AND gate_run_id = ?",
+      [tenantId, gateRunId],
+    );
+  }
+}
+
+export function createRulesService(deps: RulesRuntime): RulesService {
+  return new RulesService(deps);
+}
