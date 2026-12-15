@@ -1,0 +1,14 @@
+# RulePilot only: rules + global blocklist, no experiment assignment or telemetry.
+adapter:
+  type: demo
+  mode: http
+  baseUrl: http://127.0.0.1:7801
+rulepilot:
+  baseUrl: ${RULEPILOT_BASE_URL}
+  deliveryToken: ${RULEPILOT_DELIVERY_TOKEN}
+  defaultRulesetSlug: main
+  blocklistPollMs: 5000
+server:
+  port: 8787
+  host: 0.0.0.0
+  internalToken: ${GATEWAY_INTERNAL_TOKEN}

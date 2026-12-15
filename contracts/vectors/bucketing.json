@@ -1,0 +1,113 @@
+{
+  "cases": [
+    {
+      "description": "user-level assignment uses user_id",
+      "expected": {
+        "bucket": 3289,
+        "unit_id": "u_1001"
+      },
+      "id": "bk-01-user",
+      "input": {
+        "layer_id": "layer_search",
+        "query": "iPhone 16 Pro",
+        "salt": "salt_2026_01",
+        "trace_id": "0190f000-0000-7000-8000-000000000001",
+        "unit": "user",
+        "unit_id": "u_1001",
+        "user_context": {
+          "session_id": "s_2002",
+          "user_id": "u_1001"
+        }
+      }
+    },
+    {
+      "description": "session-level assignment uses session_id",
+      "expected": {
+        "bucket": 8973,
+        "unit_id": "s_2002"
+      },
+      "id": "bk-02-session",
+      "input": {
+        "layer_id": "layer_search",
+        "query": "iPhone 16 Pro",
+        "salt": "salt_2026_01",
+        "trace_id": "0190f000-0000-7000-8000-000000000001",
+        "unit": "session",
+        "unit_id": "s_2002",
+        "user_context": {
+          "session_id": "s_2002",
+          "user_id": "u_1001"
+        }
+      }
+    },
+    {
+      "description": "query-level assignment uses the normalized query_hash",
+      "expected": {
+        "bucket": 3559,
+        "unit_id": "db653e587aced9258d7f6dab01205e0e799f31748bd74f2785787fb4ef8bc307"
+      },
+      "id": "bk-03-query",
+      "input": {
+        "layer_id": "layer_search",
+        "query": "iPhone 16 Pro",
+        "salt": "salt_2026_01",
+        "trace_id": "0190f000-0000-7000-8000-000000000001",
+        "unit": "query",
+        "unit_id": "db653e587aced9258d7f6dab01205e0e799f31748bd74f2785787fb4ef8bc307"
+      }
+    },
+    {
+      "description": "request-level assignment uses trace_id",
+      "expected": {
+        "bucket": 3521,
+        "unit_id": "0190f000-0000-7000-8000-000000000001"
+      },
+      "id": "bk-04-request",
+      "input": {
+        "layer_id": "layer_search",
+        "query": "iPhone 16 Pro",
+        "salt": "salt_2026_01",
+        "trace_id": "0190f000-0000-7000-8000-000000000001",
+        "unit": "request",
+        "unit_id": "0190f000-0000-7000-8000-000000000001"
+      }
+    },
+    {
+      "description": "user unit falls back to session_id when user_id is absent",
+      "expected": {
+        "bucket": 8973,
+        "unit_id": "s_2002"
+      },
+      "id": "bk-05-user-session-fallback",
+      "input": {
+        "layer_id": "layer_search",
+        "query": "iPhone 16 Pro",
+        "salt": "salt_2026_01",
+        "trace_id": "0190f000-0000-7000-8000-000000000001",
+        "unit": "user",
+        "unit_id": "s_2002",
+        "user_context": {
+          "session_id": "s_2002"
+        }
+      }
+    },
+    {
+      "description": "user unit falls back to query_hash when no identity exists",
+      "expected": {
+        "bucket": 3559,
+        "unit_id": "db653e587aced9258d7f6dab01205e0e799f31748bd74f2785787fb4ef8bc307"
+      },
+      "id": "bk-06-user-query-fallback",
+      "input": {
+        "layer_id": "layer_search",
+        "query": "iPhone 16 Pro",
+        "salt": "salt_2026_01",
+        "trace_id": "0190f000-0000-7000-8000-000000000001",
+        "unit": "user",
+        "unit_id": "db653e587aced9258d7f6dab01205e0e799f31748bd74f2785787fb4ef8bc307"
+      }
+    }
+  ],
+  "contract_version": "2.0.1",
+  "vector_version": 1
+}

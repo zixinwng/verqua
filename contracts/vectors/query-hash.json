@@ -1,0 +1,116 @@
+{
+  "cases": [
+    {
+      "description": "case + leading/trailing + repeated whitespace",
+      "expected": {
+        "query_hash": "db653e587aced9258d7f6dab01205e0e799f31748bd74f2785787fb4ef8bc307"
+      },
+      "id": "qh-01-case-trim-collapse",
+      "input": {
+        "query": "  iPhone   16 Pro  "
+      }
+    },
+    {
+      "description": "plain lowercase query",
+      "expected": {
+        "query_hash": "db653e587aced9258d7f6dab01205e0e799f31748bd74f2785787fb4ef8bc307"
+      },
+      "id": "qh-02-lowercase",
+      "input": {
+        "query": "iphone 16 pro"
+      }
+    },
+    {
+      "description": "full-width Latin letters normalize through NFKC",
+      "expected": {
+        "query_hash": "db653e587aced9258d7f6dab01205e0e799f31748bd74f2785787fb4ef8bc307"
+      },
+      "id": "qh-03-fullwidth",
+      "input": {
+        "query": "ｉＰｈｏｎｅ　１６　Ｐｒｏ"
+      }
+    },
+    {
+      "description": "empty query still hashes deterministically",
+      "expected": {
+        "query_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "id": "qh-04-empty",
+      "input": {
+        "query": ""
+      }
+    },
+    {
+      "description": "whitespace-only query normalizes to empty",
+      "expected": {
+        "query_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "id": "qh-05-whitespace-only",
+      "input": {
+        "query": " \t\n  "
+      }
+    },
+    {
+      "description": "combining accent decomposes through NFKC",
+      "expected": {
+        "query_hash": "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e"
+      },
+      "id": "qh-06-compat-decomposition",
+      "input": {
+        "query": "Café"
+      }
+    },
+    {
+      "description": "precomposed accent stays stable",
+      "expected": {
+        "query_hash": "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e"
+      },
+      "id": "qh-07-composed-accent",
+      "input": {
+        "query": "Café"
+      }
+    },
+    {
+      "description": "ideographic space collapses to ASCII space",
+      "expected": {
+        "query_hash": "1c3eabff025cf8375cb8aa31d553722a53a3c76333f8eebce713b9756f12cd58"
+      },
+      "id": "qh-08-ideographic-space",
+      "input": {
+        "query": "Apple　iPhone"
+      }
+    },
+    {
+      "description": "CJK + tabs + Latin",
+      "expected": {
+        "query_hash": "d6b69f38e38a48c02959a111f80527df3a13ed5ebc8055f2df290c6d778b9046"
+      },
+      "id": "qh-09-cjk-mixed",
+      "input": {
+        "query": "東京\tTOKYO"
+      }
+    },
+    {
+      "description": "Turkish dotted capital I lowercases after NFKC",
+      "expected": {
+        "query_hash": "4a4df120f7d1f3c286f58651abfcec2aade892ace635f96f02b946c96e6e1f86"
+      },
+      "id": "qh-10-turkish-dot",
+      "input": {
+        "query": "İstanbul"
+      }
+    },
+    {
+      "description": "non-breaking space collapses",
+      "expected": {
+        "query_hash": "61d1260a009226e728d2103c9523854f84b4f5f4ce72577a1e1fc0a335a0afe0"
+      },
+      "id": "qh-11-nbsp",
+      "input": {
+        "query": "iphone 16"
+      }
+    }
+  ],
+  "contract_version": "2.0.1",
+  "vector_version": 1
+}

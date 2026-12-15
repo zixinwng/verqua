@@ -13,7 +13,9 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "build": "tsc -b",
     "build:pg": "node scripts/build-pg.mjs",
-    "clean": "rm -rf packages/*/dist apps/*/dist .build packages/*/*.tsbuildinfo apps/*/*.tsbuildinfo *.tsbuildinfo"
+    "clean": "rm -rf packages/*/dist apps/*/dist .build packages/*/*.tsbuildinfo apps/*/*.tsbuildinfo *.tsbuildinfo",
+    "test:e2e": "pnpm build && node scripts/e2e-smoke.mjs",
+    "demo": "node scripts/demo.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

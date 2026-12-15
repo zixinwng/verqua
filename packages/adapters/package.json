@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Unified search engine adapter protocol and implementations.",
+  "description": "Unified search engine adapter protocol and implementations (REST JSON, Elasticsearch, OpenSearch, demo).",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -13,9 +13,13 @@
     }
   },
   "files": ["dist"],
+  "dependencies": {
+    "@verqua/demo-search": "workspace:*",
+    "@verqua/runtime": "workspace:*"
+  },
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   }
 }

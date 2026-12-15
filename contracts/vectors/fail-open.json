@@ -1,0 +1,317 @@
+{
+  "cases": [
+    {
+      "description": "RulePilot unreachable without cache: skip rules and serve upstream ordering",
+      "expected": {
+        "blocklist_version": null,
+        "experiment_id": null,
+        "item_ids": [
+          "a",
+          "b"
+        ],
+        "policy_blocked": false,
+        "ruleset_version": null,
+        "variant_key": null
+      },
+      "id": "fo-01-rulepilot-unreachable",
+      "input": {
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          },
+          {
+            "item_id": "b",
+            "score": 5
+          }
+        ],
+        "faults": {
+          "rulepilot": "unreachable"
+        },
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        }
+      }
+    },
+    {
+      "description": "RulePilot returns illegal JSON: ignore the payload and serve upstream",
+      "expected": {
+        "blocklist_version": null,
+        "experiment_id": null,
+        "item_ids": [
+          "a",
+          "b"
+        ],
+        "policy_blocked": false,
+        "ruleset_version": null,
+        "variant_key": null
+      },
+      "id": "fo-02-rulepilot-invalid",
+      "input": {
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          },
+          {
+            "item_id": "b",
+            "score": 5
+          }
+        ],
+        "faults": {
+          "rulepilot": "invalid"
+        },
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        }
+      }
+    },
+    {
+      "description": "RulePilot exceeds the request timeout: fail-open without blocking search",
+      "expected": {
+        "blocklist_version": null,
+        "experiment_id": null,
+        "item_ids": [
+          "a",
+          "b"
+        ],
+        "policy_blocked": false,
+        "ruleset_version": null,
+        "variant_key": null
+      },
+      "id": "fo-03-rulepilot-timeout",
+      "input": {
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          },
+          {
+            "item_id": "b",
+            "score": 5
+          }
+        ],
+        "faults": {
+          "rulepilot": "timeout",
+          "rulepilot_request_timeout_ms": 20
+        },
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        }
+      }
+    },
+    {
+      "description": "RulePilot outage after a warm-up keeps the last valid ruleset and blocklist",
+      "expected": {
+        "blocklist_version": "gb-v1",
+        "experiment_id": null,
+        "item_ids": [
+          "b",
+          "a"
+        ],
+        "policy_blocked": false,
+        "ruleset_version": "rp-main-v1",
+        "variant_key": null
+      },
+      "id": "fo-04-rulepilot-cache-after-warmup",
+      "input": {
+        "blocklist": {
+          "blocked_categories": [],
+          "blocked_items": [],
+          "blocked_queries": [],
+          "blocked_shops": [],
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "schema_version": "2.0"
+        },
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          },
+          {
+            "item_id": "b",
+            "score": 5
+          }
+        ],
+        "faults": {
+          "rulepilot": "unreachable",
+          "warmup": true
+        },
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        },
+        "ruleset": {
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "any"
+              },
+              "payload": {
+                "item_ids": [
+                  "b"
+                ],
+                "mode": "multiply",
+                "multiplier": 4
+              },
+              "priority": 100,
+              "rule_id": "rul_boost",
+              "starts_at": null,
+              "type": "boost"
+            }
+          ],
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "schema_version": "2.0",
+          "status": "active"
+        }
+      }
+    },
+    {
+      "description": "TrafficLab outage after a warm-up keeps the last valid assignment snapshot",
+      "expected": {
+        "blocklist_version": null,
+        "experiment_id": "exp_cached",
+        "item_ids": [
+          "a"
+        ],
+        "policy_blocked": false,
+        "ruleset_version": null,
+        "variant_key": "control"
+      },
+      "id": "fo-05-trafficlab-cache-after-warmup",
+      "input": {
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          }
+        ],
+        "faults": {
+          "trafficlab": "unreachable",
+          "warmup": true
+        },
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        },
+        "trafficlab_config": {
+          "config_version": 3,
+          "experiments": [
+            {
+              "assignment_unit": "request",
+              "experiment_id": "exp_cached",
+              "layer_id": "layer_search",
+              "salt": "salt_2026_01",
+              "variants": [
+                {
+                  "ruleset_version": null,
+                  "variant_key": "control",
+                  "weight": 100
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "description": "TrafficLab returns illegal JSON: search continues without an experiment",
+      "expected": {
+        "blocklist_version": null,
+        "experiment_id": null,
+        "item_ids": [
+          "a"
+        ],
+        "policy_blocked": false,
+        "ruleset_version": null,
+        "variant_key": null
+      },
+      "id": "fo-06-trafficlab-invalid",
+      "input": {
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          }
+        ],
+        "faults": {
+          "trafficlab": "invalid"
+        },
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        },
+        "trafficlab_config": {
+          "config_version": 1,
+          "experiments": []
+        }
+      }
+    },
+    {
+      "description": "TrafficLab unreachable without cache: default control group, search succeeds",
+      "expected": {
+        "blocklist_version": null,
+        "experiment_id": null,
+        "item_ids": [
+          "a"
+        ],
+        "policy_blocked": false,
+        "ruleset_version": null,
+        "variant_key": null
+      },
+      "id": "fo-07-trafficlab-unreachable",
+      "input": {
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          }
+        ],
+        "faults": {
+          "trafficlab": "unreachable"
+        },
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        },
+        "trafficlab_config": {
+          "config_version": 1,
+          "experiments": []
+        }
+      }
+    },
+    {
+      "description": "CaseLoop unreachable: zero-result search still succeeds and the failure is silent",
+      "expected": {
+        "blocklist_version": null,
+        "caseloop_attempts": 1,
+        "experiment_id": null,
+        "item_ids": [],
+        "policy_blocked": false,
+        "ruleset_version": null,
+        "variant_key": null
+      },
+      "id": "fo-08-caseloop-unreachable",
+      "input": {
+        "candidates": [],
+        "faults": {
+          "caseloop": "unreachable"
+        },
+        "request": {
+          "query": "empty",
+          "top_k": 10
+        }
+      }
+    }
+  ],
+  "contract_version": "2.0.1",
+  "vector_version": 1
+}

@@ -1,0 +1,15 @@
+# TrafficLab only: local assignment + exposure/zero_result/click/conversion telemetry.
+adapter:
+  type: demo
+  mode: http
+  baseUrl: http://127.0.0.1:7801
+trafficlab:
+  baseUrl: ${TRAFFICLAB_BASE_URL}
+  token: ${TRAFFICLAB_TOKEN}
+  layerId: search
+  flushIntervalMs: 1000
+  maxBatchSize: 50
+server:
+  port: 8787
+  host: 0.0.0.0
+  internalToken: ${GATEWAY_INTERNAL_TOKEN}

@@ -1,2 +1,12 @@
-/** Built-in demo search engine and seeded catalog. (Wave 0 scaffold entrypoint). */
-export const packageName = "@verqua/demo-search" as const;
+export {
+  DEMO_CATALOG_VERSION,
+  getDemoCatalog,
+  type DemoProduct,
+} from "./catalog.js";
+export {
+  createDemoSearchEngine,
+  type DemoCategoryStat,
+  type DemoSearchEngine,
+  type DemoSearchEngineOptions,
+  type DemoSearchStats,
+} from "./engine.js";

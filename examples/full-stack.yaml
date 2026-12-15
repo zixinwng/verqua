@@ -1,0 +1,24 @@
+# Full loop: RulePilot delivery + TrafficLab assignment/telemetry + CaseLoop zero-result intake.
+adapter:
+  type: demo
+  mode: http
+  baseUrl: http://127.0.0.1:7801
+rulepilot:
+  baseUrl: ${RULEPILOT_BASE_URL}
+  deliveryToken: ${RULEPILOT_DELIVERY_TOKEN}
+  defaultRulesetSlug: main
+  blocklistPollMs: 5000
+trafficlab:
+  baseUrl: ${TRAFFICLAB_BASE_URL}
+  token: ${TRAFFICLAB_TOKEN}
+  layerId: search
+  flushIntervalMs: 1000
+caseloop:
+  baseUrl: ${CASELOOP_BASE_URL}
+  ingestToken: ${CASELOOP_INGEST_TOKEN}
+  zeroResultSampleRate: 1
+  windowThreshold: 0
+server:
+  port: 8787
+  host: 0.0.0.0
+  internalToken: ${GATEWAY_INTERNAL_TOKEN}

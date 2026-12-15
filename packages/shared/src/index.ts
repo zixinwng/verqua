@@ -1,2 +1,10 @@
-/** Shared contract types, schema primitives and cross-module utilities. (Wave 0 scaffold entrypoint). */
-export const packageName = "@verqua/shared" as const;
+export { hexToBytes, sha256Hex } from "./hash.js";
+export { normalizeQuery, queryHash } from "./query-hash.js";
+export {
+  createSignatureHeader,
+  hmacSha256Hex,
+  signHmacSha256,
+  verifyHmacSha256,
+  verifySignatureHeader,
+} from "./hmac.js";
+export * from "./types.js";

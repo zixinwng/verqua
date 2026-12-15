@@ -1,0 +1,657 @@
+{
+  "cases": [
+    {
+      "description": "rewrite runs before synonym; expansions are based on the rewritten query",
+      "expected": {
+        "applied_rules_count": 2,
+        "expanded_queries": [
+          "苹果16 pro"
+        ],
+        "item_ids": [
+          "s1"
+        ],
+        "policy_blocked": false,
+        "total": 1,
+        "upstream_queries": [
+          "iphone 16 pro"
+        ],
+        "warnings": []
+      },
+      "id": "pipe-01-rewrite-synonym-order",
+      "input": {
+        "blocklist": {
+          "blocked_categories": [],
+          "blocked_items": [],
+          "blocked_queries": [],
+          "blocked_shops": [],
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "schema_version": "2.0"
+        },
+        "candidates": [
+          {
+            "item_id": "s1",
+            "score": 1,
+            "title": "iPhone 16 Pro"
+          }
+        ],
+        "request": {
+          "query": "iphone16pro",
+          "top_k": 5
+        },
+        "ruleset": {
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "exact",
+                "pattern": "iphone16pro"
+              },
+              "payload": {
+                "target_query": "iphone 16 pro"
+              },
+              "priority": 200,
+              "rule_id": "rul_rewrite",
+              "starts_at": null,
+              "type": "rewrite"
+            },
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "exact",
+                "pattern": "iphone 16 pro"
+              },
+              "payload": {
+                "direction": "one_way",
+                "terms": [
+                  "苹果16 pro",
+                  "iphone 16 pro"
+                ]
+              },
+              "priority": 100,
+              "rule_id": "rul_synonym",
+              "starts_at": null,
+              "type": "synonym"
+            }
+          ],
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "schema_version": "2.0",
+          "status": "active"
+        }
+      }
+    },
+    {
+      "description": "global blocked_queries short-circuits before any upstream call or ruleset fetch",
+      "expected": {
+        "applied_rules_count": 0,
+        "item_ids": [],
+        "policy_blocked": true,
+        "total": 0,
+        "upstream_queries": [],
+        "warnings": []
+      },
+      "id": "pipe-02-policy-blocked",
+      "input": {
+        "blocklist": {
+          "blocked_categories": [],
+          "blocked_items": [],
+          "blocked_queries": [
+            {
+              "entry_id": "gbe_1",
+              "mode": "exact",
+              "pattern": "违禁测试词"
+            }
+          ],
+          "blocked_shops": [],
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "schema_version": "2.0"
+        },
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          }
+        ],
+        "request": {
+          "query": "违禁测试词"
+        },
+        "ruleset": {
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [],
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "schema_version": "2.0",
+          "status": "active"
+        }
+      }
+    },
+    {
+      "description": "global blocklist removes items, wins over pin and blocks fallback reinjection",
+      "expected": {
+        "applied_rules_count": 3,
+        "item_ids": [
+          "pinme",
+          "a",
+          "fb"
+        ],
+        "policy_blocked": false,
+        "total": 3,
+        "upstream_queries": [
+          "phone"
+        ],
+        "warnings": [
+          "GLOBAL_BLOCKLIST_OVERRIDES_PIN"
+        ]
+      },
+      "id": "pipe-03-global-over-pin-and-fallback",
+      "input": {
+        "blocklist": {
+          "blocked_categories": [],
+          "blocked_items": [
+            "bad"
+          ],
+          "blocked_queries": [],
+          "blocked_shops": [],
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "schema_version": "2.0"
+        },
+        "byId": {
+          "fb": {
+            "category": "配件",
+            "item_id": "fb",
+            "score": 1
+          }
+        },
+        "candidates": [
+          {
+            "category": "手机",
+            "item_id": "a",
+            "score": 10
+          },
+          {
+            "category": "手机",
+            "item_id": "bad",
+            "score": 100
+          },
+          {
+            "category": "手机",
+            "item_id": "pinme",
+            "score": 5
+          }
+        ],
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        },
+        "ruleset": {
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "any"
+              },
+              "payload": {
+                "fallback_item_ids": [
+                  "bad",
+                  "fb"
+                ],
+                "min_results": 4,
+                "strategy": "inject_items"
+              },
+              "priority": 100,
+              "rule_id": "rul_fallback",
+              "starts_at": null,
+              "type": "fallback"
+            },
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "any"
+              },
+              "payload": {
+                "item_ids": [
+                  "a"
+                ],
+                "mode": "multiply",
+                "multiplier": 2
+              },
+              "priority": 100,
+              "rule_id": "rul_boost",
+              "starts_at": null,
+              "type": "boost"
+            },
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "any"
+              },
+              "payload": {
+                "pins": [
+                  {
+                    "item_id": "bad",
+                    "position": 1
+                  },
+                  {
+                    "item_id": "pinme",
+                    "position": 1
+                  }
+                ]
+              },
+              "priority": 100,
+              "rule_id": "rul_pin",
+              "starts_at": null,
+              "type": "pin"
+            }
+          ],
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "schema_version": "2.0",
+          "status": "active"
+        }
+      }
+    },
+    {
+      "description": "block filters by category/shop and demote_to_bottom keeps relative order",
+      "expected": {
+        "applied_rules_count": 2,
+        "item_ids": [
+          "a",
+          "b",
+          "c"
+        ],
+        "policy_blocked": false,
+        "total": 3,
+        "upstream_queries": [
+          "phone"
+        ],
+        "warnings": []
+      },
+      "id": "pipe-04-block-and-bury-demote",
+      "input": {
+        "blocklist": {
+          "blocked_categories": [],
+          "blocked_items": [],
+          "blocked_queries": [],
+          "blocked_shops": [],
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "schema_version": "2.0"
+        },
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          },
+          {
+            "item_id": "b",
+            "score": 9
+          },
+          {
+            "brand": "C",
+            "item_id": "c",
+            "score": 20
+          },
+          {
+            "category": "配件",
+            "item_id": "d",
+            "score": 8
+          },
+          {
+            "item_id": "e",
+            "score": 7,
+            "shop_id": "bad_shop"
+          }
+        ],
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        },
+        "ruleset": {
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "any"
+              },
+              "payload": {
+                "categories": [
+                  "配件"
+                ],
+                "shops": [
+                  "bad_shop"
+                ]
+              },
+              "priority": 150,
+              "rule_id": "rul_block",
+              "starts_at": null,
+              "type": "block"
+            },
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "any"
+              },
+              "payload": {
+                "brands": [
+                  "C"
+                ],
+                "mode": "demote_to_bottom"
+              },
+              "priority": 100,
+              "rule_id": "rul_bury",
+              "starts_at": null,
+              "type": "bury"
+            }
+          ],
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "schema_version": "2.0",
+          "status": "active"
+        }
+      }
+    },
+    {
+      "description": "fallback_query performs a second recall when inject_items is not configured",
+      "expected": {
+        "applied_rules_count": 1,
+        "item_ids": [
+          "a",
+          "f"
+        ],
+        "policy_blocked": false,
+        "total": 2,
+        "upstream_queries": [
+          "rare",
+          "broad"
+        ],
+        "warnings": []
+      },
+      "id": "pipe-05-fallback-query",
+      "input": {
+        "blocklist": {
+          "blocked_categories": [],
+          "blocked_items": [],
+          "blocked_queries": [],
+          "blocked_shops": [],
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "schema_version": "2.0"
+        },
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          }
+        ],
+        "request": {
+          "query": "rare",
+          "top_k": 10
+        },
+        "resultsByQuery": {
+          "broad": [
+            {
+              "item_id": "f",
+              "score": 5
+            }
+          ]
+        },
+        "ruleset": {
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "any"
+              },
+              "payload": {
+                "fallback_query": "broad",
+                "min_results": 2,
+                "strategy": "fallback_query"
+              },
+              "priority": 100,
+              "rule_id": "rul_fallback",
+              "starts_at": null,
+              "type": "fallback"
+            }
+          ],
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "schema_version": "2.0",
+          "status": "active"
+        }
+      }
+    },
+    {
+      "description": "pin fetches missing metadata via fetchByIds and clamps out-of-range positions",
+      "expected": {
+        "applied_rules_count": 1,
+        "item_ids": [
+          "c",
+          "a",
+          "b"
+        ],
+        "policy_blocked": false,
+        "total": 3,
+        "upstream_queries": [
+          "phone"
+        ],
+        "warnings": [
+          "PIN_POSITION_CLAMPED"
+        ]
+      },
+      "id": "pipe-06-pin-fetch-and-clamp",
+      "input": {
+        "blocklist": {
+          "blocked_categories": [],
+          "blocked_items": [],
+          "blocked_queries": [],
+          "blocked_shops": [],
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "schema_version": "2.0"
+        },
+        "byId": {
+          "c": {
+            "item_id": "c",
+            "score": 8
+          }
+        },
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          },
+          {
+            "item_id": "b",
+            "score": 9
+          }
+        ],
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        },
+        "ruleset": {
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "any"
+              },
+              "payload": {
+                "pins": [
+                  {
+                    "item_id": "c",
+                    "position": 1
+                  },
+                  {
+                    "item_id": "b",
+                    "position": 99
+                  }
+                ]
+              },
+              "priority": 100,
+              "rule_id": "rul_pin",
+              "starts_at": null,
+              "type": "pin"
+            }
+          ],
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "schema_version": "2.0",
+          "status": "active"
+        }
+      }
+    },
+    {
+      "description": "a pin that needs metadata is skipped with warnings when fetchByIds is missing",
+      "expected": {
+        "applied_rules_count": 0,
+        "item_ids": [
+          "a"
+        ],
+        "policy_blocked": false,
+        "total": 1,
+        "upstream_queries": [
+          "phone"
+        ],
+        "warnings": [
+          "FETCH_BY_IDS_UNSUPPORTED",
+          "PIN_ITEM_NOT_FOUND"
+        ]
+      },
+      "id": "pipe-07-fetch-by-ids-unsupported",
+      "input": {
+        "blocklist": {
+          "blocked_categories": [],
+          "blocked_items": [],
+          "blocked_queries": [],
+          "blocked_shops": [],
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "schema_version": "2.0"
+        },
+        "candidates": [
+          {
+            "item_id": "a",
+            "score": 10
+          }
+        ],
+        "request": {
+          "query": "phone",
+          "top_k": 10
+        },
+        "ruleset": {
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "any"
+              },
+              "payload": {
+                "pins": [
+                  {
+                    "item_id": "missing",
+                    "position": 1
+                  }
+                ]
+              },
+              "priority": 100,
+              "rule_id": "rul_pin",
+              "starts_at": null,
+              "type": "pin"
+            }
+          ],
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "schema_version": "2.0",
+          "status": "active"
+        },
+        "supportsFetchByIds": false
+      }
+    },
+    {
+      "description": "two_way synonyms match from either side of the mapping",
+      "expected": {
+        "applied_rules_count": 1,
+        "expanded_queries": [
+          "蓝牙耳机"
+        ],
+        "item_ids": [
+          "ear"
+        ],
+        "policy_blocked": false,
+        "total": 1,
+        "upstream_queries": [
+          "wireless earbuds"
+        ],
+        "warnings": []
+      },
+      "id": "pipe-08-synonym-two-way",
+      "input": {
+        "blocklist": {
+          "blocked_categories": [],
+          "blocked_items": [],
+          "blocked_queries": [],
+          "blocked_shops": [],
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "schema_version": "2.0"
+        },
+        "candidates": [
+          {
+            "item_id": "ear",
+            "score": 1
+          }
+        ],
+        "request": {
+          "query": "wireless earbuds",
+          "top_k": 5
+        },
+        "ruleset": {
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "expires_at": null,
+              "match": {
+                "mode": "exact",
+                "pattern": "蓝牙耳机"
+              },
+              "payload": {
+                "direction": "two_way",
+                "terms": [
+                  "wireless earbuds"
+                ]
+              },
+              "priority": 100,
+              "rule_id": "rul_synonym",
+              "starts_at": null,
+              "type": "synonym"
+            }
+          ],
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "schema_version": "2.0",
+          "status": "active"
+        }
+      }
+    }
+  ],
+  "contract_version": "2.0.1",
+  "vector_version": 1
+}

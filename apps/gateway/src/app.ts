@@ -1,0 +1,373 @@
+import { Hono, type Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import {
+  generateTraceId,
+  SearchError,
+  type RuntimeLogger,
+  type RuntimeSearchRequest,
+  type SearchAdapter,
+  type SearchLabRuntime,
+  type SearchMeta,
+  type SearchResponse,
+  type TelemetryEvent,
+} from "@verqua/runtime";
+import type { GatewayConfig } from "./config.js";
+
+export interface GatewayAppDependencies {
+  config: GatewayConfig;
+  runtime: SearchLabRuntime;
+  adapter: SearchAdapter;
+  waitUntil?: (task: Promise<unknown>) => void;
+  logger?: RuntimeLogger;
+  now?: () => number;
+}
+
+export type GatewaySearchMeta = SearchMeta & { took_ms: number };
+
+export interface GatewaySearchResponse extends Omit<SearchResponse, "meta"> {
+  meta: GatewaySearchMeta;
+}
+
+const READY_TIMEOUT_MS = 1_000;
+const MAX_TOP_K = 100;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function errorBody(code: string, message: string, extra: Record<string, unknown> = {}) {
+  return { error: { code, message, ...extra } };
+}
+
+function constantTimeEquals(left: string, right: string): boolean {
+  const length = Math.max(left.length, right.length);
+  let diff = left.length ^ right.length;
+  for (let index = 0; index < length; index += 1) {
+    diff |= (left.charCodeAt(index) || 0) ^ (right.charCodeAt(index) || 0);
+  }
+  return diff === 0;
+}
+
+function bearerToken(header: string | undefined): string {
+  if (!header) return "";
+  const match = /^Bearer\s+(.+)$/iu.exec(header.trim());
+  return match?.[1] ?? "";
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+function requestTraceId(context: Context): string {
+  const supplied = context.req.header("x-searchlab-trace-id")?.trim();
+  return supplied && supplied.length > 0 ? supplied : generateTraceId();
+}
+
+function errorStatus(error: unknown): number {
+  if (!(error instanceof SearchError)) return 500;
+  const code = error.code.toLowerCase();
+  if (code.includes("timeout")) return 504;
+  if (code === "invalid_request") return 400;
+  if (
+    code === "upstream_failed" ||
+    code === "request_failed" ||
+    code === "http_error" ||
+    code === "invalid_response" ||
+    code === "config_error"
+  ) {
+    return 502;
+  }
+  return 500;
+}
+
+function searchErrorPayload(error: unknown, traceId: string) {
+  const code = error instanceof SearchError ? error.code : "INTERNAL_ERROR";
+  const message =
+    error instanceof Error ? error.message : "unexpected gateway failure";
+  return errorBody(code, message, {
+    trace_id: traceId,
+    retryable: error instanceof SearchError ? error.retryable : false,
+  });
+}
+
+interface ParsedSearch {
+  request: RuntimeSearchRequest;
+  override?: string;
+}
+
+function parseSearchBody(body: unknown, allowOverride: boolean): ParsedSearch | string {
+  if (!isRecord(body)) return "request body must be a JSON object";
+  if (typeof body.query !== "string" || body.query.trim() === "") {
+    return "query must be a non-empty string";
+  }
+  if (body.top_k !== undefined) {
+    if (
+      typeof body.top_k !== "number" ||
+      !Number.isInteger(body.top_k) ||
+      body.top_k < 1 ||
+      body.top_k > MAX_TOP_K
+    ) {
+      return `top_k must be an integer between 1 and ${MAX_TOP_K}`;
+    }
+  }
+  if (
+    body.offset !== undefined &&
+    (typeof body.offset !== "number" || !Number.isInteger(body.offset) || body.offset < 0)
+  ) {
+    return "offset must be a non-negative integer";
+  }
+  if (body.filters !== undefined && !isRecord(body.filters)) return "filters must be an object";
+  if (body.boost_clauses !== undefined && !Array.isArray(body.boost_clauses)) {
+    return "boost_clauses must be an array";
+  }
+  if (body.exclude_item_ids !== undefined && !isStringArray(body.exclude_item_ids)) {
+    return "exclude_item_ids must be a string array";
+  }
+  if (body.user_context !== undefined && !isRecord(body.user_context)) {
+    return "user_context must be an object";
+  }
+  if (body.extra !== undefined && !isRecord(body.extra)) return "extra must be an object";
+  if (
+    body.override_ruleset_version !== undefined &&
+    typeof body.override_ruleset_version !== "string"
+  ) {
+    return "override_ruleset_version must be a string";
+  }
+
+  const request: RuntimeSearchRequest = {
+    query: body.query,
+    ...(body.top_k !== undefined ? { top_k: body.top_k as number } : {}),
+    ...(body.offset !== undefined ? { offset: body.offset as number } : {}),
+    ...(body.filters !== undefined ? { filters: body.filters } : {}),
+    ...(body.boost_clauses !== undefined
+      ? { boost_clauses: body.boost_clauses as unknown[] }
+      : {}),
+    ...(body.exclude_item_ids !== undefined
+      ? { exclude_item_ids: body.exclude_item_ids as string[] }
+      : {}),
+    ...(body.user_context !== undefined
+      ? { user_context: body.user_context as RuntimeSearchRequest["user_context"] }
+      : {}),
+    ...(body.extra !== undefined ? { extra: body.extra } : {}),
+  };
+
+  const override =
+    allowOverride && typeof body.override_ruleset_version === "string"
+      ? body.override_ruleset_version
+      : undefined;
+  if (override) request.override_ruleset_version = override;
+  return { request, ...(override ? { override } : {}) };
+}
+
+function validateUserEvent(body: unknown): TelemetryEvent | string {
+  if (!isRecord(body)) return "event body must be a JSON object";
+  const traceId = typeof body.trace_id === "string" && body.trace_id !== "" ? body.trace_id : null;
+  const hasExperimentIdentity =
+    typeof body.experiment_id === "string" &&
+    body.experiment_id !== "" &&
+    typeof body.variant_key === "string" &&
+    body.variant_key !== "" &&
+    typeof body.rank === "number" &&
+    Number.isInteger(body.rank) &&
+    body.rank >= 1 &&
+    typeof body.item_id === "string" &&
+    body.item_id !== "";
+  if (!traceId && !hasExperimentIdentity) {
+    return "click/conversion requires trace_id or experiment_id + variant_key + rank + item_id";
+  }
+  if (
+    body.rank !== undefined &&
+    (typeof body.rank !== "number" || !Number.isInteger(body.rank) || body.rank < 1)
+  ) {
+    return "rank must be a positive integer";
+  }
+  if (body.item_id !== undefined && (typeof body.item_id !== "string" || body.item_id === "")) {
+    return "item_id must be a non-empty string";
+  }
+  const event = { ...body } as TelemetryEvent;
+  delete (event as { event?: unknown }).event;
+  return event;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("readiness probe timed out")), timeoutMs);
+    (timer as unknown as { unref?: () => void }).unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+export function createApp(deps: GatewayAppDependencies): Hono {
+  const app = new Hono();
+  const now = deps.now ?? Date.now;
+  const startedAt = now();
+  const { config, runtime, adapter } = deps;
+
+  function schedule(context: Context, task: Promise<unknown>): void {
+    const guarded = task.catch((error: unknown) => {
+      deps.logger?.warn?.("gateway.background_task_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+    let scheduled = false;
+    try {
+      context.executionCtx.waitUntil(guarded);
+      scheduled = true;
+    } catch {
+      scheduled = false;
+    }
+    if (!scheduled) deps.waitUntil?.(guarded);
+  }
+
+  app.notFound((context) =>
+    context.json(errorBody("NOT_FOUND", `no route for ${new URL(context.req.url).pathname}`), 404),
+  );
+
+  app.onError((error, context) => {
+    deps.logger?.error?.("gateway.unhandled_error", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return context.json(errorBody("INTERNAL_ERROR", "unexpected gateway failure"), 500);
+  });
+
+  app.post("/v1/search", async (context) => {
+    const traceId = requestTraceId(context);
+    context.header("x-searchlab-trace-id", traceId);
+
+    let body: unknown;
+    try {
+      body = await context.req.json();
+    } catch {
+      return context.json(errorBody("INVALID_REQUEST", "request body must be valid JSON"), 400);
+    }
+
+    const internalHeader = context.req.header("x-searchlab-internal-token");
+    const trustedInternal =
+      internalHeader !== undefined &&
+      constantTimeEquals(internalHeader, config.server.internalToken);
+    const parsed = parseSearchBody(
+      body,
+      config.server.allowOverrideRulesetVersion || trustedInternal,
+    );
+    if (typeof parsed === "string") {
+      return context.json(errorBody("INVALID_REQUEST", parsed), 400);
+    }
+
+    try {
+      if (runtime.trafficlab && runtime.trafficlab.getSnapshot() === null) {
+        await runtime.trafficlab.refreshConfig();
+      }
+      const response = await runtime.search({ ...parsed.request, trace_id: traceId });
+      if (runtime.trafficlab && runtime.trafficlab.getBufferSize() > 0) {
+        schedule(context, runtime.trafficlab.flushEvents());
+      }
+      const payload: GatewaySearchResponse = {
+        ...response,
+        meta: { ...response.meta, took_ms: response.took_ms },
+      };
+      return context.json(payload, 200);
+    } catch (error) {
+      deps.logger?.warn?.("gateway.search_failed", {
+        trace_id: traceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return context.json(
+        searchErrorPayload(error, traceId),
+        errorStatus(error) as ContentfulStatusCode,
+      );
+    }
+  });
+
+  async function userEvent(context: Context, name: "click" | "conversion") {
+    let body: unknown;
+    try {
+      body = await context.req.json();
+    } catch {
+      return context.json(errorBody("INVALID_EVENT", "event body must be valid JSON"), 400);
+    }
+    const validated = validateUserEvent(body);
+    if (typeof validated === "string") {
+      return context.json(errorBody("INVALID_EVENT", validated), 400);
+    }
+    const event: TelemetryEvent = { ...validated, event: name };
+    const trafficlab = runtime.trafficlab;
+    if (!trafficlab) {
+      deps.logger?.debug?.("gateway.event_not_forwarded", { event: name, reason: "no_trafficlab" });
+      return context.json(
+        { accepted: true, forwarded: false, event: name, reason: "trafficlab_not_configured" },
+        200,
+      );
+    }
+    try {
+      trafficlab.submitUserEvent(event);
+    } catch (error) {
+      return context.json(
+        errorBody(
+          "INVALID_EVENT",
+          error instanceof Error ? error.message : "invalid user event",
+        ),
+        400,
+      );
+    }
+    schedule(context, trafficlab.flushEvents());
+    return context.json({ accepted: true, forwarded: true, event: name }, 202);
+  }
+
+  app.post("/v1/events/click", (context) => userEvent(context, "click"));
+  app.post("/v1/events/conversion", (context) => userEvent(context, "conversion"));
+
+  app.post("/internal/cache/invalidate", async (context) => {
+    const supplied = bearerToken(context.req.header("authorization"));
+    if (!constantTimeEquals(supplied, config.server.internalToken)) {
+      return context.json(errorBody("UNAUTHORIZED", "invalid or missing internal token"), 401);
+    }
+    if (!runtime.rulepilot) {
+      return context.json({ invalidated: false, changed: false, blocklist_version: null }, 200);
+    }
+    const before = runtime.rulepilot.getCachedBlocklist()?.blocklist_version ?? null;
+    const updated = await runtime.rulepilot.invalidateBlocklist();
+    const version = updated?.blocklist_version ?? before;
+    return context.json(
+      { invalidated: true, changed: version !== before, blocklist_version: version },
+      200,
+    );
+  });
+
+  app.get("/healthz", (context) =>
+    context.json({ status: "ok", uptime_ms: Math.max(0, now() - startedAt) }, 200),
+  );
+
+  app.get("/readyz", async (context) => {
+    let healthy = true;
+    let details: Record<string, unknown> = { probe: "not_configured" };
+    if (typeof adapter.healthCheck === "function") {
+      try {
+        const result = await withTimeout(adapter.healthCheck(), READY_TIMEOUT_MS);
+        healthy = result.healthy;
+        details = result.details ?? {};
+      } catch (error) {
+        healthy = false;
+        details = { error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    const body = {
+      status: healthy ? "ready" : "not_ready",
+      config_version: runtime.trafficlab?.getConfigVersion() ?? null,
+      ruleset_version: runtime.rulepilot?.getCachedActiveRulesetVersion() ?? null,
+      blocklist_version: runtime.rulepilot?.getCachedBlocklist()?.blocklist_version ?? null,
+      adapter: { healthy, details },
+    };
+    return context.json(body, healthy ? 200 : 503);
+  });
+
+  return app;
+}
