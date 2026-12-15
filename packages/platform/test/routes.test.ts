@@ -1,0 +1,624 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  createPlatformRoutes,
+  hashPassword,
+  type PlatformDatabase,
+} from "../src/index.js";
+import {
+  addMember,
+  createTestDb,
+  seedTenant,
+  TEST_ENCRYPTION_KEY,
+  TEST_SESSION_SECRET,
+  TENANT_ID,
+} from "./helpers.js";
+
+interface FetchCall {
+  url: string;
+  init?: RequestInit;
+}
+
+async function setup() {
+  const db = await createTestDb();
+  await seedTenant(db);
+  const password = await hashPassword("owner-pass");
+  await db.run("UPDATE users SET password_hash = ? WHERE id = ?", [password, "usr_owner"]);
+  await addMember(db, {
+    id: "usr_viewer",
+    email: "viewer@example.com",
+    role: "viewer",
+    passwordHash: password,
+  });
+  const fetchCalls: FetchCall[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    fetchCalls.push({ url, init });
+    if (url.includes("fail.example")) {
+      return new Response("down", { status: 503 });
+    }
+    return new Response("ok", { status: 200 });
+  };
+  const app = createPlatformRoutes({
+    db,
+    sessionSecret: TEST_SESSION_SECRET,
+    encryptionKey: TEST_ENCRYPTION_KEY,
+    fetchImpl,
+  });
+  return { db, app, fetchCalls };
+}
+
+async function login(
+  app: ReturnType<typeof createPlatformRoutes>,
+  email: string,
+  password: string,
+): Promise<string> {
+  const response = await app.request("/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { token: string };
+  return body.token;
+}
+
+function autorized(token: string): { authorization: string } {
+  return { authorization: `Bearer ${token}` };
+}
+
+function postJson(body: unknown, token?: string) {
+  return {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  };
+}
+
+function patchJson(body: unknown, token: string) {
+  return {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  };
+}
+
+function deleteAuth(token: string) {
+  return { method: "DELETE", headers: { authorization: `Bearer ${token}` } };
+}
+
+describe("platform HTTP routes", () => {
+  let ctx: Awaited<ReturnType<typeof setup>>;
+  let ownerToken: string;
+
+  beforeEach(async () => {
+    ctx = await setup();
+    ownerToken = await login(ctx.app, "usr_owner@example.com", "owner-pass");
+  });
+
+  it("logs in, rejects bad credentials, and returns /auth/me", async () => {
+    const bad = await ctx.app.request(
+      "/auth/login",
+      postJson({ email: "usr_owner@example.com", password: "wrong" }),
+    );
+    expect(bad.status).toBe(401);
+    expect(await bad.json()).toEqual({ error: "invalid_credentials" });
+
+    const malformed = await ctx.app.request("/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "not-json",
+    });
+    expect(malformed.status).toBe(400);
+
+    const unauth = await ctx.app.request("/auth/me");
+    expect(unauth.status).toBe(401);
+
+    const me = await ctx.app.request("/auth/me", { headers: autorized(ownerToken) });
+    expect(me.status).toBe(200);
+    const body = (await me.json()) as {
+      auth: { type: string; role: string };
+      user: { email: string };
+      tenant: { id: string; enabled_modules: string[] };
+    };
+    expect(body.auth).toMatchObject({ type: "user", role: "owner" });
+    expect(body.user.email).toBe("usr_owner@example.com");
+    expect(body.tenant.id).toBe(TENANT_ID);
+    expect(body.tenant.enabled_modules).toEqual([
+      "eval",
+      "cases",
+      "rules",
+      "experiments",
+    ]);
+  });
+
+  it("reads and updates tenant settings and module switches with RBAC", async () => {
+    const tenantBefore = await ctx.app.request("/tenant", {
+      headers: autorized(ownerToken),
+    });
+    expect(tenantBefore.status).toBe(200);
+
+    const patched = await ctx.app.request(
+      "/tenant",
+      patchJson({ name: "Renamed Tenant", settings: { theme: "dark" } }, ownerToken),
+    );
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      name: "Renamed Tenant",
+      settings: { theme: "dark" },
+    });
+
+    const modules = await ctx.app.request(
+      "/modules",
+      patchJson({ enabled_modules: ["eval", "rules"] }, ownerToken),
+    );
+    expect(modules.status).toBe(200);
+    expect(((await modules.json()) as { enabled_modules: string[] }).enabled_modules).toEqual([
+      "eval",
+      "rules",
+    ]);
+
+    const invalid = await ctx.app.request(
+      "/modules",
+      patchJson({ enabled_modules: ["eval", "bogus"] }, ownerToken),
+    );
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ error: "invalid_modules", module: "bogus" });
+
+    const viewerToken = await login(ctx.app, "viewer@example.com", "owner-pass");
+    const forbidden = await ctx.app.request(
+      "/modules",
+      patchJson({ enabled_modules: ["eval"] }, viewerToken),
+    );
+    expect(forbidden.status).toBe(403);
+    expect(await forbidden.json()).toMatchObject({ error: "forbidden" });
+  });
+
+  it("creates, lists, updates, authenticates and revokes scoped API tokens", async () => {
+    const created = await ctx.app.request(
+      "/api-tokens",
+      postJson(
+        {
+          name: "ci-token",
+          scopes: ["rules:write"],
+          expires_at: "2027-01-01T00:00:00.000Z",
+        },
+        ownerToken,
+      ),
+    );
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as {
+      token: string;
+      item: {
+        id: string;
+        token_prefix: string;
+        scopes: string[];
+        token_hash?: string;
+      };
+    };
+    expect(createdBody.token.startsWith("vqt_")).toBe(true);
+    expect(createdBody.item.scopes).toEqual(["rules:write"]);
+    expect(createdBody.item.token_hash).toBeUndefined();
+    expect(createdBody.item.token_prefix).toBe(createdBody.token.slice(0, 12));
+
+    const meWithToken = await ctx.app.request("/auth/me", {
+      headers: autorized(createdBody.token),
+    });
+    expect(meWithToken.status).toBe(200);
+    expect(
+      ((await meWithToken.json()) as { auth: { type: string; scopes: string[] } }).auth,
+    ).toMatchObject({ type: "token", scopes: ["rules:write"] });
+
+    const list = await ctx.app.request("/api-tokens", {
+      headers: autorized(ownerToken),
+    });
+    const listText = await list.text();
+    expect(listText).toContain("ci-token");
+    expect(listText).not.toContain("token_hash");
+
+    const patched = await ctx.app.request(
+      `/api-tokens/${createdBody.item.id}`,
+      patchJson({ name: "renamed-token", scopes: ["*"] }, ownerToken),
+    );
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      item: { name: "renamed-token", scopes: ["*"] },
+    });
+
+    const revoked = await ctx.app.request(
+      `/api-tokens/${createdBody.item.id}`,
+      deleteAuth(ownerToken),
+    );
+    expect(revoked.status).toBe(200);
+    expect(await revoked.json()).toEqual({ id: createdBody.item.id, revoked: true });
+
+    const afterRevoke = await ctx.app.request("/auth/me", {
+      headers: autorized(createdBody.token),
+    });
+    expect(afterRevoke.status).toBe(401);
+  });
+
+  it("manages connectors with secret masking and connection tests", async () => {
+    const created = await ctx.app.request(
+      "/connectors",
+      postJson(
+        {
+          name: "Demo Search",
+          type: "demo",
+          config: { index: "products" },
+          secrets: { token: "super-secret-token" },
+          is_default: true,
+        },
+        ownerToken,
+      ),
+    );
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as {
+      item: {
+        id: string;
+        has_secret: boolean;
+        is_default: boolean;
+        encrypted_secrets?: string;
+      };
+    };
+    expect(createdBody.item.has_secret).toBe(true);
+    expect(createdBody.item.is_default).toBe(true);
+    expect(createdBody.item.encrypted_secrets).toBeUndefined();
+    expect(JSON.stringify(createdBody)).not.toContain("super-secret-token");
+
+    const stored = await ctx.db.get<{ encrypted_secrets: string }>(
+      "SELECT encrypted_secrets FROM connectors WHERE id = ?",
+      [createdBody.item.id],
+    );
+    expect(stored!.encrypted_secrets.startsWith("enc:v1:")).toBe(true);
+    expect(stored!.encrypted_secrets).not.toContain("super-secret-token");
+
+    const second = await ctx.app.request(
+      "/connectors",
+      postJson(
+        {
+          name: "ES",
+          type: "rest_json",
+          config: { endpoint: "https://search.example/health" },
+          secrets: { token: "es-token" },
+          is_default: true,
+        },
+        ownerToken,
+      ),
+    );
+    const secondBody = (await second.json()) as { item: { id: string } };
+    const listAfterSecond = (await (
+      await ctx.app.request("/connectors", { headers: autorized(ownerToken) })
+    ).json()) as { items: Array<{ id: string; is_default: boolean; has_secret: boolean }> };
+    expect(listAfterSecond.items).toHaveLength(2);
+    expect(listAfterSecond.items.find((item) => item.id === createdBody.item.id)?.is_default).toBe(
+      false,
+    );
+    expect(listAfterSecond.items.find((item) => item.id === secondBody.item.id)?.is_default).toBe(
+      true,
+    );
+
+    const patched = await ctx.app.request(
+      `/connectors/${createdBody.item.id}`,
+      patchJson({ name: "Demo Renamed", config: { index: "catalog" } }, ownerToken),
+    );
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      item: { name: "Demo Renamed", config: { index: "catalog" }, has_secret: true },
+    });
+
+    const demoTest = await ctx.app.request(
+      `/connectors/${createdBody.item.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(demoTest.status).toBe(200);
+    expect(await demoTest.json()).toMatchObject({ ok: true, type: "demo" });
+
+    const restTest = await ctx.app.request(
+      `/connectors/${secondBody.item.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(restTest.status).toBe(200);
+    expect(await restTest.json()).toMatchObject({ ok: true, status: 200 });
+    const call = ctx.fetchCalls.find((item) => item.url === "https://search.example/health");
+    expect(call).toBeDefined();
+    expect((call!.init?.headers as Record<string, string>).authorization).toBe(
+      "Bearer es-token",
+    );
+
+    const failing = await ctx.app.request(
+      "/connectors",
+      postJson(
+        {
+          name: "Broken",
+          type: "elasticsearch",
+          config: { endpoint: "https://fail.example" },
+        },
+        ownerToken,
+      ),
+    );
+    const failingBody = (await failing.json()) as { item: { id: string } };
+    const failTest = await ctx.app.request(
+      `/connectors/${failingBody.item.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(failTest.status).toBe(200);
+    expect(await failTest.json()).toMatchObject({ ok: false, status: 503 });
+
+    const invalid = await ctx.app.request(
+      "/connectors",
+      postJson({ name: "Bad", type: "unknown" }, ownerToken),
+    );
+    expect(invalid.status).toBe(400);
+
+    const removed = await ctx.app.request(
+      `/connectors/${createdBody.item.id}`,
+      deleteAuth(ownerToken),
+    );
+    expect(removed.status).toBe(200);
+    const missing = await ctx.app.request(`/connectors/${createdBody.item.id}`, {
+      headers: autorized(ownerToken),
+    });
+    expect(missing.status).toBe(404);
+  });
+
+  it("manages LLM providers with API key masking and single default", async () => {
+    const created = await ctx.app.request(
+      "/llm-providers",
+      postJson(
+        {
+          name: "OpenAI Judge",
+          kind: "openai_compatible",
+          base_url: "https://api.example/v1",
+          model: "gpt-4o-mini",
+          api_key: "sk-super-secret",
+          is_default: true,
+        },
+        ownerToken,
+      ),
+    );
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as {
+      item: {
+        id: string;
+        has_api_key: boolean;
+        encrypted_api_key?: string;
+        is_default: boolean;
+      };
+    };
+    expect(createdBody.item.has_api_key).toBe(true);
+    expect(createdBody.item.encrypted_api_key).toBeUndefined();
+    expect(JSON.stringify(createdBody)).not.toContain("sk-super-secret");
+
+    const stored = await ctx.db.get<{ encrypted_api_key: string }>(
+      "SELECT encrypted_api_key FROM llm_providers WHERE id = ?",
+      [createdBody.item.id],
+    );
+    expect(stored!.encrypted_api_key.startsWith("enc:v1:")).toBe(true);
+
+    const second = await ctx.app.request(
+      "/llm-providers",
+      postJson(
+        {
+          name: "Workers AI",
+          kind: "workers_ai",
+          model: "@cf/meta/llama-3.1-8b-instruct",
+          is_default: true,
+        },
+        ownerToken,
+      ),
+    );
+    expect(second.status).toBe(201);
+    const secondBody = (await second.json()) as {
+      item: { id: string; has_api_key: boolean };
+    };
+    expect(secondBody.item.has_api_key).toBe(false);
+
+    const list = (await (
+      await ctx.app.request("/llm-providers", { headers: autorized(ownerToken) })
+    ).json()) as { items: Array<{ id: string; is_default: boolean }> };
+    expect(list.items).toHaveLength(2);
+    expect(list.items.find((item) => item.id === createdBody.item.id)?.is_default).toBe(false);
+    expect(list.items.find((item) => item.id === secondBody.item.id)?.is_default).toBe(true);
+
+    const patched = await ctx.app.request(
+      `/llm-providers/${createdBody.item.id}`,
+      patchJson({ model: "gpt-4.1-mini", api_key: "sk-rotated" }, ownerToken),
+    );
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      item: { model: "gpt-4.1-mini", has_api_key: true },
+    });
+    const rotated = await ctx.db.get<{ encrypted_api_key: string }>(
+      "SELECT encrypted_api_key FROM llm_providers WHERE id = ?",
+      [createdBody.item.id],
+    );
+    expect(rotated!.encrypted_api_key).not.toBe(stored!.encrypted_api_key);
+
+    const invalid = await ctx.app.request(
+      "/llm-providers",
+      postJson({ name: "Bad", kind: "other", model: "m" }, ownerToken),
+    );
+    expect(invalid.status).toBe(400);
+
+    const removed = await ctx.app.request(
+      `/llm-providers/${secondBody.item.id}`,
+      deleteAuth(ownerToken),
+    );
+    expect(removed.status).toBe(200);
+  });
+
+  it("manages outbound webhooks with secret masking", async () => {
+    const created = await ctx.app.request(
+      "/outbound-webhooks",
+      postJson(
+        {
+          name: "CaseLoop Hook",
+          url: "https://hooks.example/caseloop",
+          events: ["eval.round.completed", "cases.cluster.handoff"],
+          secret: "whsec_test",
+        },
+        ownerToken,
+      ),
+    );
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as {
+      item: {
+        id: string;
+        has_secret: boolean;
+        events: string[];
+        encrypted_secret?: string;
+      };
+    };
+    expect(createdBody.item.has_secret).toBe(true);
+    expect(createdBody.item.encrypted_secret).toBeUndefined();
+    expect(createdBody.item.events).toEqual(["eval.round.completed", "cases.cluster.handoff"]);
+    expect(JSON.stringify(createdBody)).not.toContain("whsec_test");
+
+    const stored = await ctx.db.get<{ encrypted_secret: string }>(
+      "SELECT encrypted_secret FROM outbound_webhooks WHERE id = ?",
+      [createdBody.item.id],
+    );
+    expect(stored!.encrypted_secret.startsWith("enc:v1:")).toBe(true);
+
+    const patched = await ctx.app.request(
+      `/outbound-webhooks/${createdBody.item.id}`,
+      patchJson({ enabled: false, events: ["*"], secret: "whsec_rotated" }, ownerToken),
+    );
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      item: { enabled: false, events: ["*"], has_secret: true },
+    });
+
+    const list = await ctx.app.request("/outbound-webhooks", {
+      headers: autorized(ownerToken),
+    });
+    const listBody = (await list.json()) as {
+      items: Array<{ id: string; has_secret: boolean }>;
+    };
+    expect(listBody.items).toHaveLength(1);
+    expect(listBody.items[0]!.has_secret).toBe(true);
+
+    const invalid = await ctx.app.request(
+      "/outbound-webhooks",
+      postJson({ name: "Bad", url: "ftp://nope", events: [], secret: "s" }, ownerToken),
+    );
+    expect(invalid.status).toBe(400);
+
+    const removed = await ctx.app.request(
+      `/outbound-webhooks/${createdBody.item.id}`,
+      deleteAuth(ownerToken),
+    );
+    expect(removed.status).toBe(200);
+  });
+
+  it("enforces viewer RBAC and exposes filtered audit logs to admins", async () => {
+    const viewerToken = await login(ctx.app, "viewer@example.com", "owner-pass");
+    expect(
+      (
+        await ctx.app.request("/connectors", {
+          headers: autorized(viewerToken),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await ctx.app.request(
+          "/connectors",
+          postJson({ name: "Nope", type: "demo" }, viewerToken),
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await ctx.app.request("/api-tokens", { headers: autorized(viewerToken) })).status,
+    ).toBe(403);
+    expect(
+      (await ctx.app.request("/audit-logs", { headers: autorized(viewerToken) })).status,
+    ).toBe(403);
+
+    await ctx.app.request(
+      "/connectors",
+      postJson({ name: "Audited", type: "demo", config: {} }, ownerToken),
+    );
+    await ctx.app.request(
+      "/outbound-webhooks",
+      postJson(
+        {
+          name: "Audited Hook",
+          url: "https://hooks.example/audit",
+          events: ["*"],
+          secret: "whsec_audit",
+        },
+        ownerToken,
+      ),
+    );
+    const auditRes = await ctx.app.request("/audit-logs", {
+      headers: autorized(ownerToken),
+    });
+    expect(auditRes.status).toBe(200);
+    const auditBody = (await auditRes.json()) as {
+      items: Array<{ action: string; resource_type: string; detail: unknown }>;
+    };
+    const actions = auditBody.items.map((item) => item.action);
+    expect(actions).toContain("connector.created");
+    expect(actions).toContain("outbound_webhook.created");
+    const connectorAudit = auditBody.items.find((item) => item.action === "connector.created");
+    expect(connectorAudit?.detail).toMatchObject({ type: "demo" });
+    expect(JSON.stringify(auditBody)).not.toContain("whsec_audit");
+
+    const filtered = await ctx.app.request("/audit-logs?action=connector.created&limit=1", {
+      headers: autorized(ownerToken),
+    });
+    const filteredBody = (await filtered.json()) as {
+      items: Array<{ action: string }>;
+      limit: number;
+    };
+    expect(filteredBody.limit).toBe(1);
+    expect(filteredBody.items).toHaveLength(1);
+    expect(filteredBody.items[0]!.action).toBe("connector.created");
+  });
+
+  it("isolates tenant resources", async () => {
+    await ctx.db.run(
+      "INSERT INTO tenants (id, slug, name, enabled_modules, settings, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [
+        "ten_other",
+        "other",
+        "Other",
+        '["eval"]',
+        "{}",
+        "2026-12-15T00:00:00.000Z",
+        "2026-12-15T00:00:00.000Z",
+      ],
+    );
+    const otherHash = await hashPassword("other-pass");
+    await addMember(ctx.db, {
+      id: "usr_other",
+      tenantId: "ten_other",
+      email: "other@example.com",
+      role: "owner",
+      passwordHash: otherHash,
+    });
+    const otherToken = await login(ctx.app, "other@example.com", "other-pass");
+
+    await ctx.app.request(
+      "/connectors",
+      postJson({ name: "Tenant One Connector", type: "demo" }, ownerToken),
+    );
+    const otherList = (await (
+      await ctx.app.request("/connectors", { headers: autorized(otherToken) })
+    ).json()) as { items: unknown[] };
+    expect(otherList.items).toEqual([]);
+
+    const otherLogin = await ctx.app.request("/auth/me", {
+      headers: autorized(otherToken),
+    });
+    const meBody = (await otherLogin.json()) as { tenant: { id: string; enabled_modules: string[] } };
+    expect(meBody.tenant).toMatchObject({ id: "ten_other", enabled_modules: ["eval"] });
+  });
+});

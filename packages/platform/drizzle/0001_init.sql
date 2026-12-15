@@ -1,0 +1,118 @@
+CREATE TABLE IF NOT EXISTS "tenants" (
+  "id" text PRIMARY KEY NOT NULL,
+  "slug" text NOT NULL,
+  "name" text NOT NULL,
+  "enabled_modules" text NOT NULL DEFAULT '["eval","cases","rules","experiments"]',
+  "settings" text NOT NULL DEFAULT '{}',
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "users" (
+  "id" text PRIMARY KEY NOT NULL,
+  "email" text NOT NULL,
+  "name" text NOT NULL,
+  "password_hash" text NOT NULL,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "users_email_unique" ON "users" ("email");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "memberships" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "user_id" text NOT NULL REFERENCES "users"("id"),
+  "role" text NOT NULL,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "memberships_tenant_user_unique" ON "memberships" ("tenant_id", "user_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "memberships_user_id_idx" ON "memberships" ("user_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "api_tokens" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "name" text NOT NULL,
+  "token_hash" text NOT NULL,
+  "token_prefix" text NOT NULL,
+  "scopes" text NOT NULL DEFAULT '[]',
+  "expires_at" text,
+  "revoked_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "api_tokens_token_hash_unique" ON "api_tokens" ("token_hash");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "api_tokens_tenant_id_idx" ON "api_tokens" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "audit_logs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "actor_id" text,
+  "actor_type" text NOT NULL,
+  "action" text NOT NULL,
+  "resource_type" text NOT NULL,
+  "resource_id" text,
+  "detail" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "audit_logs_tenant_created_idx" ON "audit_logs" ("tenant_id", "created_at");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "audit_logs_tenant_action_idx" ON "audit_logs" ("tenant_id", "action");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "connectors" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "name" text NOT NULL,
+  "type" text NOT NULL,
+  "config_json" text NOT NULL DEFAULT '{}',
+  "encrypted_secrets" text,
+  "is_default" integer NOT NULL DEFAULT 0,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "connectors_tenant_id_idx" ON "connectors" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "llm_providers" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "name" text NOT NULL,
+  "kind" text NOT NULL,
+  "base_url" text,
+  "model" text NOT NULL,
+  "encrypted_api_key" text,
+  "is_default" integer NOT NULL DEFAULT 0,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "llm_providers_tenant_id_idx" ON "llm_providers" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "outbound_webhooks" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "name" text NOT NULL,
+  "url" text NOT NULL,
+  "events" text NOT NULL DEFAULT '[]',
+  "encrypted_secret" text NOT NULL,
+  "enabled" integer NOT NULL DEFAULT 1,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "outbound_webhooks_tenant_id_idx" ON "outbound_webhooks" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "webhook_deliveries" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "delivery_id" text NOT NULL,
+  "source" text NOT NULL,
+  "event" text NOT NULL,
+  "status" text NOT NULL,
+  "created_at" text NOT NULL,
+  "expires_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "webhook_deliveries_tenant_source_delivery_unique" ON "webhook_deliveries" ("tenant_id", "source", "delivery_id");

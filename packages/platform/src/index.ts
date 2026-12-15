@@ -1,2 +1,15 @@
-/** Platform domain: tenants, auth, projects, module switches and event bus. (Wave 0 scaffold entrypoint). */
-export const packageName = "@verqua/platform" as const;
+export * as sqliteSchema from "./db/schema.sqlite.js";
+export * as pgSchema from "./db/schema.pg.js";
+export * from "./db/database.js";
+export * from "./db/migrations.js";
+export * from "./types.js";
+export * from "./ids.js";
+export * from "./crypto.js";
+export * from "./password.js";
+export * from "./session.js";
+export * from "./tokens.js";
+export * from "./audit.js";
+export * from "./auth.js";
+export * from "./ai/index.js";
+export * from "./events/index.js";
+export * from "./routes.js";

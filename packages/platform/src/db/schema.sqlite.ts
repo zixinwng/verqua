@@ -1,0 +1,197 @@
+import {
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+
+export type MembershipRole = "owner" | "admin" | "editor" | "viewer";
+export type ConnectorType = "demo" | "rest_json" | "elasticsearch" | "opensearch";
+export type LlmProviderKind = "openai_compatible" | "workers_ai";
+export type WebhookDeliveryStatus = "pending" | "delivered" | "failed";
+
+export const DEFAULT_ENABLED_MODULES_JSON =
+  '["eval","cases","rules","experiments"]';
+
+/* ------------------------------------------------------------------ */
+/* Platform-owned tables (no domain prefix).                          */
+/* ------------------------------------------------------------------ */
+
+export const tenants = sqliteTable("tenants", {
+  id: text("id").primaryKey(),
+  slug: text("slug").notNull(),
+  name: text("name").notNull(),
+  enabledModules: text("enabled_modules")
+    .notNull()
+    .default(DEFAULT_ENABLED_MODULES_JSON),
+  settings: text("settings").notNull().default("{}"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const users = sqliteTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("users_email_unique").on(t.email)],
+);
+
+export const memberships = sqliteTable(
+  "memberships",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    role: text("role", {
+      enum: ["owner", "admin", "editor", "viewer"],
+    }).notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("memberships_tenant_user_unique").on(t.tenantId, t.userId),
+    index("memberships_user_id_idx").on(t.userId),
+  ],
+);
+
+export const apiTokens = sqliteTable(
+  "api_tokens",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    tokenPrefix: text("token_prefix").notNull(),
+    scopes: text("scopes").notNull().default("[]"),
+    expiresAt: text("expires_at"),
+    revokedAt: text("revoked_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("api_tokens_token_hash_unique").on(t.tokenHash),
+    index("api_tokens_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
+export const auditLogs = sqliteTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    actorId: text("actor_id"),
+    actorType: text("actor_type").notNull(),
+    action: text("action").notNull(),
+    resourceType: text("resource_type").notNull(),
+    resourceId: text("resource_id"),
+    detail: text("detail"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("audit_logs_tenant_created_idx").on(t.tenantId, t.createdAt),
+    index("audit_logs_tenant_action_idx").on(t.tenantId, t.action),
+  ],
+);
+
+export const connectors = sqliteTable(
+  "connectors",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    name: text("name").notNull(),
+    type: text("type", {
+      enum: ["demo", "rest_json", "elasticsearch", "opensearch"],
+    }).notNull(),
+    configJson: text("config_json").notNull().default("{}"),
+    encryptedSecrets: text("encrypted_secrets"),
+    isDefault: integer("is_default", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("connectors_tenant_id_idx").on(t.tenantId)],
+);
+
+export const llmProviders = sqliteTable(
+  "llm_providers",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    name: text("name").notNull(),
+    kind: text("kind", {
+      enum: ["openai_compatible", "workers_ai"],
+    }).notNull(),
+    baseUrl: text("base_url"),
+    model: text("model").notNull(),
+    encryptedApiKey: text("encrypted_api_key"),
+    isDefault: integer("is_default", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("llm_providers_tenant_id_idx").on(t.tenantId)],
+);
+
+export const outboundWebhooks = sqliteTable(
+  "outbound_webhooks",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    name: text("name").notNull(),
+    url: text("url").notNull(),
+    events: text("events").notNull().default("[]"),
+    encryptedSecret: text("encrypted_secret").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("outbound_webhooks_tenant_id_idx").on(t.tenantId)],
+);
+
+export const webhookDeliveries = sqliteTable(
+  "webhook_deliveries",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    deliveryId: text("delivery_id").notNull(),
+    source: text("source").notNull(),
+    event: text("event").notNull(),
+    status: text("status").notNull(),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("webhook_deliveries_tenant_source_delivery_unique").on(
+      t.tenantId,
+      t.source,
+      t.deliveryId,
+    ),
+  ],
+);
+
+export type TenantRow = typeof tenants.$inferSelect;
+export type UserRow = typeof users.$inferSelect;
+export type MembershipRow = typeof memberships.$inferSelect;
+export type ApiTokenRow = typeof apiTokens.$inferSelect;
+export type AuditLogRow = typeof auditLogs.$inferSelect;
+export type ConnectorRow = typeof connectors.$inferSelect;
+export type LlmProviderRow = typeof llmProviders.$inferSelect;
+export type OutboundWebhookRow = typeof outboundWebhooks.$inferSelect;
+export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;

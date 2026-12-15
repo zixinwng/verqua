@@ -1,0 +1,1063 @@
+import { Hono, type Context } from "hono";
+import { ENABLED_MODULES, type EnabledModule } from "@verqua/shared";
+import { requireAuth, requireRole, type PlatformEnv } from "./auth.js";
+import { appendAudit } from "./audit.js";
+import {
+  decryptSecret,
+  encryptSecret,
+  type EncryptionKeyInput,
+} from "./crypto.js";
+import type { PlatformDatabase } from "./db/database.js";
+import { randomId } from "./ids.js";
+import { verifyPassword } from "./password.js";
+import { signSessionToken, SESSION_TTL_SECONDS } from "./session.js";
+import { generateApiToken, parseTokenScopes } from "./tokens.js";
+import {
+  parseEnabledModules,
+  safeJsonParse,
+  serializeTenant,
+  type ApiTokenRow,
+  type AuditLogRow,
+  type ConnectorRow,
+  type LlmProviderRow,
+  type MembershipRow,
+  type OutboundWebhookRow,
+  type TenantRow,
+  type UserRow,
+} from "./types.js";
+
+export interface PlatformRoutesDeps {
+  db: PlatformDatabase;
+  sessionSecret: string;
+  encryptionKey: EncryptionKeyInput;
+  now?: () => Date;
+  fetchImpl?: typeof fetch;
+  sessionTtlSeconds?: number;
+  connectorTestTimeoutMs?: number;
+}
+
+const CONNECTOR_TYPES = ["demo", "rest_json", "elasticsearch", "opensearch"] as const;
+const LLM_KINDS = ["openai_compatible", "workers_ai"] as const;
+type ConnectorType = (typeof CONNECTOR_TYPES)[number];
+type LlmProviderKind = (typeof LLM_KINDS)[number];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function stringArray(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  if (!value.every((item) => typeof item === "string")) return null;
+  return value as string[];
+}
+
+async function readJsonObject(c: Context): Promise<Record<string, unknown> | null> {
+  try {
+    const body: unknown = await c.req.json();
+    return isRecord(body) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+function serializeToken(row: ApiTokenRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    token_prefix: row.token_prefix,
+    scopes: parseTokenScopes(row.scopes),
+    expires_at: row.expires_at,
+    revoked_at: row.revoked_at,
+    created_by: row.created_by,
+    created_at: row.created_at,
+  };
+}
+
+function serializeConnector(row: ConnectorRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    type: row.type,
+    config: safeJsonParse<Record<string, unknown>>(row.config_json, {}),
+    is_default: Boolean(row.is_default),
+    has_secret: Boolean(row.encrypted_secrets),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function serializeLlmProvider(row: LlmProviderRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    base_url: row.base_url,
+    model: row.model,
+    is_default: Boolean(row.is_default),
+    has_api_key: Boolean(row.encrypted_api_key),
+    created_at: row.created_at,
+  };
+}
+
+function serializeWebhook(row: OutboundWebhookRow) {
+  const events = safeJsonParse<unknown>(row.events, []);
+  return {
+    id: row.id,
+    name: row.name,
+    url: row.url,
+    events: Array.isArray(events)
+      ? events.filter((value): value is string => typeof value === "string")
+      : [],
+    enabled: Boolean(row.enabled),
+    has_secret: Boolean(row.encrypted_secret),
+    created_at: row.created_at,
+  };
+}
+
+export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv> {
+  const app = new Hono<PlatformEnv>();
+  const db = deps.db;
+  const now = (): Date => (deps.now ? deps.now() : new Date());
+  const auth = requireAuth({
+    db,
+    sessionSecret: deps.sessionSecret,
+    now,
+  });
+
+  async function audit(
+    c: Context<PlatformEnv>,
+    action: string,
+    resourceType: string,
+    resourceId: string | null,
+    detail?: Record<string, unknown>,
+  ): Promise<void> {
+    const actor = c.get("auth");
+    const tenant = c.get("tenant");
+    await appendAudit(db, {
+      tenantId: tenant.id,
+      actorId: actor.userId ?? actor.id,
+      actorType: actor.type,
+      action,
+      resourceType,
+      resourceId,
+      detail: detail ?? null,
+      now: now(),
+    });
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Auth                                                             */
+  /* ---------------------------------------------------------------- */
+
+  app.post("/auth/login", async (c) => {
+    const body = await readJsonObject(c);
+    if (!body || !isNonEmptyString(body.email) || typeof body.password !== "string") {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    const user = await db.get<UserRow>(
+      "SELECT id, email, name, password_hash, created_at FROM users WHERE lower(email) = lower(?)",
+      [body.email.trim()],
+    );
+    if (!user || !(await verifyPassword(body.password, user.password_hash))) {
+      return c.json({ error: "invalid_credentials" }, 401);
+    }
+    const memberships = await db.all<
+      MembershipRow & {
+        slug: string;
+        tenant_name: string;
+        enabled_modules: string;
+        settings: string;
+        tenant_created_at: string;
+        tenant_updated_at: string;
+      }
+    >(
+      `SELECT m.id, m.tenant_id, m.user_id, m.role, m.created_at,
+              t.slug, t.name AS tenant_name, t.enabled_modules, t.settings,
+              t.created_at AS tenant_created_at, t.updated_at AS tenant_updated_at
+       FROM memberships m
+       INNER JOIN tenants t ON t.id = m.tenant_id
+       WHERE m.user_id = ?`,
+      [user.id],
+    );
+    if (memberships.length === 0) {
+      return c.json({ error: "invalid_credentials" }, 401);
+    }
+    let membership = memberships[0]!;
+    const requestedTenant =
+      isNonEmptyString(body.tenant_id)
+        ? { kind: "id" as const, value: body.tenant_id.trim() }
+        : isNonEmptyString(body.tenant_slug)
+          ? { kind: "slug" as const, value: body.tenant_slug.trim() }
+          : null;
+    if (requestedTenant) {
+      const matched = memberships.find((item) =>
+        requestedTenant.kind === "id"
+          ? item.tenant_id === requestedTenant.value
+          : item.slug === requestedTenant.value,
+      );
+      if (!matched) return c.json({ error: "tenant_not_found" }, 403);
+      membership = matched;
+    } else if (memberships.length > 1) {
+      return c.json({ error: "tenant_required" }, 400);
+    }
+    const tenantRow: TenantRow = {
+      id: membership.tenant_id,
+      slug: membership.slug,
+      name: membership.tenant_name,
+      enabled_modules: membership.enabled_modules,
+      settings: membership.settings,
+      created_at: membership.tenant_created_at,
+      updated_at: membership.tenant_updated_at,
+    };
+    const ttlSeconds = deps.sessionTtlSeconds ?? SESSION_TTL_SECONDS;
+    const token = signSessionToken(
+      { userId: user.id, tenantId: tenantRow.id, role: membership.role },
+      deps.sessionSecret,
+      { ttlSeconds, now: now() },
+    );
+    return c.json({
+      token,
+      token_type: "bearer",
+      expires_in: ttlSeconds,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        created_at: user.created_at,
+      },
+      tenant: serializeTenant(tenantRow),
+      role: membership.role,
+    });
+  });
+
+  app.get("/auth/me", auth, (c) => {
+    const actor = c.get("auth");
+    const user = c.get("user");
+    const tenant = c.get("tenant");
+    return c.json({
+      auth: actor,
+      user: user
+        ? { id: user.id, email: user.email, name: user.name, created_at: user.created_at }
+        : null,
+      tenant: serializeTenant(tenant),
+    });
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Tenant and module switches                                       */
+  /* ---------------------------------------------------------------- */
+
+  app.get("/tenant", auth, (c) => {
+    return c.json(serializeTenant(c.get("tenant")));
+  });
+
+  app.patch("/tenant", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    const tenant = c.get("tenant");
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    const fields: string[] = [];
+    if (body.name !== undefined) {
+      if (!isNonEmptyString(body.name)) {
+        return c.json({ error: "invalid_request", field: "name" }, 400);
+      }
+      sets.push("name = ?");
+      params.push(body.name.trim());
+      fields.push("name");
+    }
+    if (body.slug !== undefined) {
+      if (!isNonEmptyString(body.slug)) {
+        return c.json({ error: "invalid_request", field: "slug" }, 400);
+      }
+      sets.push("slug = ?");
+      params.push(body.slug.trim());
+      fields.push("slug");
+    }
+    if (body.settings !== undefined) {
+      if (!isRecord(body.settings)) {
+        return c.json({ error: "invalid_request", field: "settings" }, 400);
+      }
+      sets.push("settings = ?");
+      params.push(JSON.stringify(body.settings));
+      fields.push("settings");
+    }
+    if (sets.length === 0) {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    sets.push("updated_at = ?");
+    params.push(now().toISOString());
+    params.push(tenant.id);
+    await db.run(`UPDATE tenants SET ${sets.join(", ")} WHERE id = ?`, params);
+    const updated = await db.get<TenantRow>(
+      "SELECT id, slug, name, enabled_modules, settings, created_at, updated_at FROM tenants WHERE id = ?",
+      [tenant.id],
+    );
+    await audit(c, "tenant.updated", "tenant", tenant.id, { fields });
+    return c.json(serializeTenant(updated!));
+  });
+
+  app.patch("/modules", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body || !Array.isArray(body.enabled_modules)) {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    const requested = body.enabled_modules;
+    const valid = new Set<string>(ENABLED_MODULES);
+    const modules: EnabledModule[] = [];
+    for (const item of requested) {
+      if (typeof item !== "string" || !valid.has(item)) {
+        return c.json({ error: "invalid_modules", module: item }, 400);
+      }
+      if (!modules.includes(item as EnabledModule)) {
+        modules.push(item as EnabledModule);
+      }
+    }
+    const tenant = c.get("tenant");
+    await db.run("UPDATE tenants SET enabled_modules = ?, updated_at = ? WHERE id = ?", [
+      JSON.stringify(modules),
+      now().toISOString(),
+      tenant.id,
+    ]);
+    const updated = await db.get<TenantRow>(
+      "SELECT id, slug, name, enabled_modules, settings, created_at, updated_at FROM tenants WHERE id = ?",
+      [tenant.id],
+    );
+    await audit(c, "tenant.modules_updated", "tenant", tenant.id, {
+      enabled_modules: modules,
+    });
+    return c.json(serializeTenant(updated!));
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* API tokens                                                       */
+  /* ---------------------------------------------------------------- */
+
+  app.get("/api-tokens", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const rows = await db.all<ApiTokenRow>(
+      `SELECT id, tenant_id, name, token_hash, token_prefix, scopes, expires_at, revoked_at, created_by, created_at
+       FROM api_tokens WHERE tenant_id = ? ORDER BY created_at ASC, id ASC`,
+      [tenant.id],
+    );
+    return c.json({ items: rows.map(serializeToken) });
+  });
+
+  app.post("/api-tokens", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body || !isNonEmptyString(body.name)) {
+      return c.json({ error: "invalid_request", field: "name" }, 400);
+    }
+    const scopes = body.scopes === undefined ? [] : stringArray(body.scopes);
+    if (scopes === null) return c.json({ error: "invalid_request", field: "scopes" }, 400);
+    let expiresAt: string | null = null;
+    if (body.expires_at !== undefined && body.expires_at !== null) {
+      if (typeof body.expires_at !== "string" || Number.isNaN(Date.parse(body.expires_at))) {
+        return c.json({ error: "invalid_request", field: "expires_at" }, 400);
+      }
+      expiresAt = new Date(body.expires_at).toISOString();
+    }
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    const generated = generateApiToken();
+    const id = randomId("tok");
+    const at = now().toISOString();
+    await db.run(
+      `INSERT INTO api_tokens
+        (id, tenant_id, name, token_hash, token_prefix, scopes, expires_at, revoked_at, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        tenant.id,
+        body.name.trim(),
+        generated.tokenHash,
+        generated.tokenPrefix,
+        JSON.stringify(scopes),
+        expiresAt,
+        null,
+        actor.userId ?? actor.id,
+        at,
+      ],
+    );
+    const row = await db.get<ApiTokenRow>(
+      `SELECT id, tenant_id, name, token_hash, token_prefix, scopes, expires_at, revoked_at, created_by, created_at
+       FROM api_tokens WHERE id = ?`,
+      [id],
+    );
+    await audit(c, "api_token.created", "api_token", id, { scopes });
+    return c.json({ token: generated.token, item: serializeToken(row!) }, 201);
+  });
+
+  app.get("/api-tokens/:id", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const row = await db.get<ApiTokenRow>(
+      `SELECT id, tenant_id, name, token_hash, token_prefix, scopes, expires_at, revoked_at, created_by, created_at
+       FROM api_tokens WHERE id = ? AND tenant_id = ?`,
+      [c.req.param("id"), tenant.id],
+    );
+    if (!row) return c.json({ error: "not_found" }, 404);
+    return c.json({ item: serializeToken(row) });
+  });
+
+  app.patch("/api-tokens/:id", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const existing = await db.get<ApiTokenRow>(
+      "SELECT id, tenant_id, name, token_hash, token_prefix, scopes, expires_at, revoked_at, created_by, created_at FROM api_tokens WHERE id = ? AND tenant_id = ?",
+      [id, tenant.id],
+    );
+    if (!existing) return c.json({ error: "not_found" }, 404);
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (body.name !== undefined) {
+      if (!isNonEmptyString(body.name)) {
+        return c.json({ error: "invalid_request", field: "name" }, 400);
+      }
+      sets.push("name = ?");
+      params.push(body.name.trim());
+    }
+    if (body.scopes !== undefined) {
+      const scopes = stringArray(body.scopes);
+      if (scopes === null) return c.json({ error: "invalid_request", field: "scopes" }, 400);
+      sets.push("scopes = ?");
+      params.push(JSON.stringify(scopes));
+    }
+    if (sets.length === 0) return c.json({ error: "invalid_request" }, 400);
+    params.push(id, tenant.id);
+    await db.run(
+      `UPDATE api_tokens SET ${sets.join(", ")} WHERE id = ? AND tenant_id = ?`,
+      params,
+    );
+    const updated = await db.get<ApiTokenRow>(
+      "SELECT id, tenant_id, name, token_hash, token_prefix, scopes, expires_at, revoked_at, created_by, created_at FROM api_tokens WHERE id = ?",
+      [id],
+    );
+    await audit(c, "api_token.updated", "api_token", id);
+    return c.json({ item: serializeToken(updated!) });
+  });
+
+  app.delete("/api-tokens/:id", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const existing = await db.get<ApiTokenRow>(
+      "SELECT id, tenant_id, name, token_hash, token_prefix, scopes, expires_at, revoked_at, created_by, created_at FROM api_tokens WHERE id = ? AND tenant_id = ?",
+      [id, tenant.id],
+    );
+    if (!existing) return c.json({ error: "not_found" }, 404);
+    if (!existing.revoked_at) {
+      await db.run("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND tenant_id = ?", [
+        now().toISOString(),
+        id,
+        tenant.id,
+      ]);
+    }
+    await audit(c, "api_token.revoked", "api_token", id);
+    return c.json({ id, revoked: true });
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Connectors                                                       */
+  /* ---------------------------------------------------------------- */
+
+  app.get("/connectors", auth, async (c) => {
+    const tenant = c.get("tenant");
+    const rows = await db.all<ConnectorRow>(
+      `SELECT id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at
+       FROM connectors WHERE tenant_id = ? ORDER BY created_at ASC, id ASC`,
+      [tenant.id],
+    );
+    return c.json({ items: rows.map(serializeConnector) });
+  });
+
+  app.post("/connectors", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body || !isNonEmptyString(body.name)) {
+      return c.json({ error: "invalid_request", field: "name" }, 400);
+    }
+    if (
+      typeof body.type !== "string" ||
+      !(CONNECTOR_TYPES as readonly string[]).includes(body.type)
+    ) {
+      return c.json({ error: "invalid_request", field: "type" }, 400);
+    }
+    if (body.config !== undefined && !isRecord(body.config)) {
+      return c.json({ error: "invalid_request", field: "config" }, 400);
+    }
+    const tenant = c.get("tenant");
+    const id = randomId("con");
+    const at = now().toISOString();
+    let encryptedSecrets: string | null = null;
+    if (body.secrets !== undefined && body.secrets !== null) {
+      const plaintext =
+        typeof body.secrets === "string" ? body.secrets : JSON.stringify(body.secrets);
+      encryptedSecrets = await encryptSecret(deps.encryptionKey, plaintext);
+    }
+    const isDefault = body.is_default === true;
+    if (isDefault) {
+      await db.run("UPDATE connectors SET is_default = ? WHERE tenant_id = ?", [
+        false,
+        tenant.id,
+      ]);
+    }
+    await db.run(
+      `INSERT INTO connectors
+        (id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        tenant.id,
+        body.name.trim(),
+        body.type as ConnectorType,
+        JSON.stringify(body.config ?? {}),
+        encryptedSecrets,
+        isDefault,
+        at,
+        at,
+      ],
+    );
+    const row = await db.get<ConnectorRow>(
+      "SELECT id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at FROM connectors WHERE id = ?",
+      [id],
+    );
+    await audit(c, "connector.created", "connector", id, { type: body.type });
+    return c.json({ item: serializeConnector(row!) }, 201);
+  });
+
+  app.get("/connectors/:id", auth, async (c) => {
+    const tenant = c.get("tenant");
+    const row = await db.get<ConnectorRow>(
+      "SELECT id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at FROM connectors WHERE id = ? AND tenant_id = ?",
+      [c.req.param("id"), tenant.id],
+    );
+    if (!row) return c.json({ error: "not_found" }, 404);
+    return c.json({ item: serializeConnector(row) });
+  });
+
+  app.patch("/connectors/:id", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const existing = await db.get<ConnectorRow>(
+      "SELECT id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at FROM connectors WHERE id = ? AND tenant_id = ?",
+      [id, tenant.id],
+    );
+    if (!existing) return c.json({ error: "not_found" }, 404);
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (body.name !== undefined) {
+      if (!isNonEmptyString(body.name)) {
+        return c.json({ error: "invalid_request", field: "name" }, 400);
+      }
+      sets.push("name = ?");
+      params.push(body.name.trim());
+    }
+    if (body.type !== undefined) {
+      if (
+        typeof body.type !== "string" ||
+        !(CONNECTOR_TYPES as readonly string[]).includes(body.type)
+      ) {
+        return c.json({ error: "invalid_request", field: "type" }, 400);
+      }
+      sets.push("type = ?");
+      params.push(body.type);
+    }
+    if (body.config !== undefined) {
+      if (!isRecord(body.config)) {
+        return c.json({ error: "invalid_request", field: "config" }, 400);
+      }
+      sets.push("config_json = ?");
+      params.push(JSON.stringify(body.config));
+    }
+    if (body.secrets !== undefined) {
+      if (body.secrets === null) {
+        sets.push("encrypted_secrets = ?");
+        params.push(null);
+      } else {
+        const plaintext =
+          typeof body.secrets === "string" ? body.secrets : JSON.stringify(body.secrets);
+        sets.push("encrypted_secrets = ?");
+        params.push(await encryptSecret(deps.encryptionKey, plaintext));
+      }
+    }
+    if (body.is_default !== undefined) {
+      const isDefault = body.is_default === true;
+      if (isDefault) {
+        await db.run(
+          "UPDATE connectors SET is_default = ? WHERE tenant_id = ? AND id != ?",
+          [false, tenant.id, id],
+        );
+      }
+      sets.push("is_default = ?");
+      params.push(isDefault);
+    }
+    if (sets.length === 0) return c.json({ error: "invalid_request" }, 400);
+    sets.push("updated_at = ?");
+    params.push(now().toISOString(), id, tenant.id);
+    await db.run(
+      `UPDATE connectors SET ${sets.join(", ")} WHERE id = ? AND tenant_id = ?`,
+      params,
+    );
+    const updated = await db.get<ConnectorRow>(
+      "SELECT id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at FROM connectors WHERE id = ?",
+      [id],
+    );
+    await audit(c, "connector.updated", "connector", id);
+    return c.json({ item: serializeConnector(updated!) });
+  });
+
+  app.delete("/connectors/:id", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const result = await db.run("DELETE FROM connectors WHERE id = ? AND tenant_id = ?", [
+      id,
+      tenant.id,
+    ]);
+    if (result.changes === 0) return c.json({ error: "not_found" }, 404);
+    await audit(c, "connector.deleted", "connector", id);
+    return c.json({ id, deleted: true });
+  });
+
+  app.post("/connectors/:id/test", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const row = await db.get<ConnectorRow>(
+      "SELECT id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at FROM connectors WHERE id = ? AND tenant_id = ?",
+      [c.req.param("id"), tenant.id],
+    );
+    if (!row) return c.json({ error: "not_found" }, 404);
+    if (row.type === "demo") {
+      return c.json({ ok: true, type: "demo", message: "demo connector is ready" });
+    }
+    const config = safeJsonParse<Record<string, unknown>>(row.config_json, {});
+    const endpoint =
+      typeof config.endpoint === "string"
+        ? config.endpoint
+        : typeof config.url === "string"
+          ? config.url
+          : typeof config.base_url === "string"
+            ? config.base_url
+            : null;
+    if (!endpoint) {
+      return c.json(
+        { error: "invalid_connector_config", message: "endpoint is required" },
+        400,
+      );
+    }
+    const headers: Record<string, string> = {};
+    if (isRecord(config.headers)) {
+      for (const [key, value] of Object.entries(config.headers)) {
+        if (typeof value === "string") headers[key] = value;
+      }
+    }
+    if (row.encrypted_secrets) {
+      try {
+        const secretsRaw = await decryptSecret(
+          deps.encryptionKey,
+          row.encrypted_secrets,
+        );
+        const secrets = safeJsonParse<Record<string, unknown>>(secretsRaw, {});
+        const token =
+          typeof secrets.token === "string"
+            ? secrets.token
+            : typeof secrets.api_key === "string"
+              ? secrets.api_key
+              : null;
+        if (token && !headers.authorization) headers.authorization = `Bearer ${token}`;
+      } catch {
+        // Connection probing still works without optional credentials.
+      }
+    }
+    const controller = new AbortController();
+    const timeoutMs = deps.connectorTestTimeoutMs ?? 5000;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const fetchImpl = deps.fetchImpl ?? fetch;
+      const response = await fetchImpl(endpoint, {
+        method: "GET",
+        headers,
+        signal: controller.signal,
+      });
+      return c.json({
+        ok: response.ok || response.status < 500,
+        type: row.type,
+        status: response.status,
+      });
+    } catch (error) {
+      const name = (error as { name?: string } | undefined)?.name;
+      return c.json({
+        ok: false,
+        type: row.type,
+        error: name === "AbortError" ? "connection_timeout" : "connection_failed",
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* LLM providers                                                    */
+  /* ---------------------------------------------------------------- */
+
+  app.get("/llm-providers", auth, async (c) => {
+    const tenant = c.get("tenant");
+    const rows = await db.all<LlmProviderRow>(
+      `SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at
+       FROM llm_providers WHERE tenant_id = ? ORDER BY created_at ASC, id ASC`,
+      [tenant.id],
+    );
+    return c.json({ items: rows.map(serializeLlmProvider) });
+  });
+
+  app.post("/llm-providers", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body || !isNonEmptyString(body.name)) {
+      return c.json({ error: "invalid_request", field: "name" }, 400);
+    }
+    if (
+      typeof body.kind !== "string" ||
+      !(LLM_KINDS as readonly string[]).includes(body.kind)
+    ) {
+      return c.json({ error: "invalid_request", field: "kind" }, 400);
+    }
+    if (!isNonEmptyString(body.model)) {
+      return c.json({ error: "invalid_request", field: "model" }, 400);
+    }
+    if (body.base_url !== undefined && body.base_url !== null && typeof body.base_url !== "string") {
+      return c.json({ error: "invalid_request", field: "base_url" }, 400);
+    }
+    const tenant = c.get("tenant");
+    const id = randomId("llm");
+    const at = now().toISOString();
+    const encryptedApiKey =
+      typeof body.api_key === "string" && body.api_key.length > 0
+        ? await encryptSecret(deps.encryptionKey, body.api_key)
+        : null;
+    const isDefault = body.is_default === true;
+    if (isDefault) {
+      await db.run("UPDATE llm_providers SET is_default = ? WHERE tenant_id = ?", [
+        false,
+        tenant.id,
+      ]);
+    }
+    await db.run(
+      `INSERT INTO llm_providers
+        (id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        tenant.id,
+        body.name.trim(),
+        body.kind as LlmProviderKind,
+        typeof body.base_url === "string" && body.base_url.length > 0
+          ? body.base_url
+          : null,
+        body.model.trim(),
+        encryptedApiKey,
+        isDefault,
+        at,
+      ],
+    );
+    const row = await db.get<LlmProviderRow>(
+      "SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at FROM llm_providers WHERE id = ?",
+      [id],
+    );
+    await audit(c, "llm_provider.created", "llm_provider", id, { kind: body.kind });
+    return c.json({ item: serializeLlmProvider(row!) }, 201);
+  });
+
+  app.get("/llm-providers/:id", auth, async (c) => {
+    const tenant = c.get("tenant");
+    const row = await db.get<LlmProviderRow>(
+      "SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at FROM llm_providers WHERE id = ? AND tenant_id = ?",
+      [c.req.param("id"), tenant.id],
+    );
+    if (!row) return c.json({ error: "not_found" }, 404);
+    return c.json({ item: serializeLlmProvider(row) });
+  });
+
+  app.patch("/llm-providers/:id", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const existing = await db.get<LlmProviderRow>(
+      "SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at FROM llm_providers WHERE id = ? AND tenant_id = ?",
+      [id, tenant.id],
+    );
+    if (!existing) return c.json({ error: "not_found" }, 404);
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (body.name !== undefined) {
+      if (!isNonEmptyString(body.name)) {
+        return c.json({ error: "invalid_request", field: "name" }, 400);
+      }
+      sets.push("name = ?");
+      params.push(body.name.trim());
+    }
+    if (body.kind !== undefined) {
+      if (
+        typeof body.kind !== "string" ||
+        !(LLM_KINDS as readonly string[]).includes(body.kind)
+      ) {
+        return c.json({ error: "invalid_request", field: "kind" }, 400);
+      }
+      sets.push("kind = ?");
+      params.push(body.kind);
+    }
+    if (body.base_url !== undefined) {
+      if (body.base_url !== null && typeof body.base_url !== "string") {
+        return c.json({ error: "invalid_request", field: "base_url" }, 400);
+      }
+      sets.push("base_url = ?");
+      params.push(
+        typeof body.base_url === "string" && body.base_url.length > 0
+          ? body.base_url
+          : null,
+      );
+    }
+    if (body.model !== undefined) {
+      if (!isNonEmptyString(body.model)) {
+        return c.json({ error: "invalid_request", field: "model" }, 400);
+      }
+      sets.push("model = ?");
+      params.push(body.model.trim());
+    }
+    if (body.api_key !== undefined) {
+      if (body.api_key === null) {
+        sets.push("encrypted_api_key = ?");
+        params.push(null);
+      } else if (typeof body.api_key === "string" && body.api_key.length > 0) {
+        sets.push("encrypted_api_key = ?");
+        params.push(await encryptSecret(deps.encryptionKey, body.api_key));
+      } else {
+        return c.json({ error: "invalid_request", field: "api_key" }, 400);
+      }
+    }
+    if (body.is_default !== undefined) {
+      const isDefault = body.is_default === true;
+      if (isDefault) {
+        await db.run(
+          "UPDATE llm_providers SET is_default = ? WHERE tenant_id = ? AND id != ?",
+          [false, tenant.id, id],
+        );
+      }
+      sets.push("is_default = ?");
+      params.push(isDefault);
+    }
+    if (sets.length === 0) return c.json({ error: "invalid_request" }, 400);
+    params.push(id, tenant.id);
+    await db.run(
+      `UPDATE llm_providers SET ${sets.join(", ")} WHERE id = ? AND tenant_id = ?`,
+      params,
+    );
+    const updated = await db.get<LlmProviderRow>(
+      "SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at FROM llm_providers WHERE id = ?",
+      [id],
+    );
+    await audit(c, "llm_provider.updated", "llm_provider", id);
+    return c.json({ item: serializeLlmProvider(updated!) });
+  });
+
+  app.delete("/llm-providers/:id", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const result = await db.run(
+      "DELETE FROM llm_providers WHERE id = ? AND tenant_id = ?",
+      [id, tenant.id],
+    );
+    if (result.changes === 0) return c.json({ error: "not_found" }, 404);
+    await audit(c, "llm_provider.deleted", "llm_provider", id);
+    return c.json({ id, deleted: true });
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Outbound webhooks                                                */
+  /* ---------------------------------------------------------------- */
+
+  app.get("/outbound-webhooks", auth, async (c) => {
+    const tenant = c.get("tenant");
+    const rows = await db.all<OutboundWebhookRow>(
+      `SELECT id, tenant_id, name, url, events, encrypted_secret, enabled, created_at
+       FROM outbound_webhooks WHERE tenant_id = ? ORDER BY created_at ASC, id ASC`,
+      [tenant.id],
+    );
+    return c.json({ items: rows.map(serializeWebhook) });
+  });
+
+  app.post("/outbound-webhooks", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body || !isNonEmptyString(body.name)) {
+      return c.json({ error: "invalid_request", field: "name" }, 400);
+    }
+    if (
+      !isNonEmptyString(body.url) ||
+      !/^https?:\/\//iu.test(body.url.trim())
+    ) {
+      return c.json({ error: "invalid_request", field: "url" }, 400);
+    }
+    if (!isNonEmptyString(body.secret)) {
+      return c.json({ error: "invalid_request", field: "secret" }, 400);
+    }
+    const events = body.events === undefined ? [] : stringArray(body.events);
+    if (events === null) return c.json({ error: "invalid_request", field: "events" }, 400);
+    const tenant = c.get("tenant");
+    const id = randomId("whk");
+    const at = now().toISOString();
+    const encryptedSecret = await encryptSecret(deps.encryptionKey, body.secret);
+    await db.run(
+      `INSERT INTO outbound_webhooks
+        (id, tenant_id, name, url, events, encrypted_secret, enabled, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        tenant.id,
+        body.name.trim(),
+        body.url.trim(),
+        JSON.stringify(events),
+        encryptedSecret,
+        body.enabled === false ? false : true,
+        at,
+      ],
+    );
+    const row = await db.get<OutboundWebhookRow>(
+      "SELECT id, tenant_id, name, url, events, encrypted_secret, enabled, created_at FROM outbound_webhooks WHERE id = ?",
+      [id],
+    );
+    await audit(c, "outbound_webhook.created", "outbound_webhook", id, { events });
+    return c.json({ item: serializeWebhook(row!) }, 201);
+  });
+
+  app.get("/outbound-webhooks/:id", auth, async (c) => {
+    const tenant = c.get("tenant");
+    const row = await db.get<OutboundWebhookRow>(
+      "SELECT id, tenant_id, name, url, events, encrypted_secret, enabled, created_at FROM outbound_webhooks WHERE id = ? AND tenant_id = ?",
+      [c.req.param("id"), tenant.id],
+    );
+    if (!row) return c.json({ error: "not_found" }, 404);
+    return c.json({ item: serializeWebhook(row) });
+  });
+
+  app.patch("/outbound-webhooks/:id", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const existing = await db.get<OutboundWebhookRow>(
+      "SELECT id, tenant_id, name, url, events, encrypted_secret, enabled, created_at FROM outbound_webhooks WHERE id = ? AND tenant_id = ?",
+      [id, tenant.id],
+    );
+    if (!existing) return c.json({ error: "not_found" }, 404);
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (body.name !== undefined) {
+      if (!isNonEmptyString(body.name)) {
+        return c.json({ error: "invalid_request", field: "name" }, 400);
+      }
+      sets.push("name = ?");
+      params.push(body.name.trim());
+    }
+    if (body.url !== undefined) {
+      if (!isNonEmptyString(body.url) || !/^https?:\/\//iu.test(body.url.trim())) {
+        return c.json({ error: "invalid_request", field: "url" }, 400);
+      }
+      sets.push("url = ?");
+      params.push(body.url.trim());
+    }
+    if (body.events !== undefined) {
+      const events = stringArray(body.events);
+      if (events === null) return c.json({ error: "invalid_request", field: "events" }, 400);
+      sets.push("events = ?");
+      params.push(JSON.stringify(events));
+    }
+    if (body.secret !== undefined) {
+      if (!isNonEmptyString(body.secret)) {
+        return c.json({ error: "invalid_request", field: "secret" }, 400);
+      }
+      sets.push("encrypted_secret = ?");
+      params.push(await encryptSecret(deps.encryptionKey, body.secret));
+    }
+    if (body.enabled !== undefined) {
+      if (typeof body.enabled !== "boolean") {
+        return c.json({ error: "invalid_request", field: "enabled" }, 400);
+      }
+      sets.push("enabled = ?");
+      params.push(body.enabled);
+    }
+    if (sets.length === 0) return c.json({ error: "invalid_request" }, 400);
+    params.push(id, tenant.id);
+    await db.run(
+      `UPDATE outbound_webhooks SET ${sets.join(", ")} WHERE id = ? AND tenant_id = ?`,
+      params,
+    );
+    const updated = await db.get<OutboundWebhookRow>(
+      "SELECT id, tenant_id, name, url, events, encrypted_secret, enabled, created_at FROM outbound_webhooks WHERE id = ?",
+      [id],
+    );
+    await audit(c, "outbound_webhook.updated", "outbound_webhook", id);
+    return c.json({ item: serializeWebhook(updated!) });
+  });
+
+  app.delete("/outbound-webhooks/:id", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const result = await db.run(
+      "DELETE FROM outbound_webhooks WHERE id = ? AND tenant_id = ?",
+      [id, tenant.id],
+    );
+    if (result.changes === 0) return c.json({ error: "not_found" }, 404);
+    await audit(c, "outbound_webhook.deleted", "outbound_webhook", id);
+    return c.json({ id, deleted: true });
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Audit logs                                                       */
+  /* ---------------------------------------------------------------- */
+
+  app.get("/audit-logs", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const clauses = ["tenant_id = ?"];
+    const params: unknown[] = [tenant.id];
+    const action = c.req.query("action");
+    const resourceType = c.req.query("resource_type");
+    const resourceId = c.req.query("resource_id");
+    if (action) {
+      clauses.push("action = ?");
+      params.push(action);
+    }
+    if (resourceType) {
+      clauses.push("resource_type = ?");
+      params.push(resourceType);
+    }
+    if (resourceId) {
+      clauses.push("resource_id = ?");
+      params.push(resourceId);
+    }
+    const limitRaw = Number.parseInt(c.req.query("limit") ?? "50", 10);
+    const offsetRaw = Number.parseInt(c.req.query("offset") ?? "0", 10);
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 200) : 50;
+    const offset = Number.isFinite(offsetRaw) ? Math.max(offsetRaw, 0) : 0;
+    params.push(limit, offset);
+    const rows = await db.all<AuditLogRow>(
+      `SELECT id, tenant_id, actor_id, actor_type, action, resource_type, resource_id, detail, created_at
+       FROM audit_logs WHERE ${clauses.join(" AND ")}
+       ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      params,
+    );
+    return c.json({
+      items: rows.map((row) => ({
+        ...row,
+        detail: row.detail ? safeJsonParse<unknown>(row.detail, row.detail) : null,
+      })),
+      limit,
+      offset,
+    });
+  });
+
+  return app;
+}

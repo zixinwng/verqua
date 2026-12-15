@@ -1,0 +1,172 @@
+import {
+  boolean,
+  index,
+  pgTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+
+export const DEFAULT_ENABLED_MODULES_JSON =
+  '["eval","cases","rules","experiments"]';
+
+/* ------------------------------------------------------------------ */
+/* PostgreSQL mirror of schema.sqlite.ts (platform-owned tables).     */
+/* ------------------------------------------------------------------ */
+
+export const tenants = pgTable("tenants", {
+  id: text("id").primaryKey(),
+  slug: text("slug").notNull(),
+  name: text("name").notNull(),
+  enabledModules: text("enabled_modules")
+    .notNull()
+    .default(DEFAULT_ENABLED_MODULES_JSON),
+  settings: text("settings").notNull().default("{}"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const users = pgTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("users_email_unique").on(t.email)],
+);
+
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    role: text("role").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("memberships_tenant_user_unique").on(t.tenantId, t.userId),
+    index("memberships_user_id_idx").on(t.userId),
+  ],
+);
+
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    tokenPrefix: text("token_prefix").notNull(),
+    scopes: text("scopes").notNull().default("[]"),
+    expiresAt: text("expires_at"),
+    revokedAt: text("revoked_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("api_tokens_token_hash_unique").on(t.tokenHash),
+    index("api_tokens_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    actorId: text("actor_id"),
+    actorType: text("actor_type").notNull(),
+    action: text("action").notNull(),
+    resourceType: text("resource_type").notNull(),
+    resourceId: text("resource_id"),
+    detail: text("detail"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("audit_logs_tenant_created_idx").on(t.tenantId, t.createdAt),
+    index("audit_logs_tenant_action_idx").on(t.tenantId, t.action),
+  ],
+);
+
+export const connectors = pgTable(
+  "connectors",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    name: text("name").notNull(),
+    type: text("type").notNull(),
+    configJson: text("config_json").notNull().default("{}"),
+    encryptedSecrets: text("encrypted_secrets"),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("connectors_tenant_id_idx").on(t.tenantId)],
+);
+
+export const llmProviders = pgTable(
+  "llm_providers",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    name: text("name").notNull(),
+    kind: text("kind").notNull(),
+    baseUrl: text("base_url"),
+    model: text("model").notNull(),
+    encryptedApiKey: text("encrypted_api_key"),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("llm_providers_tenant_id_idx").on(t.tenantId)],
+);
+
+export const outboundWebhooks = pgTable(
+  "outbound_webhooks",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    name: text("name").notNull(),
+    url: text("url").notNull(),
+    events: text("events").notNull().default("[]"),
+    encryptedSecret: text("encrypted_secret").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("outbound_webhooks_tenant_id_idx").on(t.tenantId)],
+);
+
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    deliveryId: text("delivery_id").notNull(),
+    source: text("source").notNull(),
+    event: text("event").notNull(),
+    status: text("status").notNull(),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("webhook_deliveries_tenant_source_delivery_unique").on(
+      t.tenantId,
+      t.source,
+      t.deliveryId,
+    ),
+  ],
+);

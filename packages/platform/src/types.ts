@@ -1,0 +1,168 @@
+import type { EnabledModule } from "@verqua/shared";
+
+export type Role = "owner" | "admin" | "editor" | "viewer";
+
+export type MembershipRole = Role;
+export type ConnectorType = "demo" | "rest_json" | "elasticsearch" | "opensearch";
+
+export const ROLES: readonly Role[] = ["owner", "admin", "editor", "viewer"] as const;
+
+export const ROLE_LEVEL: Record<Role, number> = {
+  owner: 4,
+  admin: 3,
+  editor: 2,
+  viewer: 1,
+};
+
+export interface AuthActor {
+  type: "user" | "token";
+  id: string;
+  tenantId: string;
+  userId?: string;
+  role?: Role;
+  scopes?: string[];
+}
+
+export interface Tenant {
+  id: string;
+  slug: string;
+  name: string;
+  enabled_modules: EnabledModule[];
+  settings: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SerializedUser {
+  id: string;
+  email: string;
+  name: string;
+  created_at: string;
+}
+
+export interface TenantRow {
+  id: string;
+  slug: string;
+  name: string;
+  enabled_modules: string;
+  settings: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserRow {
+  id: string;
+  email: string;
+  name: string;
+  password_hash: string;
+  created_at: string;
+}
+
+export interface MembershipRow {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  role: Role;
+  created_at: string;
+}
+
+export interface ApiTokenRow {
+  id: string;
+  tenant_id: string;
+  name: string;
+  token_hash: string;
+  token_prefix: string;
+  scopes: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface AuditLogRow {
+  id: string;
+  tenant_id: string;
+  actor_id: string | null;
+  actor_type: string;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  detail: string | null;
+  created_at: string;
+}
+
+export interface ConnectorRow {
+  id: string;
+  tenant_id: string;
+  name: string;
+  type: "demo" | "rest_json" | "elasticsearch" | "opensearch";
+  config_json: string;
+  encrypted_secrets: string | null;
+  is_default: number | boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LlmProviderRow {
+  id: string;
+  tenant_id: string;
+  name: string;
+  kind: "openai_compatible" | "workers_ai";
+  base_url: string | null;
+  model: string;
+  encrypted_api_key: string | null;
+  is_default: number | boolean;
+  created_at: string;
+}
+
+export interface OutboundWebhookRow {
+  id: string;
+  tenant_id: string;
+  name: string;
+  url: string;
+  events: string;
+  encrypted_secret: string;
+  enabled: number | boolean;
+  created_at: string;
+}
+
+export interface WebhookDeliveryRow {
+  id: string;
+  tenant_id: string;
+  delivery_id: string;
+  source: string;
+  event: string;
+  status: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function parseEnabledModules(raw: string | null | undefined): EnabledModule[] {
+  const parsed = safeJsonParse<unknown>(raw, []);
+  if (!Array.isArray(parsed)) return [];
+  const valid = new Set<string>(["eval", "cases", "rules", "experiments"]);
+  return parsed.filter(
+    (value): value is EnabledModule => typeof value === "string" && valid.has(value),
+  );
+}
+
+export function serializeTenant(row: TenantRow): Tenant {
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    enabled_modules: parseEnabledModules(row.enabled_modules),
+    settings: safeJsonParse<Record<string, unknown>>(row.settings, {}),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
