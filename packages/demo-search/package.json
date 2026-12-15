@@ -1,0 +1,21 @@
+{
+  "name": "@verqua/demo-search",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Built-in demo search engine and seeded catalog.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --passWithNoTests"
+  }
+}
