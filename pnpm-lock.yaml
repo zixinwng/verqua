@@ -59,9 +59,38 @@ importers:
         specifier: workspace:*
         version: link:../runtime
 
-  packages/eval: {}
+  packages/eval:
+    dependencies:
+      '@verqua/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@verqua/shared':
+        specifier: workspace:*
+        version: link:../shared
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@types/better-sqlite3@7.6.13)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(pg@8.23.1)
+      hono:
+        specifier: ^5.0.2
+        version: 5.0.3
 
-  packages/experiments: {}
+  packages/experiments:
+    dependencies:
+      '@verqua/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@verqua/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@verqua/shared':
+        specifier: workspace:*
+        version: link:../shared
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@types/better-sqlite3@7.6.13)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(pg@8.23.1)
+      hono:
+        specifier: ^5.0.2
+        version: 5.0.3
 
   packages/mcp: {}
 

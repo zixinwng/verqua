@@ -16,6 +16,13 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@verqua/platform": "workspace:*",
+    "@verqua/runtime": "workspace:*",
+    "@verqua/shared": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.2"
   }
 }

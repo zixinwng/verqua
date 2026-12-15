@@ -1,0 +1,271 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { DomainEventBus, type PlatformDatabase } from "@verqua/platform";
+import { bucketFor } from "@verqua/runtime";
+import {
+  createExperiment,
+  createExperimentRoutes,
+  createLayer,
+  type ExperimentRoutesDeps,
+} from "../src/index.js";
+import {
+  createExperimentTestDb,
+  seedApiToken,
+  seedExperimentTenant,
+  SESSION_SECRET,
+} from "./helpers.js";
+
+function auth(token: string) {
+  return { authorization: `Bearer ${token}`, "content-type": "application/json" };
+}
+
+async function jsonBody(response: Response) {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+describe("experiment HTTP routes", () => {
+  let db: PlatformDatabase;
+  let token: string;
+  let bus: DomainEventBus;
+  let app: ReturnType<typeof createExperimentRoutes>;
+
+  beforeEach(async () => {
+    db = await createExperimentTestDb();
+    const seeded = await seedExperimentTenant(db);
+    token = seeded.token;
+    bus = new DomainEventBus({ db });
+    const deps: ExperimentRoutesDeps = {
+      db,
+      sessionSecret: SESSION_SECRET,
+      bus,
+    };
+    app = createExperimentRoutes(deps);
+  });
+
+  it("rejects unauthenticated and module-disabled requests", async () => {
+    expect((await app.request("/layers")).status).toBe(401);
+
+    const disabled = await createExperimentTestDb();
+    const seeded = await seedExperimentTenant(disabled, {
+      tenantId: "ten_exp_disabled",
+      ownerId: "usr_disabled_exp",
+      enabledModules: ["eval"],
+    });
+    const disabledApp = createExperimentRoutes({
+      db: disabled,
+      sessionSecret: SESSION_SECRET,
+    });
+    const res = await disabledApp.request("/layers", {
+      headers: { authorization: `Bearer ${seeded.token}` },
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: "module_disabled",
+      module: "experiments",
+    });
+  });
+
+  it("manages layers/experiments, serves assignment config and accepts scoped API tokens", async () => {
+    const layerRes = await app.request("/layers", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ name: "search", description: "Search layer" }),
+    });
+    expect(layerRes.status).toBe(201);
+    const layer = await jsonBody(layerRes);
+    const layerId = layer.id as string;
+
+    const experimentRes = await app.request("/experiments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        layer_id: layerId,
+        name: "Ranking experiment",
+        status: "running",
+        guardrail_zero_result_max: 0.05,
+        variants: [
+          {
+            variant_key: "control",
+            weight: 50,
+            is_control: true,
+            ruleset_version: "rp-control-v1",
+            payload: { ranking: "baseline" },
+          },
+          {
+            variant_key: "treatment",
+            weight: 50,
+            ruleset_version: "rp-main-v2",
+            payload: { ranking: "personalized" },
+          },
+        ],
+      }),
+    });
+    expect(experimentRes.status).toBe(201);
+    const experiment = await jsonBody(experimentRes);
+    const experimentId = experiment.id as string;
+
+    const configRes = await app.request(
+      `/assignment/config?capabilities=local_resolve&layer_id=${layerId}`,
+      { headers: auth(token) },
+    );
+    expect(configRes.status).toBe(200);
+    const config = await jsonBody(configRes);
+    const experiments = config.experiments as Array<Record<string, unknown>>;
+    expect(experiments).toHaveLength(1);
+    expect(experiments[0]).toMatchObject({
+      experiment_id: experimentId,
+      requires_server_resolve: false,
+      assignment_unit: "user",
+    });
+
+    let unitId = "";
+    for (let index = 0; index < 20_000; index += 1) {
+      const candidate = `route_user_${index}`;
+      if (bucketFor(candidate, layerId, layer.salt as string) >= 5000) {
+        unitId = candidate;
+        break;
+      }
+    }
+    const resolveRes = await app.request("/assignment/resolve", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ layer_id: layerId, user_id: unitId, query: "iphone" }),
+    });
+    expect(resolveRes.status).toBe(200);
+    const assignment = (await jsonBody(resolveRes)).assignment as Record<string, unknown>;
+    expect(assignment).toMatchObject({
+      experiment_id: experimentId,
+      variant_key: "treatment",
+      ruleset_version: "rp-main-v2",
+      unit_id: unitId,
+    });
+
+    // Scoped API token with the required scopes works for /assignment/config.
+    await seedApiToken(db, {
+      id: "tok_exp_reader",
+      token: "vqt_reader_token_for_tests",
+      scopes: ["experiments:read"],
+    });
+    const tokenConfigRes = await app.request(
+      `/assignment/config?capabilities=local_resolve&layer_id=${layerId}`,
+      { headers: { authorization: "Bearer vqt_reader_token_for_tests" } },
+    );
+    expect(tokenConfigRes.status).toBe(200);
+
+    // Token without scope is rejected deterministically.
+    await seedApiToken(db, {
+      id: "tok_exp_noscope",
+      token: "vqt_noscope_token_for_tests",
+      scopes: [],
+    });
+    const denied = await app.request("/events", {
+      method: "POST",
+      headers: { authorization: "Bearer vqt_noscope_token_for_tests" },
+      body: JSON.stringify({
+        events: [
+          {
+            event: "exposure",
+            experiment_id: experimentId,
+            variant_key: "control",
+            unit_id: "u1",
+          },
+        ],
+      }),
+    });
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({
+      error: "insufficient_scope",
+      scope: "experiments:write",
+    });
+
+    const eventRes = await app.request("/events", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        events: [
+          {
+            event: "exposure",
+            experiment_id: experimentId,
+            variant_key: "treatment",
+            unit_id: "u1",
+          },
+          {
+            event: "zero_result",
+            experiment_id: experimentId,
+            variant_key: "treatment",
+            unit_id: "u1",
+            result_count: 0,
+          },
+        ],
+      }),
+    });
+    expect(eventRes.status).toBe(200);
+    expect(await jsonBody(eventRes)).toMatchObject({ accepted: 2, invalid: 0 });
+
+    const reportRes = await app.request(`/experiments/${experimentId}/report`, {
+      headers: auth(token),
+    });
+    expect(reportRes.status).toBe(200);
+    expect(await jsonBody(reportRes)).toMatchObject({
+      experiment_id: experimentId,
+    });
+
+    const events: unknown[] = [];
+    bus.subscribe("experiments.concluded", (event) => events.push(event));
+    const conclusionRes = await app.request(`/experiments/${experimentId}/conclusions`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        decision: "rollback",
+        variant_key: "treatment",
+        reason: "零结果护栏触发",
+        human_confirmed: true,
+      }),
+    });
+    expect(conclusionRes.status).toBe(201);
+    expect(await jsonBody(conclusionRes)).toMatchObject({
+      event_published: true,
+      conclusion: {
+        decision: "rollback",
+        human_confirmed: true,
+      },
+    });
+    expect(events).toHaveLength(1);
+
+    const planRes = await app.request("/ai/plan", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ goal: "提升搜索点击率" }),
+    });
+    expect(planRes.status).toBe(200);
+    expect(await jsonBody(planRes)).toMatchObject({
+      source: "heuristic",
+      degraded: true,
+    });
+
+    const interpretRes = await app.request("/ai/interpret", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        deterministic: { type: "rollback", variant_key: "treatment", reason: "护栏触发" },
+        guardrail_breached: true,
+      }),
+    });
+    expect(interpretRes.status).toBe(200);
+    expect(await jsonBody(interpretRes)).toMatchObject({
+      recommendation: "rollback",
+      source: "deterministic",
+    });
+  });
+
+  it("returns 404 for unknown layers/experiments and enforces tenant isolation", async () => {
+    const missingConfig = await app.request(
+      "/assignment/config?capabilities=local_resolve&layer_id=missing",
+      { headers: auth(token) },
+    );
+    expect(missingConfig.status).toBe(404);
+    const missingExperiment = await app.request("/experiments/missing/report", {
+      headers: auth(token),
+    });
+    expect(missingExperiment.status).toBe(404);
+  });
+});

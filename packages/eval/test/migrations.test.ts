@@ -1,0 +1,142 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { getTableConfig as getPgTableConfig } from "drizzle-orm/pg-core";
+import { getTableConfig as getSqliteTableConfig } from "drizzle-orm/sqlite-core";
+import * as evalIndex from "../src/index.js";
+import * as pgSchemaModule from "../src/db/schema.pg.js";
+import * as sqliteSchemaModule from "../src/db/schema.sqlite.js";
+import { createEvalTestDb } from "./helpers.js";
+
+const packageRoot = fileURLToPath(new URL("..", import.meta.url));
+
+const EXPECTED_TABLES = [
+  "eval_projects",
+  "eval_rounds",
+  "eval_queries",
+  "eval_items",
+  "eval_judgments",
+  "eval_gold_labels",
+  "eval_calibration_runs",
+  "eval_gate_runs",
+];
+
+function parseSql(sql: string) {
+  const tables = new Map<string, Map<string, string>>();
+  const tableRe = /CREATE TABLE IF NOT EXISTS "([^"]+)" \(([\s\S]*?)\);/gu;
+  let match: RegExpExecArray | null;
+  while ((match = tableRe.exec(sql)) !== null) {
+    const [, tableName, body] = match;
+    const columns = new Map<string, string>();
+    for (const rawLine of body!.split("\n")) {
+      const line = rawLine.trim().replace(/,$/u, "");
+      if (!line) continue;
+      const col = /^"([^"]+)"\s+([a-zA-Z]+)/u.exec(line);
+      if (col) columns.set(col[1]!, col[2]!.toLowerCase());
+    }
+    tables.set(tableName!, columns);
+  }
+  const indexes = new Set<string>();
+  const idxRe = /CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "([^"]+)"/gu;
+  while ((match = idxRe.exec(sql)) !== null) indexes.add(match[1]!);
+  return { tables, indexes };
+}
+
+function extractSchemaTables(
+  schemaModule: Record<string, unknown>,
+  getTableConfig: (value: unknown) => {
+    name?: string;
+    columns?: Array<{ name: string; getSQLType: () => string }>;
+    indexes?: Array<{ config?: { name?: string } }>;
+  },
+) {
+  const tables = new Map<string, Map<string, string>>();
+  const indexes = new Set<string>();
+  for (const value of Object.values(schemaModule)) {
+    if (!value || typeof value !== "object") continue;
+    let config: ReturnType<typeof getTableConfig>;
+    try {
+      config = getTableConfig(value);
+    } catch {
+      continue;
+    }
+    if (!config.name || !Array.isArray(config.columns)) continue;
+    const columns = new Map<string, string>();
+    for (const column of config.columns) {
+      columns.set(column.name, column.getSQLType().toLowerCase().split(/\s+/u)[0]!);
+    }
+    tables.set(config.name, columns);
+    for (const index of config.indexes ?? []) {
+      if (index.config?.name) indexes.add(index.config.name);
+    }
+  }
+  return { tables, indexes };
+}
+
+describe("eval dual-dialect schema and migrations", () => {
+  it("keeps inline migration constants in sync with canonical SQL files", () => {
+    const sqliteFile = readFileSync(`${packageRoot}/drizzle/0001_init.sql`, "utf8");
+    const pgFile = readFileSync(`${packageRoot}/drizzle-pg/0001_init.sql`, "utf8");
+    expect(evalIndex.EVAL_SQLITE_INIT_SQL.trim()).toBe(sqliteFile.trim());
+    expect(evalIndex.EVAL_PG_INIT_SQL.trim()).toBe(pgFile.trim());
+    for (const table of EXPECTED_TABLES) {
+      expect(sqliteFile).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`);
+      expect(pgFile).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`);
+    }
+  });
+
+  it("matches Drizzle schema tables/columns against both migration SQL files", () => {
+    const sqliteSchema = extractSchemaTables(sqliteSchemaModule, getSqliteTableConfig);
+    const pgSchemaTables = extractSchemaTables(pgSchemaModule, getPgTableConfig);
+    const sqliteSql = parseSql(readFileSync(`${packageRoot}/drizzle/0001_init.sql`, "utf8"));
+    const pgSql = parseSql(readFileSync(`${packageRoot}/drizzle-pg/0001_init.sql`, "utf8"));
+
+    const expected = [...EXPECTED_TABLES].sort();
+    expect([...sqliteSchema.tables.keys()].sort()).toEqual(expected);
+    expect([...pgSchemaTables.tables.keys()].sort()).toEqual(expected);
+    expect([...sqliteSql.tables.keys()].sort()).toEqual(expected);
+    expect([...pgSql.tables.keys()].sort()).toEqual(expected);
+
+    for (const table of expected) {
+      const schemaCols = [...sqliteSchema.tables.get(table)!.keys()].sort();
+      expect(schemaCols).toEqual([...sqliteSql.tables.get(table)!.keys()].sort());
+      expect(schemaCols).toEqual([...pgSchemaTables.tables.get(table)!.keys()].sort());
+      expect(schemaCols).toEqual([...pgSql.tables.get(table)!.keys()].sort());
+      const schemaTypes = sqliteSchema.tables.get(table)!;
+      const pgTypes = pgSchemaTables.tables.get(table)!;
+      for (const col of schemaCols) {
+        const pgType = pgTypes.get(col)!;
+        const sqliteType = schemaTypes.get(col)!;
+        expect(
+          pgType === sqliteType ||
+            (pgType === "boolean" && sqliteType === "integer") ||
+            (pgType === "integer" && sqliteType === "integer"),
+        ).toBe(true);
+      }
+    }
+    expect([...sqliteSchema.indexes].sort()).toEqual([...sqliteSql.indexes].sort());
+    expect([...pgSchemaTables.indexes].sort()).toEqual([...pgSql.indexes].sort());
+  });
+
+  it("applies SQLite migrations idempotently and enforces tenant foreign keys", async () => {
+    const db = await createEvalTestDb();
+    await evalIndex.applyEvalMigrations(db);
+    const tables = await db.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+    );
+    expect(tables.map((row) => row.name)).toEqual(
+      expect.arrayContaining(EXPECTED_TABLES),
+    );
+
+    const at = "2026-12-15T00:00:00.000Z";
+    await expect(
+      db.run(
+        `INSERT INTO eval_projects
+          (id, tenant_id, name, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ["p1", "missing_tenant", "P", 4, "[]", 0.1, "{}", at, at],
+      ),
+    ).rejects.toThrow();
+    await db.close();
+  });
+});

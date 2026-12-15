@@ -1,0 +1,114 @@
+CREATE TABLE IF NOT EXISTS "exp_layers" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "name" text NOT NULL,
+  "description" text,
+  "salt" text NOT NULL,
+  "allocation_version" integer NOT NULL DEFAULT 0,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "exp_layers_tenant_name_unique" ON "exp_layers" ("tenant_id", "name");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "exp_experiments" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "layer_id" text NOT NULL REFERENCES "exp_layers"("id"),
+  "name" text NOT NULL,
+  "description" text,
+  "status" text NOT NULL DEFAULT 'draft',
+  "range_start" integer NOT NULL DEFAULT 0,
+  "range_end" integer NOT NULL DEFAULT 10000,
+  "unallocated" text NOT NULL DEFAULT 'control',
+  "assignment_unit" text NOT NULL DEFAULT 'user',
+  "targeting" text NOT NULL DEFAULT '{}',
+  "trigger" text NOT NULL DEFAULT '{"type":"always"}',
+  "query_set" text,
+  "config_version" integer NOT NULL DEFAULT 1,
+  "guardrail_zero_result_max" real,
+  "decision" text,
+  "created_by" text,
+  "started_at" text,
+  "concluded_at" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_experiments_tenant_layer_status_idx" ON "exp_experiments" ("tenant_id", "layer_id", "status");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "exp_variants" (
+  "id" text PRIMARY KEY NOT NULL,
+  "experiment_id" text NOT NULL REFERENCES "exp_experiments"("id"),
+  "variant_key" text NOT NULL,
+  "name" text NOT NULL,
+  "sub_start" integer NOT NULL,
+  "sub_end" integer NOT NULL,
+  "is_control" integer NOT NULL DEFAULT 0,
+  "ruleset_version" text,
+  "payload" text NOT NULL DEFAULT '{}',
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "exp_variants_experiment_variant_key_unique" ON "exp_variants" ("experiment_id", "variant_key");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_variants_experiment_id_idx" ON "exp_variants" ("experiment_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "exp_events" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "experiment_id" text NOT NULL REFERENCES "exp_experiments"("id"),
+  "variant_key" text,
+  "event_name" text NOT NULL,
+  "unit_id" text NOT NULL,
+  "event_id" text,
+  "config_version" integer,
+  "ruleset_version" text,
+  "query_hash" text,
+  "trace_id" text,
+  "rank" integer,
+  "item_id" text,
+  "result_count" integer,
+  "took_ms" integer,
+  "props" text NOT NULL DEFAULT '{}',
+  "context" text NOT NULL DEFAULT '{}',
+  "occurred_at" text NOT NULL,
+  "received_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "exp_events_tenant_event_id_unique" ON "exp_events" ("tenant_id", "event_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_events_experiment_event_variant_idx" ON "exp_events" ("experiment_id", "event_name", "variant_key");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "exp_alerts" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "experiment_id" text NOT NULL REFERENCES "exp_experiments"("id"),
+  "alert_type" text NOT NULL,
+  "severity" text NOT NULL DEFAULT 'warning',
+  "variant_key" text,
+  "message" text NOT NULL,
+  "details" text NOT NULL DEFAULT '{}',
+  "suggested_conclusion" text,
+  "status" text NOT NULL DEFAULT 'open',
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_alerts_experiment_status_idx" ON "exp_alerts" ("experiment_id", "status");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "exp_conclusions" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "experiment_id" text NOT NULL REFERENCES "exp_experiments"("id"),
+  "decision" text NOT NULL,
+  "variant_key" text,
+  "ruleset_version" text,
+  "reason" text NOT NULL,
+  "human_confirmed" integer NOT NULL DEFAULT 0,
+  "decided_by" text,
+  "evidence" text NOT NULL DEFAULT '{}',
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_conclusions_experiment_created_idx" ON "exp_conclusions" ("experiment_id", "created_at");

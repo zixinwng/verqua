@@ -1,0 +1,746 @@
+import { randomId, type DomainEventBus, type PlatformDatabase, type PublishEventResult } from "@verqua/platform";
+import { sha256Hex } from "@verqua/shared";
+import { EvalError } from "./errors.js";
+import { productFingerprint, queryHash } from "./fingerprint.js";
+import { findLowScoreQueries } from "./low-score.js";
+import { getProject, type EvalProject } from "./projects.js";
+import {
+  filterLlmSymptomTags,
+  parseSymptomTagList,
+  parseSymptomTagsConfig,
+  validateHumanSymptomTags,
+} from "./symptom-tags.js";
+import { maybeCompleteGateForRound } from "./gates/completion.js";
+
+export type EvalRoundStatus = "draft" | "rating" | "arbitrating" | "done" | "collecting";
+export type JudgmentSource = "human" | "arbitration" | "llm" | "reused" | "resample";
+
+export interface EvalRoundRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  status: EvalRoundStatus;
+  mode: string;
+  config: string;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface EvalQueryRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  text: string;
+  query_hash: string;
+  category: string | null;
+  daily_pv: number | null;
+  created_at: string;
+}
+
+export interface EvalItemRow {
+  id: string;
+  tenant_id: string;
+  round_id: string;
+  query_id: string;
+  item_id: string;
+  title: string;
+  category: string | null;
+  image_url: string | null;
+  price: string | null;
+  attrs: string | null;
+  rank: number;
+  fingerprint: string;
+  created_at: string;
+}
+
+export interface EvalJudgmentRow {
+  id: string;
+  tenant_id: string;
+  round_id: string;
+  query_id: string;
+  item_row_id: string;
+  source: JudgmentSource;
+  grade: number;
+  reason: string | null;
+  confidence: number | null;
+  symptom_tags: string;
+  annotator_id: string | null;
+  llm_config_id: string | null;
+  created_at: string;
+}
+
+export interface EvalJudgment {
+  id: string;
+  tenant_id: string;
+  round_id: string;
+  query_id: string;
+  item_row_id: string;
+  source: JudgmentSource;
+  grade: number;
+  reason: string | null;
+  confidence: number | null;
+  symptom_tags: string[];
+  annotator_id: string | null;
+  llm_config_id: string | null;
+  created_at: string;
+}
+
+export interface EvalRoundDetail {
+  round: EvalRoundRow;
+  queries: Array<EvalQueryRow & { items: EvalItemRow[] }>;
+}
+
+export interface RoundInputItem {
+  item_id: string;
+  title: string;
+  category?: string | null;
+  image_url?: string | null;
+  price?: string | number | null;
+  attrs?: unknown;
+  rank: number;
+}
+
+export interface RoundInputQuery {
+  query: string;
+  category?: string | null;
+  daily_pv?: number | null;
+  items?: RoundInputItem[];
+}
+
+export interface CreateRoundInput {
+  name: string;
+  mode?: string;
+  config?: Record<string, unknown>;
+  status?: EvalRoundStatus;
+  queries: RoundInputQuery[];
+}
+
+export interface SubmitJudgmentInput {
+  tenantId: string;
+  roundId: string;
+  itemRowId: string;
+  grade: number;
+  reason?: string | null;
+  source?: JudgmentSource;
+  symptomTags?: unknown;
+  annotatorId?: string | null;
+  confidence?: number | null;
+  llmConfigId?: string | null;
+  now?: Date;
+}
+
+export interface CompleteRoundDeps {
+  bus?: DomainEventBus;
+  now?: () => Date;
+}
+
+export function serializeJudgment(row: EvalJudgmentRow): EvalJudgment {
+  return {
+    ...row,
+    symptom_tags: parseSymptomTagList(row.symptom_tags),
+  };
+}
+
+export async function getRoundRow(
+  db: PlatformDatabase,
+  tenantId: string,
+  roundId: string,
+): Promise<EvalRoundRow | null> {
+  return (
+    (await db.get<EvalRoundRow>(
+      `SELECT id, tenant_id, project_id, name, status, mode, config, created_at, completed_at
+       FROM eval_rounds WHERE id = ? AND tenant_id = ?`,
+      [roundId, tenantId],
+    )) ?? null
+  );
+}
+
+export async function getRound(
+  db: PlatformDatabase,
+  tenantId: string,
+  roundId: string,
+): Promise<EvalRoundDetail | null> {
+  const round = await getRoundRow(db, tenantId, roundId);
+  if (!round) return null;
+  const queries = await db.all<EvalQueryRow>(
+    `SELECT id, tenant_id, project_id, text, query_hash, category, daily_pv, created_at
+     FROM eval_queries WHERE project_id = ? ORDER BY created_at ASC, id ASC`,
+    [round.project_id],
+  );
+  const items = await db.all<EvalItemRow>(
+    `SELECT id, tenant_id, round_id, query_id, item_id, title, category, image_url, price, attrs, rank, fingerprint, created_at
+     FROM eval_items WHERE round_id = ? ORDER BY query_id ASC, rank ASC, id ASC`,
+    [roundId],
+  );
+  const itemsByQuery = new Map<string, EvalItemRow[]>();
+  for (const item of items) {
+    const list = itemsByQuery.get(item.query_id) ?? [];
+    list.push(item);
+    itemsByQuery.set(item.query_id, list);
+  }
+  // Only queries with items in this round or queries explicitly tied to it
+  // should surface. Use eval_items + gate query metadata to identify them.
+  const queryIds = new Set(items.map((item) => item.query_id));
+  try {
+    const parsed = JSON.parse(round.config) as {
+      gate_queries?: Array<{ query_id?: string }>;
+      query_ids?: unknown;
+    };
+    if (Array.isArray(parsed.gate_queries)) {
+      for (const entry of parsed.gate_queries) {
+        if (typeof entry?.query_id === "string") queryIds.add(entry.query_id);
+      }
+    }
+    if (Array.isArray(parsed.query_ids)) {
+      for (const id of parsed.query_ids) {
+        if (typeof id === "string") queryIds.add(id);
+      }
+    }
+  } catch {
+    // Ignore malformed legacy config.
+  }
+  const visibleQueries =
+    round.config !== "{}" || queryIds.size > 0
+      ? queries.filter((query) => queryIds.has(query.id))
+      : queries;
+  return {
+    round,
+    queries: visibleQueries.map((query) => ({
+      ...query,
+      items: itemsByQuery.get(query.id) ?? [],
+    })),
+  };
+}
+
+export async function ensureQuery(
+  db: PlatformDatabase,
+  input: {
+    tenantId: string;
+    projectId: string;
+    text: string;
+    category?: string | null;
+    dailyPv?: number | null;
+    now?: string;
+  },
+): Promise<EvalQueryRow> {
+  const hash = queryHash(input.text);
+  const existing = await db.get<EvalQueryRow>(
+    `SELECT id, tenant_id, project_id, text, query_hash, category, daily_pv, created_at
+     FROM eval_queries WHERE project_id = ? AND query_hash = ?`,
+    [input.projectId, hash],
+  );
+  if (existing) return existing;
+  const row: EvalQueryRow = {
+    id: randomId("evq"),
+    tenant_id: input.tenantId,
+    project_id: input.projectId,
+    text: input.text,
+    query_hash: hash,
+    category: input.category ?? null,
+    daily_pv: input.dailyPv ?? null,
+    created_at: input.now ?? new Date().toISOString(),
+  };
+  await db.run(
+    `INSERT INTO eval_queries
+      (id, tenant_id, project_id, text, query_hash, category, daily_pv, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      row.id,
+      row.tenant_id,
+      row.project_id,
+      row.text,
+      row.query_hash,
+      row.category,
+      row.daily_pv,
+      row.created_at,
+    ],
+  );
+  return row;
+}
+
+export async function insertRoundItems(
+  db: PlatformDatabase,
+  input: {
+    tenantId: string;
+    projectId: string;
+    roundId: string;
+    queryId: string;
+    project: EvalProject;
+    items: RoundInputItem[];
+    now?: string;
+  },
+): Promise<EvalItemRow[]> {
+  const rows: EvalItemRow[] = [];
+  for (const item of input.items) {
+    if (
+      typeof item.item_id !== "string" ||
+      item.item_id.trim() === "" ||
+      typeof item.title !== "string" ||
+      item.title.trim() === "" ||
+      !Number.isInteger(item.rank) ||
+      item.rank < 1
+    ) {
+      throw new EvalError(400, "invalid_request", "items require item_id, title and rank");
+    }
+    const attrs =
+      item.attrs === undefined || item.attrs === null
+        ? null
+        : typeof item.attrs === "string"
+          ? item.attrs
+          : JSON.stringify(item.attrs);
+    const price =
+      item.price === undefined || item.price === null
+        ? null
+        : typeof item.price === "number"
+          ? String(item.price)
+          : item.price;
+    const fingerprint = productFingerprint(input.project.fingerprint_fields, {
+      title: item.title,
+      category: item.category ?? null,
+      image_url: item.image_url ?? null,
+      price,
+      attrs,
+      item_id: item.item_id,
+    });
+    const row: EvalItemRow = {
+      id: randomId("evi"),
+      tenant_id: input.tenantId,
+      round_id: input.roundId,
+      query_id: input.queryId,
+      item_id: item.item_id,
+      title: item.title,
+      category: item.category ?? null,
+      image_url: item.image_url ?? null,
+      price,
+      attrs,
+      rank: item.rank,
+      fingerprint,
+      created_at: input.now ?? new Date().toISOString(),
+    };
+    await db.run(
+      `INSERT INTO eval_items
+        (id, tenant_id, round_id, query_id, item_id, title, category, image_url, price, attrs, rank, fingerprint, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        row.id,
+        row.tenant_id,
+        row.round_id,
+        row.query_id,
+        row.item_id,
+        row.title,
+        row.category,
+        row.image_url,
+        row.price,
+        row.attrs,
+        row.rank,
+        row.fingerprint,
+        row.created_at,
+      ],
+    );
+    rows.push(row);
+  }
+  return rows;
+}
+
+export async function createRound(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId: string,
+  input: CreateRoundInput,
+): Promise<EvalRoundDetail> {
+  const projectRow = await getProject(db, tenantId, projectId);
+  if (!projectRow) throw new EvalError(404, "not_found");
+  if (typeof input.name !== "string" || input.name.trim() === "") {
+    throw new EvalError(400, "invalid_request", "name is required");
+  }
+  if (!Array.isArray(input.queries)) {
+    throw new EvalError(400, "invalid_request", "queries must be an array");
+  }
+  const now = new Date().toISOString();
+  const round: EvalRoundRow = {
+    id: randomId("evr"),
+    tenant_id: tenantId,
+    project_id: projectId,
+    name: input.name.trim(),
+    status: input.status ?? "draft",
+    mode: input.mode ?? "human",
+    config: JSON.stringify(input.config ?? {}),
+    created_at: now,
+    completed_at: null,
+  };
+  await db.run(
+    `INSERT INTO eval_rounds
+      (id, tenant_id, project_id, name, status, mode, config, created_at, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      round.id,
+      round.tenant_id,
+      round.project_id,
+      round.name,
+      round.status,
+      round.mode,
+      round.config,
+      round.created_at,
+      round.completed_at,
+    ],
+  );
+  const project = projectRow;
+  const queries: Array<EvalQueryRow & { items: EvalItemRow[] }> = [];
+  for (const queryInput of input.queries) {
+    if (typeof queryInput.query !== "string" || queryInput.query.trim() === "") {
+      throw new EvalError(400, "invalid_request", "query text is required");
+    }
+    const queryRow = await ensureQuery(db, {
+      tenantId,
+      projectId,
+      text: queryInput.query,
+      category: queryInput.category ?? null,
+      dailyPv: queryInput.daily_pv ?? null,
+      now,
+    });
+    const items = await insertRoundItems(db, {
+      tenantId,
+      projectId,
+      roundId: round.id,
+      queryId: queryRow.id,
+      project,
+      items: queryInput.items ?? [],
+      now,
+    });
+    queries.push({ ...queryRow, items });
+  }
+  const storedConfig = {
+    ...(input.config ?? {}),
+    query_ids: queries.map((query) => query.id),
+  };
+  round.config = JSON.stringify(storedConfig);
+  await db.run(`UPDATE eval_rounds SET config = ? WHERE id = ? AND tenant_id = ?`, [
+    round.config,
+    round.id,
+    tenantId,
+  ]);
+  return { round, queries };
+}
+
+export async function submitJudgment(
+  db: PlatformDatabase,
+  input: SubmitJudgmentInput,
+): Promise<EvalJudgment> {
+  const round = await getRoundRow(db, input.tenantId, input.roundId);
+  if (!round) throw new EvalError(404, "not_found");
+  const projectRow = await getProject(db, input.tenantId, round.project_id);
+  if (!projectRow) throw new EvalError(404, "not_found");
+  const item = await db.get<EvalItemRow>(
+    `SELECT id, tenant_id, round_id, query_id, item_id, title, category, image_url, price, attrs, rank, fingerprint, created_at
+     FROM eval_items WHERE id = ? AND round_id = ?`,
+    [input.itemRowId, input.roundId],
+  );
+  if (!item) throw new EvalError(404, "not_found");
+
+  if (
+    typeof input.grade !== "number" ||
+    !Number.isInteger(input.grade) ||
+    input.grade < 0 ||
+    input.grade >= projectRow.grading_levels
+  ) {
+    throw new EvalError(400, "invalid_grade");
+  }
+  const source = input.source ?? "human";
+  if (!["human", "arbitration", "llm", "reused", "resample"].includes(source)) {
+    throw new EvalError(400, "invalid_request", "invalid judgment source");
+  }
+  const reason =
+    typeof input.reason === "string" && input.reason.trim() !== ""
+      ? input.reason.trim()
+      : null;
+  if (source !== "llm" && source !== "reused" && input.grade < 2 && reason === null) {
+    throw new EvalError(400, "reason_required");
+  }
+
+  const tagConfig = parseSymptomTagsConfig(projectRow.symptom_tags_config);
+  let tags: string[];
+  if (source === "llm" || source === "reused") {
+    tags = filterLlmSymptomTags(tagConfig, input.symptomTags).tags;
+  } else {
+    const validated = validateHumanSymptomTags(tagConfig, input.symptomTags, input.grade);
+    if (!validated.ok) throw new EvalError(400, validated.error);
+    tags = validated.tags;
+  }
+
+  const row: EvalJudgmentRow = {
+    id: randomId("evj"),
+    tenant_id: input.tenantId,
+    round_id: input.roundId,
+    query_id: item.query_id,
+    item_row_id: item.id,
+    source,
+    grade: input.grade,
+    reason,
+    confidence: input.confidence ?? null,
+    symptom_tags: JSON.stringify(tags),
+    annotator_id: input.annotatorId ?? null,
+    llm_config_id: input.llmConfigId ?? null,
+    created_at: (input.now ?? new Date()).toISOString(),
+  };
+  await db.run(
+    `INSERT INTO eval_judgments
+      (id, tenant_id, round_id, query_id, item_row_id, source, grade, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      row.id,
+      row.tenant_id,
+      row.round_id,
+      row.query_id,
+      row.item_row_id,
+      row.source,
+      row.grade,
+      row.reason,
+      row.confidence,
+      row.symptom_tags,
+      row.annotator_id,
+      row.llm_config_id,
+      row.created_at,
+    ],
+  );
+  return serializeJudgment(row);
+}
+
+export async function arbitrateItem(
+  db: PlatformDatabase,
+  input: Omit<SubmitJudgmentInput, "source"> & { arbitratorId?: string },
+): Promise<EvalJudgment> {
+  return submitJudgment(db, {
+    ...input,
+    source: "arbitration",
+    annotatorId: input.annotatorId ?? input.arbitratorId ?? null,
+  });
+}
+
+export interface ItemResolution {
+  status: "no_votes" | "needs_arbitration" | "agreed" | "arbitrated";
+  grade: number | null;
+  source: JudgmentSource | null;
+  judgments: EvalJudgment[];
+}
+
+/**
+ * Blind vote resolution for one item: arbitration overrules, two agreeing
+ * human votes settle, and disagreement requires blind arbitration.
+ */
+export async function resolveItemVotes(
+  db: PlatformDatabase,
+  roundId: string,
+  itemRowId: string,
+): Promise<ItemResolution> {
+  const rows = await db.all<EvalJudgmentRow>(
+    `SELECT id, tenant_id, round_id, query_id, item_row_id, source, grade, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at
+     FROM eval_judgments WHERE round_id = ? AND item_row_id = ? ORDER BY created_at ASC, id ASC`,
+    [roundId, itemRowId],
+  );
+  const judgments = rows.map(serializeJudgment);
+  if (judgments.length === 0) {
+    return { status: "no_votes", grade: null, source: null, judgments };
+  }
+  const arbitration = judgments.filter((judgment) => judgment.source === "arbitration");
+  if (arbitration.length > 0) {
+    const latest = arbitration[arbitration.length - 1]!;
+    return { status: "arbitrated", grade: latest.grade, source: latest.source, judgments };
+  }
+  const humans = judgments.filter(
+    (judgment) => judgment.source === "human" || judgment.source === "reused",
+  );
+  if (humans.length >= 2) {
+    const latestTwo = humans.slice(-2);
+    if (latestTwo[0]!.grade === latestTwo[1]!.grade) {
+      return {
+        status: "agreed",
+        grade: latestTwo[1]!.grade,
+        source: latestTwo[1]!.source,
+        judgments,
+      };
+    }
+    return { status: "needs_arbitration", grade: null, source: null, judgments };
+  }
+  const llm = judgments.filter((judgment) => judgment.source === "llm");
+  if (humans.length === 1) {
+    const latest = humans[humans.length - 1]!;
+    return { status: "agreed", grade: latest.grade, source: latest.source, judgments };
+  }
+  if (llm.length > 0) {
+    const latest = llm[llm.length - 1]!;
+    return { status: "agreed", grade: latest.grade, source: latest.source, judgments };
+  }
+  return { status: "no_votes", grade: null, source: null, judgments };
+}
+
+/** Deterministic QC sampling over eval item row ids using the project ratio. */
+export function selectQcItemIds(itemRowIds: string[], qcRatio: number): string[] {
+  if (qcRatio <= 0) return [];
+  if (qcRatio >= 1) return [...itemRowIds];
+  const threshold = Math.floor(qcRatio * 10_000);
+  return itemRowIds.filter((id) => {
+    const digest = sha256Hex(id);
+    const bucket = Number.parseInt(digest.slice(0, 8), 16) % 10_000;
+    return bucket < threshold;
+  });
+}
+
+export interface UpsertGoldLabelInput {
+  tenantId: string;
+  projectId: string;
+  queryId: string;
+  itemId: string;
+  grade: number;
+  fingerprint: string | null;
+  symptomTags: string[];
+  source: string;
+  now?: string;
+}
+
+export async function upsertGoldLabel(
+  db: PlatformDatabase,
+  input: UpsertGoldLabelInput,
+): Promise<void> {
+  const now = input.now ?? new Date().toISOString();
+  const existing = await db.get<{ id: string; version: number; grade: number; symptom_tags: string; fingerprint: string | null }>(
+    `SELECT id, version, grade, symptom_tags, fingerprint
+     FROM eval_gold_labels
+     WHERE project_id = ? AND query_id = ? AND item_id = ? AND active = ?
+     ORDER BY version DESC LIMIT 1`,
+    [input.projectId, input.queryId, input.itemId, true],
+  );
+  if (
+    existing &&
+    existing.grade === input.grade &&
+    existing.fingerprint === input.fingerprint &&
+    existing.symptom_tags === JSON.stringify(input.symptomTags)
+  ) {
+    return;
+  }
+  if (existing) {
+    await db.run(
+      `UPDATE eval_gold_labels SET active = ?, updated_at = ? WHERE id = ?`,
+      [false, now, existing.id],
+    );
+  }
+  const nextVersion = existing ? existing.version + 1 : 1;
+  await db.run(
+    `INSERT INTO eval_gold_labels
+      (id, tenant_id, project_id, query_id, item_id, grade, fingerprint, symptom_tags, source, version, active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      randomId("evg"),
+      input.tenantId,
+      input.projectId,
+      input.queryId,
+      input.itemId,
+      input.grade,
+      input.fingerprint,
+      JSON.stringify(input.symptomTags),
+      input.source,
+      nextVersion,
+      true,
+      now,
+      now,
+    ],
+  );
+}
+
+export interface CompleteRoundResult {
+  round: EvalRoundRow;
+  event: PublishEventResult<Record<string, unknown>> | null;
+}
+
+export async function completeRound(
+  db: PlatformDatabase,
+  deps: CompleteRoundDeps,
+  tenantId: string,
+  roundId: string,
+  options: { lowScoreMaxScore?: number } = {},
+): Promise<CompleteRoundResult> {
+  const round = await getRoundRow(db, tenantId, roundId);
+  if (!round) throw new EvalError(404, "not_found");
+  const now = deps.now ? deps.now() : new Date();
+  const nowIso = now.toISOString();
+
+  // Materialize gold labels from the resolved judgment state of each item.
+  const items = await db.all<EvalItemRow>(
+    `SELECT id, tenant_id, round_id, query_id, item_id, title, category, image_url, price, attrs, rank, fingerprint, created_at
+     FROM eval_items WHERE round_id = ?`,
+    [roundId],
+  );
+  for (const item of items) {
+    const resolution = await resolveItemVotes(db, roundId, item.id);
+    const usable =
+      resolution.grade !== null
+        ? resolution
+        : await (async () => {
+            const rows = await db.all<EvalJudgmentRow>(
+              `SELECT id, tenant_id, round_id, query_id, item_row_id, source, grade, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at
+               FROM eval_judgments WHERE round_id = ? AND item_row_id = ? ORDER BY created_at ASC, id ASC`,
+              [roundId, item.id],
+            );
+            const judgments = rows.map(serializeJudgment);
+            const latest = judgments[judgments.length - 1];
+            if (!latest) return null;
+            return {
+              status: "agreed" as const,
+              grade: latest.grade,
+              source: latest.source,
+              judgments,
+            };
+          })();
+    if (!usable || usable.grade === null) continue;
+    const latestJudgment = usable.judgments[usable.judgments.length - 1];
+    const tags = new Set<string>();
+    for (const judgment of usable.judgments) {
+      for (const tag of judgment.symptom_tags) tags.add(tag);
+    }
+    await upsertGoldLabel(db, {
+      tenantId,
+      projectId: round.project_id,
+      queryId: item.query_id,
+      itemId: item.item_id,
+      grade: usable.grade,
+      fingerprint: item.fingerprint,
+      symptomTags: [...tags],
+      source: usable.source ?? "human",
+      now: nowIso,
+    });
+    void latestJudgment;
+  }
+
+  await db.run(
+    `UPDATE eval_rounds SET status = ?, completed_at = ? WHERE id = ? AND tenant_id = ?`,
+    ["done", nowIso, roundId, tenantId],
+  );
+  const updated: EvalRoundRow = { ...round, status: "done", completed_at: nowIso };
+
+  const maxScore = options.lowScoreMaxScore ?? 1.5;
+  const low = await findLowScoreQueries(db, roundId, { maxScore, limit: 0 });
+  let event: PublishEventResult<Record<string, unknown>> | null = null;
+  if (deps.bus) {
+    event = await deps.bus.publish({
+      type: "eval.round.completed",
+      tenantId,
+      projectId: round.project_id,
+      source: "eval",
+      occurredAt: nowIso,
+      payload: {
+        round_id: roundId,
+        project_id: round.project_id,
+        completed_at: nowIso,
+        low_score_max_score: maxScore,
+        low_score_query_count: low.total,
+      },
+    });
+  }
+
+  await maybeCompleteGateForRound(db, roundId, {
+    bus: deps.bus,
+    now: deps.now,
+  });
+
+  return { round: updated, event };
+}

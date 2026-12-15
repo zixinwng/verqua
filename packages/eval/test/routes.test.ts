@@ -1,0 +1,254 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import type { PlatformDatabase } from "@verqua/platform";
+import {
+  createEvalRoutes,
+  parseSymptomTagsConfig,
+  recordCalibrationRun,
+} from "../src/index.js";
+import {
+  createEvalTestDb,
+  makeFakeLlmClient,
+  SESSION_SECRET,
+  seedEvalTenant,
+} from "./helpers.js";
+
+function auth(token: string) {
+  return { authorization: `Bearer ${token}`, "content-type": "application/json" };
+}
+
+async function jsonBody(response: Response) {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+describe("eval HTTP routes", () => {
+  let db: PlatformDatabase;
+  let token: string;
+  let app: ReturnType<typeof createEvalRoutes>;
+
+  beforeEach(async () => {
+    db = await createEvalTestDb();
+    const seeded = await seedEvalTenant(db);
+    token = seeded.token;
+    app = createEvalRoutes({
+      db,
+      sessionSecret: SESSION_SECRET,
+      llmClient: makeFakeLlmClient(() => ({
+        grade: 3,
+        reason: "fine",
+        confidence: 0.9,
+        symptom_tags: [],
+      })),
+    });
+  });
+
+  it("rejects unauthenticated and module-disabled requests with 401/403", async () => {
+    expect((await app.request("/projects")).status).toBe(401);
+
+    const disabled = await createEvalTestDb();
+    const seededDisabled = await seedEvalTenant(disabled, {
+      tenantId: "ten_eval_disabled",
+      ownerId: "usr_disabled",
+      enabledModules: ["rules"],
+    });
+    const disabledApp = createEvalRoutes({ db: disabled, sessionSecret: SESSION_SECRET });
+    const res = await disabledApp.request("/projects", {
+      headers: { authorization: `Bearer ${seededDisabled.token}` },
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "module_disabled", module: "eval" });
+  });
+
+  it("manages project config, rounds, judgments, low-score export and gates", async () => {
+    const created = await app.request("/projects", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        name: "Demo Eval",
+        grading_levels: 4,
+        fingerprint_fields: ["title", "category", "price"],
+        qc_ratio: 0.2,
+        symptom_tags_config: {
+          enabled: true,
+          require_below_grade: 1,
+          tags: [
+            { key: "category_mismatch", label: "类目不符" },
+            { key: "brand_model_mismatch", label: "品牌或型号不符" },
+          ],
+        },
+      }),
+    });
+    expect(created.status).toBe(201);
+    const project = await jsonBody(created);
+    const projectId = project.id as string;
+    expect(project).toMatchObject({
+      name: "Demo Eval",
+      grading_levels: 4,
+      qc_ratio: 0.2,
+    });
+    expect(
+      parseSymptomTagsConfig(JSON.stringify(project.symptom_tags_config)).tags,
+    ).toHaveLength(2);
+
+    const patched = await app.request(`/projects/${projectId}`, {
+      method: "PATCH",
+      headers: auth(token),
+      body: JSON.stringify({ qc_ratio: 0.35 }),
+    });
+    expect(patched.status).toBe(200);
+    expect((await jsonBody(patched)).qc_ratio).toBe(0.35);
+
+    const invalidProject = await app.request(`/projects/${projectId}`, {
+      method: "PATCH",
+      headers: auth(token),
+      body: JSON.stringify({ qc_ratio: 2 }),
+    });
+    expect(invalidProject.status).toBe(400);
+
+    const roundRes = await app.request(`/projects/${projectId}/rounds`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        name: "Weekly review",
+        queries: [
+          {
+            query: "苹果16",
+            daily_pv: 100,
+            items: [
+              { item_id: "sku_1", title: "手机壳", rank: 1 },
+              { item_id: "sku_2", title: "iPhone 16", rank: 2 },
+            ],
+          },
+        ],
+      }),
+    });
+    expect(roundRes.status).toBe(201);
+    const roundBody = await jsonBody(roundRes);
+    const round = roundBody.round as { id: string };
+    const queries = roundBody.queries as Array<{
+      id: string;
+      text: string;
+      items: Array<{ id: string; item_id: string }>;
+    }>;
+    const caseItem = queries[0]!.items[0]!;
+    expect(caseItem.item_id).toBe("sku_1");
+
+    const judgmentRes = await app.request("/judgments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        round_id: round.id,
+        item_row_id: caseItem.id,
+        grade: 0,
+        reason: "类目不符",
+        symptom_tags: ["category_mismatch"],
+        annotator_id: "rater_1",
+      }),
+    });
+    expect(judgmentRes.status).toBe(201);
+    expect(await jsonBody(judgmentRes)).toMatchObject({
+      round_id: round.id,
+      grade: 0,
+      source: "human",
+      symptom_tags: ["category_mismatch"],
+    });
+
+    const badJudgment = await app.request("/judgments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        round_id: round.id,
+        item_row_id: caseItem.id,
+        grade: 3,
+        symptom_tags: ["unknown_tag"],
+      }),
+    });
+    expect(badJudgment.status).toBe(400);
+
+    const lowScore = await app.request(
+      `/rounds/${round.id}/low-score-queries?max_score=1.5&limit=10&top_k=2`,
+      { headers: auth(token) },
+    );
+    expect(lowScore.status).toBe(200);
+    const lowBody = await jsonBody(lowScore);
+    expect(lowBody.total).toBe(1);
+    expect(Array.isArray(lowBody.queries)).toBe(true);
+
+    const completed = await app.request(`/rounds/${round.id}/complete`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ low_score_max_score: 1.5 }),
+    });
+    expect(completed.status).toBe(200);
+    expect((await jsonBody(completed)).round).toMatchObject({ status: "done" });
+
+    await recordCalibrationRun(db, {
+      projectId,
+      model: "fake-judge",
+      kappa: 0.9,
+      ece: 0.04,
+      sampleCount: 10,
+    });
+    const gateRes = await app.request(`/projects/${projectId}/gates`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        idempotency_key: "gate-route-1",
+        source_ref: {
+          system: "rulepilot",
+          ruleset_id: "rs_main",
+          ruleset_version: "rp-main-v14",
+        },
+        mode: "fast_llm",
+        thresholds: {
+          max_ndcg_drop: 0.01,
+          max_single_query_drop: 0.2,
+          max_zero_result_rate_increase: 0.01,
+          min_improved_target_queries_ratio: 0,
+        },
+        queries: [
+          {
+            query: "苹果16",
+            role: "target",
+            baseline_items: [
+              {
+                rank: 1,
+                product_id: "sku_1",
+                title: "手机壳",
+                category: "配件",
+                image_url: null,
+                price: "29",
+                attrs: null,
+              },
+            ],
+            candidate_items: [
+              {
+                rank: 1,
+                product_id: "sku_2",
+                title: "iPhone 16",
+                category: "手机",
+                image_url: null,
+                price: "7999",
+                attrs: null,
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    expect(gateRes.status).toBe(201);
+    const gate = await jsonBody(gateRes);
+    expect(gate).toMatchObject({ mode: "fast_llm", status: "completed", verdict: "pass" });
+
+    const gateGet = await app.request(`/gates/${gate.gate_run_id as string}`, {
+      headers: auth(token),
+    });
+    expect(gateGet.status).toBe(200);
+    expect(await jsonBody(gateGet)).toMatchObject({ gate_run_id: gate.gate_run_id });
+
+    const list = await app.request(`/projects/${projectId}/gates`, {
+      headers: auth(token),
+    });
+    expect(list.status).toBe(200);
+    expect(await jsonBody(list)).toMatchObject({ total: 1 });
+  });
+});
