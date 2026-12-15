@@ -1,0 +1,463 @@
+import { Hono, type Context } from "hono";
+import {
+  requireAuth,
+  requireModule,
+  requireScope,
+  type PlatformEnv,
+} from "@verqua/platform";
+import { RulesError, isRulesError } from "./errors.js";
+import { type RulesRouteDeps, RulesService } from "./service.js";
+import { isRecord, rowToRuleSource, type RuleItemRow } from "./model.js";
+import { loadRulesetItemRows } from "./rulesets.js";
+import type { RuleSource } from "./rules/compiler.js";
+import type { SandboxPreviewInput } from "./sandbox.js";
+import { parseRuleInput } from "./rules/schemas.js";
+import type { RuleSource as RuleSourceType } from "./rules/compiler.js";
+
+export interface RulesRoutesDeps extends RulesRouteDeps {
+  service?: RulesService;
+}
+
+async function readJson(c: Context<PlatformEnv>): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = await c.req.json();
+    if (body && typeof body === "object" && !Array.isArray(body)) {
+      return body as Record<string, unknown>;
+    }
+  } catch {
+    // fall through
+  }
+  throw new RulesError(400, "invalid_json", "Request body must be a JSON object");
+}
+
+function actorIdOf(c: Context<PlatformEnv>): string {
+  const actor = c.get("auth");
+  return actor.userId ?? actor.id;
+}
+
+function tenantIdOf(c: Context<PlatformEnv>): string {
+  return c.get("tenant").id;
+}
+
+function statusList(raw: string | undefined): string[] | undefined {
+  if (!raw) return undefined;
+  const list = raw.split(",").map((value) => value.trim()).filter(Boolean);
+  return list.length > 0 ? list : undefined;
+}
+
+function ifNoneMatchMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  return header
+    .split(",")
+    .map((value) => value.trim())
+    .some((value) => value === etag || value === "*");
+}
+
+export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
+  const app = new Hono<PlatformEnv>();
+  const service =
+    deps.service ??
+    new RulesService({
+      db: deps.db,
+      ...(deps.eventBus ? { eventBus: deps.eventBus } : {}),
+      ...(deps.llmClient ? { llmClient: deps.llmClient } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+      ...(deps.adapter ? { adapter: deps.adapter } : {}),
+    });
+
+  app.use(
+    "*",
+    requireAuth({
+      db: deps.db,
+      sessionSecret: deps.sessionSecret,
+      ...(deps.now ? { now: deps.now } : {}),
+    }),
+    requireModule("rules"),
+  );
+  app.use("/delivery/*", requireScope("delivery:read"));
+
+  app.onError((error, c) => {
+    if (isRulesError(error)) {
+      return c.json(
+        {
+          error: error.code,
+          message: error.message,
+          ...(error.details === undefined ? {} : { details: error.details }),
+        },
+        error.status as 400 | 401 | 403 | 404 | 409 | 413 | 422 | 500,
+      );
+    }
+    return c.json({ error: "internal_error" }, 500);
+  });
+
+  /* ----------------------------- Rulesets ----------------------------- */
+
+  app.get("/rulesets", async (c) => {
+    const items = await service.listRulesets(tenantIdOf(c));
+    return c.json({ items });
+  });
+
+  app.post("/rulesets", async (c) => {
+    const body = await readJson(c);
+    const created = await service.createRuleset(tenantIdOf(c), {
+      ...(typeof body.slug === "string" ? { slug: body.slug } : {}),
+      ...(typeof body.name === "string" ? { name: body.name } : {}),
+    });
+    return c.json(created, 201);
+  });
+
+  app.get("/rulesets/:id/rules", async (c) => {
+    const items = await service.listRules(tenantIdOf(c), c.req.param("id"));
+    return c.json({ items });
+  });
+
+  app.post("/rulesets/:id/rules", async (c) => {
+    const body = await readJson(c);
+    const created = await service.addRule(tenantIdOf(c), c.req.param("id"), body);
+    return c.json(created, 201);
+  });
+
+  app.delete("/rulesets/:id/rules/:ruleId", async (c) => {
+    const deleted = await service.deleteRule(
+      tenantIdOf(c),
+      c.req.param("id"),
+      c.req.param("ruleId"),
+    );
+    if (!deleted) {
+      throw new RulesError(404, "rule_not_found", "Rule not found");
+    }
+    return c.json({ deleted: true });
+  });
+
+  app.post("/rulesets/:id/releases", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const target =
+      body && typeof body === "object" && typeof (body as { target?: unknown }).target === "string"
+        ? (body as { target: string }).target
+        : undefined;
+    const release = await service.createReleaseDraft(tenantIdOf(c), c.req.param("id"), {
+      ...(target ? { target } : {}),
+    });
+    return c.json(release, 201);
+  });
+
+  /* ----------------------------- Releases ----------------------------- */
+
+  app.get("/releases", async (c) => {
+    const items = await service.listReleases(tenantIdOf(c), {
+      ...(c.req.query("ruleset_id") ? { ruleset_id: c.req.query("ruleset_id")! } : {}),
+      ...(statusList(c.req.query("status"))
+        ? { statuses: statusList(c.req.query("status"))! }
+        : {}),
+    });
+    return c.json({ items });
+  });
+
+  app.get("/releases/:version", async (c) => {
+    const release = await service.getRelease(tenantIdOf(c), c.req.param("version"));
+    return c.json(release);
+  });
+
+  const requestGateHandler = async (c: Context<PlatformEnv>) => {
+    const result = await service.requestGate(
+      tenantIdOf(c),
+      c.req.param("version")!,
+      actorIdOf(c),
+    );
+    return c.json(result);
+  };
+  app.post("/releases/:version/gate/request", requestGateHandler);
+  app.post("/releases/:version/gate-request", requestGateHandler);
+
+  app.post("/releases/:version/approve", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const comment =
+      body && typeof body === "object" && typeof (body as { comment?: unknown }).comment === "string"
+        ? (body as { comment: string }).comment
+        : undefined;
+    const result = await service.approveRelease(
+      tenantIdOf(c),
+      c.req.param("version"),
+      actorIdOf(c),
+      comment,
+    );
+    return c.json(result);
+  });
+
+  app.post("/releases/:version/reject", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const comment =
+      body && typeof body === "object" && typeof (body as { comment?: unknown }).comment === "string"
+        ? (body as { comment: string }).comment
+        : undefined;
+    const release = await service.rejectRelease(
+      tenantIdOf(c),
+      c.req.param("version"),
+      actorIdOf(c),
+      comment,
+    );
+    return c.json({ release });
+  });
+
+  app.post("/releases/:version/activate", async (c) => {
+    const release = await service.activateRelease(tenantIdOf(c), c.req.param("version"));
+    return c.json({ release });
+  });
+
+  app.post("/releases/:version/rollback", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const reason =
+      body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+        ? (body as { reason: string }).reason
+        : undefined;
+    const result = await service.rollbackRelease(
+      tenantIdOf(c),
+      c.req.param("version"),
+      reason,
+    );
+    return c.json(result);
+  });
+
+  /* ----------------------------- Blocklist ---------------------------- */
+
+  app.get("/blocklist/active", async (c) => {
+    const envelope = await service.getActiveBlocklist(tenantIdOf(c));
+    return c.json(envelope);
+  });
+
+  app.post("/blocklist/entries", async (c) => {
+    const body = await readJson(c);
+    const entries = Array.isArray(body.entries) ? body.entries : [];
+    const result = await service.addBlocklistEntries(tenantIdOf(c), {
+      entries: entries as Parameters<RulesService["addBlocklistEntries"]>[1]["entries"],
+      created_by: actorIdOf(c),
+    });
+    return c.json(result, 201);
+  });
+
+  /* ----------------------------- Sandbox ------------------------------ */
+
+  app.post("/sandbox/preview", async (c) => {
+    const body = await readJson(c);
+    const query = typeof body.query === "string" ? body.query : "";
+    if (!query.trim()) throw new RulesError(422, "invalid_params", "query is required");
+    let rules: RuleSource[] | undefined;
+    if (Array.isArray(body.rules)) {
+      rules = body.rules.map((entry, index) => {
+        if (!isRecord(entry)) throw new RulesError(422, "invalid_params", "rule must be an object");
+        if ("match" in entry || !("match_mode" in entry)) {
+          const parsed = parseRuleInput(entry);
+          return {
+            id: typeof entry.id === "string" ? entry.id : `rul_preview_${index + 1}`,
+            type: parsed.type,
+            match_mode: parsed.match.mode,
+            match_pattern: parsed.match.pattern,
+            priority: parsed.priority,
+            payload: parsed.payload,
+            starts_at: parsed.starts_at,
+            expires_at: parsed.expires_at,
+            enabled: parsed.enabled,
+          } satisfies RuleSourceType;
+        }
+        return entry as unknown as RuleSourceType;
+      });
+    } else if (typeof body.ruleset_id === "string") {
+      const rows = await loadRulesetItemRows({ db: deps.db }, tenantIdOf(c), body.ruleset_id);
+      rules = rows
+        .filter((row: RuleItemRow) => Boolean(row.enabled))
+        .map(rowToRuleSource);
+    }
+    if (!rules) {
+      throw new RulesError(422, "invalid_params", "rules or ruleset_id is required");
+    }
+    const input: SandboxPreviewInput = {
+      rules,
+      query,
+      ...(typeof body.top_k === "number" ? { top_k: body.top_k } : {}),
+      ...(typeof body.ruleset_id === "string" ? { ruleset_id: body.ruleset_id } : {}),
+      ...(typeof body.ruleset_slug === "string" ? { ruleset_slug: body.ruleset_slug } : {}),
+      ...(typeof body.ruleset_version === "string"
+        ? { ruleset_version: body.ruleset_version }
+        : {}),
+    };
+    const result = await service.preview(input);
+    return c.json(result);
+  });
+
+  /* ------------------------------- AI -------------------------------- */
+
+  app.post("/ai/suggestions", async (c) => {
+    const body = await readJson(c);
+    const suggestion = await service.generateSuggestion(tenantIdOf(c), {
+      ...(typeof body.source_cluster_id === "string"
+        ? { source_cluster_id: body.source_cluster_id }
+        : {}),
+      ...(typeof body.source_case_id === "string"
+        ? { source_case_id: body.source_case_id }
+        : {}),
+      ...(typeof body.query === "string" ? { query: body.query } : {}),
+      ...(typeof body.ruleset_id === "string" ? { ruleset_id: body.ruleset_id } : {}),
+      ...(body.cluster_context &&
+      typeof body.cluster_context === "object" &&
+      !Array.isArray(body.cluster_context)
+        ? { cluster_context: body.cluster_context as Record<string, unknown> }
+        : {}),
+      ...(Array.isArray(body.anomalies)
+        ? { anomalies: body.anomalies.filter((value): value is string => typeof value === "string") }
+        : {}),
+      ...(typeof body.idempotency_key === "string"
+        ? { idempotency_key: body.idempotency_key }
+        : {}),
+      actor_id: actorIdOf(c),
+    });
+    return c.json(suggestion, 201);
+  });
+
+  app.get("/ai/suggestions", async (c) => {
+    const items = await service.listSuggestions(tenantIdOf(c), {
+      ...(c.req.query("source_cluster_id")
+        ? { source_cluster_id: c.req.query("source_cluster_id")! }
+        : {}),
+      ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
+    });
+    return c.json({ items });
+  });
+
+  app.get("/ai/suggestions/:id", async (c) => {
+    const suggestion = await service.getSuggestion(tenantIdOf(c), c.req.param("id"));
+    return c.json(suggestion);
+  });
+
+  app.post("/ai/suggestions/:id/accept", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const accepted = await service.acceptSuggestion(tenantIdOf(c), c.req.param("id"), {
+      ...(body && typeof body === "object" && typeof (body as { ruleset_id?: unknown }).ruleset_id === "string"
+        ? { ruleset_id: (body as { ruleset_id: string }).ruleset_id }
+        : {}),
+      ...(body &&
+      typeof body === "object" &&
+      Array.isArray((body as { accepted_indexes?: unknown }).accepted_indexes)
+        ? {
+            accepted_indexes: (body as { accepted_indexes: number[] }).accepted_indexes,
+          }
+        : {}),
+      actor_id: actorIdOf(c),
+    });
+    return c.json(accepted);
+  });
+
+  app.post("/ai/suggestions/:id/dismiss", async (c) => {
+    const suggestion = await service.dismissSuggestion(tenantIdOf(c), c.req.param("id"));
+    return c.json(suggestion);
+  });
+
+  /* ----------------------------- Autopilot ---------------------------- */
+
+  app.post("/autopilot/runs", async (c) => {
+    const body = await readJson(c);
+    const run = await service.startAutopilot(tenantIdOf(c), {
+      ...(typeof body.ruleset_id === "string" ? { ruleset_id: body.ruleset_id } : {}),
+      ...(typeof body.suggestion_id === "string" ? { suggestion_id: body.suggestion_id } : {}),
+      ...(typeof body.source_cluster_id === "string"
+        ? { source_cluster_id: body.source_cluster_id }
+        : {}),
+      ...(typeof body.source_case_id === "string"
+        ? { source_case_id: body.source_case_id }
+        : {}),
+      ...(typeof body.query === "string" ? { query: body.query } : {}),
+      ...(body.cluster_context &&
+      typeof body.cluster_context === "object" &&
+      !Array.isArray(body.cluster_context)
+        ? { cluster_context: body.cluster_context as Record<string, unknown> }
+        : {}),
+      ...(Array.isArray(body.anomalies)
+        ? { anomalies: body.anomalies.filter((value): value is string => typeof value === "string") }
+        : {}),
+      ...(typeof body.idempotency_key === "string"
+        ? { idempotency_key: body.idempotency_key }
+        : {}),
+      ...(typeof body.request_gate === "boolean" ? { request_gate: body.request_gate } : {}),
+      actor_id: actorIdOf(c),
+    });
+    return c.json(run, 201);
+  });
+
+  app.get("/autopilot/runs", async (c) => {
+    const items = await service.listAutopilotRuns(tenantIdOf(c), {
+      ...(c.req.query("ruleset_id") ? { ruleset_id: c.req.query("ruleset_id")! } : {}),
+      ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
+    });
+    return c.json({ items });
+  });
+
+  app.get("/autopilot/runs/:id", async (c) => {
+    const run = await service.getAutopilotRun(tenantIdOf(c), c.req.param("id"));
+    return c.json(run);
+  });
+
+  app.post("/autopilot/runs/:id/resume", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const forceGate =
+      body && typeof body === "object" && (body as { force_gate?: unknown }).force_gate === true;
+    const run = await service.resumeAutopilot(
+      tenantIdOf(c),
+      c.req.param("id"),
+      actorIdOf(c),
+      forceGate ? { forceGate: true } : {},
+    );
+    return c.json(run);
+  });
+
+  app.post("/autopilot/runs/:id/cancel", async (c) => {
+    const run = await service.cancelAutopilotRun(tenantIdOf(c), c.req.param("id"));
+    return c.json(run);
+  });
+
+  /* ------------------------------ Delivery ---------------------------- */
+
+  app.get("/delivery/rulesets", async (c) => {
+    const items = await service.deliveryListRulesets(
+      tenantIdOf(c),
+      statusList(c.req.query("status")),
+    );
+    return c.json({ items });
+  });
+
+  app.get("/delivery/rulesets/active", async (c) => {
+    const selector: { ruleset_id?: string; ruleset_slug?: string } = {};
+    if (c.req.query("ruleset_id")) selector.ruleset_id = c.req.query("ruleset_id")!;
+    if (c.req.query("ruleset_slug")) selector.ruleset_slug = c.req.query("ruleset_slug")!;
+    const response = await service.deliveryActiveRuleset(tenantIdOf(c), selector);
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=60");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json(response.envelope);
+  });
+
+  app.get("/delivery/rulesets/:version", async (c) => {
+    const response = await service.deliveryRuleset(tenantIdOf(c), c.req.param("version"));
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=31536000, immutable");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json(response.envelope);
+  });
+
+  app.get("/delivery/blocklist/active", async (c) => {
+    const response = await service.deliveryBlocklist(tenantIdOf(c));
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=5");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json(response.envelope);
+  });
+
+  return app;
+}

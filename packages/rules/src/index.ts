@@ -1,2 +1,21 @@
-/** Rule generation, compilation, sandbox replay and delivery module. (Wave 0 scaffold entrypoint). */
+export * as rulesSqliteSchema from "./db/schema.sqlite.js";
+export * as rulesPgSchema from "./db/schema.pg.js";
+export * from "./db/schema.shared.js";
+export * from "./db/migrations.js";
+export * from "./errors.js";
+export * from "./model.js";
+export * from "./rules/schemas.js";
+export * from "./rules/compiler.js";
+export * from "./rules/conflicts.js";
+export * from "./rules/blocklist.js";
+export * from "./rulesets.js";
+export * from "./releases.js";
+export * from "./sandbox.js";
+export * from "./delivery.js";
+export * from "./ai/suggest.js";
+export * from "./autopilot/store.js";
+export * from "./autopilot/pipeline.js";
+export * from "./events.js";
+export * from "./service.js";
+export * from "./routes.js";
 export const packageName = "@verqua/rules" as const;

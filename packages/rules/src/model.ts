@@ -1,0 +1,330 @@
+import type {
+  DomainEventBus,
+  LlmClient,
+  PlatformDatabase,
+} from "@verqua/platform";
+import type { MatchMode, RuleType } from "@verqua/shared";
+import type { SearchAdapter } from "@verqua/runtime";
+import type { RuleSource } from "./rules/compiler.js";
+import type { AuthoringPayload } from "./rules/schemas.js";
+import type { RuleInput } from "./rules/schemas.js";
+import type { ConflictSummary } from "./rules/conflicts.js";
+
+export interface RulesRuntime {
+  db: PlatformDatabase;
+  eventBus?: DomainEventBus;
+  llmClient?: LlmClient | null;
+  now?: () => Date;
+  adapter?: SearchAdapter;
+}
+
+export interface RuleSetRow {
+  id: string;
+  tenant_id: string;
+  slug: string;
+  name: string;
+  active_ruleset_version: string | null;
+  next_seq: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RuleItemRow {
+  id: string;
+  tenant_id: string;
+  ruleset_id: string;
+  type: RuleType;
+  match_mode: MatchMode;
+  match_pattern: string;
+  priority: number;
+  payload_json: string;
+  starts_at: string | null;
+  expires_at: string | null;
+  enabled: number | boolean;
+  source_cluster_id: string | null;
+  source_case_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RuleReleaseRow {
+  id: string;
+  tenant_id: string;
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_version: string;
+  seq: number;
+  target: string;
+  status: string;
+  compiled_payload_json: string;
+  conflict_summary_json: string;
+  preview_snapshot_json: string | null;
+  gate_run_id: string | null;
+  gate_mode: string | null;
+  gate_verdict: string | null;
+  gate_result_json: string | null;
+  linked_experiment_id: string | null;
+  approval_requested_by: string | null;
+  approved_by: string | null;
+  published_by: string | null;
+  created_at: string;
+  published_at: string | null;
+  rolled_back_at: string | null;
+}
+
+export interface RuleBlocklistEntryRow {
+  id: string;
+  tenant_id: string;
+  blocklist_version: string;
+  seq: number;
+  dimension: string;
+  value: string;
+  match_mode: string;
+  reason: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface RuleApprovalRow {
+  id: string;
+  tenant_id: string;
+  ruleset_id: string;
+  ruleset_version: string;
+  status: string;
+  requested_by: string;
+  requested_at: string;
+  approver_id: string | null;
+  decided_at: string | null;
+  comment: string | null;
+}
+
+export interface RuleAutopilotRunRow {
+  id: string;
+  tenant_id: string;
+  kind: string;
+  ruleset_id: string | null;
+  suggestion_id: string | null;
+  source_cluster_id: string | null;
+  source_case_id: string | null;
+  source_query: string | null;
+  provider: string;
+  model: string;
+  confidence_max: number;
+  status: string;
+  rules_json: string;
+  warnings_json: string;
+  accepted_rules_json: string | null;
+  accepted_at: string | null;
+  current_step: string;
+  steps_json: string;
+  source_ref_json: string;
+  preview_snapshot_json: string | null;
+  ruleset_version: string | null;
+  gate_run_id: string | null;
+  experiment_id: string | null;
+  error_json: string | null;
+  idempotency_key: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export function rulesNow(runtime: RulesRuntime): Date {
+  return runtime.now ? runtime.now() : new Date();
+}
+
+export function rulesNowIso(runtime: RulesRuntime): string {
+  return rulesNow(runtime).toISOString();
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export function safeJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function rowToRuleSource(row: RuleItemRow): RuleSource {
+  const payload = safeJson<AuthoringPayload>(row.payload_json, {} as AuthoringPayload);
+  return {
+    id: row.id,
+    type: row.type,
+    match_mode: row.match_mode,
+    match_pattern: row.match_pattern,
+    priority: Number(row.priority ?? 0),
+    payload,
+    starts_at: row.starts_at,
+    expires_at: row.expires_at,
+    enabled: Boolean(row.enabled),
+  };
+}
+
+export function rowToConflictRule(row: RuleItemRow) {
+  return {
+    id: row.id,
+    type: row.type,
+    match_mode: row.match_mode,
+    match_pattern: row.match_pattern,
+    priority: Number(row.priority ?? 0),
+    payload: safeJson<AuthoringPayload>(row.payload_json, {} as AuthoringPayload),
+    starts_at: row.starts_at,
+    expires_at: row.expires_at,
+    enabled: Boolean(row.enabled),
+  };
+}
+
+export function serializeRuleItem(row: RuleItemRow) {
+  return {
+    id: row.id,
+    ruleset_id: row.ruleset_id,
+    type: row.type,
+    match: { mode: row.match_mode, pattern: row.match_pattern },
+    priority: Number(row.priority ?? 0),
+    payload: safeJson<AuthoringPayload>(row.payload_json, {} as AuthoringPayload),
+    starts_at: row.starts_at,
+    expires_at: row.expires_at,
+    enabled: Boolean(row.enabled),
+    source_cluster_id: row.source_cluster_id,
+    source_case_id: row.source_case_id,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export function serializeRuleSet(
+  row: RuleSetRow,
+  extra: { rule_count?: number } = {},
+) {
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    active_ruleset_version: row.active_ruleset_version,
+    next_seq: Number(row.next_seq ?? 1),
+    ...(extra.rule_count === undefined ? {} : { rule_count: extra.rule_count }),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export function serializeRelease(
+  row: RuleReleaseRow,
+  extra: { approval?: RuleApprovalRow | null } = {},
+) {
+  return {
+    id: row.id,
+    ruleset_id: row.ruleset_id,
+    ruleset_slug: row.ruleset_slug,
+    ruleset_version: row.ruleset_version,
+    seq: Number(row.seq),
+    target: row.target,
+    status: row.status,
+    compiled_payload: safeJson<unknown>(row.compiled_payload_json, null),
+    conflict_summary: safeJson<ConflictSummary>(row.conflict_summary_json, {
+      blocking: [],
+      warnings: [],
+      conflicts: [],
+    }),
+    preview_snapshot: row.preview_snapshot_json
+      ? safeJson<unknown>(row.preview_snapshot_json, null)
+      : null,
+    gate_run_id: row.gate_run_id,
+    gate_mode: row.gate_mode,
+    gate_verdict: row.gate_verdict,
+    gate_result: row.gate_result_json
+      ? safeJson<unknown>(row.gate_result_json, null)
+      : null,
+    linked_experiment_id: row.linked_experiment_id,
+    approval_requested_by: row.approval_requested_by,
+    approved_by: row.approved_by,
+    published_by: row.published_by,
+    ...(extra.approval === undefined
+      ? {}
+      : {
+          approval_status: extra.approval?.status ?? null,
+          approval: extra.approval
+            ? {
+                id: extra.approval.id,
+                status: extra.approval.status,
+                requested_by: extra.approval.requested_by,
+                requested_at: extra.approval.requested_at,
+                approver_id: extra.approval.approver_id,
+                decided_at: extra.approval.decided_at,
+                comment: extra.approval.comment,
+              }
+            : null,
+        }),
+    created_at: row.created_at,
+    published_at: row.published_at,
+    rolled_back_at: row.rolled_back_at,
+  };
+}
+
+export type StoredRule = {
+  index: number;
+  type: RuleType;
+  match: { mode: MatchMode; pattern: string };
+  priority: number;
+  payload: AuthoringPayload;
+  confidence: number;
+  needs_review: boolean;
+  reason: string;
+  source_case_id: string | null;
+};
+
+export type SuggestionRecord = {
+  suggestion_id: string;
+  source_cluster_id: string | null;
+  source_case_id: string | null;
+  source_query: string | null;
+  ruleset_id: string | null;
+  provider: string;
+  model: string;
+  rules: StoredRule[];
+  warnings: string[];
+  confidence_max: number;
+  status: string;
+  created_by: string;
+  created_at: string;
+};
+
+export function serializeSuggestion(row: RuleAutopilotRunRow): SuggestionRecord {
+  return {
+    suggestion_id: row.id,
+    source_cluster_id: row.source_cluster_id,
+    source_case_id: row.source_case_id,
+    source_query: row.source_query,
+    ruleset_id: row.ruleset_id,
+    provider: row.provider,
+    model: row.model,
+    rules: safeJson<StoredRule[]>(row.rules_json, []),
+    warnings: safeJson<string[]>(row.warnings_json, []),
+    confidence_max: Number(row.confidence_max ?? 0),
+    status: row.status,
+    created_by: row.created_by,
+    created_at: row.created_at,
+  };
+}
+
+export function toRuleInputFromStored(
+  rule: StoredRule,
+  sourceClusterId?: string | null,
+): RuleInput {
+  return {
+    type: rule.type,
+    match: rule.match,
+    priority: rule.priority,
+    payload: rule.payload,
+    starts_at: null,
+    expires_at: null,
+    enabled: true,
+    source_cluster_id: sourceClusterId ?? null,
+    source_case_id: rule.source_case_id,
+  };
+}

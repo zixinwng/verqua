@@ -1,2 +1,14 @@
-/** Badcase governance module: collection, triage and lifecycle. (Wave 0 scaffold entrypoint). */
+export * as casesSqliteSchema from "./db/schema.sqlite.js";
+export * as casesPgSchema from "./db/schema.pg.js";
+export * from "./db/schema.shared.js";
+export * from "./db/migrations.js";
+export * from "./errors.js";
+export * from "./model.js";
+export * from "./validation.js";
+export * from "./clustering.js";
+export * from "./ingest.js";
+export * from "./attribution.js";
+export * from "./events.js";
+export * from "./service.js";
+export * from "./routes.js";
 export const packageName = "@verqua/cases" as const;

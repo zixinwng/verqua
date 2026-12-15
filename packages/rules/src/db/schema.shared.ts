@@ -1,0 +1,72 @@
+
+export const RELEASE_STATUSES = [
+  "draft",
+  "pending_gate",
+  "pending_approval",
+  "published_experiment",
+  "active",
+  "superseded",
+  "rolled_back",
+] as const;
+export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
+
+export const RELEASE_TARGETS = ["trafficlab", "production"] as const;
+export type ReleaseTarget = (typeof RELEASE_TARGETS)[number];
+
+export const ALLOWED_RELEASE_TRANSITIONS: Record<ReleaseStatus, ReleaseStatus[]> = {
+  draft: ["pending_gate", "pending_approval", "published_experiment", "active"],
+  pending_gate: ["draft", "pending_approval"],
+  pending_approval: ["draft", "published_experiment"],
+  published_experiment: ["active", "rolled_back"],
+  active: ["rolled_back", "superseded"],
+  superseded: ["active"],
+  rolled_back: [],
+};
+
+export const BLOCKLIST_DIMENSIONS = [
+  "blocked_query",
+  "blocked_item",
+  "blocked_shop",
+  "blocked_category",
+] as const;
+export type BlocklistDimension = (typeof BLOCKLIST_DIMENSIONS)[number];
+
+export const APPROVAL_STATUSES = ["pending", "approved", "rejected"] as const;
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
+
+export const AUTOPILOT_STATUSES = [
+  "queued",
+  "generating",
+  "validating",
+  "previewing",
+  "awaiting_adoption",
+  "version_created",
+  "waiting_gate",
+  "completed",
+  "generation_failed",
+  "validation_failed",
+  "preview_failed",
+  "version_failed",
+  "gate_failed",
+  "cancelled",
+] as const;
+export type AutopilotStatus = (typeof AUTOPILOT_STATUSES)[number];
+
+export const AUTOPILOT_STEPS = [
+  "generating",
+  "validating",
+  "previewing",
+  "adoption",
+  "version",
+  "gate",
+] as const;
+export type AutopilotStepName = (typeof AUTOPILOT_STEPS)[number];
+
+export const SUGGESTION_STATUSES = [
+  "draft",
+  "ready",
+  "accepted",
+  "dismissed",
+  "failed",
+] as const;
+export type SuggestionStatus = (typeof SUGGESTION_STATUSES)[number];
