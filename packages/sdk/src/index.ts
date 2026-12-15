@@ -1,2 +1,15 @@
-/** TypeScript SDK for Verqua public APIs. (Wave 0 scaffold entrypoint). */
-export const packageName = "@verqua/sdk" as const;
+/**
+ * `@verqua/sdk` — browser/edge-safe TypeScript client for Verqua.
+ *
+ * - Local deterministic helpers re-exported from `@verqua/runtime`:
+ *   `bucketFor`, `resolveUnitId`, `queryHash`, `normalizeQuery`
+ * - Local assignment resolution against `experiments/assignment/config`
+ * - `VerquaClient.search()` for the `/v1/search` gateway contract
+ * - Telemetry helpers: `trackExposure` / `trackZeroResult` / `trackClick` /
+ *   `trackConversion` posting to the experiments event ingest endpoint
+ */
+export const PACKAGE_NAME = "@verqua/sdk";
+
+export * from "./errors.js";
+export * from "./local.js";
+export * from "./client.js";

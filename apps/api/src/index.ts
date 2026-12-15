@@ -1,2 +1,20 @@
-/** Verqua HTTP API host (Hono, SQLite/D1 and PostgreSQL). (Wave 0 scaffold entrypoint). */
-export const packageName = "@verqua/api" as const;
+export const API_PACKAGE = "@verqua/api";
+export * from "./bootstrap.js";
+export * from "./app.js";
+export * from "./defaults.js";
+export {
+  loadNodeApiConfig,
+  startNodeApi,
+  type LoadNodeApiConfigOptions,
+  type NodeApi,
+  type NodeApiConfig,
+  type StartNodeApiOptions,
+} from "./node.js";
+export {
+  createWorkerApi,
+  createWorkerApiFromEnv,
+  type ApiWorker,
+  type ApiWorkerEnv,
+  type CreateApiWorkerOptions,
+  type WorkerExecutionContext,
+} from "./worker.js";

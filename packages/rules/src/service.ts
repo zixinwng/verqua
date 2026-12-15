@@ -130,8 +130,13 @@ export class RulesService {
     return getRelease(this.runtime, tenantId, version);
   }
 
-  requestGate(tenantId: string, version: string, actorId: string) {
-    return requestGate(this.runtime, tenantId, version, actorId);
+  requestGate(
+    tenantId: string,
+    version: string,
+    actorId: string,
+    options: Parameters<typeof requestGate>[4] = {},
+  ) {
+    return requestGate(this.runtime, tenantId, version, actorId, options);
   }
 
   approveRelease(tenantId: string, version: string, approverId: string, comment?: string) {

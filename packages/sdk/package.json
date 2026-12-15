@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "TypeScript SDK for Verqua public APIs.",
+  "description": "TypeScript SDK for Verqua public APIs, local bucketing, search and telemetry.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -16,6 +16,10 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@verqua/runtime": "workspace:*",
+    "@verqua/shared": "workspace:*"
   }
 }

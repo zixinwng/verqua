@@ -16,6 +16,17 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run",
+    "start": "node dist/node.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@verqua/cases": "workspace:*",
+    "@verqua/eval": "workspace:*",
+    "@verqua/experiments": "workspace:*",
+    "@verqua/platform": "workspace:*",
+    "@verqua/rules": "workspace:*",
+    "@verqua/shared": "workspace:*",
+    "hono": "^5.0.2"
   }
 }

@@ -718,7 +718,7 @@ export async function completeRound(
   const updated: EvalRoundRow = { ...round, status: "done", completed_at: nowIso };
 
   const maxScore = options.lowScoreMaxScore ?? 1.5;
-  const low = await findLowScoreQueries(db, roundId, { maxScore, limit: 0 });
+  const low = await findLowScoreQueries(db, roundId, { maxScore, limit: 100 });
   let event: PublishEventResult<Record<string, unknown>> | null = null;
   if (deps.bus) {
     event = await deps.bus.publish({
@@ -733,6 +733,7 @@ export async function completeRound(
         completed_at: nowIso,
         low_score_max_score: maxScore,
         low_score_query_count: low.total,
+        low_score_queries: low.queries,
       },
     });
   }

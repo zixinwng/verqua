@@ -159,10 +159,33 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   });
 
   const requestGateHandler = async (c: Context<PlatformEnv>) => {
+    const body = await c.req.json().catch(() => ({}));
+    const record =
+      body && typeof body === "object" && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    const projectId =
+      typeof record.project_id === "string" && record.project_id.trim() !== ""
+        ? record.project_id
+        : undefined;
+    const gateRequest =
+      record.request && typeof record.request === "object" && !Array.isArray(record.request)
+        ? (record.request as Record<string, unknown>)
+        : record.gate && typeof record.gate === "object" && !Array.isArray(record.gate)
+          ? (record.gate as Record<string, unknown>)
+          : typeof record.idempotency_key === "string"
+            ? Object.fromEntries(
+                Object.entries(record).filter(([key]) => key !== "project_id"),
+              )
+            : undefined;
     const result = await service.requestGate(
       tenantIdOf(c),
       c.req.param("version")!,
       actorIdOf(c),
+      {
+        ...(projectId ? { projectId } : {}),
+        ...(gateRequest ? { gateRequest } : {}),
+      },
     );
     return c.json(result);
   };

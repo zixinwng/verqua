@@ -18,7 +18,32 @@ importers:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@22.20.8)(yaml@2.9.1)
 
-  apps/api: {}
+  apps/api:
+    dependencies:
+      '@hono/node-server':
+        specifier: ^2.1.11
+        version: 2.1.12(hono@5.0.3)
+      '@verqua/cases':
+        specifier: workspace:*
+        version: link:../../packages/cases
+      '@verqua/eval':
+        specifier: workspace:*
+        version: link:../../packages/eval
+      '@verqua/experiments':
+        specifier: workspace:*
+        version: link:../../packages/experiments
+      '@verqua/platform':
+        specifier: workspace:*
+        version: link:../../packages/platform
+      '@verqua/rules':
+        specifier: workspace:*
+        version: link:../../packages/rules
+      '@verqua/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      hono:
+        specifier: ^5.0.2
+        version: 5.0.3
 
   apps/gateway:
     dependencies:
@@ -49,9 +74,29 @@ importers:
         specifier: workspace:*
         version: link:../runtime
 
-  packages/cases: {}
+  packages/cases:
+    dependencies:
+      '@verqua/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@verqua/shared':
+        specifier: workspace:*
+        version: link:../shared
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@types/better-sqlite3@7.6.13)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(pg@8.23.1)
+      hono:
+        specifier: ^5.0.2
+        version: 5.0.3
 
-  packages/cli: {}
+  packages/cli:
+    dependencies:
+      '@verqua/demo-search':
+        specifier: workspace:*
+        version: link:../demo-search
+      '@verqua/sdk':
+        specifier: workspace:*
+        version: link:../sdk
 
   packages/demo-search:
     dependencies:
@@ -92,7 +137,11 @@ importers:
         specifier: ^5.0.2
         version: 5.0.3
 
-  packages/mcp: {}
+  packages/mcp:
+    dependencies:
+      '@verqua/sdk':
+        specifier: workspace:*
+        version: link:../sdk
 
   packages/platform:
     dependencies:
@@ -119,7 +168,26 @@ importers:
         specifier: ^8.15.0
         version: 8.23.1
 
-  packages/rules: {}
+  packages/rules:
+    dependencies:
+      '@verqua/adapters':
+        specifier: workspace:*
+        version: link:../adapters
+      '@verqua/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@verqua/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@verqua/shared':
+        specifier: workspace:*
+        version: link:../shared
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@types/better-sqlite3@7.6.13)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(pg@8.23.1)
+      hono:
+        specifier: ^5.0.2
+        version: 5.0.3
 
   packages/runtime:
     dependencies:
@@ -127,7 +195,14 @@ importers:
         specifier: workspace:*
         version: link:../shared
 
-  packages/sdk: {}
+  packages/sdk:
+    dependencies:
+      '@verqua/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@verqua/shared':
+        specifier: workspace:*
+        version: link:../shared
 
   packages/shared: {}
 

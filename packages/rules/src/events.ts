@@ -7,6 +7,26 @@ import {
 import { applyGateToAutopilotRuns } from "./autopilot/pipeline.js";
 import { isRecord, type RulesRuntime } from "./model.js";
 
+function firstRepresentativeCaseId(payload: Record<string, unknown>): string | undefined {
+  const reps = payload.representative_queries;
+  if (Array.isArray(reps)) {
+    for (const entry of reps) {
+      if (isRecord(entry) && typeof entry.case_id === "string" && entry.case_id.trim()) {
+        return entry.case_id.trim();
+      }
+    }
+  }
+  if (Array.isArray(payload.case_ids)) {
+    for (const entry of payload.case_ids) {
+      if (typeof entry === "string" && entry.trim()) return entry.trim();
+    }
+  }
+  if (typeof payload.case_id === "string" && payload.case_id.trim()) {
+    return payload.case_id.trim();
+  }
+  return undefined;
+}
+
 function firstRepresentativeQuery(payload: Record<string, unknown>): string | undefined {
   const reps = payload.representative_queries;
   if (Array.isArray(reps)) {
@@ -32,6 +52,7 @@ export async function handleClusterHandoff(
     typeof payload.cluster_id === "string" ? payload.cluster_id : undefined;
   if (!clusterId) return;
   const query = firstRepresentativeQuery(payload);
+  const caseId = firstRepresentativeCaseId(payload);
   const anomalies = [
     ...(typeof payload.title === "string" ? [payload.title] : []),
     ...(typeof payload.recommendation === "string" ? [payload.recommendation] : []),
@@ -39,6 +60,7 @@ export async function handleClusterHandoff(
   ];
   await generateSuggestion(runtime, event.tenantId, {
     source_cluster_id: clusterId,
+    ...(caseId ? { source_case_id: caseId } : {}),
     ...(query ? { query } : {}),
     cluster_context: payload,
     anomalies,

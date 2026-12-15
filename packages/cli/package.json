@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Command-line client for Verqua operations.",
+  "description": "Unified verqua CLI for gates, cases, rules, experiments and local demo.",
+  "bin": {
+    "verqua": "./dist/index.js"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -16,6 +19,10 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@verqua/demo-search": "workspace:*",
+    "@verqua/sdk": "workspace:*"
   }
 }

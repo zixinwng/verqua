@@ -191,11 +191,19 @@ export async function createReleaseDraft(
   return getRelease(runtime, tenantId, version);
 }
 
+export interface RequestGateOptions {
+  /** Optional eval project context forwarded to the `rules.gate.requested` consumer. */
+  projectId?: string;
+  /** Optional structured gate request consumed by `@verqua/eval`. */
+  gateRequest?: Record<string, unknown>;
+}
+
 export async function requestGate(
   runtime: RulesRuntime,
   tenantId: string,
   version: string,
   actorId: string,
+  options: RequestGateOptions = {},
 ): Promise<{
   release: ReturnType<typeof serializeRelease>;
   event_id?: string;
@@ -233,6 +241,7 @@ export async function requestGate(
     const result = await runtime.eventBus.publish({
       type: "rules.gate.requested",
       tenantId,
+      ...(options.projectId ? { projectId: options.projectId } : {}),
       source: "rules",
       payload: {
         ruleset_id: row.ruleset_id,
@@ -250,6 +259,8 @@ export async function requestGate(
           role: "target",
         })) ?? [],
         requested_by: actorId,
+        ...(options.projectId ? { project_id: options.projectId } : {}),
+        ...(options.gateRequest ? { request: options.gateRequest } : {}),
       },
     });
     eventId = result.event.id;

@@ -1,13 +1,17 @@
 /**
- * PostgreSQL validation gate for @verqua/platform.
+ * PostgreSQL validation gate for the full Verqua schema surface:
+ * @verqua/platform, @verqua/eval, @verqua/cases, @verqua/rules and
+ * @verqua/experiments.
  *
+ * For every package:
  * 1. Type-checks the PostgreSQL Drizzle schema in isolation (`tsconfig.pg.json`).
- * 2. Compiles @verqua/platform so the schemas and migrations can be inspected.
+ * 2. Compiles the package so the schemas and migrations can be inspected.
  * 3. Verifies the compiled PG + SQLite Drizzle table definitions match their
  *    baseline migration SQL (`drizzle-pg/0001_init.sql` / `drizzle/0001_init.sql`)
  *    table-for-table and column-for-column.
  * 4. Verifies both dialects stay structurally equivalent and that the inline
  *    migration constants bundled for Workers match the canonical SQL files.
+ * Finally, verifies table names are unique across the whole database.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -16,19 +20,50 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const platformDir = join(repo, "packages/platform");
 const rootRequire = createRequire(import.meta.url);
-const platformRequire = createRequire(join(platformDir, "package.json"));
 const tscBin = rootRequire.resolve("typescript/bin/tsc");
+
+const PACKAGES = [
+  {
+    name: "@verqua/platform",
+    dir: "packages/platform",
+    sqliteConst: "SQLITE_BASELINE_SQL",
+    pgConst: "PG_BASELINE_SQL",
+  },
+  {
+    name: "@verqua/eval",
+    dir: "packages/eval",
+    sqliteConst: "EVAL_SQLITE_INIT_SQL",
+    pgConst: "EVAL_PG_INIT_SQL",
+  },
+  {
+    name: "@verqua/cases",
+    dir: "packages/cases",
+    sqliteConst: "CASES_SQLITE_SQL",
+    pgConst: "CASES_PG_SQL",
+  },
+  {
+    name: "@verqua/rules",
+    dir: "packages/rules",
+    sqliteConst: "RULES_SQLITE_SQL",
+    pgConst: "RULES_PG_SQL",
+  },
+  {
+    name: "@verqua/experiments",
+    dir: "packages/experiments",
+    sqliteConst: "EXP_SQLITE_INIT_SQL",
+    pgConst: "EXP_PG_INIT_SQL",
+  },
+];
 
 function fail(message) {
   console.error(`build:pg failed: ${message}`);
   process.exit(1);
 }
 
-function runTsc(args) {
+function runTsc(cwd, args) {
   execFileSync(process.execPath, [tscBin, ...args], {
-    cwd: platformDir,
+    cwd,
     stdio: "inherit",
   });
 }
@@ -120,7 +155,7 @@ function compareMigration(label, schema, migration) {
   }
 }
 
-function compareDialectEquivalence(pgSchema, sqliteSchema) {
+function compareDialectEquivalence(label, pgSchema, sqliteSchema) {
   const errors = [];
   const pgTables = [...pgSchema.tables.keys()].sort();
   const sqliteTables = [...sqliteSchema.tables.keys()].sort();
@@ -159,44 +194,69 @@ function compareDialectEquivalence(pgSchema, sqliteSchema) {
     errors.push("dialect index sets differ");
   }
   if (errors.length > 0) {
-    fail(`dialect equivalence check failed:\n  - ${errors.join("\n  - ")}`);
+    fail(`${label} dialect equivalence check failed:\n  - ${errors.join("\n  - ")}`);
   }
 }
 
-console.log("build:pg — checking PostgreSQL schema compilation...");
-runTsc(["-p", "tsconfig.pg.json"]);
-console.log("build:pg — compiling @verqua/platform schemas...");
-runTsc(["-b", platformDir]);
+async function validatePackage(spec) {
+  const packageDir = join(repo, spec.dir);
+  console.log(`build:pg — ${spec.name}: checking PostgreSQL schema compilation...`);
+  runTsc(packageDir, ["-p", "tsconfig.pg.json"]);
+  console.log(`build:pg — ${spec.name}: compiling schemas...`);
+  runTsc(packageDir, ["-b", packageDir]);
 
-const pgSchemaModule = await import(
-  pathToFileURL(join(platformDir, "dist/db/schema.pg.js")).href
-);
-const sqliteSchemaModule = await import(
-  pathToFileURL(join(platformDir, "dist/db/schema.sqlite.js")).href
-);
-const migrationsModule = await import(
-  pathToFileURL(join(platformDir, "dist/db/migrations.js")).href
-);
-const { getTableConfig: getPgTableConfig } = platformRequire("drizzle-orm/pg-core");
-const { getTableConfig: getSqliteTableConfig } = platformRequire("drizzle-orm/sqlite-core");
+  const pgSchemaModule = await import(
+    pathToFileURL(join(packageDir, "dist/db/schema.pg.js")).href
+  );
+  const sqliteSchemaModule = await import(
+    pathToFileURL(join(packageDir, "dist/db/schema.sqlite.js")).href
+  );
+  const migrationsModule = await import(
+    pathToFileURL(join(packageDir, "dist/db/migrations.js")).href
+  );
+  const packageRequire = createRequire(join(packageDir, "package.json"));
+  const { getTableConfig: getPgTableConfig } = packageRequire("drizzle-orm/pg-core");
+  const { getTableConfig: getSqliteTableConfig } = packageRequire("drizzle-orm/sqlite-core");
 
-const pgSchema = extractSchemaTables(pgSchemaModule, getPgTableConfig);
-const sqliteSchema = extractSchemaTables(sqliteSchemaModule, getSqliteTableConfig);
+  const pgSchema = extractSchemaTables(pgSchemaModule, getPgTableConfig);
+  const sqliteSchema = extractSchemaTables(sqliteSchemaModule, getSqliteTableConfig);
 
-const pgSqlFile = readFileSync(join(platformDir, "drizzle-pg/0001_init.sql"), "utf8");
-const sqliteSqlFile = readFileSync(join(platformDir, "drizzle/0001_init.sql"), "utf8");
+  const pgSqlFile = readFileSync(join(packageDir, "drizzle-pg/0001_init.sql"), "utf8");
+  const sqliteSqlFile = readFileSync(join(packageDir, "drizzle/0001_init.sql"), "utf8");
 
-compareMigration("PostgreSQL", pgSchema, parseMigrationSql(pgSqlFile));
-compareMigration("SQLite", sqliteSchema, parseMigrationSql(sqliteSqlFile));
-compareDialectEquivalence(pgSchema, sqliteSchema);
+  compareMigration(`${spec.name} PostgreSQL`, pgSchema, parseMigrationSql(pgSqlFile));
+  compareMigration(`${spec.name} SQLite`, sqliteSchema, parseMigrationSql(sqliteSqlFile));
+  compareDialectEquivalence(spec.name, pgSchema, sqliteSchema);
 
-if (migrationsModule.SQLITE_BASELINE_SQL.trim() !== sqliteSqlFile.trim()) {
-  fail("SQLITE_BASELINE_SQL constant differs from packages/platform/drizzle/0001_init.sql");
+  if (migrationsModule[spec.sqliteConst]?.trim() !== sqliteSqlFile.trim()) {
+    fail(
+      `${spec.sqliteConst} constant differs from ${spec.dir}/drizzle/0001_init.sql`,
+    );
+  }
+  if (migrationsModule[spec.pgConst]?.trim() !== pgSqlFile.trim()) {
+    fail(`${spec.pgConst} constant differs from ${spec.dir}/drizzle-pg/0001_init.sql`);
+  }
+  return {
+    pgCount: pgSchema.tables.size,
+    sqliteCount: sqliteSchema.tables.size,
+    tables: [...pgSchema.tables.keys()],
+  };
 }
-if (migrationsModule.PG_BASELINE_SQL.trim() !== pgSqlFile.trim()) {
-  fail("PG_BASELINE_SQL constant differs from packages/platform/drizzle-pg/0001_init.sql");
+
+const owners = new Map();
+let totalTables = 0;
+for (const spec of PACKAGES) {
+  const result = await validatePackage(spec);
+  totalTables += result.pgCount;
+  for (const table of result.tables) {
+    const existing = owners.get(table);
+    if (existing) {
+      fail(`duplicate table "${table}" declared in both ${existing} and ${spec.name}`);
+    }
+    owners.set(table, spec.name);
+  }
 }
 
 console.log(
-  `build:pg ok — ${pgSchema.tables.size} tables validated for PostgreSQL and SQLite; migrations consistent.`,
+  `build:pg ok — ${totalTables} tables validated across ${PACKAGES.length} packages for PostgreSQL and SQLite; migrations consistent.`,
 );

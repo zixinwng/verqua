@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Model Context Protocol server exposing Verqua capabilities.",
+  "description": "Model Context Protocol stdio server exposing Verqua capabilities.",
+  "bin": {
+    "verqua-mcp": "./dist/index.js"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -16,6 +19,9 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@verqua/sdk": "workspace:*"
   }
 }
