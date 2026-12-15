@@ -12,6 +12,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
     pool: "forks",
     testTimeout: 20_000,
     hookTimeout: 30_000,
