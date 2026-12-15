@@ -1,0 +1,105 @@
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { vi } from "vitest";
+import type { Plugin } from "vue";
+import { createI18n } from "vue-i18n";
+import { createMemoryHistory, type Router } from "vue-router";
+import App from "../App.vue";
+import { ALL_MODULES, type EnabledModule } from "../api/client";
+import zhCN from "../locales/zh-CN";
+import { createVerquaRouter } from "../router";
+import { useAuthStore } from "../stores/auth";
+import { useTenantStore } from "../stores/tenant";
+
+export interface TestAppOptions {
+  enabledModules?: EnabledModule[];
+  authenticated?: boolean;
+}
+
+export interface TestAppContext {
+  pinia: ReturnType<typeof createPinia>;
+  router: Router;
+  i18n: Plugin;
+  auth: ReturnType<typeof useAuthStore>;
+  tenant: ReturnType<typeof useTenantStore>;
+}
+
+export function createTestApp(options: TestAppOptions = {}): TestAppContext {
+  window.localStorage.clear();
+  window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const authenticated = options.authenticated ?? true;
+  const auth = useAuthStore();
+  if (authenticated) {
+    auth.token = "test-token";
+    auth.user = { id: "u1", email: "admin@example.com", name: "管理员" };
+    auth.role = "admin";
+    auth.loaded = true;
+  }
+  const tenant = useTenantStore();
+  tenant.applyTenant({
+    id: "tenant-1",
+    slug: "demo",
+    name: "演示租户",
+    enabled_modules: options.enabledModules ?? [...ALL_MODULES],
+  });
+  const router = createVerquaRouter(createMemoryHistory());
+  const i18n = createI18n({
+    legacy: false,
+    locale: "zh-CN",
+    fallbackLocale: "zh-CN",
+    messages: { "zh-CN": zhCN },
+  });
+  return { pinia, router, i18n, auth, tenant };
+}
+
+export async function mountAt(ctx: TestAppContext, path: string): Promise<VueWrapper> {
+  await ctx.router.push(path);
+  await ctx.router.isReady();
+  const wrapper = mount(App, {
+    global: { plugins: [ctx.pinia, ctx.i18n, ctx.router] },
+  });
+  await flushPromises();
+  return wrapper;
+}
+
+export interface MockRoute {
+  status?: number;
+  body?: unknown;
+}
+
+export function installFetchMock(
+  handler: (url: string, init: RequestInit) => MockRoute | undefined,
+) {
+  const mock = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.pathname + input.search : input.url;
+    const result = handler(url, init);
+    const status = result?.status ?? 200;
+    if (status === 204) return new Response(null, { status });
+    return new Response(JSON.stringify(result?.body ?? { items: [] }), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+
+export const defaultMockHandler = (url: string): MockRoute => {
+  if (url.includes("/auth/me")) {
+    return {
+      body: {
+        auth: { type: "session", userId: "u1", id: "u1", role: "admin" },
+        user: { id: "u1", email: "admin@example.com", name: "管理员" },
+        tenant: { id: "tenant-1", slug: "demo", name: "演示租户", enabled_modules: [...ALL_MODULES] },
+      },
+    };
+  }
+  if (url.includes("/api/platform/tenant")) {
+    return {
+      body: { id: "tenant-1", slug: "demo", name: "演示租户", enabled_modules: [...ALL_MODULES] },
+    };
+  }
+  return { body: { items: [] } };
+};

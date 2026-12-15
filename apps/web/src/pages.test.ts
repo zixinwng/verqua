@@ -1,0 +1,190 @@
+import { flushPromises } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { LoginResponse, Tenant } from "./api/client";
+import {
+  createTestApp,
+  defaultMockHandler,
+  installFetchMock,
+  mountAt,
+} from "./test/helpers";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function fixtureHandler(url: string) {
+  if (url.startsWith("/api/eval/projects")) {
+    return {
+      body: {
+        items: [
+          {
+            id: "proj-1",
+            name: "搜索相关性主评测",
+            grading_levels: 4,
+            qc_ratio: 0.2,
+            created_at: "2026-12-15T08:00:00.000Z",
+          },
+        ],
+      },
+    };
+  }
+  if (url.startsWith("/api/cases/clusters")) {
+    return {
+      body: {
+        items: [
+          { id: "cluster-1", title: "品牌词召回不足", case_count: 12, status: "open", updated_at: "2026-12-15T08:00:00.000Z" },
+        ],
+      },
+    };
+  }
+  if (url.startsWith("/api/cases/cases")) {
+    return {
+      body: {
+        items: [
+          { id: "case-1", query: "蓝牙耳机", status: "open", cluster_id: "cluster-1", created_at: "2026-12-15T08:00:00.000Z" },
+        ],
+      },
+    };
+  }
+  if (url.startsWith("/api/rules/rulesets")) {
+    return {
+      body: {
+        items: [{ id: "rs-1", name: "默认同义词规则集", slug: "default-synonym", created_at: "2026-12-15T08:00:00.000Z" }],
+      },
+    };
+  }
+  if (url.startsWith("/api/experiments/experiments")) {
+    return {
+      body: {
+        items: [
+          { id: "exp-1", name: "同义词实验", status: "running", layer_id: "layer-1", created_at: "2026-12-15T08:00:00.000Z" },
+        ],
+      },
+    };
+  }
+  if (url.startsWith("/api/platform/api-tokens")) {
+    return {
+      body: {
+        items: [
+          { id: "tok-1", name: "CI Token", token_prefix: "vq_abc", scopes: ["eval:read"], created_at: "2026-12-15T08:00:00.000Z" },
+        ],
+      },
+    };
+  }
+  return defaultMockHandler(url);
+}
+
+describe("core pages render", () => {
+  it("renders overview with live KPI counts", async () => {
+    installFetchMock(fixtureHandler);
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview");
+
+    expect(wrapper.find('[data-test="overview-page"]').exists()).toBe(true);
+    expect(wrapper.find("h1").text()).toBe("健康度总览");
+    expect(wrapper.find('[data-test="kpi-projects"]').text()).toBe("1");
+    expect(wrapper.find('[data-test="kpi-cases"]').text()).toBe("1");
+    expect(wrapper.find('[data-test="kpi-rulesets"]').text()).toBe("1");
+    expect(wrapper.find('[data-test="kpi-experiments"]').text()).toBe("1");
+  });
+
+  it.each([
+    ["/eval/projects", "评测项目", "搜索相关性主评测"],
+    ["/cases/clusters", "AI 问题簇", "品牌词召回不足"],
+    ["/cases/items", "明细 Badcase", "蓝牙耳机"],
+    ["/rules/rulesets", "规则集管理", "默认同义词规则集"],
+    ["/experiments/list", "实验列表", "同义词实验"],
+    ["/admin/tokens", "API Token", "CI Token"],
+  ])("renders %s with title and loaded row", async (path, title, rowText) => {
+    installFetchMock(fixtureHandler);
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, path);
+
+    expect(wrapper.find("h1").text()).toBe(title);
+    expect(wrapper.text()).toContain(rowText);
+  });
+
+  it("renders rules sandbox and runs a preview request", async () => {
+    const fetchMock = installFetchMock((url, init) => {
+      if (url === "/api/rules/sandbox/preview" && init.method === "POST") {
+        return { body: { rewritten_query: "无线蓝牙耳机", matched_rules: 2 } };
+      }
+      return fixtureHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/rules/sandbox");
+
+    await wrapper.find('[data-test="sandbox-query"]').setValue("蓝牙耳机");
+    await wrapper.find('[data-test="sandbox-run"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find("h1").text()).toBe("沙箱预览");
+    expect(wrapper.find('[data-test="sandbox-result"]').text()).toContain("rewritten_query");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/rules/sandbox/preview",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("renders module switches for all four business modules", async () => {
+    installFetchMock(fixtureHandler);
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/admin/modules");
+
+    expect(wrapper.find("h1").text()).toBe("模块开关");
+    for (const module of ["eval", "cases", "rules", "experiments"]) {
+      expect(wrapper.find(`[data-test="module-row-${module}"]`).exists()).toBe(true);
+    }
+  });
+
+  it("logs in from the login page and stores session + tenant", async () => {
+    const tenant: Tenant = {
+      id: "tenant-login",
+      slug: "demo",
+      name: "登录租户",
+      enabled_modules: ["eval", "cases"],
+    };
+    const loginResponse: LoginResponse = {
+      token: "fresh-token",
+      token_type: "bearer",
+      expires_in: 3600,
+      user: { id: "u9", email: "tester@example.com", name: "测试员" },
+      tenant,
+      role: "admin",
+    };
+    const fetchMock = installFetchMock((url, init) => {
+      if (url === "/api/platform/auth/login" && init.method === "POST") {
+        return { body: loginResponse };
+      }
+      if (url.startsWith("/api/eval/projects")) return { body: { items: [] } };
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp({ authenticated: false });
+    const wrapper = await mountAt(ctx, "/login");
+    expect(wrapper.find("h1").text()).toBe("登录 Verqua");
+
+    await wrapper.find('[data-test="login-email"]').setValue("tester@example.com");
+    await wrapper.find('[data-test="login-password"]').setValue("secret-pass");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/platform/auth/login",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(ctx.auth.token).toBe("fresh-token");
+    expect(ctx.auth.user?.email).toBe("tester@example.com");
+    expect(ctx.tenant.enabledModules).toEqual(["eval", "cases"]);
+    expect(ctx.router.currentRoute.value.path).toBe("/overview");
+    expect(wrapper.find('[data-test="topnav-rules"]').exists()).toBe(false);
+  });
+
+  it("redirects unauthenticated users to login", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ authenticated: false });
+    await mountAt(ctx, "/overview");
+    expect(ctx.router.currentRoute.value.name).toBe("login");
+  });
+});
