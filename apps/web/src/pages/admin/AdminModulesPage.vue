@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { ALL_MODULES, type EnabledModule } from "../../api/client";
+import { ElButton, ElForm, ElFormItem, ElInput, ElMessage } from "element-plus";
+import { ALL_MODULES, platformApi, type EnabledModule } from "../../api/client";
 import { useTenantStore } from "../../stores/tenant";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AppSwitch from "../../ui-kit/AppSwitch.vue";
@@ -14,6 +15,10 @@ const draft = ref<EnabledModule[]>([...tenant.enabledModules]);
 const saving = ref(false);
 const message = ref("");
 const errorText = ref("");
+const tenantName = ref(tenant.tenantName);
+const tenantSlug = ref(tenant.tenantSlug);
+const savingTenant = ref(false);
+const tenantFormError = ref("");
 
 watch(
   () => tenant.enabledModules,
@@ -21,6 +26,14 @@ watch(
     draft.value = [...modules];
   },
   { deep: true },
+);
+
+watch(
+  () => [tenant.tenantName, tenant.tenantSlug] as const,
+  ([name, slug]) => {
+    tenantName.value = name;
+    tenantSlug.value = slug;
+  },
 );
 
 function setDraft(module: EnabledModule, enabled: boolean) {
@@ -47,11 +60,42 @@ async function save() {
   }
 }
 
+async function saveTenant() {
+  tenantFormError.value = "";
+  if (!tenantName.value.trim()) {
+    tenantFormError.value = t("admin.modules.tenantNameRequired");
+    return;
+  }
+  if (!tenantSlug.value.trim()) {
+    tenantFormError.value = t("admin.modules.tenantSlugRequired");
+    return;
+  }
+  savingTenant.value = true;
+  try {
+    const updated = await platformApi.updateTenant({
+      name: tenantName.value.trim(),
+      slug: tenantSlug.value.trim(),
+    });
+    tenant.applyTenant(updated);
+    ElMessage.success(t("admin.modules.tenantSaveSucceeded"));
+  } catch {
+    tenantFormError.value = t("admin.modules.tenantSaveFailed");
+    ElMessage.error(t("admin.modules.tenantSaveFailed"));
+  } finally {
+    savingTenant.value = false;
+  }
+}
+
 onMounted(() => {
   if (!tenant.loaded) {
     void tenant.load().then(() => {
       draft.value = [...tenant.enabledModules];
+      tenantName.value = tenant.tenantName;
+      tenantSlug.value = tenant.tenantSlug;
     });
+  } else {
+    tenantName.value = tenant.tenantName;
+    tenantSlug.value = tenant.tenantSlug;
   }
 });
 </script>
@@ -71,6 +115,7 @@ onMounted(() => {
       @retry="tenant.load(true)"
     />
     <section class="sl-card sl-stack" data-test="modules-list">
+      <h2 class="sl-card__title">{{ t("admin.modules.moduleSectionTitle") }}</h2>
       <p class="sl-card__description">{{ t("admin.modules.saveHint") }}</p>
       <div
         v-for="module in ALL_MODULES"
@@ -80,7 +125,7 @@ onMounted(() => {
       >
         <div class="sl-inline" style="justify-content: space-between; align-items: flex-start">
           <div>
-            <h2 class="sl-card__title">{{ t(`modules.${module}.name`) }}</h2>
+            <h3 class="sl-card__title">{{ t(`modules.${module}.name`) }}</h3>
             <p class="sl-card__description">{{ t(`modules.${module}.description`) }}</p>
           </div>
           <AppSwitch
@@ -99,7 +144,54 @@ onMounted(() => {
       <p v-if="message" class="sl-banner sl-banner--success" role="status" data-test="modules-success">
         {{ message }}
       </p>
-      <p v-if="errorText" class="sl-form-error" role="alert" data-test="modules-error">{{ errorText }}</p>
+      <p v-if="errorText" class="sl-form-error" role="alert" data-test="modules-error">{{
+        errorText
+      }}</p>
+    </section>
+
+    <section class="sl-card sl-stack" data-test="tenant-settings">
+      <div>
+        <h2 class="sl-card__title">{{ t("admin.modules.tenantSectionTitle") }}</h2>
+        <p class="sl-card__description">{{ t("admin.modules.tenantSectionDescription") }}</p>
+      </div>
+      <ElForm label-position="top">
+        <ElFormItem :label="t('admin.modules.tenantNameLabel')">
+          <ElInput
+            v-model="tenantName"
+            :placeholder="t('admin.modules.tenantNamePlaceholder')"
+            data-test="tenant-name-input"
+          />
+        </ElFormItem>
+        <ElFormItem :label="t('admin.modules.tenantSlugLabel')">
+          <ElInput
+            v-model="tenantSlug"
+            :placeholder="t('admin.modules.tenantSlugPlaceholder')"
+            data-test="tenant-slug-input"
+          />
+        </ElFormItem>
+      </ElForm>
+      <p
+        v-if="tenantFormError"
+        class="sl-form-error"
+        role="alert"
+        data-test="tenant-form-error"
+      >
+        {{ tenantFormError }}
+      </p>
+      <div class="sl-inline">
+        <ElButton
+          type="primary"
+          :loading="savingTenant"
+          data-test="tenant-save"
+          @click="saveTenant"
+        >
+          {{
+            savingTenant
+              ? t("admin.modules.tenantSaving")
+              : t("admin.modules.tenantSaveAction")
+          }}
+        </ElButton>
+      </div>
     </section>
   </div>
 </template>
