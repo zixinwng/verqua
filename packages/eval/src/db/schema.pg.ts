@@ -8,12 +8,12 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-export const evalProjects = pgTable(
-  "eval_projects",
+export const evalProjectConfigs = pgTable(
+  "eval_project_configs",
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
-    name: text("name").notNull(),
+    projectId: text("project_id").notNull(),
     gradingLevels: integer("grading_levels").notNull().default(4),
     fingerprintFields: text("fingerprint_fields")
       .notNull()
@@ -25,7 +25,13 @@ export const evalProjects = pgTable(
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
-  (t) => [index("eval_projects_tenant_id_idx").on(t.tenantId)],
+  (t) => [
+    uniqueIndex("eval_project_configs_tenant_project_unique").on(
+      t.tenantId,
+      t.projectId,
+    ),
+    index("eval_project_configs_tenant_id_idx").on(t.tenantId),
+  ],
 );
 
 export const evalRounds = pgTable(
@@ -37,6 +43,8 @@ export const evalRounds = pgTable(
     name: text("name").notNull(),
     status: text("status").notNull().default("draft"),
     mode: text("mode").notNull().default("human"),
+    sourceMode: text("source_mode").notNull().default("manual"),
+    connectorId: text("connector_id"),
     config: text("config").notNull().default("{}"),
     createdAt: text("created_at").notNull(),
     completedAt: text("completed_at"),

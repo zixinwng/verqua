@@ -621,4 +621,138 @@ describe("platform HTTP routes", () => {
     const meBody = (await otherLogin.json()) as { tenant: { id: string; enabled_modules: string[] } };
     expect(meBody.tenant).toMatchObject({ id: "ten_other", enabled_modules: ["eval"] });
   });
+
+  it("manages Search Projects lifecycle, default switching, connector bindings, and connector deletion guard", async () => {
+    const viewerToken = await login(ctx.app, "viewer@example.com", "owner-pass");
+
+    // Viewer cannot create projects
+    const forbidden = await ctx.app.request(
+      "/projects",
+      postJson({ name: "Main Search", slug: "main-search" }, viewerToken),
+    );
+    expect(forbidden.status).toBe(403);
+
+    // Create two connectors in current tenant
+    const primaryRes = await ctx.app.request(
+      "/connectors",
+      postJson({ name: "Primary ES", type: "demo", is_default: true }, ownerToken),
+    );
+    expect(primaryRes.status).toBe(201);
+    const primaryConn = ((await primaryRes.json()) as { item: { id: string } }).item;
+
+    const stagingRes = await ctx.app.request(
+      "/connectors",
+      postJson({ name: "Staging ES", type: "demo" }, ownerToken),
+    );
+    expect(stagingRes.status).toBe(201);
+    const stagingConn = ((await stagingRes.json()) as { item: { id: string } }).item;
+
+    // Create first project as default
+    const createMain = await ctx.app.request(
+      "/projects",
+      postJson(
+        {
+          name: "主搜",
+          slug: "main-search",
+          description: "Main search app",
+          primary_connector_id: primaryConn.id,
+          staging_connector_id: stagingConn.id,
+          field_mapping: { title: "title", price: "price" },
+          is_default: true,
+        },
+        ownerToken,
+      ),
+    );
+    expect(createMain.status).toBe(201);
+    const mainProj = ((await createMain.json()) as {
+      item: {
+        id: string;
+        slug: string;
+        is_default: boolean;
+        primary_connector_id: string;
+        staging_connector_id: string;
+        field_mapping: Record<string, unknown>;
+      };
+    }).item;
+    expect(mainProj.slug).toBe("main-search");
+    expect(mainProj.is_default).toBe(true);
+    expect(mainProj.primary_connector_id).toBe(primaryConn.id);
+    expect(mainProj.staging_connector_id).toBe(stagingConn.id);
+    expect(mainProj.field_mapping).toEqual({ title: "title", price: "price" });
+
+    // Duplicate slug rejected with 409
+    const dupSlug = await ctx.app.request(
+      "/projects",
+      postJson({ name: "Duplicate", slug: "main-search" }, ownerToken),
+    );
+    expect(dupSlug.status).toBe(409);
+    expect(await dupSlug.json()).toMatchObject({ error: "project_slug_conflict" });
+
+    // Foreign or unknown connector rejected with 404
+    const badConn = await ctx.app.request(
+      "/projects",
+      postJson(
+        { name: "Bad", slug: "bad-proj", primary_connector_id: "con_nonexistent" },
+        ownerToken,
+      ),
+    );
+    expect(badConn.status).toBe(404);
+    expect(await badConn.json()).toMatchObject({ error: "connector_not_found" });
+
+    // Connector referenced by project cannot be deleted
+    const delConnBlocked = await ctx.app.request(
+      `/connectors/${primaryConn.id}`,
+      deleteAuth(ownerToken),
+    );
+    expect(delConnBlocked.status).toBe(409);
+    expect(await delConnBlocked.json()).toMatchObject({
+      error: "connector_in_use",
+      project_ids: [mainProj.id],
+    });
+
+    // Cannot archive or delete the default project while it is default
+    const archiveDefault = await ctx.app.request(
+      `/projects/${mainProj.id}`,
+      patchJson({ status: "archived" }, ownerToken),
+    );
+    expect(archiveDefault.status).toBe(409);
+    expect(await archiveDefault.json()).toMatchObject({ error: "default_project_protected" });
+
+    const deleteDefault = await ctx.app.request(
+      `/projects/${mainProj.id}`,
+      deleteAuth(ownerToken),
+    );
+    expect(deleteDefault.status).toBe(409);
+    expect(await deleteDefault.json()).toMatchObject({ error: "default_project_protected" });
+
+    // Create second project and switch default to it
+    const createShop = await ctx.app.request(
+      "/projects",
+      postJson({ name: "商家搜索", slug: "shop-search", is_default: true }, ownerToken),
+    );
+    expect(createShop.status).toBe(201);
+    const shopProj = ((await createShop.json()) as { item: { id: string; is_default: boolean } })
+      .item;
+    expect(shopProj.is_default).toBe(true);
+
+    const listRes = await ctx.app.request("/projects", { headers: autorized(viewerToken) });
+    expect(listRes.status).toBe(200);
+    const listed = ((await listRes.json()) as {
+      items: Array<{ id: string; is_default: boolean }>;
+    }).items;
+    expect(listed).toHaveLength(2);
+    expect(listed[0]!.id).toBe(shopProj.id);
+    expect(listed[0]!.is_default).toBe(true);
+    expect(listed.find((p) => p.id === mainProj.id)?.is_default).toBe(false);
+
+    // Now mainProj is no longer default, so it can be deleted, freeing primaryConn
+    const delMain = await ctx.app.request(`/projects/${mainProj.id}`, deleteAuth(ownerToken));
+    expect(delMain.status).toBe(200);
+
+    const delConnOk = await ctx.app.request(
+      `/connectors/${primaryConn.id}`,
+      deleteAuth(ownerToken),
+    );
+    expect(delConnOk.status).toBe(200);
+  });
 });

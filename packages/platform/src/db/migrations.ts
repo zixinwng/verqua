@@ -86,6 +86,25 @@ CREATE TABLE IF NOT EXISTS "connectors" (
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "connectors_tenant_id_idx" ON "connectors" ("tenant_id");
 --> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "projects" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "slug" text NOT NULL,
+  "name" text NOT NULL,
+  "description" text,
+  "primary_connector_id" text REFERENCES "connectors"("id"),
+  "staging_connector_id" text REFERENCES "connectors"("id"),
+  "field_mapping_json" text NOT NULL DEFAULT '{}',
+  "status" text NOT NULL DEFAULT 'active',
+  "is_default" integer NOT NULL DEFAULT 0,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "projects_tenant_slug_unique" ON "projects" ("tenant_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "projects_tenant_status_idx" ON "projects" ("tenant_id", "status");
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "llm_providers" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
@@ -205,6 +224,25 @@ CREATE TABLE IF NOT EXISTS "connectors" (
 );
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "connectors_tenant_id_idx" ON "connectors" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "projects" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "slug" text NOT NULL,
+  "name" text NOT NULL,
+  "description" text,
+  "primary_connector_id" text REFERENCES "connectors"("id"),
+  "staging_connector_id" text REFERENCES "connectors"("id"),
+  "field_mapping_json" text NOT NULL DEFAULT '{}',
+  "status" text NOT NULL DEFAULT 'active',
+  "is_default" boolean NOT NULL DEFAULT false,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "projects_tenant_slug_unique" ON "projects" ("tenant_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "projects_tenant_status_idx" ON "projects" ("tenant_id", "status");
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "llm_providers" (
   "id" text PRIMARY KEY NOT NULL,

@@ -22,6 +22,8 @@ export interface EvalRoundRow {
   name: string;
   status: EvalRoundStatus;
   mode: string;
+  source_mode?: string;
+  connector_id?: string | null;
   config: string;
   created_at: string;
   completed_at: string | null;
@@ -150,7 +152,7 @@ export async function getRoundRow(
 ): Promise<EvalRoundRow | null> {
   return (
     (await db.get<EvalRoundRow>(
-      `SELECT id, tenant_id, project_id, name, status, mode, config, created_at, completed_at
+      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
        FROM eval_rounds WHERE id = ? AND tenant_id = ?`,
       [roundId, tenantId],
     )) ?? null

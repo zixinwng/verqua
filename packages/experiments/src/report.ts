@@ -250,6 +250,7 @@ export async function computeExperimentReport(
   const alertRows = await db.all<{
     id: string;
     tenant_id: string;
+    project_id: string;
     experiment_id: string;
     alert_type: string;
     severity: string;
@@ -261,7 +262,7 @@ export async function computeExperimentReport(
     created_at: string;
     updated_at: string;
   }>(
-    `SELECT id, tenant_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
+    `SELECT id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
      FROM exp_alerts WHERE experiment_id = ? ORDER BY created_at DESC, id DESC`,
     [experimentId],
   );

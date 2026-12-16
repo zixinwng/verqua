@@ -10,6 +10,7 @@ import { applyCasesMigrations } from "../src/index.js";
 export const TEST_SESSION_SECRET = "cases-test-session-secret-at-least-32-bytes";
 export const TENANT_ID = "ten_cases";
 export const OWNER_ID = "usr_owner";
+export const PROJECT_ID = "proj_cases_default";
 
 export async function setupCasesDb(options: { enabledModules?: string[] } = {}) {
   const db = await createSqliteDatabase();
@@ -36,6 +37,13 @@ export async function setupCasesDb(options: { enabledModules?: string[] } = {}) 
   await db.run(
     "INSERT INTO memberships (id, tenant_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?)",
     ["mem_owner", TENANT_ID, OWNER_ID, "owner", at],
+  );
+  await db.run(
+    `INSERT INTO projects
+      (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+       field_mapping_json, status, is_default, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, NULL, NULL, '{}', 'active', ?, ?, ?)`,
+    [PROJECT_ID, TENANT_ID, "main-search", "Main Search", true, at, at],
   );
   return db;
 }

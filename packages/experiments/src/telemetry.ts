@@ -13,6 +13,7 @@ const EVENT_NAMES: readonly TelemetryEventName[] = [
 export interface ExperimentAlert {
   id: string;
   tenant_id: string;
+  project_id: string;
   experiment_id: string;
   alert_type: string;
   severity: string;
@@ -28,6 +29,7 @@ export interface ExperimentAlert {
 interface RawAlertRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   experiment_id: string;
   alert_type: string;
   severity: string;
@@ -238,10 +240,11 @@ export async function evaluateZeroResultGuardrail(
 ): Promise<ExperimentAlert[]> {
   const experiment = await db.get<{
     id: string;
+    project_id: string;
     name: string;
     guardrail_zero_result_max: number | null;
   }>(
-    `SELECT id, name, guardrail_zero_result_max FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
+    `SELECT id, project_id, name, guardrail_zero_result_max FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
     [experimentId, tenantId],
   );
   if (!experiment || experiment.guardrail_zero_result_max === null) return [];
@@ -329,6 +332,7 @@ export async function evaluateZeroResultGuardrail(
       const row: RawAlertRow = {
         id: randomId("expa"),
         tenant_id: tenantId,
+        project_id: experiment.project_id,
         experiment_id: experimentId,
         alert_type: "zero_result_guardrail",
         severity: "critical",
@@ -342,11 +346,12 @@ export async function evaluateZeroResultGuardrail(
       };
       await db.run(
         `INSERT INTO exp_alerts
-          (id, tenant_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.id,
           row.tenant_id,
+          row.project_id,
           row.experiment_id,
           row.alert_type,
           row.severity,
@@ -385,13 +390,13 @@ export async function ingestEvents(
   const now = options.now ? options.now() : new Date();
   const nowIso = now.toISOString();
   const rawEvents = body.events;
-  const knownExperiments = new Set(
+  const knownExperiments = new Map(
     (
-      await db.all<{ id: string }>(
-        `SELECT id FROM exp_experiments WHERE tenant_id = ?`,
+      await db.all<{ id: string; project_id: string }>(
+        `SELECT id, project_id FROM exp_experiments WHERE tenant_id = ?`,
         [tenantId],
       )
-    ).map((row) => row.id),
+    ).map((row) => [row.id, row.project_id]),
   );
 
   let accepted = 0;
@@ -406,7 +411,8 @@ export async function ingestEvents(
       continue;
     }
     const event = validated.event;
-    if (!knownExperiments.has(event.experimentId)) {
+    const expProjectId = knownExperiments.get(event.experimentId);
+    if (!expProjectId) {
       invalidSamples.push({ index, reason: "unknown_experiment" });
       continue;
     }
@@ -423,11 +429,12 @@ export async function ingestEvents(
     try {
       await db.run(
         `INSERT INTO exp_events
-          (id, tenant_id, experiment_id, variant_key, event_name, unit_id, event_id, config_version, ruleset_version, query_hash, trace_id, rank, item_id, result_count, took_ms, props, context, occurred_at, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, tenant_id, project_id, experiment_id, variant_key, event_name, unit_id, event_id, config_version, ruleset_version, query_hash, trace_id, rank, item_id, result_count, took_ms, props, context, occurred_at, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           randomId("expev"),
           tenantId,
+          expProjectId,
           event.experimentId,
           event.variantKey,
           event.eventName,

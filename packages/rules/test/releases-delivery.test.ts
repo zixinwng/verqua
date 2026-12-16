@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { DomainEventBus, type PlatformDatabase } from "@verqua/platform";
+import { signSessionToken, type PlatformDatabase, DomainEventBus } from "@verqua/platform";
 import { createRulesRoutes, RulesService } from "../src/index.js";
 import {
   APPROVER_ID,
   OWNER_ID,
+  PROJECT_ID,
   TENANT_ID,
   TEST_SESSION_SECRET,
   postJson,
@@ -68,8 +69,8 @@ describe("rules release state machine and dual approval", () => {
     const { ruleset } = await createRulesetWithRule(service);
     const v1 = await service.createReleaseDraft(TENANT_ID, ruleset.id);
     const v2 = await service.createReleaseDraft(TENANT_ID, ruleset.id);
-    expect(v1.ruleset_version).toBe("rp-main-v1");
-    expect(v2.ruleset_version).toBe("rp-main-v2");
+    expect(v1.ruleset_version).toBe("rp-main-search-main-v1");
+    expect(v2.ruleset_version).toBe("rp-main-search-main-v2");
     expect(v1.status).toBe("draft");
     expect((v1.compiled_payload as { schema_version: string }).schema_version).toBe("2.0");
     await service.addRule(TENANT_ID, ruleset.id, {
@@ -78,10 +79,10 @@ describe("rules release state machine and dual approval", () => {
       priority: 10,
       payload: { scope: "items", values: ["sku_bad"] },
     });
-    const v1Again = await service.getRelease(TENANT_ID, "rp-main-v1");
+    const v1Again = await service.getRelease(TENANT_ID, "rp-main-search-main-v1");
     expect((v1Again.compiled_payload as { rules: unknown[] }).rules).toHaveLength(1);
     const v3 = await service.createReleaseDraft(TENANT_ID, ruleset.id);
-    expect(v3.ruleset_version).toBe("rp-main-v3");
+    expect(v3.ruleset_version).toBe("rp-main-search-main-v3");
     expect((v3.compiled_payload as { rules: unknown[] }).rules).toHaveLength(2);
   });
 
@@ -98,52 +99,53 @@ describe("rules release state machine and dual approval", () => {
     expect(gateEvents).toHaveLength(1);
     expect(gateEvents[0]).toMatchObject({
       ruleset_id: ruleset.id,
-      ruleset_version: "rp-main-v1",
-      source_ref: { system: "rulepilot", ruleset_version: "rp-main-v1" },
+      ruleset_version: "rp-main-search-main-v1",
+      source_ref: { system: "rulepilot", ruleset_version: "rp-main-search-main-v1" },
     });
 
     await bus.publish({
       type: "eval.gate.completed",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "eval",
       payload: {
         gate_run_id: "gate_01",
         status: "completed",
         mode: "fast_llm",
         verdict: "pass",
-        ruleset_version: "rp-main-v1",
+        ruleset_version: "rp-main-search-main-v1",
         metrics: { ndcg_delta: 0.02 },
       },
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const awaiting = await service.getRelease(TENANT_ID, "rp-main-v1");
+    const awaiting = await service.getRelease(TENANT_ID, "rp-main-search-main-v1");
     expect(awaiting.status).toBe("pending_approval");
     expect(awaiting.gate_run_id).toBe("gate_01");
     expect(awaiting.gate_verdict).toBe("pass");
     expect(awaiting.approval_status).toBe("pending");
 
     await expect(
-      service.approveRelease(TENANT_ID, "rp-main-v1", OWNER_ID),
+      service.approveRelease(TENANT_ID, "rp-main-search-main-v1", OWNER_ID),
     ).rejects.toMatchObject({ code: "dual_approval_required", status: 409 });
 
-    const approved = await service.approveRelease(TENANT_ID, "rp-main-v1", APPROVER_ID);
+    const approved = await service.approveRelease(TENANT_ID, "rp-main-search-main-v1", APPROVER_ID);
     expect(approved.release.status).toBe("published_experiment");
     expect(approved.release.approved_by).toBe(APPROVER_ID);
     expect(publishedEvents).toHaveLength(1);
     expect(publishedEvents[0]).toMatchObject({
       ruleset_id: ruleset.id,
-      ruleset_version: "rp-main-v1",
+      ruleset_version: "rp-main-search-main-v1",
       cluster_ids: ["clu_01"],
       case_ids: ["cas_01"],
     });
 
-    const active = await service.activateRelease(TENANT_ID, "rp-main-v1");
+    const active = await service.activateRelease(TENANT_ID, "rp-main-search-main-v1");
     expect(active.status).toBe("active");
     const rulesetRow = await db.get<{ active_ruleset_version: string }>(
       "SELECT active_ruleset_version FROM rule_sets WHERE id = ?",
       [ruleset.id],
     );
-    expect(rulesetRow?.active_ruleset_version).toBe("rp-main-v1");
+    expect(rulesetRow?.active_ruleset_version).toBe("rp-main-search-main-v1");
   });
 
   it("returns to draft on gate failure and supports rejection", async () => {
@@ -153,23 +155,25 @@ describe("rules release state machine and dual approval", () => {
     await bus.publish({
       type: "eval.gate.completed",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "eval",
-      payload: { gate_run_id: "gate_fail", verdict: "fail", ruleset_version: "rp-main-v1" },
+      payload: { gate_run_id: "gate_fail", verdict: "fail", ruleset_version: "rp-main-search-main-v1" },
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const failed = await service.getRelease(TENANT_ID, "rp-main-v1");
+    const failed = await service.getRelease(TENANT_ID, "rp-main-search-main-v1");
     expect(failed.status).toBe("draft");
     expect(failed.gate_verdict).toBe("fail");
 
-    await service.requestGate(TENANT_ID, "rp-main-v1", OWNER_ID);
+    await service.requestGate(TENANT_ID, "rp-main-search-main-v1", OWNER_ID);
     await bus.publish({
       type: "eval.gate.completed",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "eval",
-      payload: { gate_run_id: "gate_ok", verdict: "pass", ruleset_version: "rp-main-v1" },
+      payload: { gate_run_id: "gate_ok", verdict: "pass", ruleset_version: "rp-main-search-main-v1" },
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const rejected = await service.rejectRelease(TENANT_ID, "rp-main-v1", APPROVER_ID, "nope");
+    const rejected = await service.rejectRelease(TENANT_ID, "rp-main-search-main-v1", APPROVER_ID, "nope");
     expect(rejected.status).toBe("draft");
     expect(rejected.approval_status).toBe("rejected");
   });
@@ -185,6 +189,7 @@ describe("rules release state machine and dual approval", () => {
     await bus.publish({
       type: "eval.gate.completed",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "eval",
       payload: {
         gate_run_id: "gate_02",
@@ -201,15 +206,15 @@ describe("rules release state machine and dual approval", () => {
       "CTR drop",
     );
     expect(rolledBack.release.status).toBe("rolled_back");
-    expect(rolledBack.reverted_to).toBe("rp-main-v1");
+    expect(rolledBack.reverted_to).toBe("rp-main-search-main-v1");
     expect(rolled).toHaveLength(1);
     expect(rolled[0]).toMatchObject({
-      ruleset_version: "rp-main-v2",
+      ruleset_version: "rp-main-search-main-v2",
       reason: "CTR drop",
-      reverted_to: "rp-main-v1",
+      reverted_to: "rp-main-search-main-v1",
     });
     const ruleset = await service.getRuleset(TENANT_ID, first.ruleset.id);
-    expect(ruleset.active_ruleset_version).toBe("rp-main-v1");
+    expect(ruleset.active_ruleset_version).toBe("rp-main-search-main-v1");
   });
 
   it("handles experiments.concluded rollout and rollback events", async () => {
@@ -217,6 +222,7 @@ describe("rules release state machine and dual approval", () => {
     await bus.publish({
       type: "experiments.concluded",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "experiments",
       payload: {
         experiment_id: "exp_101",
@@ -231,6 +237,7 @@ describe("rules release state machine and dual approval", () => {
     await bus.publish({
       type: "experiments.concluded",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "experiments",
       payload: {
         experiment_id: "exp_101",
@@ -263,12 +270,12 @@ describe("rules Delivery API", () => {
     const versionRes = await app.request(`/delivery/rulesets/${release.ruleset_version}`, { headers });
     expect(versionRes.status).toBe(200);
     const etag = versionRes.headers.get("etag")!;
-    expect(etag).toBe('"rp-main-v1"');
+    expect(etag).toBe('"rp-main-search-main-v1"');
     expect(versionRes.headers.get("cache-control")).toContain("immutable");
     expect(versionRes.headers.get("cache-control")).toContain("max-age=31536000");
     expect(versionRes.headers.get("vary")).toBe("Authorization");
     const envelope = (await versionRes.json()) as { ruleset_version: string; rules: unknown[] };
-    expect(envelope.ruleset_version).toBe("rp-main-v1");
+    expect(envelope.ruleset_version).toBe("rp-main-search-main-v1");
     expect(envelope.rules).toHaveLength(1);
 
     const cached = await app.request(`/delivery/rulesets/${release.ruleset_version}`, {
@@ -283,7 +290,7 @@ describe("rules Delivery API", () => {
     expect(activeById.status).toBe(200);
     expect(activeById.headers.get("cache-control")).toBe("private, max-age=60");
     expect(((await activeById.json()) as { ruleset_version: string }).ruleset_version).toBe(
-      "rp-main-v1",
+      "rp-main-search-main-v1",
     );
     const activeBySlug = await app.request("/delivery/rulesets/active?ruleset_slug=main", {
       headers,
@@ -297,7 +304,7 @@ describe("rules Delivery API", () => {
     expect(listBody.items[0]).toMatchObject({
       ruleset_id: ruleset.id,
       ruleset_slug: "main",
-      ruleset_version: "rp-main-v1",
+      ruleset_version: "rp-main-search-main-v1",
       status: "active",
     });
 
@@ -454,5 +461,116 @@ describe("rules Delivery API", () => {
     const previewBody = (await preview.json()) as PreviewBody;
     expect(previewBody.ruleset.schema_version).toBe("2.0");
     expect(previewBody.result.effective_query).toBe("苹果16 pro");
+  });
+
+  it("isolates ruleset slugs across projects, rejects cross-project references, and merges two-tier blocklists", async () => {
+    const at = "2026-12-15T00:00:00.000Z";
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, NULL, NULL, '{}', 'active', ?, ?, ?)`,
+      ["proj_shop", TENANT_ID, "shop-search", "Shop Search", false, at, at],
+    );
+    await db.run(
+      "INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+      ["usr_editor", "editor@rules.test", "Editor", "unused", at],
+    );
+    await db.run(
+      "INSERT INTO memberships (id, tenant_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?)",
+      ["mem_editor", TENANT_ID, "usr_editor", "editor", at],
+    );
+
+    const adminToken = sessionToken();
+    const editorToken = signSessionToken(
+      { userId: "usr_editor", tenantId: TENANT_ID, role: "editor" },
+      TEST_SESSION_SECRET,
+    );
+
+    // Same ruleset slug "default" in two projects without collision
+    const rsMain = await app.request(
+      "/rulesets",
+      postJson({ project_id: PROJECT_ID, slug: "default", name: "Main Default" }, adminToken),
+    );
+    expect(rsMain.status).toBe(201);
+    const rsMainBody = (await rsMain.json()) as { id: string };
+
+    const rsShop = await app.request(
+      "/rulesets",
+      postJson({ project_id: "proj_shop", slug: "default", name: "Shop Default" }, adminToken),
+    );
+    expect(rsShop.status).toBe(201);
+    const rsShopBody = (await rsShop.json()) as { id: string };
+
+    const relMain = await app.request(`/rulesets/${rsMainBody.id}/releases`, postJson({}, adminToken));
+    const relShop = await app.request(`/rulesets/${rsShopBody.id}/releases`, postJson({}, adminToken));
+    expect(((await relMain.json()) as { ruleset_version: string }).ruleset_version).toBe(
+      "rp-main-search-default-v1",
+    );
+    expect(((await relShop.json()) as { ruleset_version: string }).ruleset_version).toBe(
+      "rp-shop-search-default-v1",
+    );
+
+    // Cross-project ruleset reference rejected
+    const crossAutopilot = await app.request(
+      "/autopilot/runs",
+      postJson({ project_id: "proj_shop", ruleset_id: rsMainBody.id, query: "test" }, adminToken),
+    );
+    expect(crossAutopilot.status).toBe(400);
+    expect(await crossAutopilot.json()).toMatchObject({ error: "cross_project_operation_forbidden" });
+
+    // Non-admin cannot write org-level blocklist
+    const forbiddenOrg = await app.request(
+      "/blocklist/entries",
+      postJson(
+        {
+          scope: "org",
+          entries: [{ dimension: "blocked_query", value: "违禁词", match_mode: "exact", reason: "compliance" }],
+        },
+        editorToken,
+      ),
+    );
+    expect(forbiddenOrg.status).toBe(403);
+
+    // Admin adds org-level entry, editor adds main-search project-level entry
+    const orgAdd = await app.request(
+      "/blocklist/entries",
+      postJson(
+        {
+          scope: "org",
+          entries: [{ dimension: "blocked_query", value: "违禁词", match_mode: "exact", reason: "compliance" }],
+        },
+        adminToken,
+      ),
+    );
+    expect(orgAdd.status).toBe(201);
+
+    const projAdd = await app.request(
+      "/blocklist/entries",
+      postJson(
+        {
+          project_id: PROJECT_ID,
+          entries: [{ dimension: "blocked_query", value: "主搜屏蔽词", match_mode: "exact", reason: "ops" }],
+        },
+        editorToken,
+      ),
+    );
+    expect(projAdd.status).toBe(201);
+
+    // Delivery for main-search merges org + main-search
+    const mainBlocklist = (await (
+      await app.request(`/delivery/blocklist/active?project_id=${PROJECT_ID}`, {
+        headers: { authorization: `Bearer ${adminToken}` },
+      })
+    ).json()) as { blocked_queries: Array<{ pattern: string }> };
+    expect(mainBlocklist.blocked_queries.map((e) => e.pattern).sort()).toEqual(["主搜屏蔽词", "违禁词"]);
+
+    // Delivery for shop-search includes org entry only, excluding main-search entry
+    const shopBlocklist = (await (
+      await app.request("/delivery/blocklist/active?project_id=proj_shop", {
+        headers: { authorization: `Bearer ${adminToken}` },
+      })
+    ).json()) as { blocked_queries: Array<{ pattern: string }> };
+    expect(shopBlocklist.blocked_queries.map((e) => e.pattern)).toEqual(["违禁词"]);
   });
 });

@@ -34,6 +34,7 @@ export interface IngestItemInput {
 }
 
 export interface IngestBatchInput {
+  project_id?: string;
   source?: CaseSource;
   batch_id?: string;
   trace_id?: string;
@@ -224,6 +225,7 @@ export function validateIngestBatch(raw: unknown): IngestBatchInput {
     }
   }
 
+  const projectId = optionalString(raw.project_id, "project_id", 200, issues);
   const batchId = optionalString(raw.batch_id, "batch_id", 200, issues);
   const traceId = optionalString(raw.trace_id, "trace_id", 200, issues);
 
@@ -256,6 +258,7 @@ export function validateIngestBatch(raw: unknown): IngestBatchInput {
   }
 
   return {
+    ...(projectId === undefined ? {} : { project_id: projectId }),
     ...(source === undefined ? {} : { source }),
     ...(batchId === undefined ? {} : { batch_id: batchId }),
     ...(traceId === undefined ? {} : { trace_id: traceId }),

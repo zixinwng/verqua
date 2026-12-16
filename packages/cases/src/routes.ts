@@ -111,6 +111,7 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     const limitRaw = Number(c.req.query("limit"));
     const offsetRaw = Number(c.req.query("offset"));
     const items = await service.listCases(tenantIdOf(c), {
+      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
       ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
       ...(c.req.query("cluster_id") ? { cluster_id: c.req.query("cluster_id")! } : {}),
       ...(c.req.query("query_hash") ? { query_hash: c.req.query("query_hash")! } : {}),
@@ -132,6 +133,7 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     const limitRaw = Number(c.req.query("limit"));
     const offsetRaw = Number(c.req.query("offset"));
     const items = await service.listClusters(tenantIdOf(c), {
+      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
       ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
       ...(attention ? { attention: true } : {}),
       ...(c.req.query("queue") ? { queue: c.req.query("queue")! } : {}),

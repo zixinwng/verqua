@@ -4,6 +4,7 @@ import type {
 } from "@verqua/shared";
 import { RulesError } from "./errors.js";
 import {
+  resolveRulesProject,
   safeJson,
   type RuleReleaseRow,
   type RuleSetRow,
@@ -49,7 +50,7 @@ export async function getDeliveryRulesetByVersion(
 export async function getActiveDeliveryRuleset(
   runtime: RulesRuntime,
   tenantId: string,
-  selector: { ruleset_id?: string; ruleset_slug?: string } = {},
+  selector: { project_id?: string; ruleset_id?: string; ruleset_slug?: string } = {},
 ): Promise<DeliveryRulesetResponse> {
   let ruleset: RuleSetRow | undefined;
   if (selector.ruleset_id) {
@@ -58,9 +59,10 @@ export async function getActiveDeliveryRuleset(
       [tenantId, selector.ruleset_id],
     );
   } else if (selector.ruleset_slug) {
+    const project = await resolveRulesProject(runtime.db, tenantId, selector.project_id);
     ruleset = await runtime.db.get<RuleSetRow>(
-      "SELECT * FROM rule_sets WHERE tenant_id = ? AND slug = ?",
-      [tenantId, selector.ruleset_slug],
+      "SELECT * FROM rule_sets WHERE tenant_id = ? AND project_id = ? AND slug = ?",
+      [tenantId, project.id, selector.ruleset_slug],
     );
   }
   if (ruleset) {
@@ -72,11 +74,18 @@ export async function getActiveDeliveryRuleset(
   if (selector.ruleset_id || selector.ruleset_slug) {
     throw new RulesError(404, "ruleset_not_found", "Ruleset not found");
   }
+  const projectFilter = selector.project_id
+    ? (await resolveRulesProject(runtime.db, tenantId, selector.project_id)).id
+    : null;
   const row = await runtime.db.get<RuleReleaseRow>(
-    `SELECT * FROM rule_releases
-     WHERE tenant_id = ? AND status = 'active'
-     ORDER BY seq DESC, created_at DESC LIMIT 1`,
-    [tenantId],
+    projectFilter
+      ? `SELECT * FROM rule_releases
+         WHERE tenant_id = ? AND project_id = ? AND status = 'active'
+         ORDER BY seq DESC, created_at DESC LIMIT 1`
+      : `SELECT * FROM rule_releases
+         WHERE tenant_id = ? AND status = 'active'
+         ORDER BY seq DESC, created_at DESC LIMIT 1`,
+    projectFilter ? [tenantId, projectFilter] : [tenantId],
   );
   if (!row) throw new RulesError(404, "active_ruleset_not_found", "No active ruleset version");
   const envelope = parseCompiledEnvelope(row);
@@ -88,18 +97,29 @@ export async function listDeliveryRulesets(
   runtime: RulesRuntime,
   tenantId: string,
   statuses?: string[],
+  projectId?: string,
 ) {
   const effective =
     statuses && statuses.length > 0
       ? statuses
       : ["published_experiment", "active"];
+  const clauses = [
+    "tenant_id = ?",
+    `status IN (${effective.map(() => "?").join(", ")})`,
+  ];
+  const params: unknown[] = [tenantId, ...effective];
+  if (projectId) {
+    clauses.push("project_id = ?");
+    params.push(projectId);
+  }
   const rows = await runtime.db.all<RuleReleaseRow>(
     `SELECT * FROM rule_releases
-     WHERE tenant_id = ? AND status IN (${effective.map(() => "?").join(", ")})
+     WHERE ${clauses.join(" AND ")}
      ORDER BY created_at DESC, seq DESC`,
-    [tenantId, ...effective],
+    params,
   );
   return rows.map((row) => ({
+    project_id: row.project_id,
     ruleset_id: row.ruleset_id,
     ruleset_slug: row.ruleset_slug,
     ruleset_version: row.ruleset_version,
@@ -111,8 +131,9 @@ export async function listDeliveryRulesets(
 export async function getActiveBlocklistDelivery(
   runtime: RulesRuntime,
   tenantId: string,
+  projectId?: string | null,
 ): Promise<{ envelope: CompiledGlobalBlocklistEnvelope; etag: string }> {
-  const envelope = await getActiveBlocklistEnvelope(runtime, tenantId);
+  const envelope = await getActiveBlocklistEnvelope(runtime, tenantId, projectId);
   const etag = `"${envelope.blocklist_version}"`;
   return { envelope, etag };
 }

@@ -2,6 +2,7 @@ import { randomId, type PlatformDatabase } from "@verqua/platform";
 import type { CompiledGlobalBlocklistEnvelope } from "@verqua/shared";
 import { RulesError } from "./errors.js";
 import {
+  resolveRulesProject,
   rulesNowIso,
   safeJson,
   serializeRuleItem,
@@ -24,24 +25,25 @@ const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 export async function createRuleset(
   runtime: RulesRuntime,
   tenantId: string,
-  input: { slug?: string; name?: string } = {},
+  input: { project_id?: string; slug?: string; name?: string } = {},
 ): Promise<ReturnType<typeof serializeRuleSet>> {
+  const project = await resolveRulesProject(runtime.db, tenantId, input.project_id);
   const slug = (input.slug ?? "main").trim().toLowerCase();
   if (!SLUG_PATTERN.test(slug)) {
     throw new RulesError(422, "invalid_params", "slug must match [a-z0-9][a-z0-9-]*");
   }
   const name = (input.name ?? slug).trim() || slug;
   const existing = await runtime.db.get<RuleSetRow>(
-    "SELECT * FROM rule_sets WHERE tenant_id = ? AND slug = ?",
-    [tenantId, slug],
+    "SELECT * FROM rule_sets WHERE tenant_id = ? AND project_id = ? AND slug = ?",
+    [tenantId, project.id, slug],
   );
   if (existing) throw new RulesError(409, "ruleset_exists", "Ruleset slug already exists");
   const now = rulesNowIso(runtime);
   const id = randomId("rs");
   await runtime.db.run(
-    `INSERT INTO rule_sets (id, tenant_id, slug, name, active_ruleset_version, next_seq, created_at, updated_at)
-     VALUES (?, ?, ?, ?, NULL, 1, ?, ?)`,
-    [id, tenantId, slug, name, now, now],
+    `INSERT INTO rule_sets (id, tenant_id, project_id, slug, name, active_ruleset_version, next_seq, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?)`,
+    [id, tenantId, project.id, slug, name, now, now],
   );
   const row = await getRulesetRow(runtime, tenantId, id);
   return serializeRuleSet(row);
@@ -60,10 +62,20 @@ export async function getRulesetRow(
   return row;
 }
 
-export async function listRulesets(runtime: RulesRuntime, tenantId: string) {
+export async function listRulesets(
+  runtime: RulesRuntime,
+  tenantId: string,
+  filters: { project_id?: string } = {},
+) {
+  const clauses = ["tenant_id = ?"];
+  const params: unknown[] = [tenantId];
+  if (filters.project_id) {
+    clauses.push("project_id = ?");
+    params.push(filters.project_id);
+  }
   const rows = await runtime.db.all<RuleSetRow>(
-    "SELECT * FROM rule_sets WHERE tenant_id = ? ORDER BY created_at ASC, id ASC",
-    [tenantId],
+    `SELECT * FROM rule_sets WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC`,
+    params,
   );
   const out = [];
   for (const row of rows) {
@@ -158,39 +170,92 @@ export async function deleteRule(
   return result.changes > 0;
 }
 
+async function loadTierBlocklistRows(
+  runtime: RulesRuntime,
+  tenantId: string,
+  projectId: string | null,
+): Promise<{ seq: number; rows: RuleBlocklistEntryRow[] }> {
+  const latest = await runtime.db.get<{ max_seq: number | string | null }>(
+    projectId === null
+      ? "SELECT MAX(seq) AS max_seq FROM rule_blocklist_entries WHERE tenant_id = ? AND project_id IS NULL"
+      : "SELECT MAX(seq) AS max_seq FROM rule_blocklist_entries WHERE tenant_id = ? AND project_id = ?",
+    projectId === null ? [tenantId] : [tenantId, projectId],
+  );
+  if (latest?.max_seq === null || latest?.max_seq === undefined) {
+    return { seq: 0, rows: [] };
+  }
+  const seq = Number(latest.max_seq);
+  const rows = await runtime.db.all<RuleBlocklistEntryRow>(
+    projectId === null
+      ? `SELECT * FROM rule_blocklist_entries
+         WHERE tenant_id = ? AND project_id IS NULL AND seq = ?
+         ORDER BY dimension ASC, value ASC`
+      : `SELECT * FROM rule_blocklist_entries
+         WHERE tenant_id = ? AND project_id = ? AND seq = ?
+         ORDER BY dimension ASC, value ASC`,
+    projectId === null ? [tenantId, seq] : [tenantId, projectId, seq],
+  );
+  return { seq, rows };
+}
+
 export async function getActiveBlocklistEnvelope(
   runtime: RulesRuntime,
   tenantId: string,
+  projectId?: string | null,
 ): Promise<CompiledGlobalBlocklistEnvelope> {
-  const latest = await runtime.db.get<{ max_seq: number | string | null }>(
-    "SELECT MAX(seq) AS max_seq FROM rule_blocklist_entries WHERE tenant_id = ?",
-    [tenantId],
-  );
-  if (latest?.max_seq === null || latest?.max_seq === undefined) {
+  let resolvedProjectId: string | null = null;
+  if (projectId !== null) {
+    if (projectId !== undefined && projectId.trim() !== "") {
+      const proj = await resolveRulesProject(runtime.db, tenantId, projectId);
+      resolvedProjectId = proj.id;
+    } else {
+      const maybeDefault = await runtime.db.get<{ id: string }>(
+        `SELECT id FROM projects WHERE tenant_id = ?
+         ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, is_default DESC, created_at ASC LIMIT 1`,
+        [tenantId],
+      );
+      resolvedProjectId = maybeDefault?.id ?? null;
+    }
+  }
+
+  const orgTier = await loadTierBlocklistRows(runtime, tenantId, null);
+  const projectTier =
+    resolvedProjectId !== null
+      ? await loadTierBlocklistRows(runtime, tenantId, resolvedProjectId)
+      : { seq: 0, rows: [] as RuleBlocklistEntryRow[] };
+
+  const allRows = [...orgTier.rows, ...projectTier.rows];
+  if (allRows.length === 0) {
     return emptyBlocklistEnvelope(rulesNowIso(runtime));
   }
-  const seq = Number(latest.max_seq);
-  const version = `gb-v${seq}`;
-  const rows = await runtime.db.all<RuleBlocklistEntryRow>(
-    `SELECT * FROM rule_blocklist_entries
-     WHERE tenant_id = ? AND blocklist_version = ?
-     ORDER BY dimension ASC, value ASC`,
-    [tenantId, version],
-  );
-  if (rows.length === 0) return emptyBlocklistEnvelope(rulesNowIso(runtime));
-  const entries: BlocklistEntrySnapshot[] = rows.map((row) => ({
-    id: row.id,
-    dimension: row.dimension as BlocklistDimension,
-    value: row.value,
-    match_mode: row.match_mode === "contains" ? "contains" : "exact",
-    reason: row.reason,
-    created_by: row.created_by,
-    created_at: row.created_at,
-  }));
+
+  const deduped = new Map<string, BlocklistEntrySnapshot>();
+  let latestCreatedAt = allRows[0]!.created_at;
+  for (const row of allRows) {
+    if (row.created_at > latestCreatedAt) latestCreatedAt = row.created_at;
+    const key = `${row.dimension}\u0000${row.value}\u0000${row.match_mode}`;
+    if (!deduped.has(key)) {
+      deduped.set(key, {
+        id: row.id,
+        dimension: row.dimension as BlocklistDimension,
+        value: row.value,
+        match_mode: row.match_mode === "contains" ? "contains" : "exact",
+        reason: row.reason,
+        created_by: row.created_by,
+        created_at: row.created_at,
+      });
+    }
+  }
+  const version =
+    orgTier.seq > 0 && projectTier.seq > 0
+      ? `gb-org${orgTier.seq}-p${projectTier.seq}`
+      : orgTier.seq > 0
+        ? `gb-org-v${orgTier.seq}`
+        : `gb-v${projectTier.seq}`;
   return compileBlocklistEnvelope({
     blocklist_version: version,
-    compiled_at: rows[0]!.created_at,
-    entries,
+    compiled_at: latestCreatedAt,
+    entries: [...deduped.values()],
   });
 }
 
@@ -198,6 +263,8 @@ export async function addBlocklistVersion(
   runtime: RulesRuntime,
   tenantId: string,
   input: {
+    scope?: "org" | "project";
+    project_id?: string | null;
     entries: Array<{
       dimension: BlocklistDimension;
       value: string;
@@ -208,35 +275,30 @@ export async function addBlocklistVersion(
   },
 ): Promise<{
   blocklist_version: string;
+  scope: "org" | "project";
+  project_id: string | null;
   envelope: CompiledGlobalBlocklistEnvelope;
   entry_ids: string[];
 }> {
   if (!Array.isArray(input.entries) || input.entries.length === 0) {
     throw new RulesError(422, "invalid_params", "entries must be a non-empty array");
   }
-  const latest = await runtime.db.get<{ max_seq: number | string | null }>(
-    "SELECT MAX(seq) AS max_seq FROM rule_blocklist_entries WHERE tenant_id = ?",
-    [tenantId],
-  );
-  const prevSeq =
-    latest?.max_seq === null || latest?.max_seq === undefined ? 0 : Number(latest.max_seq);
-  const seq = prevSeq + 1;
-  const version = `gb-v${seq}`;
-  const previousRows =
-    prevSeq > 0
-      ? await runtime.db.all<RuleBlocklistEntryRow>(
-          `SELECT * FROM rule_blocklist_entries
-           WHERE tenant_id = ? AND blocklist_version = ?`,
-          [tenantId, `gb-v${prevSeq}`],
-        )
-      : [];
+  const isOrg = input.scope === "org" || input.project_id === null;
+  let targetProjectId: string | null = null;
+  if (!isOrg) {
+    const project = await resolveRulesProject(runtime.db, tenantId, input.project_id);
+    targetProjectId = project.id;
+  }
+  const previous = await loadTierBlocklistRows(runtime, tenantId, targetProjectId);
+  const seq = previous.seq + 1;
+  const version = isOrg ? `gb-org-v${seq}` : `gb-v${seq}`;
   const merged = new Map<string, {
     dimension: BlocklistDimension;
     value: string;
     match_mode: "exact" | "contains";
     reason: string;
   }>();
-  for (const row of previousRows) {
+  for (const row of previous.rows) {
     merged.set(`${row.dimension}\u0000${row.value}`, {
       dimension: row.dimension as BlocklistDimension,
       value: row.value,
@@ -260,32 +322,24 @@ export async function addBlocklistVersion(
     });
   }
   const entryIds: string[] = [];
-  const snapshots: BlocklistEntrySnapshot[] = [];
   for (const entry of merged.values()) {
     const id = randomId("gbe");
     entryIds.push(id);
-    snapshots.push({
-      id,
-      dimension: entry.dimension,
-      value: entry.value,
-      match_mode: entry.match_mode,
-      reason: entry.reason,
-      created_by: createdBy,
-      created_at: now,
-    });
     await runtime.db.run(
       `INSERT INTO rule_blocklist_entries (
-         id, tenant_id, blocklist_version, seq, dimension, value, match_mode, reason, created_by, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, tenantId, version, seq, entry.dimension, entry.value, entry.match_mode, entry.reason, createdBy, now],
+         id, tenant_id, project_id, blocklist_version, seq, dimension, value, match_mode, reason, created_by, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, tenantId, targetProjectId, version, seq, entry.dimension, entry.value, entry.match_mode, entry.reason, createdBy, now],
     );
   }
-  const envelope = compileBlocklistEnvelope({
-    blocklist_version: version,
-    compiled_at: now,
-    entries: snapshots,
-  });
-  return { blocklist_version: version, envelope, entry_ids: entryIds };
+  const envelope = await getActiveBlocklistEnvelope(runtime, tenantId, targetProjectId);
+  return {
+    blocklist_version: envelope.blocklist_version,
+    scope: isOrg ? "org" : "project",
+    project_id: targetProjectId,
+    envelope,
+    entry_ids: entryIds,
+  };
 }
 
 export function parseStoredPayload<T>(raw: string | null): T | null {

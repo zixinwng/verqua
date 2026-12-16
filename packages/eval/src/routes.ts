@@ -174,7 +174,14 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
   app.get("/projects/:id", async (c) => {
     const tenant = c.get("tenant");
     const project = await getProject(deps.db, tenant.id, c.req.param("id"));
-    if (!project) return c.json({ error: "not_found" }, 404);
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    return c.json(project);
+  });
+
+  app.get("/projects/:id/config", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
     return c.json(project);
   });
 
@@ -197,7 +204,31 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     };
     const result = await updateProject(deps.db, tenant.id, c.req.param("id"), patch);
     if (!result.ok) {
-      if (result.error === "not_found") return c.json({ error: "not_found" }, 404);
+      if (result.error === "not_found") return c.json({ error: "project_not_found" }, 404);
+      return c.json({ error: result.error, detail: result.detail }, 400);
+    }
+    return c.json(result.project);
+  });
+
+  app.patch("/projects/:id/config", async (c) => {
+    const tenant = c.get("tenant");
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+    const input = projectFromBody(body, true);
+    const patch: Parameters<typeof updateProject>[3] = {
+      ...(input.gradingLevels !== undefined ? { gradingLevels: input.gradingLevels } : {}),
+      ...(input.fingerprintFields !== undefined
+        ? { fingerprintFields: input.fingerprintFields }
+        : {}),
+      ...(input.qcRatio !== undefined ? { qcRatio: input.qcRatio } : {}),
+      ...(input.symptomTagsConfig !== undefined
+        ? { symptomTagsConfig: input.symptomTagsConfig }
+        : {}),
+      ...(deps.now ? { now: deps.now() } : {}),
+    };
+    const result = await updateProject(deps.db, tenant.id, c.req.param("id"), patch);
+    if (!result.ok) {
+      if (result.error === "not_found") return c.json({ error: "project_not_found" }, 404);
       return c.json({ error: result.error, detail: result.detail }, 400);
     }
     return c.json(result.project);
@@ -206,9 +237,9 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
   app.get("/projects/:id/rounds", async (c) => {
     const tenant = c.get("tenant");
     const project = await getProject(deps.db, tenant.id, c.req.param("id"));
-    if (!project) return c.json({ error: "not_found" }, 404);
+    if (!project) return c.json({ error: "project_not_found" }, 404);
     const rows = await deps.db.all<EvalRoundRow>(
-      `SELECT id, tenant_id, project_id, name, status, mode, config, created_at, completed_at
+      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
        FROM eval_rounds WHERE project_id = ? AND tenant_id = ? ORDER BY created_at DESC, id DESC`,
       [project.id, tenant.id],
     );
@@ -448,8 +479,8 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
       const placeholders = selected.map(() => "?").join(", ");
       const rows = await deps.db.all<{ cluster_id: string | null }>(
         `SELECT DISTINCT cluster_id FROM case_items
-         WHERE tenant_id = ? AND cluster_id IS NOT NULL AND query_hash IN (${placeholders})`,
-        [tenant.id, ...selected.map((query) => query.query_hash)],
+         WHERE tenant_id = ? AND project_id = ? AND cluster_id IS NOT NULL AND query_hash IN (${placeholders})`,
+        [tenant.id, round.project_id, ...selected.map((query) => query.query_hash)],
       );
       for (const row of rows) {
         if (row.cluster_id && !clusterIds.includes(row.cluster_id)) {

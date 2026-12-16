@@ -7,11 +7,11 @@ Verqua 将 SearchLab 的 5 个独立项目（`QueryJudge`、`CaseLoop`、`RulePi
 - **数据面（平台基础设施，不受租户模块开关控制）**：`packages/shared`（契约/类型/哈希/签名）、`packages/runtime`（8 步在线管线 + `executeRuleset` 沙箱内核）、`packages/adapters`（ES/OpenSearch/REST/Demo 适配器）、`packages/demo-search`（`demo-v1` 214 条目录与 HTTP 演示引擎）、`apps/gateway`（Node/Workers 网关，YAML+env 配置）。
   - 核心内核必须保持纯 TS、零 Node 专属依赖以兼容 Node 22 / Cloudflare Workers / 浏览器；Node 入口隔离在 `cli.ts`、`./server` 子路径、`node.ts` 等文件中。
 - **平台底座**：`packages/platform` —— 租户/用户/会话、搜索项目 `projects`、租户模块开关、API Token、连接器、LLM 抽象、`DomainEventBus` + Outbound Webhook、双数据库客户端与迁移。
-- **业务模块**：`packages/eval`（`eval`）、`packages/cases`（`cases`）、`packages/rules`（`rules`）、`packages/experiments`（`experiments`）。模块间不直接导入彼此内部实现，通过 `@verqua/shared` 契约或内部事件协作；可使用 `runtime`/`adapters` 基础内核。
+- **业务模块**：`packages/eval`（`eval`，`eval_project_configs`）、`packages/cases`（`cases`）、`packages/rules`（`rules`，两级黑名单 `project_id IS NULL` 组织合规 + 项目级合并，版本 `rp-<project_slug>-<ruleset_slug>-v<n>`）、`packages/experiments`（`experiments`）。模块间不直接导入彼此内部实现，通过 `@verqua/shared` 契约或内部事件协作；可使用 `runtime`/`adapters` 基础内核。
 - **应用与客户端**：`apps/api`（Hono 统一宿主，同时挂载 `/v1` 与 `/api` 前缀）、`apps/web`（Vue 3 + Pinia + Vue I18n + `ui-kit` + Element Plus 控制台）、`packages/{sdk,cli,mcp}`。
 - **架构基线**：[`openspec/specs/verqua-architecture.md`](./openspec/specs/verqua-architecture.md) 与当前源码/测试为事实来源。`openspec/changes/archive/` 与 SearchLab 下的兄弟仓库只读，不能作为新需求依据。
 - **当前进行中的变更**（以 `openspec/changes/*/tasks.md` 勾选状态为准，不要假设已完成）：
-  - `p0-1-system-projects-schema`：平台 `projects` 表与 `resolveTenantProject`、`/v1/platform/projects`、`eval_project_configs` 已落地；Cases/Rules/Experiments 的完整 `project_id` 隔离与 seed 重写尚未全部完成。
+  - `p0-1-system-projects-schema`：已完成（平台 `projects` 表与 `/v1/platform/projects`、`eval_project_configs`、Cases/Rules/Experiments 全量 `project_id` 隔离、两级黑名单 `project_id IS NULL` + 项目合并、`rp-<project_slug>-<ruleset_slug>-v<n>`、业务事件强制 `projectId`、双项目 demo seed）。
   - `redesign-frontend-closed-loop-ux`：部分 Web 设计 tokens/页面已改，任务清单尚未勾选；新增工具模块（如 `utils/labels.ts`）在对应任务完成前可能不存在。
 
 ## 关键约束与易踩点

@@ -112,18 +112,25 @@ export class DomainEventBus {
   async publish<T = unknown>(
     input: PublishEventInput<T>,
   ): Promise<PublishEventResult<T>> {
+    const targetModule = targetModuleOf(input.type);
+    const projectId =
+      typeof input.projectId === "string" && input.projectId.trim().length > 0
+        ? input.projectId.trim()
+        : undefined;
+    if (targetModule && !projectId) {
+      throw new Error(`projectId is required for business-module event: ${input.type}`);
+    }
     const now = this.now();
     const event: VerquaEventEnvelope<T> = {
       id: input.id ?? randomId("evt"),
       type: input.type,
       tenantId: input.tenantId,
-      ...(input.projectId ? { projectId: input.projectId } : {}),
+      ...(projectId ? { projectId } : {}),
       occurredAt: input.occurredAt ?? now.toISOString(),
       source: input.source ?? "platform",
       payload: input.payload,
     };
 
-    const targetModule = targetModuleOf(event.type);
     let enabledModules: readonly string[] | null = null;
     const getEnabledModules = async (): Promise<readonly string[]> => {
       if (enabledModules === null) {

@@ -16,6 +16,7 @@ export const ruleSets = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     slug: text("slug").notNull(),
     name: text("name").notNull(),
     activeRulesetVersion: text("active_ruleset_version"),
@@ -23,7 +24,13 @@ export const ruleSets = sqliteTable(
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
-  (t) => [uniqueIndex("rule_sets_tenant_slug_unique").on(t.tenantId, t.slug)],
+  (t) => [
+    uniqueIndex("rule_sets_tenant_project_slug_unique").on(
+      t.tenantId,
+      t.projectId,
+      t.slug,
+    ),
+  ],
 );
 
 export const ruleItems = sqliteTable(
@@ -55,6 +62,7 @@ export const ruleReleases = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     rulesetId: text("ruleset_id").notNull(),
     rulesetSlug: text("ruleset_slug").notNull(),
     rulesetVersion: text("ruleset_version").notNull(),
@@ -86,6 +94,7 @@ export const ruleReleases = sqliteTable(
       t.rulesetId,
       t.seq,
     ),
+    index("rule_releases_tenant_project_idx").on(t.tenantId, t.projectId),
   ],
 );
 
@@ -94,6 +103,7 @@ export const ruleBlocklistEntries = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id"),
     blocklistVersion: text("blocklist_version").notNull(),
     seq: integer("seq").notNull(),
     dimension: text("dimension").notNull(),
@@ -108,6 +118,11 @@ export const ruleBlocklistEntries = sqliteTable(
       t.tenantId,
       t.blocklistVersion,
     ),
+    index("rule_blocklist_entries_tenant_project_version_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.blocklistVersion,
+    ),
   ],
 );
 
@@ -116,6 +131,7 @@ export const ruleApprovals = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     rulesetId: text("ruleset_id").notNull(),
     rulesetVersion: text("ruleset_version").notNull(),
     status: text("status").notNull().default("pending"),
@@ -138,6 +154,7 @@ export const ruleAutopilotRuns = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     kind: text("kind").notNull().default("run"),
     rulesetId: text("ruleset_id"),
     suggestionId: text("suggestion_id"),
@@ -171,6 +188,7 @@ export const ruleAutopilotRuns = sqliteTable(
       t.idempotencyKey,
     ),
     index("rule_autopilot_runs_tenant_kind_idx").on(t.tenantId, t.kind),
+    index("rule_autopilot_runs_tenant_project_idx").on(t.tenantId, t.projectId),
   ],
 );
 

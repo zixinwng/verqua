@@ -115,6 +115,30 @@ export const connectors = pgTable(
   (t) => [index("connectors_tenant_id_idx").on(t.tenantId)],
 );
 
+export const projects = pgTable(
+  "projects",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    primaryConnectorId: text("primary_connector_id").references(() => connectors.id),
+    stagingConnectorId: text("staging_connector_id").references(() => connectors.id),
+    fieldMappingJson: text("field_mapping_json").notNull().default("{}"),
+    status: text("status").notNull().default("active"),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("projects_tenant_slug_unique").on(t.tenantId, t.slug),
+    index("projects_tenant_status_idx").on(t.tenantId, t.status),
+  ],
+);
+
 export const llmProviders = pgTable(
   "llm_providers",
   {

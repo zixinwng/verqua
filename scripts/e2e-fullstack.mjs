@@ -336,6 +336,14 @@ try {
     ),
   );
 
+  const systemProjectResponse = await http(apiUrl, "/v1/platform/projects", {
+    method: "POST",
+    token: ownerToken,
+    body: { slug: "wave5-e2e", name: "Wave 5 E2E Project", is_default: true },
+  });
+  expectStatus("create system project", systemProjectResponse, 201);
+  const projectId = systemProjectResponse.body.item.id;
+
   const layerResponse = await http(apiUrl, "/v1/experiments/layers", {
     method: "POST",
     token: ownerToken,
@@ -344,14 +352,6 @@ try {
   expectStatus("create experiment layer", layerResponse, 201);
   const layerId = layerResponse.body.id;
   const layerSalt = layerResponse.body.salt;
-
-  const projectResponse = await http(apiUrl, "/v1/eval/projects", {
-    method: "POST",
-    token: ownerToken,
-    body: { name: "Wave 5 E2E Project" },
-  });
-  expectStatus("create eval project", projectResponse, 201);
-  const projectId = projectResponse.body.id;
 
   // ------------------------------------------------------------------
   // 2. Start demo-search and the Node gateway (pointing at the real API
@@ -584,8 +584,8 @@ try {
   expectStatus("create release draft", releaseResponse, 201);
   const version = releaseResponse.body.ruleset_version;
   check(
-    "release draft is versioned as rp-<slug>-v1",
-    version === "rp-e2e-search-v1" && releaseResponse.body.status === "draft",
+    "release draft is versioned as rp-<project_slug>-<slug>-v1",
+    version === "rp-wave5-e2e-e2e-search-v1" && releaseResponse.body.status === "draft",
     JSON.stringify(releaseResponse.body),
   );
 

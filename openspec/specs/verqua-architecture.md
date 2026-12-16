@@ -31,10 +31,10 @@ keeping their domain boundaries explicit.
 - The gateway/data plane may consume compiled rulesets and experiment assignment
   configs, but must not store business data or bypass module switches.
 - UI uses a dual-layer architecture (see §5): Verqua's search-domain `ui-kit`
-  (AppShell, design tokens, navigation primitives and search-domain components)
-  plus Element Plus for rich form/feedback primitives, with Element Plus CSS
-  variables mapped onto `tokens.css`. Navigation is a top Nav for module
-  switching plus a left Sidebar for module pages.
+  (Field Instrument design system, AppShell, navigation primitives and search-domain
+  components) plus Element Plus for rich form/feedback primitives, with Element Plus
+  CSS variables and component surfaces mapped onto `tokens.css`. Navigation is a top
+  Nav for module switching plus a left Sidebar for module pages.
 - No legacy data migration. The baseline schema starts fresh at migration `0001_init`;
   demo data is planned separately.
 
@@ -45,11 +45,11 @@ QueryJudge's `drizzle/` + `drizzle-pg/` layout and `pnpm build:pg` validation ga
 
 | Namespace | Owner | Examples |
 | --- | --- | --- |
-| `eval_*` | `eval` module | `eval_projects`, `eval_queries`, `eval_rounds`, `eval_gate_runs` |
-| `case_*` | `cases` module | `case_items`, `case_events` |
-| `rule_*` | `rules` module | `rule_sets`, `rule_versions`, `rule_replays` |
-| `exp_*` | `experiments` module | `exp_experiments`, `exp_variants`, `exp_events` |
-| No prefix | Platform | `tenants`, `users`, `sessions`, `projects`, `tenant_modules`, `webhooks`, `event_outbox` |
+| `eval_*` | `eval` module | `eval_project_configs`, `eval_queries`, `eval_rounds`, `eval_gate_runs` |
+| `case_*` | `cases` module | `case_clusters`, `case_items`, `case_attributions`, `case_history_events` |
+| `rule_*` | `rules` module | `rule_sets`, `rule_items`, `rule_releases`, `rule_approvals`, `rule_blocklist_entries`, `rule_autopilot_runs` |
+| `exp_*` | `experiments` module | `exp_layers`, `exp_experiments`, `exp_variants`, `exp_events`, `exp_alerts`, `exp_conclusions` |
+| No prefix | Platform | `tenants`, `users`, `memberships`, `api_tokens`, `audit_logs`, `connectors`, `llm_providers`, `outbound_webhooks`, `webhook_deliveries`, `projects` |
 
 Conventions:
 
@@ -59,6 +59,11 @@ Conventions:
 - Both dialects stay structurally equivalent; cross-dialect type checks and migration
   validation are enforced by `pnpm build:pg`.
 - Baseline migration is `0001_init`; no historical data backfill is required.
+- **System-level Search Projects (`projects`)**: `projects` is platform-owned (unique `(tenant_id, slug)`, single atomic `is_default` per tenant, `primary_connector_id` / `staging_connector_id` referencing tenant `connectors`, `DELETE /connectors/:id` guarded by `409 connector_in_use`). Every business module scopes its aggregates by `project_id`:
+  - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings; `eval_rounds` carries `source_mode` and `connector_id`.
+  - `cases`: `case_clusters`, `case_items`, `case_attributions`, `case_history_events` all carry `project_id NOT NULL`; cross-project cluster merge/split returns `400 cross_project_operation_forbidden`.
+  - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery.
+  - `experiments`: `exp_layers` (`UNIQUE(tenant_id, project_id, name)`), `exp_experiments`, `exp_events`, `exp_alerts`, `exp_conclusions` carry `project_id NOT NULL`; cross-project `layer_id` or `ruleset_version` references return `400 cross_project_operation_forbidden`.
 
 ## 3. Internal Event Bus Contract
 
@@ -73,7 +78,7 @@ type VerquaEventEnvelope<T = unknown> = {
   id: string;              // unique event id (idempotency key)
   type: string;            // "<module>.<aggregate>.<action>"
   tenantId: string;        // tenant scope
-  projectId?: string;      // optional project scope
+  projectId?: string;      // required on business-module events; optional on platform.*
   occurredAt: string;      // ISO-8601 timestamp
   source: string;          // producer package/route
   payload: T;              // module-owned payload
@@ -89,7 +94,7 @@ type VerquaEventEnvelope<T = unknown> = {
   `DomainEventBus` checks every subscriber's owning module before executing its
   handler: disabling `cases`, `rules`, `eval` or `experiments` skips subscribers
   belonging to that module even when the event's own target module is enabled.
-- Platform events (e.g. `platform.tenant.updated`) may be observed by any enabled module.
+- Platform events (e.g. `platform.tenant.updated`) may be observed by any enabled module. `projectId` is optional on `platform.*` events and mandatory (non-empty) on all business-module events (`eval.*`, `cases.*`, `rules.*`, `experiments.*`), enforced by `DomainEventBus.publish()`.
 - Delivery is at-least-once with idempotent consumers keyed by `envelope.id`.
 - Consumer failures must be isolated (no rollback of the producer transaction); use the
   platform outbox for durable retries.
@@ -151,26 +156,37 @@ cache that could leak across tenants.
 
 ## 5. Dual-layer UI Architecture & Navigation
 
+- **Design System — Field Instrument**: mineral-paper canvas, deep pine ink,
+  verdigris action accent and coral/amber relevance signals; light and dark themes
+  share one token set (`--bg`, `--surface`, `--ink`, `--accent`, `--signal`,
+  `--highlight`, semantic and relevance-grade tokens). Display/UI type uses bundled
+  `@fontsource-variable/bricolage-grotesque`; identifiers/code use bundled
+  `@fontsource-variable/geist-mono`; Chinese text falls back to system CJK fonts.
 - **Layer 1 — Verqua `ui-kit`**: design tokens (`tokens.css`), app shell
-  (`AppShell.vue`), navigation primitives and search-domain components
-  (`MetricTile`, `CoverageBar`, `CascadeFunnel`, `DiffPanel`, `AiInsightCard`,
-  plus baseline buttons/inputs/tables/status components). Pure UI props/slots/
-  emits with no business store or API coupling.
+  (`AppShell.vue`), navigation primitives (icon-enhanced top nav / sidebar) and
+  search-domain components (`MetricTile`, `CoverageBar`, `CascadeFunnel`, `DiffPanel`,
+  `AiInsightCard`, plus baseline buttons/inputs/tables/status components). Pure UI
+  props/slots/emits with no business store or API coupling.
 - **Layer 2 — Element Plus**: `element-plus` with `@element-plus/icons-vue` for
   rich form/feedback primitives. `main.ts` registers Element Plus and imports
   `element-plus/dist/index.css`, `element-plus/theme-chalk/dark/css-vars.css`
-  and `ui-kit/el-overrides.css`. `el-overrides.css` maps `--el-color-primary`,
-  `--el-border-radius-base`, `--el-font-family` and `html.dark` surface/border
-  variables onto `tokens.css`.
-- **Top Nav**: module switcher (one entry per enabled module) plus global
-  tenant/project controls. The Admin entry is visible only to `owner` / `admin`
-  roles; `meta.admin` routes enforce the same role guard.
-- **Left Sidebar**: secondary pages scoped to the active module. `/overview/autopilot`
-  is gated by the `rules` module via `meta.module = "rules"`.
-- **Overview**: real cross-module KPIs (`status=open` badcases, active rulesets,
-  running experiments, latest eval NDCG/gate status) and an AI Action Inbox
-  surfacing pending AI attributions, pending AI rule suggestions, active
-  guardrail alerts and recent autopilot runs.
+  and `ui-kit/el-overrides.css`. `el-overrides.css` maps Element Plus ramps,
+  surfaces, controls, tables, dialogs, drawers, messages, tabs, pagination, steps
+  and `html.dark` variables onto `tokens.css` so both layers read as one product.
+- **Top Nav**: module switcher (one entry per enabled module) with icons, active
+  ink capsule, tenant/user controls, theme toggle and logout. The Admin entry is
+  visible only to `owner` / `admin` roles; `meta.admin` routes enforce the same
+  role guard.
+- **Left Sidebar**: secondary pages scoped to the active module with icons and an
+  active indicator bar. `/overview/autopilot` is gated by the `rules` module via
+  `meta.module = "rules"`.
+- **Overview**: unified four-metric instrument strip (`status=open` badcases,
+  active rulesets, running experiments, latest eval NDCG/gate status), a prioritized
+  “需要你处理” action queue for pending AI attributions, rule suggestions, active
+  guardrail alerts and recent autopilot runs, plus module status and quick links.
+- **Landing / Login**: `/` presents the query-diagnosis sample panel, five-stage
+  loop matrix and Demo one-click entry; `/login` uses a split brand/form layout
+  with Demo credentials and shortcut login.
 - **Typed API client**: `src/api/types.ts` carries exact backend DTOs and
   `src/api/client.ts` exposes the full Platform / Eval / Cases / Rules /
   Experiments endpoint surface.

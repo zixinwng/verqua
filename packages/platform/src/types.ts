@@ -4,6 +4,7 @@ export type Role = "owner" | "admin" | "editor" | "viewer";
 
 export type MembershipRole = Role;
 export type ConnectorType = "demo" | "rest_json" | "elasticsearch" | "opensearch";
+export type ProjectStatus = "active" | "archived";
 
 export const ROLES: readonly Role[] = ["owner", "admin", "editor", "viewer"] as const;
 
@@ -99,6 +100,36 @@ export interface ConnectorRow {
   config_json: string;
   encrypted_secrets: string | null;
   is_default: number | boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectRow {
+  id: string;
+  tenant_id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  primary_connector_id: string | null;
+  staging_connector_id: string | null;
+  field_mapping_json: string;
+  status: ProjectStatus;
+  is_default: number | boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Project {
+  id: string;
+  tenant_id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  primary_connector_id: string | null;
+  staging_connector_id: string | null;
+  field_mapping: Record<string, unknown>;
+  status: ProjectStatus;
+  is_default: boolean;
   created_at: string;
   updated_at: string;
 }

@@ -90,10 +90,11 @@ export async function confirmConclusion(
   }
   const experiment = await db.get<{
     id: string;
+    project_id: string;
     name: string;
     config_version: number;
   }>(
-    `SELECT id, name, config_version FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
+    `SELECT id, project_id, name, config_version FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
     [input.experimentId, input.tenantId],
   );
   if (!experiment) throw new ExperimentError(404, "not_found");
@@ -116,6 +117,7 @@ export async function confirmConclusion(
   const row = {
     id: randomId("expc"),
     tenant_id: input.tenantId,
+    project_id: experiment.project_id,
     experiment_id: input.experimentId,
     decision: input.decision,
     variant_key: variantKey,
@@ -128,11 +130,12 @@ export async function confirmConclusion(
   };
   await db.run(
     `INSERT INTO exp_conclusions
-      (id, tenant_id, experiment_id, decision, variant_key, ruleset_version, reason, human_confirmed, decided_by, evidence, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, experiment_id, decision, variant_key, ruleset_version, reason, human_confirmed, decided_by, evidence, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.tenant_id,
+      row.project_id,
       row.experiment_id,
       row.decision,
       row.variant_key,
@@ -162,10 +165,12 @@ export async function confirmConclusion(
     eventResult = await deps.bus.publish({
       type: "experiments.concluded",
       tenantId: input.tenantId,
+      projectId: experiment.project_id,
       source: "experiments",
       occurredAt: nowIso,
       payload: {
         event: "experiment.concluded",
+        project_id: experiment.project_id,
         experiment_id: experiment.id,
         experiment_name: experiment.name,
         status: "concluded",

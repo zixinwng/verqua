@@ -1,5 +1,6 @@
 import { RulesError } from "../errors.js";
 import {
+  resolveRulesProject,
   rulesNow,
   rulesNowIso,
   serializeSuggestion,
@@ -29,6 +30,7 @@ import {
 } from "./store.js";
 
 export interface StartAutopilotInput {
+  project_id?: string;
   ruleset_id?: string;
   suggestion_id?: string;
   source_cluster_id?: string;
@@ -68,19 +70,31 @@ function failureStatusFor(step: string): string {
 async function resolveRulesetId(
   runtime: RulesRuntime,
   tenantId: string,
+  projectId: string,
   rulesetId: string | undefined,
 ): Promise<string> {
   if (rulesetId) {
-    await getRulesetRow(runtime, tenantId, rulesetId);
+    const row = await getRulesetRow(runtime, tenantId, rulesetId);
+    if (row.project_id !== projectId) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "Ruleset belongs to another project",
+      );
+    }
     return rulesetId;
   }
   const main = await runtime.db.get<{ id: string }>(
-    "SELECT id FROM rule_sets WHERE tenant_id = ? AND slug = 'main'",
-    [tenantId],
+    "SELECT id FROM rule_sets WHERE tenant_id = ? AND project_id = ? AND slug = 'main'",
+    [tenantId, projectId],
   );
   if (main) return main.id;
   const { createRuleset } = await import("../rulesets.js");
-  const created = await createRuleset(runtime, tenantId, { slug: "main", name: "Main Ruleset" });
+  const created = await createRuleset(runtime, tenantId, {
+    project_id: projectId,
+    slug: "main",
+    name: "Main Ruleset",
+  });
   return created.id;
 }
 
@@ -364,11 +378,13 @@ export async function startAutopilot(
   );
   if (existing) return serializeRun(existing);
 
-  const rulesetId = await resolveRulesetId(runtime, tenantId, input.ruleset_id);
+  const project = await resolveRulesProject(runtime.db, tenantId, input.project_id);
+  const rulesetId = await resolveRulesetId(runtime, tenantId, project.id, input.ruleset_id);
   const actorId = input.actor_id ?? "system";
   let suggestionId = input.suggestion_id ?? null;
   if (!suggestionId) {
     const suggestion = await generateSuggestion(runtime, tenantId, {
+      project_id: project.id,
       ...(input.source_cluster_id ? { source_cluster_id: input.source_cluster_id } : {}),
       ...(input.source_case_id ? { source_case_id: input.source_case_id } : {}),
       ...(input.query ? { query: input.query } : {}),
@@ -396,6 +412,7 @@ export async function startAutopilot(
   };
   await createRunRow(runtime, {
     tenantId,
+    projectId: project.id,
     rulesetId,
     suggestionId,
     sourceRef,
@@ -452,7 +469,7 @@ export async function getAutopilotRun(
 export async function listAutopilotRuns(
   runtime: RulesRuntime,
   tenantId: string,
-  filters: { ruleset_id?: string; status?: string; limit?: number } = {},
+  filters: { project_id?: string; ruleset_id?: string; status?: string; limit?: number } = {},
 ): Promise<AutopilotRunRecord[]> {
   const rows = await listRunRows(runtime, tenantId, filters);
   return rows.map(serializeRun);

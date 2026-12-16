@@ -1,4 +1,4 @@
-import { randomHex, randomId, type PlatformDatabase } from "@verqua/platform";
+import { randomHex, randomId, resolveTenantProject, type PlatformDatabase, type ProjectRow } from "@verqua/platform";
 import { bucketFor, resolveUnitId } from "@verqua/runtime";
 import { queryHash, type AssignmentUnit, type UserContext } from "@verqua/shared";
 import { ExperimentError } from "./errors.js";
@@ -14,6 +14,7 @@ export type UnallocatedMode = "control" | "none";
 export interface ExperimentLayerRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   name: string;
   description: string | null;
   salt: string;
@@ -38,6 +39,7 @@ export interface ExperimentVariantRow {
 export interface ExperimentRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   layer_id: string;
   name: string;
   description: string | null;
@@ -107,10 +109,23 @@ function serializeVariant(row: RawVariantRow): ExperimentVariant {
   };
 }
 
+export async function resolveExpProject(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectIdOrSlug?: string | null,
+): Promise<ProjectRow> {
+  const project = await resolveTenantProject(db, tenantId, projectIdOrSlug);
+  if (!project) {
+    throw new ExperimentError(404, "project_not_found", "project not found");
+  }
+  return project;
+}
+
 export async function createLayer(
   db: PlatformDatabase,
   input: {
     tenantId: string;
+    projectId?: string;
     name: string;
     description?: string | null;
     salt?: string;
@@ -123,10 +138,12 @@ export async function createLayer(
   if (input.salt !== undefined && !/^[0-9a-f]{16}$/u.test(input.salt)) {
     throw new ExperimentError(400, "invalid_request", "salt must be 16 lowercase hex chars");
   }
+  const project = await resolveExpProject(db, input.tenantId, input.projectId);
   const now = (input.now ?? new Date()).toISOString();
   const row: ExperimentLayerRow = {
     id: randomId("exp_layer"),
     tenant_id: input.tenantId,
+    project_id: project.id,
     name: input.name.trim(),
     description: input.description ?? null,
     salt: input.salt ?? randomHex(8),
@@ -136,11 +153,12 @@ export async function createLayer(
   };
   await db.run(
     `INSERT INTO exp_layers
-      (id, tenant_id, name, description, salt, allocation_version, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, name, description, salt, allocation_version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.tenant_id,
+      row.project_id,
       row.name,
       row.description,
       row.salt,
@@ -155,9 +173,17 @@ export async function createLayer(
 export async function listLayers(
   db: PlatformDatabase,
   tenantId: string,
+  projectId?: string,
 ): Promise<ExperimentLayerRow[]> {
+  if (projectId) {
+    return db.all<ExperimentLayerRow>(
+      `SELECT id, tenant_id, project_id, name, description, salt, allocation_version, created_at, updated_at
+       FROM exp_layers WHERE tenant_id = ? AND project_id = ? ORDER BY created_at ASC, id ASC`,
+      [tenantId, projectId],
+    );
+  }
   return db.all<ExperimentLayerRow>(
-    `SELECT id, tenant_id, name, description, salt, allocation_version, created_at, updated_at
+    `SELECT id, tenant_id, project_id, name, description, salt, allocation_version, created_at, updated_at
      FROM exp_layers WHERE tenant_id = ? ORDER BY created_at ASC, id ASC`,
     [tenantId],
   );
@@ -194,7 +220,7 @@ export async function getExperiment(
   experimentId: string,
 ): Promise<ExperimentDetail | null> {
   const row = await db.get<ExperimentRow>(
-    `SELECT id, tenant_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
+    `SELECT id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
      FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
     [experimentId, tenantId],
   );
@@ -206,18 +232,23 @@ export async function listExperiments(
   db: PlatformDatabase,
   tenantId: string,
   layerId?: string,
+  projectId?: string,
 ): Promise<ExperimentDetail[]> {
-  const rows = layerId
-    ? await db.all<ExperimentRow>(
-        `SELECT id, tenant_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
-         FROM exp_experiments WHERE tenant_id = ? AND layer_id = ? ORDER BY created_at ASC, id ASC`,
-        [tenantId, layerId],
-      )
-    : await db.all<ExperimentRow>(
-        `SELECT id, tenant_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
-         FROM exp_experiments WHERE tenant_id = ? ORDER BY created_at ASC, id ASC`,
-        [tenantId],
-      );
+  const clauses = ["tenant_id = ?"];
+  const params: unknown[] = [tenantId];
+  if (projectId) {
+    clauses.push("project_id = ?");
+    params.push(projectId);
+  }
+  if (layerId) {
+    clauses.push("layer_id = ?");
+    params.push(layerId);
+  }
+  const rows = await db.all<ExperimentRow>(
+    `SELECT id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
+     FROM exp_experiments WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC`,
+    params,
+  );
   const out: ExperimentDetail[] = [];
   for (const row of rows) {
     out.push(serializeExperiment(row, await loadVariants(db, row.id)));
@@ -244,6 +275,7 @@ export interface ExperimentVariantInput {
 
 export interface CreateExperimentInput {
   tenantId: string;
+  projectId?: string;
   layerId: string;
   name: string;
   description?: string | null;
@@ -312,11 +344,23 @@ export async function createExperiment(
   db: PlatformDatabase,
   input: CreateExperimentInput,
 ): Promise<ExperimentDetail> {
-  const layer = await db.get<{ id: string }>(
-    "SELECT id FROM exp_layers WHERE id = ? AND tenant_id = ?",
+  const layer = await db.get<{ id: string; project_id: string }>(
+    "SELECT id, project_id FROM exp_layers WHERE id = ? AND tenant_id = ?",
     [input.layerId, input.tenantId],
   );
   if (!layer) throw new ExperimentError(404, "not_found");
+  let targetProjectId = layer.project_id;
+  if (input.projectId) {
+    const project = await resolveExpProject(db, input.tenantId, input.projectId);
+    if (layer.project_id !== project.id) {
+      throw new ExperimentError(
+        400,
+        "cross_project_operation_forbidden",
+        "layer belongs to another project",
+      );
+    }
+    targetProjectId = project.id;
+  }
   if (typeof input.name !== "string" || input.name.trim() === "") {
     throw new ExperimentError(400, "invalid_request", "name is required");
   }
@@ -407,6 +451,27 @@ export async function createExperiment(
     }
   });
 
+  for (const variant of normalizedVariants) {
+    if (variant.rulesetVersion) {
+      try {
+        const rel = await db.get<{ project_id: string }>(
+          "SELECT project_id FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
+          [input.tenantId, variant.rulesetVersion],
+        );
+        if (rel && rel.project_id !== targetProjectId) {
+          throw new ExperimentError(
+            400,
+            "cross_project_operation_forbidden",
+            "ruleset_version belongs to another project",
+          );
+        }
+      } catch (err) {
+        if (err instanceof ExperimentError) throw err;
+        // rule_releases table may not exist in isolated experiments-only databases
+      }
+    }
+  }
+
   const now = (input.now ?? new Date()).toISOString();
   const trigger =
     input.trigger === undefined || input.trigger === null
@@ -415,6 +480,7 @@ export async function createExperiment(
   const row: ExperimentRow = {
     id: randomId("exp"),
     tenant_id: input.tenantId,
+    project_id: targetProjectId,
     layer_id: input.layerId,
     name: input.name.trim(),
     description: input.description ?? null,
@@ -440,11 +506,12 @@ export async function createExperiment(
   };
   await db.run(
     `INSERT INTO exp_experiments
-      (id, tenant_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.tenant_id,
+      row.project_id,
       row.layer_id,
       row.name,
       row.description,
@@ -581,17 +648,18 @@ export async function compileAssignmentConfig(
   db: PlatformDatabase,
   tenantId: string,
   layerId: string,
-  options: { localResolve?: boolean } = {},
+  options: { localResolve?: boolean; projectId?: string } = {},
 ): Promise<AssignmentConfigEnvelope | null> {
   const localResolve = options.localResolve ?? false;
   const layer = await db.get<ExperimentLayerRow>(
-    `SELECT id, tenant_id, name, description, salt, allocation_version, created_at, updated_at
+    `SELECT id, tenant_id, project_id, name, description, salt, allocation_version, created_at, updated_at
      FROM exp_layers WHERE id = ? AND tenant_id = ?`,
     [layerId, tenantId],
   );
   if (!layer) return null;
+  if (options.projectId && layer.project_id !== options.projectId) return null;
   const rows = await db.all<ExperimentRow>(
-    `SELECT id, tenant_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
+    `SELECT id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
      FROM exp_experiments
      WHERE tenant_id = ? AND layer_id = ? AND status = ?
      ORDER BY range_start ASC, id ASC`,

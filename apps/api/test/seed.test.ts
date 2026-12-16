@@ -75,12 +75,33 @@ describe("demo seed", () => {
         type: string;
         config_json: string;
         is_default: number | boolean;
-      }>("SELECT name, type, config_json, is_default FROM connectors");
-      expect(connectors).toHaveLength(1);
-      expect(connectors[0]).toMatchObject({ type: "demo", is_default: 1 });
+      }>("SELECT name, type, config_json, is_default FROM connectors ORDER BY is_default DESC, name ASC");
+      expect(connectors).toHaveLength(2);
+      expect(connectors[0]).toMatchObject({ name: "demo-main-search", type: "demo", is_default: 1 });
+      expect(connectors[1]).toMatchObject({ name: "demo-staging-search", type: "demo", is_default: 0 });
       expect(JSON.parse(connectors[0]!.config_json)).toMatchObject({
         baseUrl: DEMO_CONNECTOR_URL,
       });
+
+      const projects = await api.db.all<{
+        slug: string;
+        name: string;
+        is_default: number | boolean;
+      }>("SELECT slug, name, is_default FROM projects ORDER BY is_default DESC, slug ASC");
+      expect(projects).toEqual([
+        { slug: "main-search", name: "主搜", is_default: 1 },
+        { slug: "shop-search", name: "商家搜索", is_default: 0 },
+      ]);
+
+      const blocklists = await api.db.all<{
+        project_id: string | null;
+        value: string;
+      }>("SELECT project_id, value FROM rule_blocklist_entries ORDER BY value ASC");
+      expect(blocklists).toEqual([
+        { project_id: "proj_demo_main", value: "测试刷单" },
+        { project_id: null, value: "违禁词测试" },
+        { project_id: "proj_demo_shop", value: "违规店铺" },
+      ]);
 
       const adminLogin = await login(api, DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD);
       expect(adminLogin.status).toBe(200);

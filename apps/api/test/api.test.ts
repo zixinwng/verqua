@@ -18,8 +18,9 @@ const ALL_TABLES = [
   "llm_providers",
   "outbound_webhooks",
   "webhook_deliveries",
+  "projects",
   // eval
-  "eval_projects",
+  "eval_project_configs",
   "eval_rounds",
   "eval_queries",
   "eval_items",
@@ -152,6 +153,7 @@ describe("apps/api unified host", () => {
       const skipped = await api.bus.publish({
         type: "cases.cluster.handoff",
         tenantId: TENANT_ID,
+        projectId: "proj_1",
         source: "cases",
         payload: {
           event: "cluster.handoff",

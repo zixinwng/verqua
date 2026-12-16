@@ -3,6 +3,7 @@ export * as pgSchema from "./db/schema.pg.js";
 export * from "./db/database.js";
 export * from "./db/migrations.js";
 export * from "./types.js";
+export * from "./projects.js";
 export * from "./ids.js";
 export * from "./crypto.js";
 export * from "./password.js";

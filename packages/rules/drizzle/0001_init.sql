@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS "rule_sets" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
   "slug" text NOT NULL,
   "name" text NOT NULL,
   "active_ruleset_version" text,
@@ -9,7 +10,7 @@ CREATE TABLE IF NOT EXISTS "rule_sets" (
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "rule_sets_tenant_slug_unique" ON "rule_sets" ("tenant_id", "slug");
+CREATE UNIQUE INDEX IF NOT EXISTS "rule_sets_tenant_project_slug_unique" ON "rule_sets" ("tenant_id", "project_id", "slug");
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "rule_items" (
   "id" text PRIMARY KEY NOT NULL,
@@ -34,6 +35,7 @@ CREATE INDEX IF NOT EXISTS "rule_items_tenant_ruleset_idx" ON "rule_items" ("ten
 CREATE TABLE IF NOT EXISTS "rule_releases" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
   "ruleset_id" text NOT NULL,
   "ruleset_slug" text NOT NULL,
   "ruleset_version" text NOT NULL,
@@ -60,9 +62,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS "rule_releases_tenant_version_unique" ON "rule
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "rule_releases_tenant_ruleset_seq_unique" ON "rule_releases" ("tenant_id", "ruleset_id", "seq");
 --> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rule_releases_tenant_project_idx" ON "rule_releases" ("tenant_id", "project_id");
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "rule_blocklist_entries" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
+  "project_id" text,
   "blocklist_version" text NOT NULL,
   "seq" integer NOT NULL,
   "dimension" text NOT NULL,
@@ -75,9 +80,12 @@ CREATE TABLE IF NOT EXISTS "rule_blocklist_entries" (
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "rule_blocklist_entries_tenant_version_idx" ON "rule_blocklist_entries" ("tenant_id", "blocklist_version");
 --> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rule_blocklist_entries_tenant_project_version_idx" ON "rule_blocklist_entries" ("tenant_id", "project_id", "blocklist_version");
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "rule_approvals" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
   "ruleset_id" text NOT NULL,
   "ruleset_version" text NOT NULL,
   "status" text NOT NULL DEFAULT 'pending',
@@ -93,6 +101,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "rule_approvals_tenant_version_unique" ON "rul
 CREATE TABLE IF NOT EXISTS "rule_autopilot_runs" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
   "kind" text NOT NULL DEFAULT 'run',
   "ruleset_id" text,
   "suggestion_id" text,
@@ -124,3 +133,5 @@ CREATE TABLE IF NOT EXISTS "rule_autopilot_runs" (
 CREATE UNIQUE INDEX IF NOT EXISTS "rule_autopilot_runs_tenant_idempotency_unique" ON "rule_autopilot_runs" ("tenant_id", "idempotency_key");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "rule_autopilot_runs_tenant_kind_idx" ON "rule_autopilot_runs" ("tenant_id", "kind");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rule_autopilot_runs_tenant_project_idx" ON "rule_autopilot_runs" ("tenant_id", "project_id");

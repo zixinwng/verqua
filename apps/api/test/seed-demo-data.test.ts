@@ -13,7 +13,8 @@ async function count(db: { get<T>(sql: string, params?: readonly unknown[]): Pro
 
 async function snapshotCounts(db: Awaited<ReturnType<typeof createApi>>["db"], tenantId: string) {
   const tables = [
-    "eval_projects",
+    "projects",
+    "eval_project_configs",
     "eval_rounds",
     "eval_queries",
     "eval_items",
@@ -64,19 +65,25 @@ describe("Wave 6B rich idempotent demo business seed", () => {
       // Eval
       const project = await api.db.get<{
         name: string;
+        slug: string;
+      }>(
+        "SELECT name, slug FROM projects WHERE tenant_id = ? AND id = 'proj_demo_main'",
+        [tenantId],
+      );
+      expect(project).toMatchObject({ name: "主搜", slug: "main-search" });
+      const evalConfig = await api.db.get<{
         grading_levels: number;
         symptom_tags_config: string;
       }>(
-        "SELECT name, grading_levels, symptom_tags_config FROM eval_projects WHERE tenant_id = ?",
+        "SELECT grading_levels, symptom_tags_config FROM eval_project_configs WHERE tenant_id = ? AND project_id = 'proj_demo_main'",
         [tenantId],
       );
-      expect(project?.name).toBe("电商主搜相关性评测");
-      expect(project?.grading_levels).toBe(4);
-      expect(JSON.parse(project!.symptom_tags_config)).toMatchObject({
+      expect(evalConfig?.grading_levels).toBe(4);
+      expect(JSON.parse(evalConfig!.symptom_tags_config)).toMatchObject({
         enabled: true,
         require_below_grade: 2,
       });
-      expect(JSON.parse(project!.symptom_tags_config).tags.length).toBeGreaterThan(0);
+      expect(JSON.parse(evalConfig!.symptom_tags_config).tags.length).toBeGreaterThan(0);
 
       const rounds = await api.db.all<{ name: string; status: string; completed_at: string | null }>(
         "SELECT name, status, completed_at FROM eval_rounds WHERE tenant_id = ? ORDER BY name ASC",
@@ -139,7 +146,7 @@ describe("Wave 6B rich idempotent demo business seed", () => {
         case_count: number;
       }>(
         `SELECT id, title, root_cause_category, root_cause_summary, confidence, recommendation, case_count
-         FROM case_clusters WHERE tenant_id = ? ORDER BY title ASC`,
+         FROM case_clusters WHERE tenant_id = ? AND project_id = 'proj_demo_main' ORDER BY title ASC`,
         [tenantId],
       );
       expect(clusters).toHaveLength(3);
@@ -172,13 +179,14 @@ describe("Wave 6B rich idempotent demo business seed", () => {
         slug: string;
         name: string;
         active_ruleset_version: string | null;
-      }>("SELECT id, slug, name, active_ruleset_version FROM rule_sets WHERE tenant_id = ?", [
-        tenantId,
-      ]);
+      }>(
+        "SELECT id, slug, name, active_ruleset_version FROM rule_sets WHERE tenant_id = ? AND slug = 'main'",
+        [tenantId],
+      );
       expect(ruleset).toMatchObject({
         slug: "main",
         name: "主搜核心规则集",
-        active_ruleset_version: "rp-main-v1",
+        active_ruleset_version: "rp-main-search-main-v1",
       });
       const rules = await api.db.all<{ type: string }>(
         "SELECT type FROM rule_items WHERE tenant_id = ? ORDER BY type ASC",
@@ -198,13 +206,13 @@ describe("Wave 6B rich idempotent demo business seed", () => {
         [tenantId],
       );
       expect(releases).toHaveLength(2);
-      expect(releases[0]).toMatchObject({ ruleset_version: "rp-main-v1", status: "active" });
+      expect(releases[0]).toMatchObject({ ruleset_version: "rp-main-search-main-v1", status: "active" });
       expect(["draft", "pending_gate", "pending_approval"]).toContain(releases[1]?.status);
-      expect(releases[1]?.ruleset_version).toBe("rp-main-v2");
+      expect(releases[1]?.ruleset_version).toBe("rp-main-search-main-v2");
       expect(JSON.parse(releases[0]!.compiled_payload_json)).toMatchObject({
-        ruleset_version: "rp-main-v1",
+        ruleset_version: "rp-main-search-main-v1",
       });
-      expect(await count(api.db, "rule_blocklist_entries", tenantId)).toBe(1);
+      expect(await count(api.db, "rule_blocklist_entries", tenantId)).toBe(3);
       const suggestion = await api.db.get<{ id: string; rules_json: string; status: string }>(
         `SELECT id, rules_json, status FROM rule_autopilot_runs
          WHERE tenant_id = ? AND kind = 'suggestion' LIMIT 1`,
@@ -222,7 +230,7 @@ describe("Wave 6B rich idempotent demo business seed", () => {
 
       // Experiments
       const layer = await api.db.get<{ id: string; name: string }>(
-        "SELECT id, name FROM exp_layers WHERE tenant_id = ?",
+        "SELECT id, name FROM exp_layers WHERE tenant_id = ? AND name = 'main_search_layer'",
         [tenantId],
       );
       expect(layer?.name).toBe("main_search_layer");
@@ -248,7 +256,7 @@ describe("Wave 6B rich idempotent demo business seed", () => {
       expect(variants).toHaveLength(2);
       expect(variants.find((row) => Boolean(row.is_control))?.variant_key).toBe("control");
       expect(variants.find((row) => row.variant_key === "v2")?.ruleset_version).toBe(
-        "rp-main-v2",
+        "rp-main-search-main-v2",
       );
       const eventNames = await api.db.all<{ event_name: string }>(
         "SELECT DISTINCT event_name FROM exp_events WHERE tenant_id = ? ORDER BY event_name ASC",
@@ -282,9 +290,9 @@ describe("Wave 6B rich idempotent demo business seed", () => {
         api.app.request("/api/rules/rulesets", { headers }),
         api.app.request("/api/experiments/experiments", { headers }),
       ]);
-      expect(((await projectsRes.json()) as { items: unknown[] }).items).toHaveLength(1);
-      expect(((await clustersRes.json()) as { items: unknown[] }).items).toHaveLength(3);
-      expect(((await rulesetsRes.json()) as { items: unknown[] }).items).toHaveLength(1);
+      expect(((await projectsRes.json()) as { items: unknown[] }).items).toHaveLength(2);
+      expect(((await clustersRes.json()) as { items: unknown[] }).items).toHaveLength(4);
+      expect(((await rulesetsRes.json()) as { items: unknown[] }).items).toHaveLength(2);
       expect(((await experimentsRes.json()) as { items: unknown[] }).items).toHaveLength(1);
     } finally {
       await api.close();

@@ -12,6 +12,7 @@ import { randomId } from "./ids.js";
 import { verifyPassword } from "./password.js";
 import { signSessionToken, SESSION_TTL_SECONDS } from "./session.js";
 import { generateApiToken, parseTokenScopes } from "./tokens.js";
+import { serializeProject } from "./projects.js";
 import {
   parseEnabledModules,
   safeJsonParse,
@@ -22,6 +23,8 @@ import {
   type LlmProviderRow,
   type MembershipRow,
   type OutboundWebhookRow,
+  type ProjectRow,
+  type ProjectStatus,
   type TenantRow,
   type UserRow,
 } from "./types.js";
@@ -615,12 +618,304 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
   app.delete("/connectors/:id", auth, requireRole("admin"), async (c) => {
     const tenant = c.get("tenant");
     const id = c.req.param("id");
+    const referencingProjects = await db.all<{ id: string }>(
+      `SELECT id FROM projects
+       WHERE tenant_id = ? AND (primary_connector_id = ? OR staging_connector_id = ?)
+       ORDER BY created_at ASC, id ASC`,
+      [tenant.id, id, id],
+    );
+    if (referencingProjects.length > 0) {
+      return c.json(
+        {
+          error: "connector_in_use",
+          project_ids: referencingProjects.map((row) => row.id),
+        },
+        409,
+      );
+    }
     const result = await db.run("DELETE FROM connectors WHERE id = ? AND tenant_id = ?", [
       id,
       tenant.id,
     ]);
     if (result.changes === 0) return c.json({ error: "not_found" }, 404);
     await audit(c, "connector.deleted", "connector", id);
+    return c.json({ id, deleted: true });
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Search Projects                                                  */
+  /* ---------------------------------------------------------------- */
+
+  async function validateTenantConnector(
+    tenantId: string,
+    connectorId: string,
+  ): Promise<boolean> {
+    const row = await db.get<{ id: string }>(
+      "SELECT id FROM connectors WHERE id = ? AND tenant_id = ?",
+      [connectorId, tenantId],
+    );
+    return Boolean(row);
+  }
+
+  app.get("/projects", auth, async (c) => {
+    const tenant = c.get("tenant");
+    const status = c.req.query("status");
+    const where = ["tenant_id = ?"];
+    const params: unknown[] = [tenant.id];
+    if (status === "active" || status === "archived") {
+      where.push("status = ?");
+      params.push(status);
+    }
+    const rows = await db.all<ProjectRow>(
+      `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+              field_mapping_json, status, is_default, created_at, updated_at
+       FROM projects
+       WHERE ${where.join(" AND ")}
+       ORDER BY is_default DESC, created_at ASC, id ASC`,
+      params,
+    );
+    return c.json({ items: rows.map(serializeProject) });
+  });
+
+  app.post("/projects", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body || !isNonEmptyString(body.name)) {
+      return c.json({ error: "invalid_request", field: "name" }, 400);
+    }
+    if (!isNonEmptyString(body.slug) || !/^[a-z0-9][a-z0-9-_]*$/u.test(body.slug.trim())) {
+      return c.json({ error: "invalid_request", field: "slug" }, 400);
+    }
+    if (body.field_mapping !== undefined && !isRecord(body.field_mapping)) {
+      return c.json({ error: "invalid_request", field: "field_mapping" }, 400);
+    }
+    const status: ProjectStatus =
+      body.status === undefined
+        ? "active"
+        : body.status === "active" || body.status === "archived"
+          ? body.status
+          : (null as never);
+    if (!status) {
+      return c.json({ error: "invalid_request", field: "status" }, 400);
+    }
+    const tenant = c.get("tenant");
+    const slug = body.slug.trim();
+    const existingSlug = await db.get<{ id: string }>(
+      "SELECT id FROM projects WHERE tenant_id = ? AND slug = ?",
+      [tenant.id, slug],
+    );
+    if (existingSlug) {
+      return c.json({ error: "project_slug_conflict" }, 409);
+    }
+    const primaryConnectorId = isNonEmptyString(body.primary_connector_id)
+      ? body.primary_connector_id.trim()
+      : null;
+    if (primaryConnectorId && !(await validateTenantConnector(tenant.id, primaryConnectorId))) {
+      return c.json({ error: "connector_not_found", field: "primary_connector_id" }, 404);
+    }
+    const stagingConnectorId = isNonEmptyString(body.staging_connector_id)
+      ? body.staging_connector_id.trim()
+      : null;
+    if (stagingConnectorId && !(await validateTenantConnector(tenant.id, stagingConnectorId))) {
+      return c.json({ error: "connector_not_found", field: "staging_connector_id" }, 404);
+    }
+    const isDefault = body.is_default === true;
+    if (isDefault && status === "archived") {
+      return c.json({ error: "default_project_protected" }, 409);
+    }
+    if (isDefault) {
+      await db.run("UPDATE projects SET is_default = ? WHERE tenant_id = ?", [
+        false,
+        tenant.id,
+      ]);
+    }
+    const id = randomId("proj");
+    const at = now().toISOString();
+    const description =
+      typeof body.description === "string" && body.description.trim().length > 0
+        ? body.description.trim()
+        : null;
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        tenant.id,
+        slug,
+        body.name.trim(),
+        description,
+        primaryConnectorId,
+        stagingConnectorId,
+        JSON.stringify(body.field_mapping ?? {}),
+        status,
+        isDefault,
+        at,
+        at,
+      ],
+    );
+    const created = await db.get<ProjectRow>(
+      `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+              field_mapping_json, status, is_default, created_at, updated_at
+       FROM projects WHERE id = ?`,
+      [id],
+    );
+    await audit(c, "project.created", "project", id, { slug });
+    return c.json({ item: serializeProject(created!) }, 201);
+  });
+
+  app.get("/projects/:id", auth, async (c) => {
+    const tenant = c.get("tenant");
+    const row = await db.get<ProjectRow>(
+      `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+              field_mapping_json, status, is_default, created_at, updated_at
+       FROM projects WHERE id = ? AND tenant_id = ?`,
+      [c.req.param("id"), tenant.id],
+    );
+    if (!row) return c.json({ error: "not_found" }, 404);
+    return c.json({ item: serializeProject(row) });
+  });
+
+  app.patch("/projects/:id", auth, requireRole("admin"), async (c) => {
+    const body = await readJsonObject(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const existing = await db.get<ProjectRow>(
+      `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+              field_mapping_json, status, is_default, created_at, updated_at
+       FROM projects WHERE id = ? AND tenant_id = ?`,
+      [id, tenant.id],
+    );
+    if (!existing) return c.json({ error: "not_found" }, 404);
+
+    const sets: string[] = [];
+    const params: unknown[] = [];
+
+    if (body.name !== undefined) {
+      if (!isNonEmptyString(body.name)) {
+        return c.json({ error: "invalid_request", field: "name" }, 400);
+      }
+      sets.push("name = ?");
+      params.push(body.name.trim());
+    }
+    if (body.slug !== undefined) {
+      if (!isNonEmptyString(body.slug) || !/^[a-z0-9][a-z0-9-_]*$/u.test(body.slug.trim())) {
+        return c.json({ error: "invalid_request", field: "slug" }, 400);
+      }
+      const nextSlug = body.slug.trim();
+      if (nextSlug !== existing.slug) {
+        const conflict = await db.get<{ id: string }>(
+          "SELECT id FROM projects WHERE tenant_id = ? AND slug = ? AND id != ?",
+          [tenant.id, nextSlug, id],
+        );
+        if (conflict) return c.json({ error: "project_slug_conflict" }, 409);
+      }
+      sets.push("slug = ?");
+      params.push(nextSlug);
+    }
+    if (body.description !== undefined) {
+      sets.push("description = ?");
+      params.push(
+        typeof body.description === "string" && body.description.trim().length > 0
+          ? body.description.trim()
+          : null,
+      );
+    }
+    if (body.primary_connector_id !== undefined) {
+      if (body.primary_connector_id === null || body.primary_connector_id === "") {
+        sets.push("primary_connector_id = ?");
+        params.push(null);
+      } else if (isNonEmptyString(body.primary_connector_id)) {
+        const connId = body.primary_connector_id.trim();
+        if (!(await validateTenantConnector(tenant.id, connId))) {
+          return c.json({ error: "connector_not_found", field: "primary_connector_id" }, 404);
+        }
+        sets.push("primary_connector_id = ?");
+        params.push(connId);
+      } else {
+        return c.json({ error: "invalid_request", field: "primary_connector_id" }, 400);
+      }
+    }
+    if (body.staging_connector_id !== undefined) {
+      if (body.staging_connector_id === null || body.staging_connector_id === "") {
+        sets.push("staging_connector_id = ?");
+        params.push(null);
+      } else if (isNonEmptyString(body.staging_connector_id)) {
+        const connId = body.staging_connector_id.trim();
+        if (!(await validateTenantConnector(tenant.id, connId))) {
+          return c.json({ error: "connector_not_found", field: "staging_connector_id" }, 404);
+        }
+        sets.push("staging_connector_id = ?");
+        params.push(connId);
+      } else {
+        return c.json({ error: "invalid_request", field: "staging_connector_id" }, 400);
+      }
+    }
+    if (body.field_mapping !== undefined) {
+      if (!isRecord(body.field_mapping)) {
+        return c.json({ error: "invalid_request", field: "field_mapping" }, 400);
+      }
+      sets.push("field_mapping_json = ?");
+      params.push(JSON.stringify(body.field_mapping));
+    }
+    if (body.status !== undefined) {
+      if (body.status !== "active" && body.status !== "archived") {
+        return c.json({ error: "invalid_request", field: "status" }, 400);
+      }
+      if (Boolean(existing.is_default) && body.status === "archived") {
+        return c.json({ error: "default_project_protected" }, 409);
+      }
+      sets.push("status = ?");
+      params.push(body.status);
+    }
+    if (body.is_default !== undefined) {
+      const nextDefault = body.is_default === true;
+      if (Boolean(existing.is_default) && !nextDefault) {
+        return c.json({ error: "default_project_protected" }, 409);
+      }
+      if (nextDefault) {
+        await db.run(
+          "UPDATE projects SET is_default = ? WHERE tenant_id = ? AND id != ?",
+          [false, tenant.id, id],
+        );
+      }
+      sets.push("is_default = ?");
+      params.push(nextDefault);
+    }
+
+    if (sets.length === 0) return c.json({ error: "invalid_request" }, 400);
+    sets.push("updated_at = ?");
+    params.push(now().toISOString(), id, tenant.id);
+    await db.run(
+      `UPDATE projects SET ${sets.join(", ")} WHERE id = ? AND tenant_id = ?`,
+      params,
+    );
+    const updated = await db.get<ProjectRow>(
+      `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+              field_mapping_json, status, is_default, created_at, updated_at
+       FROM projects WHERE id = ?`,
+      [id],
+    );
+    await audit(c, "project.updated", "project", id);
+    return c.json({ item: serializeProject(updated!) });
+  });
+
+  app.delete("/projects/:id", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const id = c.req.param("id");
+    const existing = await db.get<ProjectRow>(
+      `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+              field_mapping_json, status, is_default, created_at, updated_at
+       FROM projects WHERE id = ? AND tenant_id = ?`,
+      [id, tenant.id],
+    );
+    if (!existing) return c.json({ error: "not_found" }, 404);
+    if (Boolean(existing.is_default)) {
+      return c.json({ error: "default_project_protected" }, 409);
+    }
+    await db.run("DELETE FROM projects WHERE id = ? AND tenant_id = ?", [id, tenant.id]);
+    await audit(c, "project.deleted", "project", id);
     return c.json({ id, deleted: true });
   });
 

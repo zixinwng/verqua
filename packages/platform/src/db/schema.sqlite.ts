@@ -9,7 +9,7 @@ import {
 export type MembershipRole = "owner" | "admin" | "editor" | "viewer";
 export type ConnectorType = "demo" | "rest_json" | "elasticsearch" | "opensearch";
 export type LlmProviderKind = "openai_compatible" | "workers_ai";
-export type WebhookDeliveryStatus = "pending" | "delivered" | "failed";
+export type ProjectStatus = "active" | "archived";
 
 export const DEFAULT_ENABLED_MODULES_JSON =
   '["eval","cases","rules","experiments"]';
@@ -126,6 +126,36 @@ export const connectors = sqliteTable(
   (t) => [index("connectors_tenant_id_idx").on(t.tenantId)],
 );
 
+export const projects = sqliteTable(
+  "projects",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    primaryConnectorId: text("primary_connector_id").references(() => connectors.id),
+    stagingConnectorId: text("staging_connector_id").references(() => connectors.id),
+    fieldMappingJson: text("field_mapping_json").notNull().default("{}"),
+    status: text("status", {
+      enum: ["active", "archived"],
+    })
+      .notNull()
+      .default("active"),
+    isDefault: integer("is_default", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("projects_tenant_slug_unique").on(t.tenantId, t.slug),
+    index("projects_tenant_status_idx").on(t.tenantId, t.status),
+  ],
+);
+
 export const llmProviders = sqliteTable(
   "llm_providers",
   {
@@ -192,6 +222,7 @@ export type MembershipRow = typeof memberships.$inferSelect;
 export type ApiTokenRow = typeof apiTokens.$inferSelect;
 export type AuditLogRow = typeof auditLogs.$inferSelect;
 export type ConnectorRow = typeof connectors.$inferSelect;
+export type ProjectRow = typeof projects.$inferSelect;
 export type LlmProviderRow = typeof llmProviders.$inferSelect;
 export type OutboundWebhookRow = typeof outboundWebhooks.$inferSelect;
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;

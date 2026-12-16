@@ -143,6 +143,7 @@ export async function createRunRow(
   runtime: RulesRuntime,
   input: {
     tenantId: string;
+    projectId: string;
     rulesetId: string;
     suggestionId: string | null;
     sourceRef: Record<string, unknown>;
@@ -154,16 +155,17 @@ export async function createRunRow(
   const id = randomId("run");
   await runtime.db.run(
     `INSERT INTO rule_autopilot_runs (
-       id, tenant_id, kind, ruleset_id, suggestion_id, source_cluster_id, source_case_id,
+       id, tenant_id, project_id, kind, ruleset_id, suggestion_id, source_cluster_id, source_case_id,
        source_query, provider, model, confidence_max, status, rules_json, warnings_json,
        accepted_rules_json, accepted_at, current_step, steps_json, source_ref_json,
        preview_snapshot_json, ruleset_version, gate_run_id, experiment_id, error_json,
        idempotency_key, created_by, created_at, updated_at
-     ) VALUES (?, ?, 'run', ?, ?, ?, ?, ?, 'none', 'none', 0, 'queued', '[]', '[]',
+     ) VALUES (?, ?, ?, 'run', ?, ?, ?, ?, ?, 'none', 'none', 0, 'queued', '[]', '[]',
        NULL, NULL, 'queued', ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?)`,
     [
       id,
       input.tenantId,
+      input.projectId,
       input.rulesetId,
       input.suggestionId,
       typeof input.sourceRef.cluster_id === "string" ? input.sourceRef.cluster_id : null,
@@ -214,10 +216,14 @@ export async function updateRunRow(
 export async function listRunRows(
   runtime: RulesRuntime,
   tenantId: string,
-  filters: { ruleset_id?: string; status?: string; limit?: number } = {},
+  filters: { project_id?: string; ruleset_id?: string; status?: string; limit?: number } = {},
 ): Promise<RuleAutopilotRunRow[]> {
   const clauses = ["tenant_id = ?", "kind = 'run'"];
   const params: unknown[] = [tenantId];
+  if (filters.project_id) {
+    clauses.push("project_id = ?");
+    params.push(filters.project_id);
+  }
   if (filters.ruleset_id) {
     clauses.push("ruleset_id = ?");
     params.push(filters.ruleset_id);

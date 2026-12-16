@@ -3,10 +3,10 @@ import type { Dialect, PlatformDatabase } from "@verqua/platform";
 export const EVAL_MIGRATION_ID = "0001_init";
 
 /** SQLite/D1 baseline migration. Mirrors packages/eval/drizzle/0001_init.sql. */
-export const EVAL_SQLITE_INIT_SQL = `CREATE TABLE IF NOT EXISTS "eval_projects" (
+export const EVAL_SQLITE_INIT_SQL = `CREATE TABLE IF NOT EXISTS "eval_project_configs" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "name" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "grading_levels" integer NOT NULL DEFAULT 4,
   "fingerprint_fields" text NOT NULL DEFAULT '["title","category","image_url","price"]',
   "qc_ratio" real NOT NULL DEFAULT 0.1,
@@ -15,15 +15,19 @@ export const EVAL_SQLITE_INIT_SQL = `CREATE TABLE IF NOT EXISTS "eval_projects" 
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS "eval_projects_tenant_id_idx" ON "eval_projects" ("tenant_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "eval_project_configs_tenant_project_unique" ON "eval_project_configs" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_project_configs_tenant_id_idx" ON "eval_project_configs" ("tenant_id");
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "eval_rounds" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "name" text NOT NULL,
   "status" text NOT NULL DEFAULT 'draft',
   "mode" text NOT NULL DEFAULT 'human',
+  "source_mode" text NOT NULL DEFAULT 'manual',
+  "connector_id" text,
   "config" text NOT NULL DEFAULT '{}',
   "created_at" text NOT NULL,
   "completed_at" text
@@ -36,7 +40,7 @@ CREATE INDEX IF NOT EXISTS "eval_rounds_tenant_id_idx" ON "eval_rounds" ("tenant
 CREATE TABLE IF NOT EXISTS "eval_queries" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "text" text NOT NULL,
   "query_hash" text NOT NULL,
   "category" text,
@@ -91,7 +95,7 @@ CREATE INDEX IF NOT EXISTS "eval_judgments_item_row_id_idx" ON "eval_judgments" 
 CREATE TABLE IF NOT EXISTS "eval_gold_labels" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "query_id" text NOT NULL REFERENCES "eval_queries"("id"),
   "item_id" text NOT NULL,
   "grade" integer NOT NULL,
@@ -111,7 +115,7 @@ CREATE INDEX IF NOT EXISTS "eval_gold_labels_project_id_idx" ON "eval_gold_label
 CREATE TABLE IF NOT EXISTS "eval_calibration_runs" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "model" text NOT NULL,
   "llm_config_id" text,
   "status" text NOT NULL DEFAULT 'running',
@@ -128,7 +132,7 @@ CREATE INDEX IF NOT EXISTS "eval_calibration_runs_project_id_idx" ON "eval_calib
 CREATE TABLE IF NOT EXISTS "eval_gate_runs" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "idempotency_key" text NOT NULL,
   "request_fingerprint" text NOT NULL,
   "mode" text NOT NULL,
@@ -153,10 +157,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "eval_gate_runs_project_idempotency_unique" ON
 CREATE INDEX IF NOT EXISTS "eval_gate_runs_tenant_project_created_idx" ON "eval_gate_runs" ("tenant_id", "project_id", "created_at");`;
 
 /** PostgreSQL baseline migration. Mirrors packages/eval/drizzle-pg/0001_init.sql. */
-export const EVAL_PG_INIT_SQL = `CREATE TABLE IF NOT EXISTS "eval_projects" (
+export const EVAL_PG_INIT_SQL = `CREATE TABLE IF NOT EXISTS "eval_project_configs" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "name" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "grading_levels" integer NOT NULL DEFAULT 4,
   "fingerprint_fields" text NOT NULL DEFAULT '["title","category","image_url","price"]',
   "qc_ratio" real NOT NULL DEFAULT 0.1,
@@ -165,15 +169,19 @@ export const EVAL_PG_INIT_SQL = `CREATE TABLE IF NOT EXISTS "eval_projects" (
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS "eval_projects_tenant_id_idx" ON "eval_projects" ("tenant_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "eval_project_configs_tenant_project_unique" ON "eval_project_configs" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_project_configs_tenant_id_idx" ON "eval_project_configs" ("tenant_id");
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "eval_rounds" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "name" text NOT NULL,
   "status" text NOT NULL DEFAULT 'draft',
   "mode" text NOT NULL DEFAULT 'human',
+  "source_mode" text NOT NULL DEFAULT 'manual',
+  "connector_id" text,
   "config" text NOT NULL DEFAULT '{}',
   "created_at" text NOT NULL,
   "completed_at" text
@@ -186,7 +194,7 @@ CREATE INDEX IF NOT EXISTS "eval_rounds_tenant_id_idx" ON "eval_rounds" ("tenant
 CREATE TABLE IF NOT EXISTS "eval_queries" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "text" text NOT NULL,
   "query_hash" text NOT NULL,
   "category" text,
@@ -241,7 +249,7 @@ CREATE INDEX IF NOT EXISTS "eval_judgments_item_row_id_idx" ON "eval_judgments" 
 CREATE TABLE IF NOT EXISTS "eval_gold_labels" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "query_id" text NOT NULL REFERENCES "eval_queries"("id"),
   "item_id" text NOT NULL,
   "grade" integer NOT NULL,
@@ -261,7 +269,7 @@ CREATE INDEX IF NOT EXISTS "eval_gold_labels_project_id_idx" ON "eval_gold_label
 CREATE TABLE IF NOT EXISTS "eval_calibration_runs" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "model" text NOT NULL,
   "llm_config_id" text,
   "status" text NOT NULL DEFAULT 'running',
@@ -278,7 +286,7 @@ CREATE INDEX IF NOT EXISTS "eval_calibration_runs_project_id_idx" ON "eval_calib
 CREATE TABLE IF NOT EXISTS "eval_gate_runs" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
-  "project_id" text NOT NULL REFERENCES "eval_projects"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "idempotency_key" text NOT NULL,
   "request_fingerprint" text NOT NULL,
   "mode" text NOT NULL,
