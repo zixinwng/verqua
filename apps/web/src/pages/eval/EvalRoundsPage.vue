@@ -19,6 +19,9 @@ const route = useRoute();
 const projectsState = useAsyncData(() => evalApi.listProjects(), [] as EvalProject[]);
 const roundsState = useAsyncData(() => evalApi.listRounds(), [] as EvalRound[]);
 const wizardVisible = ref(false);
+const wizardClusterId = ref(
+  typeof route.query.cluster_id === "string" ? route.query.cluster_id : "",
+);
 
 const projectFilter = ref(
   typeof route.query.project_id === "string" ? route.query.project_id : "",
@@ -29,6 +32,15 @@ watch(
   (value) => {
     projectFilter.value = typeof value === "string" ? value : "";
   },
+);
+
+watch(
+  () => route.query.cluster_id,
+  (value) => {
+    wizardClusterId.value = typeof value === "string" ? value : "";
+    if (wizardClusterId.value) wizardVisible.value = true;
+  },
+  { immediate: true },
 );
 
 const projectNames = computed(() => {
@@ -165,6 +177,7 @@ onMounted(loadAll);
       v-model="wizardVisible"
       :projects="projectsState.data.value"
       :default-project-id="projectFilter"
+      :cluster-id="wizardClusterId"
     />
   </div>
 </template>

@@ -1,33 +1,148 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import {
+  ElButton,
+  ElMessage,
+  ElPagination,
+  ElTabPane,
+  ElTabs,
+  ElTable,
+  ElTableColumn,
+} from "element-plus";
+import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import { casesApi, type CaseCluster } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
-import DataTable from "../../ui-kit/DataTable.vue";
-import type { DataTableColumn, DataTableRow } from "../../ui-kit/types";
+import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import type { StatusTone } from "../../ui-kit/types";
 import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
-const state = useAsyncData(() => casesApi.listClusters(), [] as CaseCluster[]);
+const route = useRoute();
+const router = useRouter();
 
-const columns: DataTableColumn[] = [
-  { key: "id", label: t("cases.clusters.colId"), mono: true },
-  { key: "title", label: t("cases.clusters.colTitle") },
-  { key: "size", label: t("cases.clusters.colSize") },
-  { key: "status", label: t("cases.clusters.colStatus") },
-  { key: "updated_at", label: t("cases.clusters.colUpdatedAt") },
-];
+const QUEUES = [
+  "all",
+  "pending_attribution",
+  "merge_suggestion",
+  "handoff_sent",
+  "to_verify",
+] as const;
+const STATUSES = ["open", "attributed", "fixing", "verified", "closed"] as const;
+const SORTS = ["affected_pv_desc", "updated_at_desc", "affected_pv_asc"] as const;
 
-function toRows(items: CaseCluster[]): DataTableRow[] {
-  return items.map((item) => ({
-    id: item.cluster_id,
-    title: item.title ?? "—",
-    size: item.case_count ?? "—",
-    status: item.status ?? "—",
-    updated_at: item.updated_at,
-  }));
+const pageSize = 10;
+const filters = reactive({
+  queue: typeof route.query.queue === "string" ? route.query.queue : "all",
+  status: typeof route.query.status === "string" ? route.query.status : "",
+  sort: "affected_pv_desc",
+});
+const page = ref(1);
+const selectedIds = ref<string[]>([]);
+const merging = ref(false);
+const tableRef = ref<{ clearSelection: () => void } | null>(null);
+
+const state = useAsyncData(
+  () =>
+    casesApi.listClusters({
+      ...(filters.queue && filters.queue !== "all" ? { queue: filters.queue } : {}),
+      ...(filters.status ? { status: filters.status } : {}),
+      sort: filters.sort,
+      limit: pageSize,
+      offset: (page.value - 1) * pageSize,
+    }),
+  [] as CaseCluster[],
+);
+
+const total = computed(() => {
+  const count = state.data.value.length;
+  return (page.value - 1) * pageSize + count + (count === pageSize ? pageSize : 0);
+});
+
+function statusLabel(status: unknown): string {
+  if (typeof status !== "string" || !status) return "—";
+  const key = `cases.clusters.status.${status}`;
+  const translated = t(key);
+  return translated === key ? status : translated;
+}
+
+function statusTone(status: unknown): StatusTone {
+  if (status === "open") return "warning";
+  if (status === "attributed") return "accent";
+  if (status === "fixing") return "info";
+  if (status === "verified") return "success";
+  if (status === "closed") return "neutral";
+  return "neutral";
+}
+
+function rootCauseLabel(category: unknown): string {
+  if (typeof category !== "string" || !category) return "—";
+  const key = `cases.clusters.rootCause.${category}`;
+  const translated = t(key);
+  return translated === key ? category : translated;
+}
+
+function signalLabel(bucket: unknown): string {
+  if (typeof bucket !== "string" || !bucket) return "—";
+  const key = `cases.clusters.signalBuckets.${bucket}`;
+  const translated = t(key);
+  return translated === key ? bucket : translated;
+}
+
+function confidenceText(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return `${Math.round(value)}%`;
+}
+
+function onSelectionChange(rows: CaseCluster[]) {
+  selectedIds.value = rows.map((row) => row.cluster_id);
+}
+
+function onQueueChange() {
+  page.value = 1;
+  selectedIds.value = [];
+  void state.run();
+}
+
+function onFilterChange() {
+  page.value = 1;
+  selectedIds.value = [];
+  void state.run();
+}
+
+function onPageChange(next: number) {
+  page.value = next;
+  void state.run();
+}
+
+async function mergeSelected() {
+  if (selectedIds.value.length < 2) {
+    ElMessage.warning(t("cases.clusters.selectAtLeastTwo"));
+    return;
+  }
+  merging.value = true;
+  try {
+    const result = await casesApi.mergeClusters({ cluster_ids: [...selectedIds.value] });
+    const target =
+      result?.cluster_id ?? result?.target?.cluster_id ?? selectedIds.value[0] ?? "";
+    ElMessage.success(t("cases.clusters.mergeDone", { target }));
+    selectedIds.value = [];
+    tableRef.value?.clearSelection();
+    await state.run();
+  } catch {
+    ElMessage.error(t("cases.clusters.mergeFailed"));
+  } finally {
+    merging.value = false;
+  }
+}
+
+function openDetail(row: CaseCluster, _column?: unknown, event?: MouseEvent) {
+  const target = event?.target as HTMLElement | null;
+  if (target?.closest("input,button,a,.el-checkbox")) return;
+  if (row?.cluster_id) void router.push(`/cases/clusters/${row.cluster_id}`);
 }
 
 onMounted(state.run);
@@ -39,7 +154,63 @@ onMounted(state.run);
       :eyebrow="t('cases.clusters.eyebrow')"
       :title="t('cases.clusters.title')"
       :subtitle="t('cases.clusters.subtitle')"
-    />
+    >
+      <template #actions>
+        <ElButton
+          type="primary"
+          :loading="merging"
+          :disabled="selectedIds.length < 2"
+          data-test="cluster-merge-selected"
+          @click="mergeSelected"
+        >
+          {{ merging ? t("cases.clusters.merging") : t("cases.clusters.mergeSelected") }}
+        </ElButton>
+      </template>
+    </PageHeader>
+
+    <ElTabs v-model="filters.queue" data-test="cluster-queue-tabs" @tab-change="onQueueChange">
+      <ElTabPane
+        v-for="queue in QUEUES"
+        :key="queue"
+        :label="t(`cases.clusters.queues.${queue}`)"
+        :name="queue"
+        :data-test="`cluster-queue-${queue}`"
+      />
+    </ElTabs>
+
+    <section class="sl-card sl-inline" style="flex-wrap: wrap; align-items: flex-end">
+      <label class="sl-field">
+        <span class="sl-field__label">{{ t("cases.clusters.statusFilter") }}</span>
+        <select
+          v-model="filters.status"
+          class="sl-select"
+          data-test="cluster-status-filter"
+          @change="onFilterChange"
+        >
+          <option value="">{{ t("cases.clusters.allStatuses") }}</option>
+          <option v-for="status in STATUSES" :key="status" :value="status">
+            {{ statusLabel(status) }}
+          </option>
+        </select>
+      </label>
+      <label class="sl-field">
+        <span class="sl-field__label">{{ t("cases.clusters.sortLabel") }}</span>
+        <select
+          v-model="filters.sort"
+          class="sl-select"
+          data-test="cluster-sort"
+          @change="onFilterChange"
+        >
+          <option v-for="sort in SORTS" :key="sort" :value="sort">
+            {{ t(`cases.clusters.sorts.${sort}`) }}
+          </option>
+        </select>
+      </label>
+      <span class="sl-field__hint" data-test="cluster-page-info">
+        {{ t("cases.clusters.pageInfo", { page }) }}
+      </span>
+    </section>
+
     <ErrorState
       v-if="state.error.value"
       :title="t('common.loadingFailed')"
@@ -47,17 +218,81 @@ onMounted(state.run);
       :retry-label="t('common.retry')"
       @retry="state.run"
     />
-    <DataTable
-      v-else
-      :columns="columns"
-      :rows="toRows(state.data.value)"
-      :loading="state.loading.value"
-      :loading-label="t('common.loading')"
-      :empty-title="t('cases.clusters.empty')"
-      :empty-description="t('cases.clusters.emptyHint')"
-      test-id="cases-clusters-table"
-    >
-      <template #cell-updated_at="{ value }">{{ formatTime(value) }}</template>
-    </DataTable>
+    <template v-else>
+      <ElTable
+        ref="tableRef"
+        :data="state.data.value"
+        v-loading="state.loading.value"
+        row-key="cluster_id"
+        :empty-text="t('common.empty')"
+        data-test="cases-clusters-table"
+        style="width: 100%"
+        @selection-change="onSelectionChange"
+        @row-click="openDetail"
+      >
+        <ElTableColumn type="selection" width="48" />
+        <ElTableColumn :label="t('cases.clusters.colId')" width="190">
+          <template #default="{ row }">
+            <RouterLink
+              class="sl-link"
+              :to="`/cases/clusters/${row.cluster_id}`"
+              :data-test="`cluster-detail-link-${row.cluster_id}`"
+              style="font-family: var(--font-mono); font-size: 12px"
+              @click.stop
+            >
+              {{ row.cluster_id }}
+            </RouterLink>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.clusters.colTitle')" prop="title" min-width="180" />
+        <ElTableColumn :label="t('cases.clusters.colSignal')" width="110">
+          <template #default="{ row }">{{ signalLabel(row.signal_bucket) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.clusters.colRootCause')" width="110">
+          <template #default="{ row }">{{ rootCauseLabel(row.root_cause_category) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.clusters.colConfidence')" width="100">
+          <template #default="{ row }">{{ confidenceText(row.confidence) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.clusters.colSize')" prop="case_count" width="100" />
+        <ElTableColumn :label="t('cases.clusters.colAffectedPv')" prop="affected_pv" width="110" />
+        <ElTableColumn :label="t('cases.clusters.colStatus')" width="110">
+          <template #default="{ row }">
+            <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.clusters.colUpdatedAt')" width="180">
+          <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.clusters.colActions')" width="130">
+          <template #default="{ row }">
+            <RouterLink
+              class="sl-button sl-button--secondary sl-button--sm"
+              :to="`/cases/clusters/${row.cluster_id}`"
+              :data-test="`cluster-view-${row.cluster_id}`"
+              @click.stop
+            >
+              {{ t("cases.clusters.viewDetail") }}
+            </RouterLink>
+          </template>
+        </ElTableColumn>
+        <template #empty>
+          <EmptyState
+            :title="t('cases.clusters.empty')"
+            :description="t('cases.clusters.emptyHint')"
+          />
+        </template>
+      </ElTable>
+
+      <ElPagination
+        v-if="state.data.value.length > 0 || page > 1"
+        :current-page="page"
+        :page-size="pageSize"
+        :total="total"
+        layout="prev, pager, next"
+        data-test="cluster-pagination"
+        @current-change="onPageChange"
+      />
+    </template>
   </div>
 </template>

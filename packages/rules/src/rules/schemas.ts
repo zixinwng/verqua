@@ -378,10 +378,11 @@ export function parseAuthoringPayload(
 
 export function parseRuleInput(raw: unknown): RuleInput {
   if (!isRecord(raw)) throw invalid("Rule must be an object");
-  if (typeof raw.type !== "string" || !RULE_TYPES.includes(raw.type as RuleType)) {
+  const normalizedType = raw.type === "filter" ? "block" : raw.type;
+  if (typeof normalizedType !== "string" || !RULE_TYPES.includes(normalizedType as RuleType)) {
     throw invalid("Invalid rule type");
   }
-  const type = raw.type as RuleType;
+  const type = normalizedType as RuleType;
   if (!isRecord(raw.match)) throw invalid("match must be an object");
   const mode = raw.match.mode;
   if (typeof mode !== "string" || !MATCH_MODES.includes(mode as MatchMode)) {

@@ -599,6 +599,7 @@ export const casesApi = {
     query: {
       status?: string;
       attention?: string | number | boolean;
+      queue?: string;
       sort?: string;
       limit?: number;
       offset?: number;
@@ -610,16 +611,21 @@ export const casesApi = {
     return apiRequest<CaseCluster>(`/api/cases/clusters/${seg(clusterId)}`);
   },
   mergeClusters(body: { cluster_ids: string[]; target_cluster_id?: string }) {
-    return apiRequest<{ cluster_id: string; merged_cluster_ids: string[] }>(
-      "/api/cases/clusters/merge",
-      { method: "POST", body },
-    );
+    return apiRequest<{
+      cluster_id?: string;
+      target?: { cluster_id: string };
+      moved_cases?: number;
+      source_cluster_ids?: string[];
+    }>("/api/cases/clusters/merge", { method: "POST", body });
   },
   attributeCluster(clusterId: string, body: { force_rule?: boolean } = {}) {
-    return apiRequest<{ attribution: CaseAttribution; cluster: CaseCluster }>(
-      `/api/cases/clusters/${seg(clusterId)}/attribute`,
-      { method: "POST", body },
-    );
+    return apiRequest<
+      CaseCluster & {
+        attribution: CaseAttribution;
+        fallback?: boolean;
+        llm_error?: string;
+      }
+    >(`/api/cases/clusters/${seg(clusterId)}/attribute`, { method: "POST", body });
   },
   handoffCluster(clusterId: string) {
     return apiRequest<{
@@ -633,10 +639,12 @@ export const casesApi = {
     clusterId: string,
     body: { case_ids: string[]; target_cluster_id?: string; title?: string },
   ) {
-    return apiRequest<{ cluster_id: string; split_case_ids: string[] }>(
-      `/api/cases/clusters/${seg(clusterId)}/split`,
-      { method: "POST", body },
-    );
+    return apiRequest<{
+      cluster_id: string;
+      created_cluster_id?: string;
+      split_case_ids?: string[];
+      moved_cases?: number;
+    }>(`/api/cases/clusters/${seg(clusterId)}/split`, { method: "POST", body });
   },
   reclusterCluster(clusterId: string) {
     return apiRequest<Record<string, unknown>>(`/api/cases/clusters/${seg(clusterId)}/recluster`, {

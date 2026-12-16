@@ -106,6 +106,9 @@ export async function handleRulesetEvent(
   if (!version) return;
   const clusterIds = new Set<string>(stringArray(payload.cluster_ids));
   if (typeof payload.cluster_id === "string") clusterIds.add(payload.cluster_id);
+  if (typeof payload.source_cluster_id === "string" && payload.source_cluster_id.trim()) {
+    clusterIds.add(payload.source_cluster_id.trim());
+  }
   const caseIds = new Set<string>(stringArray(payload.case_ids));
   if (typeof payload.case_id === "string") caseIds.add(payload.case_id);
   const now = runtimeNow(runtime);

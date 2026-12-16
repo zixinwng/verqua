@@ -21,6 +21,7 @@ import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
 import EvalRoundDetailPage from "./pages/eval/EvalRoundDetailPage.vue";
 import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
 import CasesClustersPage from "./pages/cases/CasesClustersPage.vue";
+import CasesClusterDetailPage from "./pages/cases/CasesClusterDetailPage.vue";
 import CasesItemsPage from "./pages/cases/CasesItemsPage.vue";
 import CasesImportPage from "./pages/cases/CasesImportPage.vue";
 import RulesRulesetsPage from "./pages/rules/RulesRulesetsPage.vue";
@@ -91,6 +92,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "cases/clusters",
           name: "cases-clusters",
           component: CasesClustersPage,
+          meta: { module: "cases" },
+        },
+        {
+          path: "cases/clusters/:id",
+          name: "cases-cluster-detail",
+          component: CasesClusterDetailPage,
           meta: { module: "cases" },
         },
         {

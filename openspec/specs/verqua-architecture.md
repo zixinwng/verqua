@@ -1,6 +1,6 @@
 # Verqua Architecture Baseline
 
-> Status: Wave 6C (2026-12-16). This spec is the living source of truth for
+> Status: Wave 6D (2026-12-16). This spec is the living source of truth for
 > the 5-in-1 monorepo boundaries, table namespaces, internal event bus,
 > tenant-level module switches, dual-layer UI architecture and cross-module
 > data-flow contracts. Update it whenever those contracts change.
@@ -206,3 +206,51 @@ cache that could leak across tenants.
   /gates/:gate_run_id`) while work is in flight. Experiments new page consumes
   the exported `query_set` query parameter and forwards it to experiment
   creation.
+
+- **Cases + Rules + Autopilot closed-loop UI (Wave 6D)**:
+  - `/cases/clusters` adds attention queue tabs
+    (`pending_attribution`, `merge_suggestion`, `handoff_sent`, `to_verify`),
+    status/sort filters, pagination and multi-select merge
+    (`POST /clusters/merge`); rows navigate to `/cases/clusters/:id`
+    (`meta.module = "cases"`). Cluster detail renders `AiInsightCard`
+    attribution (`POST /clusters/:id/attribute` with polling), lifecycle
+    transitions (`POST /clusters/:id/status`), handoff (`POST
+    /clusters/:id/handoff`) with `/rules/sandbox` and `/overview/autopilot`
+    deep links, `POST /clusters/:id/split`, `POST /clusters/:id/recluster`,
+    member case table and `GET /clusters/:id/events` timeline. "Create
+    Regression Eval Round" navigates to `/eval/rounds?cluster_id=...`;
+    `RoundCreateWizard` accepts `cluster_id` and prefills representative
+    queries. `/cases/items` supports status/cluster filters, pagination,
+    "Add Badcase" (`POST /ingest/badcases`) and detail drawer (`GET
+    /cases/:id`). `/cases/import` fixes the import contract to
+    `{ format: "csv" | "jsonl", content, dry_run, skip_invalid }`, supports
+    file upload or paste, dry-run preview/issue tables and confirm import.
+  - `/rules/rulesets` creates rulesets (`name`, `slug`), opens a detail
+    drawer loading rules, adds all rule types (`synonym`, `rewrite`, `boost`,
+    `bury`, `pin`, `block`, `filter` alias for attribute `block`, plus
+    `fallback`), deletes rules (`DELETE /rulesets/:id/rules/:ruleId`) and
+    creates release snapshots (`POST /rulesets/:id/releases`).
+    `/rules/sandbox` generates AI rule suggestions (`POST /ai/suggestions`,
+    reading `cluster_id` from route query), renders `AiInsightCard`
+    confidence badges, requires an explicit review checkbox for
+    low-confidence suggestions, accepts selected rules (`POST
+    /ai/suggestions/:id/accept`) or dismisses them, and runs live sandbox
+    previews (`POST /sandbox/preview` with required `ruleset_id` dropdown or
+    `rules[]` JSON) rendering `DiffPanel` plus new/up/down/blocked items,
+    readable conflicts (severity/explanation) and runtime warnings.
+    `/rules/blocklist` fixes envelope fields (`blocklist_version`,
+    `compiled_at`, `blocked_queries`, `blocked_items`, `blocked_categories`,
+    `blocked_shops`) with four dimension tabs and an entry dialog.
+    `/rules/releases` keys every endpoint by `ruleset_version` (never
+    `rel_*` ids), exposes a detail drawer (compiled payload, conflicts, gate
+    verdict, approval metadata), request-gate dialog with project/baseline
+    selectors and auto-assembled queries, approve/reject/activate/rollback
+    flows and a link to `/experiments/new?ruleset_version=...`.
+  - `/overview/autopilot` starts runs (`ruleset_id`, `source_cluster_id` or
+    `query`, `request_gate`), shows run/suggestion bindings (`run_id`,
+    `suggestion_id`), a step timeline detail drawer, resume/cancel actions
+    and auto-polling while runs are active. Backend: `rules` accepts `filter`
+    as `block`, and Autopilot propagates `source_cluster_id` into
+    `rules.ruleset.published` / `rules.ruleset.rolled_back` payloads so
+    `cases` links and transitions the source cluster; `cases` cluster list
+    supports the four attention queues.
