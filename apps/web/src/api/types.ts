@@ -735,6 +735,52 @@ export interface AssignmentResolveResponse {
   assignment: ResolvedAssignment | null;
 }
 
+export interface ExperimentMetricVariantStat {
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  count: number;
+  clicks?: number;
+  conversions?: number;
+  rate: number;
+  control_rate: number | null;
+  absolute_lift: number | null;
+  relative_lift: number | null;
+  z: number | null;
+  p_value: number | null;
+  significant: boolean;
+  direction: "up" | "down" | "flat" | "control";
+}
+
+export interface ExperimentMetricReport {
+  metric: "ctr" | "conversion_rate";
+  control_variant_key: string | null;
+  variants: ExperimentMetricVariantStat[];
+}
+
+export interface ExperimentZeroResultVariant {
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  zero_results: number;
+  rate: number;
+  breached: boolean;
+}
+
+export interface ExperimentZeroResultGuardrail {
+  threshold: number;
+  variants: ExperimentZeroResultVariant[];
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export type ExperimentConclusionDecision =
+  | "rollout"
+  | "rollback"
+  | "extend"
+  | "investigate"
+  | "investigate_relevance";
+
 export interface ExperimentReport {
   experiment_id: string;
   name: string;
@@ -745,16 +791,65 @@ export interface ExperimentReport {
     is_control: boolean;
     ruleset_version: string | null;
   }>;
-  ctr: Record<string, unknown>;
-  conversion_rate: Record<string, unknown>;
-  guardrail_zero_result: Record<string, unknown> | null;
+  ctr: ExperimentMetricReport;
+  conversion_rate: ExperimentMetricReport;
+  guardrail_zero_result: ExperimentZeroResultGuardrail | null;
   alerts: ExperimentAlert[];
   suggested_conclusion: {
-    type: "rollout" | "rollback" | "extend" | "investigate" | "investigate_relevance";
+    type: ExperimentConclusionDecision;
     variant_key?: string;
     reason: string;
   };
   computed_at: string;
+}
+
+export interface ExperimentPlanVariant {
+  key: string;
+  name: string;
+  share: number;
+  is_control: boolean;
+  ruleset_version: string | null;
+}
+
+export interface ExperimentPlanAnalysis {
+  alpha: number;
+  power: number;
+  mde_rel: number;
+  variance_reduction: "none" | "cuped";
+  multiple_testing: "holm" | "bonferroni" | "bh" | "none";
+}
+
+export interface ExperimentPlan {
+  name: string;
+  hypothesis: string;
+  assignment_unit: "user" | "session" | "query" | "request";
+  traffic_share: number;
+  variants: ExperimentPlanVariant[];
+  primary_metric_id: string | null;
+  guardrail_metric_ids: string[];
+  guardrail_zero_result_max: number | null;
+  analysis: ExperimentPlanAnalysis;
+  rationale: string[];
+  risks: string[];
+}
+
+export interface ExperimentPlanResult {
+  source: "llm" | "heuristic";
+  degraded: boolean;
+  degraded_reason?: string;
+  plan: ExperimentPlan;
+}
+
+export interface ExperimentInterpretation {
+  recommendation: ExperimentConclusionDecision;
+  variant_key?: string;
+  confidence: "high" | "medium" | "low";
+  reasons: string[];
+  slice_highlights: string[];
+  source: "llm" | "deterministic";
+  degraded: boolean;
+  degraded_reason?: string;
+  overridden: boolean;
 }
 
 export interface ExperimentConclusion {

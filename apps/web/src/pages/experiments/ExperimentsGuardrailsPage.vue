@@ -1,31 +1,64 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { ElTable, ElTableColumn } from "element-plus";
+import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
-import { experimentsApi, type ExperimentAlert } from "../../api/client";
+import { RouterLink } from "vue-router";
+import {
+  experimentsApi,
+  type Experiment,
+  type ExperimentAlert,
+} from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
-import DataTable from "../../ui-kit/DataTable.vue";
-import type { DataTableColumn, DataTableRow } from "../../ui-kit/types";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import type { StatusTone } from "../../ui-kit/types";
+import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
-const state = useAsyncData(() => experimentsApi.listAlerts(), [] as ExperimentAlert[]);
 
-const columns: DataTableColumn[] = [
-  { key: "experiment_id", label: t("experiments.guardrails.colId"), mono: true },
-  { key: "kind", label: t("experiments.guardrails.colAlert") },
-  { key: "severity", label: t("experiments.guardrails.colSeverity") },
-  { key: "status", label: t("experiments.guardrails.colStatus") },
-];
+interface GuardrailData {
+  experiments: Experiment[];
+  alerts: ExperimentAlert[];
+}
 
-function toRows(items: ExperimentAlert[]): DataTableRow[] {
-  return items.map((item, index) => ({
-    id: item.id ?? `${item.experiment_id ?? "alert"}-${index}`,
-    experiment_id: item.experiment_id ?? "—",
-    kind: item.alert_type ?? "—",
-    severity: item.severity ?? "—",
-    status: item.status ?? "—",
-  }));
+async function loadGuardrails(): Promise<GuardrailData> {
+  const experiments = await experimentsApi.listExperiments();
+  const nested = await Promise.all(
+    experiments.map(async (experiment) => {
+      try {
+        return await experimentsApi.listExperimentAlerts(experiment.id);
+      } catch {
+        return [] as ExperimentAlert[];
+      }
+    }),
+  );
+  return { experiments, alerts: nested.flat() };
+}
+
+const state = useAsyncData(loadGuardrails, {
+  experiments: [] as Experiment[],
+  alerts: [] as ExperimentAlert[],
+} satisfies GuardrailData);
+
+const experimentNames = computed(() => {
+  const map = new Map<string, string>();
+  for (const experiment of state.data.value.experiments) {
+    map.set(experiment.id, experiment.name);
+  }
+  return map;
+});
+
+function experimentName(id: unknown): string {
+  if (typeof id !== "string" || !id) return "—";
+  return experimentNames.value.get(id) ?? id;
+}
+
+function severityTone(severity: unknown): StatusTone {
+  if (severity === "critical" || severity === "high") return "danger";
+  if (severity === "warning" || severity === "medium") return "warning";
+  if (severity === "info" || severity === "low") return "info";
+  return "neutral";
 }
 
 onMounted(state.run);
@@ -45,15 +78,61 @@ onMounted(state.run);
       :retry-label="t('common.retry')"
       @retry="state.run"
     />
-    <DataTable
+    <ElTable
       v-else
-      :columns="columns"
-      :rows="toRows(state.data.value)"
-      :loading="state.loading.value"
-      :loading-label="t('common.loading')"
-      :empty-title="t('experiments.guardrails.empty')"
-      :empty-description="t('experiments.guardrails.emptyHint')"
-      test-id="experiments-guardrails-table"
-    />
+      :data="state.data.value.alerts"
+      v-loading="state.loading.value"
+      row-key="id"
+      :empty-text="t('experiments.guardrails.empty')"
+      data-test="experiments-guardrails-table"
+      style="width: 100%"
+    >
+      <ElTableColumn :label="t('experiments.guardrails.colExperiment')" min-width="180">
+        <template #default="{ row }">
+          <RouterLink
+            :to="`/experiments/${row.experiment_id}`"
+            :data-test="`guardrail-detail-link-${row.id}`"
+          >
+            {{ experimentName(row.experiment_id) }}
+          </RouterLink>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('experiments.guardrails.colAlert')" min-width="160">
+        <template #default="{ row }">
+          <code>{{ row.alert_type }}</code>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('experiments.guardrails.colSeverity')" width="120">
+        <template #default="{ row }">
+          <StatusBadge :label="row.severity" :tone="severityTone(row.severity)" />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('experiments.guardrails.colVariant')" width="120">
+        <template #default="{ row }">{{ row.variant_key ?? "—" }}</template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('experiments.guardrails.colMessage')" min-width="240">
+        <template #default="{ row }">{{ row.message }}</template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('experiments.guardrails.colSuggested')" width="140">
+        <template #default="{ row }">{{ row.suggested_conclusion ?? "—" }}</template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('experiments.guardrails.colStatus')" width="110">
+        <template #default="{ row }">{{ row.status }}</template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('experiments.guardrails.colCreatedAt')" width="180">
+        <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('experiments.guardrails.colActions')" width="130">
+        <template #default="{ row }">
+          <RouterLink
+            class="sl-button sl-button--secondary sl-button--sm"
+            :to="`/experiments/${row.experiment_id}`"
+            :data-test="`guardrail-view-${row.id}`"
+          >
+            {{ t("experiments.guardrails.viewDetail") }}
+          </RouterLink>
+        </template>
+      </ElTableColumn>
+    </ElTable>
   </div>
 </template>
