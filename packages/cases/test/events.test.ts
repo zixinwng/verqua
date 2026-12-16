@@ -108,6 +108,89 @@ describe("cases internal event bus integration", () => {
     expect(updatedCase.status).toBe("attributed");
   });
 
+  it("does not regress attributed, verified or closed clusters on ruleset rollback", async () => {
+    await service.ingestBadcases(TENANT_ID, {
+      source: "manual",
+      items: [{ query: "rollback-query", affected_pv: 50 }],
+    });
+    const item = (await service.listCases(TENANT_ID))[0]!;
+    const clusterId = item.cluster_id!;
+
+    await bus.publish({
+      type: "rules.ruleset.published",
+      tenantId: TENANT_ID,
+      source: "rules",
+      payload: {
+        ruleset_id: "rs_main",
+        ruleset_version: "rp-main-v1",
+        cluster_ids: [clusterId],
+        case_ids: [item.id],
+      },
+    });
+    await bus.publish({
+      type: "experiments.concluded",
+      tenantId: TENANT_ID,
+      source: "experiments",
+      payload: { experiment_id: "exp_rb", decision: "rollout", ruleset_version: "rp-main-v1" },
+    });
+    expect((await service.getCluster(TENANT_ID, clusterId)).status).toBe("verified");
+
+    await bus.publish({
+      type: "rules.ruleset.rolled_back",
+      tenantId: TENANT_ID,
+      source: "rules",
+      payload: {
+        ruleset_id: "rs_main",
+        ruleset_version: "rp-main-v1",
+        cluster_ids: [clusterId],
+        case_ids: [item.id],
+      },
+    });
+    expect((await service.getCluster(TENANT_ID, clusterId)).status).toBe("verified");
+    expect((await service.getCase(TENANT_ID, item.id)).status).toBe("verified");
+  });
+
+  it("links experiment ids from experiments.concluded and handles explicit cluster/case ids", async () => {
+    await service.ingestBadcases(TENANT_ID, {
+      source: "manual",
+      items: [{ query: "linked-query", affected_pv: 90 }],
+    });
+    const item = (await service.listCases(TENANT_ID))[0]!;
+    const clusterId = item.cluster_id!;
+
+    await bus.publish({
+      type: "experiments.concluded",
+      tenantId: TENANT_ID,
+      source: "experiments",
+      payload: {
+        experiment_id: "exp_explicit",
+        decision: "rollout",
+        cluster_ids: [clusterId],
+        case_ids: [item.id],
+      },
+    });
+    const cluster = await service.getCluster(TENANT_ID, clusterId);
+    const updated = await service.getCase(TENANT_ID, item.id);
+    expect(cluster.status).toBe("verified");
+    expect(cluster.linked_experiment_id).toBe("exp_explicit");
+    expect(updated.status).toBe("verified");
+    expect(updated.linked_experiment_id).toBe("exp_explicit");
+
+    await bus.publish({
+      type: "experiments.concluded",
+      tenantId: TENANT_ID,
+      source: "experiments",
+      payload: {
+        experiment_id: "exp_explicit",
+        decision: "rollback",
+        cluster_ids: [clusterId],
+        case_ids: [item.id],
+      },
+    });
+    expect((await service.getCluster(TENANT_ID, clusterId)).status).toBe("attributed");
+    expect((await service.getCase(TENANT_ID, item.id)).status).toBe("attributed");
+  });
+
   it("publishes cases.cluster.handoff when pushing a cluster to RulePilot", async () => {
     await service.ingestBadcases(TENANT_ID, {
       source: "manual",

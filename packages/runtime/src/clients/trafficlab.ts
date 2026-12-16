@@ -452,7 +452,11 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
     if (!snapshot) return null;
     for (const experiment of snapshot.experiments) {
       if (experiment.status !== undefined && experiment.status !== "running") continue;
-      if (experiment.trigger?.type !== undefined && experiment.trigger.type !== "always") {
+      if (
+        experiment.trigger?.type !== undefined &&
+        experiment.trigger.type !== "always" &&
+        !experiment.requiresServerResolve
+      ) {
         continue;
       }
       if (!matchesTargeting(experiment.targeting, input)) continue;
@@ -519,19 +523,34 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
       );
       if (!response.ok) throw new SearchError("ASSIGNMENT_RESOLVE_HTTP", "resolve failed");
       const parsed = await readJson(response, "ASSIGNMENT_RESOLVE_INVALID");
-      if (!isRecord(parsed) || typeof parsed.variant_key !== "string") {
+      if (!isRecord(parsed)) {
+        throw new SearchError("ASSIGNMENT_RESOLVE_INVALID", "resolve response missing variant_key");
+      }
+      const assignment = isRecord(parsed.assignment) ? parsed.assignment : parsed;
+      const variantKey =
+        typeof parsed.variant_key === "string"
+          ? parsed.variant_key
+          : typeof assignment.variant_key === "string"
+            ? assignment.variant_key
+            : undefined;
+      if (variantKey === undefined) {
         throw new SearchError("ASSIGNMENT_RESOLVE_INVALID", "resolve response missing variant_key");
       }
       return {
         ...local,
         experiment_id:
-          typeof parsed.experiment_id === "string" ? parsed.experiment_id : local.experiment_id,
-        variant_key: parsed.variant_key,
-        config_version:
-          Number.isInteger(parsed.config_version) ? (parsed.config_version as number) : local.config_version,
+          typeof assignment.experiment_id === "string"
+            ? assignment.experiment_id
+            : local.experiment_id,
+        variant_key: variantKey,
+        config_version: Number.isInteger(assignment.config_version)
+          ? (assignment.config_version as number)
+          : local.config_version,
         ruleset_version:
-          typeof parsed.ruleset_version === "string" ? parsed.ruleset_version : local.ruleset_version,
-        payload: isRecord(parsed.payload) ? parsed.payload : local.payload,
+          typeof assignment.ruleset_version === "string"
+            ? assignment.ruleset_version
+            : local.ruleset_version,
+        payload: isRecord(assignment.payload) ? assignment.payload : local.payload,
         source: "server",
       };
     } catch (error) {

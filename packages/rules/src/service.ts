@@ -73,14 +73,20 @@ export class RulesService {
     this.started = true;
     const bus = this.runtime.eventBus;
     this.unsubscribers.push(
-      bus.on("cases.cluster.handoff", (event) =>
-        handleClusterHandoff(this.runtime, event).catch(() => undefined),
+      bus.on(
+        "cases.cluster.handoff",
+        (event) => handleClusterHandoff(this.runtime, event).catch(() => undefined),
+        "rules",
       ),
-      bus.on("eval.gate.completed", (event) =>
-        handleEvalGateCompleted(this.runtime, event).catch(() => undefined),
+      bus.on(
+        "eval.gate.completed",
+        (event) => handleEvalGateCompleted(this.runtime, event).catch(() => undefined),
+        "rules",
       ),
-      bus.on("experiments.concluded", (event) =>
-        handleExperimentConcludedEvent(this.runtime, event).catch(() => undefined),
+      bus.on(
+        "experiments.concluded",
+        (event) => handleExperimentConcludedEvent(this.runtime, event).catch(() => undefined),
+        "rules",
       ),
     );
   }

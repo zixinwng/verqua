@@ -43,7 +43,7 @@ describe("enabled_modules nav hiding and route guard", () => {
     expect(wrapper.text()).toContain("问题治理");
   });
 
-  it("allows admin and overview routes regardless of module flags", async () => {
+  it("allows admin routes for admins and gates overview/autopilot behind the rules module", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp({ enabledModules: [] });
     await mountAt(ctx, "/admin/modules");
@@ -51,11 +51,27 @@ describe("enabled_modules nav hiding and route guard", () => {
 
     await ctx.router.push("/overview/autopilot");
     await flushPromises();
-    expect(ctx.router.currentRoute.value.path).toBe("/overview/autopilot");
+    expect(ctx.router.currentRoute.value.name).toBe("module-disabled");
+    expect(ctx.router.currentRoute.value.params.module).toBe("rules");
+
+    const rulesCtx = createTestApp({ enabledModules: ["rules"] });
+    await mountAt(rulesCtx, "/overview/autopilot");
+    expect(rulesCtx.router.currentRoute.value.path).toBe("/overview/autopilot");
 
     await ctx.router.push("/rules/sandbox");
     await flushPromises();
     expect(ctx.router.currentRoute.value.name).toBe("module-disabled");
+  });
+
+  it("hides the admin top nav and blocks admin routes for non-admin roles", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ enabledModules: ["eval", "cases", "rules", "experiments"], role: "editor" });
+    const wrapper = await mountAt(ctx, "/overview");
+    expect(wrapper.find('[data-test="topnav-admin"]').exists()).toBe(false);
+
+    await ctx.router.push("/admin/modules");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/overview");
   });
 
   it("keeps the landing page public while unauthenticated /overview still redirects to login", async () => {

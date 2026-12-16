@@ -29,8 +29,8 @@ function toRows(items: EvalProject[]): DataTableRow[] {
   return items.map((item) => ({
     id: item.id,
     name: item.name,
-    grading_levels: item.grading_levels ?? item.gradingLevels ?? "—",
-    qc_ratio: item.qc_ratio ?? item.qcRatio ?? "—",
+    grading_levels: item.grading_levels ?? "—",
+    qc_ratio: item.qc_ratio ?? "—",
     created_at: item.created_at,
   }));
 }

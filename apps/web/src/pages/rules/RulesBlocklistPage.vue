@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { rulesApi } from "../../api/client";
+import { rulesApi, type RuleBlocklistEnvelope } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AppButton from "../../ui-kit/AppButton.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -13,15 +13,23 @@ const entriesInput = ref("[]");
 const submitting = ref(false);
 const actionError = ref("");
 
-const state = useAsyncData(() => rulesApi.getActiveBlocklist(), {} as Record<string, unknown>);
+const state = useAsyncData(
+  () => rulesApi.getActiveBlocklist(),
+  {} as RuleBlocklistEnvelope,
+);
 
 const summary = computed(() => {
-  const data = state.data.value ?? {};
-  const entries = Array.isArray(data.entries) ? data.entries : [];
+  const data = state.data.value;
+  const entries = [
+    ...(data.blocked_queries ?? []),
+    ...(data.blocked_items ?? []),
+    ...(data.blocked_categories ?? []),
+    ...(data.blocked_shops ?? []),
+  ];
   return {
-    version: data.version ?? "—",
+    version: data.blocklist_version ?? "—",
     count: entries.length,
-    updated_at: data.updated_at ?? data.created_at,
+    updated_at: data.compiled_at,
     entries,
   };
 });

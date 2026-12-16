@@ -84,6 +84,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     db: deps.db,
     sessionSecret: deps.sessionSecret,
     bus,
+    encryptionKey: deps.encryptionKey,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
     ...(deps.cascadeSecondaryClient !== undefined

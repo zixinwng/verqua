@@ -719,8 +719,16 @@ export async function completeRound(
 
   const maxScore = options.lowScoreMaxScore ?? 1.5;
   const low = await findLowScoreQueries(db, roundId, { maxScore, limit: 100 });
+  let syntheticGateRound = false;
+  try {
+    const parsed = JSON.parse(round.config) as { gate_run_id?: unknown };
+    syntheticGateRound =
+      typeof parsed.gate_run_id === "string" && parsed.gate_run_id.trim() !== "";
+  } catch {
+    syntheticGateRound = false;
+  }
   let event: PublishEventResult<Record<string, unknown>> | null = null;
-  if (deps.bus) {
+  if (deps.bus && !syntheticGateRound) {
     event = await deps.bus.publish({
       type: "eval.round.completed",
       tenantId,

@@ -17,6 +17,7 @@ import {
   listExperiments,
   listLayers,
   resolveAssignment,
+  resolveServerAssignment,
   updateExperimentStatus,
   type CreateExperimentInput,
   type ExperimentStatus,
@@ -264,7 +265,7 @@ export function createExperimentRoutes(
       });
       if (!config) return c.json({ error: "not_found" }, 404);
       try {
-        const assignment = resolveAssignment(config, {
+        const assignmentInput = {
           ...(typeof body.query === "string" ? { query: body.query } : {}),
           ...(typeof body.query_hash === "string" ? { queryHash: body.query_hash } : {}),
           ...(typeof body.trace_id === "string" ? { traceId: body.trace_id } : {}),
@@ -279,8 +280,29 @@ export function createExperimentRoutes(
           ...(typeof body.device === "string" ? { device: body.device } : {}),
           ...(typeof body.market === "string" ? { market: body.market } : {}),
           ...(typeof body.locale === "string" ? { locale: body.locale } : {}),
+        };
+        const experimentId =
+          typeof body.experiment_id === "string"
+            ? body.experiment_id
+            : typeof body.experimentId === "string"
+              ? body.experimentId
+              : undefined;
+        let assignment = experimentId
+          ? null
+          : resolveAssignment(config, assignmentInput);
+        if (!assignment) {
+          assignment = resolveServerAssignment(config, {
+            ...assignmentInput,
+            ...(experimentId ? { experimentId } : {}),
+            ...(typeof body.bucket === "number" && Number.isInteger(body.bucket)
+              ? { bucket: body.bucket }
+              : {}),
+          });
+        }
+        return c.json({
+          variant_key: assignment?.variant_key ?? null,
+          assignment,
         });
-        return c.json({ assignment });
       } catch (error) {
         return handleError(c, error);
       }

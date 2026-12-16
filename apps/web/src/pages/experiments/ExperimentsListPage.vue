@@ -24,7 +24,7 @@ function toRows(items: Experiment[]): DataTableRow[] {
     id: item.id,
     name: item.name ?? "—",
     status: item.status ?? "—",
-    layer_id: item.layer_id ?? item.layerId ?? "—",
+    layer_id: item.layer_id ?? "—",
     created_at: item.created_at,
   }));
 }

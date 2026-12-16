@@ -87,6 +87,21 @@ server:
     });
     expect(loaded.config.trafficlab?.apiBasePath).toBe("/v1/experiments");
     expect(loaded.config.rulepilot?.apiBasePath).toBe("/v1/rules/delivery");
+
+    const withCaseLoop = loadConfig({
+      yaml: `
+adapter:
+  type: demo
+caseloop:
+  baseUrl: https://api.verqua.test
+  ingestToken: cl-token
+  apiBasePath: /v1/cases
+server:
+  internalToken: internal
+`,
+      env: {},
+    });
+    expect(withCaseLoop.config.caseloop?.apiBasePath).toBe("/v1/cases");
   });
 
   it("supports every subset of the three optional upstream blocks", () => {

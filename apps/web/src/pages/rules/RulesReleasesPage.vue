@@ -26,8 +26,8 @@ const columns: DataTableColumn[] = [
 
 function toRows(items: RuleRelease[]): DataTableRow[] {
   return items.map((item) => ({
-    id: item.version ?? item.id ?? "",
-    version: item.version ?? item.id ?? "—",
+    id: item.ruleset_version,
+    version: item.ruleset_version,
     ruleset_id: item.ruleset_id ?? "—",
     status: item.status ?? "—",
     created_at: item.created_at,

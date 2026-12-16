@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createWorker, type WorkerExecutionContext } from "../src/worker.js";
-import { baseConfig, trafficlabFetch, type TrafficFixture } from "./helpers.js";
+import { baseConfig, stubAdapter, trafficlabFetch, type TrafficFixture } from "./helpers.js";
 
 function searchRequest(query = "iphone16pro"): Request {
   return new Request("https://gateway.example.com/v1/search", {
@@ -55,6 +55,44 @@ describe("Cloudflare Workers entry", () => {
 
     await Promise.all(pending);
     expect(traffic.events.some((event) => event.event_name === "exposure")).toBe(true);
+    worker.close();
+  });
+
+  it("schedules caseloop.flush via ctx.waitUntil for non-timer Workers", async () => {
+    const pending: Array<Promise<unknown>> = [];
+    const ingestCalls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      ingestCalls.push(url);
+      return new Response(JSON.stringify({ ingested: 1, deduplicated: 0, cluster_ids: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const worker = createWorker(
+      baseConfig({
+        caseloop: {
+          baseUrl: "https://api.verqua.test",
+          apiBasePath: "/v1/cases",
+          ingestToken: "cl-token",
+          zeroResultSampleRate: 1,
+        },
+      }),
+      {
+        fetch: fetchImpl,
+        startPolling: false,
+        adapter: stubAdapter({}, { total: 0, took_ms: 1, items: [] }),
+      },
+    );
+    const response = await worker.fetch(searchRequest("empty query"), {
+      waitUntil(task) {
+        pending.push(task);
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(pending.length).toBeGreaterThan(0);
+    await Promise.all(pending);
+    expect(ingestCalls.some((url) => url.endsWith("/v1/cases/ingest/badcases"))).toBe(true);
     worker.close();
   });
 

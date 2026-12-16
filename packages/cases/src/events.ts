@@ -109,6 +109,7 @@ export async function handleRulesetEvent(
   const caseIds = new Set<string>(stringArray(payload.case_ids));
   if (typeof payload.case_id === "string") caseIds.add(payload.case_id);
   const now = runtimeNow(runtime);
+  const isRollback = event.type === "rules.ruleset.rolled_back";
 
   for (const clusterId of clusterIds) {
     const row = await runtime.db.get<CaseClusterRow>(
@@ -116,6 +117,25 @@ export async function handleRulesetEvent(
       [clusterId, event.tenantId],
     );
     if (!row) continue;
+    if (isRollback) {
+      await insertHistory(runtime, {
+        tenantId: event.tenantId,
+        clusterId,
+        actorType: "system",
+        actorId: null,
+        kind: "evidence",
+        fromStatus: row.status,
+        toStatus: row.status,
+        payload: {
+          type: event.type,
+          ruleset_version: version,
+          rolled_back: true,
+          ...(typeof payload.reason === "string" ? { reason: payload.reason } : {}),
+        },
+        createdAt: now,
+      });
+      continue;
+    }
     const nextStatus = row.status === "closed" ? "closed" : "fixing";
     await runtime.db.run(
       `UPDATE case_clusters SET linked_ruleset_version = ?, status = ?, updated_at = ?
@@ -141,6 +161,25 @@ export async function handleRulesetEvent(
       [caseId, event.tenantId],
     );
     if (!row) continue;
+    if (isRollback) {
+      await insertHistory(runtime, {
+        tenantId: event.tenantId,
+        caseId,
+        actorType: "system",
+        actorId: null,
+        kind: "evidence",
+        fromStatus: row.status,
+        toStatus: row.status,
+        payload: {
+          type: event.type,
+          ruleset_version: version,
+          rolled_back: true,
+          ...(typeof payload.reason === "string" ? { reason: payload.reason } : {}),
+        },
+        createdAt: now,
+      });
+      continue;
+    }
     const nextStatus = row.status === "closed" ? "closed" : "fixing";
     await runtime.db.run(
       `UPDATE case_items SET linked_ruleset_version = ?, status = ?, updated_at = ?
@@ -206,8 +245,10 @@ export async function handleExperimentConcluded(
     const now = runtimeNow(runtime);
     for (const cluster of clusters) {
       await runtime.db.run(
-        `UPDATE case_clusters SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?`,
-        [nextStatus, now, cluster.id, event.tenantId],
+        `UPDATE case_clusters
+         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id), updated_at = ?
+         WHERE id = ? AND tenant_id = ?`,
+        [nextStatus, experimentId || null, now, cluster.id, event.tenantId],
       );
       await insertHistory(runtime, {
         tenantId: event.tenantId,
@@ -253,8 +294,10 @@ export async function handleExperimentConcluded(
     const now = runtimeNow(runtime);
     for (const row of cases) {
       await runtime.db.run(
-        `UPDATE case_items SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?`,
-        [nextStatus, now, row.id, event.tenantId],
+        `UPDATE case_items
+         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id), updated_at = ?
+         WHERE id = ? AND tenant_id = ?`,
+        [nextStatus, experimentId || null, now, row.id, event.tenantId],
       );
       await insertHistory(runtime, {
         tenantId: event.tenantId,

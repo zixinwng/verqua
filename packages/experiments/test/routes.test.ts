@@ -257,6 +257,96 @@ describe("experiment HTTP routes", () => {
     });
   });
 
+  it("returns both variant_key and assignment and resolves trigger-based experiments on the server", async () => {
+    const layerRes = await app.request("/layers", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ name: "trigger-layer" }),
+    });
+    const layer = await jsonBody(layerRes);
+    const layerId = layer.id as string;
+    const experimentRes = await app.request("/experiments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        layer_id: layerId,
+        name: "Result diff experiment",
+        status: "running",
+        trigger: { type: "result_diff", top_k: 10, min_changed: 1 },
+        variants: [
+          { variant_key: "control", weight: 50, is_control: true },
+          { variant_key: "treatment", weight: 50, ruleset_version: "rp-main-v4" },
+        ],
+      }),
+    });
+    const experiment = await jsonBody(experimentRes);
+    const experimentId = experiment.id as string;
+    const unitId = "trigger_user_1";
+    const resolveRes = await app.request("/assignment/resolve", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        layer_id: layerId,
+        experiment_id: experimentId,
+        unit_id: unitId,
+        query: "iphone",
+      }),
+    });
+    expect(resolveRes.status).toBe(200);
+    const body = await jsonBody(resolveRes);
+    expect(body.variant_key).toBe((body.assignment as Record<string, unknown>).variant_key);
+    expect(body.assignment).toMatchObject({
+      experiment_id: experimentId,
+      layer_id: layerId,
+      unit_id: unitId,
+    });
+    expect(["control", "treatment"]).toContain(body.variant_key);
+  });
+
+  it("includes cluster_ids and case_ids from conclusion evidence in experiments.concluded", async () => {
+    const layerRes = await app.request("/layers", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ name: "evidence-layer" }),
+    });
+    const layer = await jsonBody(layerRes);
+    const experimentRes = await app.request("/experiments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        layer_id: layer.id as string,
+        name: "Evidence experiment",
+        status: "running",
+        variants: [
+          { variant_key: "control", weight: 50, is_control: true },
+          { variant_key: "treatment", weight: 50, ruleset_version: "rp-main-v5" },
+        ],
+      }),
+    });
+    const experimentId = (await jsonBody(experimentRes)).id as string;
+    const events: Array<Record<string, unknown>> = [];
+    bus.subscribe("experiments.concluded", (event) =>
+      events.push(event.payload as Record<string, unknown>),
+    );
+    const res = await app.request(`/experiments/${experimentId}/conclusions`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        decision: "rollout",
+        variant_key: "treatment",
+        reason: "验证通过",
+        human_confirmed: true,
+        evidence: { cluster_ids: ["clu_a"], case_ids: ["cas_a"] },
+      }),
+    });
+    expect(res.status).toBe(201);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      cluster_ids: ["clu_a"],
+      case_ids: ["cas_a"],
+    });
+  });
+
   it("returns 404 for unknown layers/experiments and enforces tenant isolation", async () => {
     const missingConfig = await app.request(
       "/assignment/config?capabilities=local_resolve&layer_id=missing",

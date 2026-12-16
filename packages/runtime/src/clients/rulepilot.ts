@@ -51,7 +51,8 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   const apiBasePath =
     (options.apiBasePath ?? "/v1/delivery").trim().replace(/\/+$/u, "") || "/v1/delivery";
   const deliveryToken = options.deliveryToken;
-  const rulesetId = options.rulesetId ?? "rs_main";
+  const rulesetId = options.rulesetId;
+  const defaultRulesetSlug = options.defaultRulesetSlug;
   const blocklistPollMs = options.blocklistPollMs ?? 5_000;
   const activeTtlMs = options.activeTtlMs ?? 60_000;
   const rulesetCacheSize = Math.max(1, options.rulesetCacheSize ?? 32);
@@ -151,9 +152,14 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     try {
       const headers: Record<string, string> = { ...authHeaders };
       if (activePointer?.etag) headers["if-none-match"] = activePointer.etag;
+      const activeSelector = rulesetId
+        ? `ruleset_id=${encodeURIComponent(rulesetId)}`
+        : defaultRulesetSlug
+          ? `ruleset_slug=${encodeURIComponent(defaultRulesetSlug)}`
+          : "ruleset_id=rs_main";
       const response = await fetchWithTimeout(
         fetchImpl,
-        `${joinUrl(baseUrl, `${apiBasePath}/rulesets/active`)}?ruleset_id=${encodeURIComponent(rulesetId)}`,
+        `${joinUrl(baseUrl, `${apiBasePath}/rulesets/active`)}?${activeSelector}`,
         { method: "GET", headers },
         requestTimeoutMs,
       );

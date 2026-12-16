@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
 import { useI18n } from "vue-i18n";
-import { rulesApi } from "../api/client";
+import { rulesApi, type AutopilotRun, type RuleSuggestion } from "../api/client";
 import { useAsyncData } from "../composables/useAsyncData";
 import DataTable from "../ui-kit/DataTable.vue";
-import type { DataTableColumn } from "../ui-kit/types";
+import type { DataTableColumn, DataTableRow } from "../ui-kit/types";
 import ErrorState from "../ui-kit/ErrorState.vue";
 import PageHeader from "../ui-kit/PageHeader.vue";
 import { formatTime } from "../utils/format";
@@ -17,7 +17,7 @@ const state = useAsyncData(async () => {
     rulesApi.listAiSuggestions(),
   ]);
   return { runs, suggestions };
-}, { runs: [] as Record<string, unknown>[], suggestions: [] as Record<string, unknown>[] });
+}, { runs: [] as AutopilotRun[], suggestions: [] as RuleSuggestion[] });
 
 const runColumns: DataTableColumn[] = [
   { key: "id", label: t("overview.autopilot.colId"), mono: true },
@@ -31,6 +31,23 @@ const suggestionColumns: DataTableColumn[] = [
   { key: "status", label: t("overview.autopilot.colStatus") },
   { key: "created_at", label: t("overview.autopilot.colCreated") },
 ];
+
+function runRows(items: AutopilotRun[]): DataTableRow[] {
+  return items.map((item) => ({
+    id: item.run_id,
+    status: item.status,
+    created_at: item.created_at,
+  }));
+}
+
+function suggestionRows(items: RuleSuggestion[]): DataTableRow[] {
+  return items.map((item) => ({
+    id: item.suggestion_id,
+    ruleset_id: item.ruleset_id ?? "—",
+    status: item.status,
+    created_at: item.created_at,
+  }));
+}
 
 onMounted(state.run);
 </script>
@@ -55,7 +72,7 @@ onMounted(state.run);
         <h2 class="sl-card__title">{{ t("overview.autopilot.runsTitle") }}</h2>
         <DataTable
           :columns="runColumns"
-          :rows="state.data.value.runs"
+          :rows="runRows(state.data.value.runs)"
           :loading="state.loading.value"
           :loading-label="t('common.loading')"
           :empty-title="t('overview.autopilot.emptyRuns')"
@@ -68,7 +85,7 @@ onMounted(state.run);
         <h2 class="sl-card__title">{{ t("overview.autopilot.suggestionsTitle") }}</h2>
         <DataTable
           :columns="suggestionColumns"
-          :rows="state.data.value.suggestions"
+          :rows="suggestionRows(state.data.value.suggestions)"
           :loading="state.loading.value"
           :loading-label="t('common.loading')"
           :empty-title="t('overview.autopilot.emptySuggestions')"

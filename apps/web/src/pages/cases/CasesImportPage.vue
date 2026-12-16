@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { casesApi } from "../../api/client";
+import { casesApi, type CaseImportResult } from "../../api/client";
 import AppButton from "../../ui-kit/AppButton.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 
@@ -10,7 +10,7 @@ const source = ref<"eval" | "api">("eval");
 const payload = ref("[]");
 const importing = ref(false);
 const errorText = ref("");
-const result = ref<{ created?: number; skipped?: number; imported?: number } | null>(null);
+const result = ref<CaseImportResult | null>(null);
 
 async function submitImport() {
   errorText.value = "";
@@ -76,11 +76,11 @@ async function submitImport() {
       <div class="sl-grid">
         <div class="sl-metric">
           <span class="sl-metric__label">{{ t("cases.import.resultCreated") }}</span>
-          <span class="sl-metric__value">{{ result.created ?? result.imported ?? 0 }}</span>
+          <span class="sl-metric__value">{{ result.created }}</span>
         </div>
         <div class="sl-metric">
           <span class="sl-metric__label">{{ t("cases.import.resultSkipped") }}</span>
-          <span class="sl-metric__value">{{ result.skipped ?? 0 }}</span>
+          <span class="sl-metric__value">{{ result.deduplicated }}</span>
         </div>
       </div>
     </section>

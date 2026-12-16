@@ -1,6 +1,49 @@
-export type EnabledModule = "eval" | "cases" | "rules" | "experiments";
+import type {
+  ApiToken,
+  AssignmentConfigEnvelope,
+  AssignmentResolveResponse,
+  AuditLog,
+  AutopilotRun,
+  CaseAttribution,
+  CaseCluster,
+  CaseHistoryEvent,
+  CaseImportResult,
+  CaseIngestResult,
+  CaseItem,
+  Connector,
+  ConnectorTestResult,
+  CreateApiTokenResponse,
+  DeliveryRulesetSummary,
+  EvalAiInsights,
+  EvalGateRun,
+  EvalJudgment,
+  EvalLowScoreResult,
+  EvalPreannotateResult,
+  EvalProject,
+  EvalPushToCasesResult,
+  EvalRound,
+  EvalRoundDetail,
+  Experiment,
+  ExperimentAlert,
+  ExperimentConclusionResponse,
+  ExperimentLayer,
+  ExperimentReport,
+  ExperimentTelemetryIngestResult,
+  ListResponse,
+  LlmProvider,
+  LoginResponse,
+  MeResponse,
+  OutboundWebhook,
+  RuleBlocklistEnvelope,
+  RuleItem,
+  RuleRelease,
+  RuleSet,
+  RuleSuggestion,
+  SandboxPreviewResult,
+  Tenant,
+} from "./types";
 
-export const ALL_MODULES: readonly EnabledModule[] = ["eval", "cases", "rules", "experiments"];
+export * from "./types";
 
 const TOKEN_KEY = "verqua.session.token";
 
@@ -91,188 +134,27 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return (await res.json()) as T;
 }
 
-/* ------------------------------------------------------------------ */
-/* Shared API types                                                    */
-/* ------------------------------------------------------------------ */
-
-export interface Tenant {
-  id: string;
-  slug: string;
-  name: string;
-  enabled_modules: EnabledModule[];
-  settings?: Record<string, unknown>;
-  created_at?: string;
-  updated_at?: string;
-}
-
-export interface SessionUser {
-  id: string;
-  email: string;
-  name: string;
-  created_at?: string;
-}
-
-export interface LoginResponse {
-  token: string;
-  token_type: string;
-  expires_in: number;
-  user: SessionUser;
-  tenant: Tenant;
-  role: string;
-}
-
-export interface MeResponse {
-  auth: { type: string; userId?: string; id: string; role?: string; scopes?: string[] };
-  user: SessionUser | null;
-  tenant: Tenant;
-}
-
-export interface ListResponse<T> {
-  items: T[];
-}
-
-export interface EvalProject {
-  id: string;
-  name: string;
-  grading_levels?: number;
-  gradingLevels?: number;
-  qc_ratio?: number;
-  qcRatio?: number;
-  created_at?: string;
-}
-
-export interface EvalRound {
-  id: string;
-  project_id?: string;
-  projectId?: string;
-  status?: string;
-  created_at?: string;
-}
-
-export interface EvalGateRun {
-  id: string;
-  project_id?: string;
-  projectId?: string;
-  status?: string;
-  passed?: boolean;
-  created_at?: string;
-}
-
-export interface CaseCluster {
-  id: string;
-  title?: string;
-  name?: string;
-  size?: number;
-  case_count?: number;
-  status?: string;
-  updated_at?: string;
-}
-
-export interface CaseItem {
-  id: string;
-  query?: string;
-  query_text?: string;
-  status?: string;
-  cluster_id?: string | null;
-  created_at?: string;
-}
-
-export interface RuleSet {
-  id: string;
-  name?: string;
-  slug?: string;
-  created_at?: string;
-}
-
-export interface RuleRelease {
-  version?: string;
-  id?: string;
-  ruleset_id?: string;
-  status?: string;
-  created_at?: string;
-}
-
-export interface Experiment {
-  id: string;
-  name?: string;
-  status?: string;
-  layer_id?: string;
-  layerId?: string;
-  created_at?: string;
-}
-
-export interface ExperimentAlert {
-  id?: string;
-  experiment_id?: string;
-  kind?: string;
-  type?: string;
-  severity?: string;
-  status?: string;
-}
-
-export interface ApiToken {
-  id: string;
-  name: string;
-  token_prefix: string;
-  scopes: string[];
-  expires_at?: string | null;
-  revoked_at?: string | null;
-  created_at?: string;
-}
-
-export interface Connector {
-  id: string;
-  name: string;
-  type: string;
-  config?: Record<string, unknown>;
-  is_default?: boolean;
-  has_secret?: boolean;
-  created_at?: string;
-}
-
-export interface LlmProvider {
-  id: string;
-  name: string;
-  kind: string;
-  base_url?: string | null;
-  model: string;
-  is_default?: boolean;
-  has_api_key?: boolean;
-  created_at?: string;
-}
-
-export interface OutboundWebhook {
-  id: string;
-  name: string;
-  url: string;
-  events: string[];
-  enabled: boolean;
-  created_at?: string;
-}
-
-export interface AuditLog {
-  id: string;
-  actor_id?: string;
-  actor_type?: string;
-  action: string;
-  resource_type?: string;
-  resource_id?: string | null;
-  detail?: unknown;
-  created_at?: string;
-}
-
 function unwrapItems<T>(payload: ListResponse<T> | T[] | Record<string, unknown>): T[] {
   if (Array.isArray(payload)) return payload as T[];
   const items = (payload as ListResponse<T>).items;
   return Array.isArray(items) ? items : [];
 }
 
+function unwrapItem<T>(payload: { item?: T } | T): T {
+  if (payload && typeof payload === "object" && "item" in payload && (payload as { item?: T }).item !== undefined) {
+    return (payload as { item: T }).item;
+  }
+  return payload as T;
+}
+
+const seg = encodeURIComponent;
+
 /* ------------------------------------------------------------------ */
 /* Platform API                                                        */
 /* ------------------------------------------------------------------ */
 
 export const platformApi = {
-  login(body: { email: string; password: string; tenant_slug?: string }) {
+  login(body: { email: string; password: string; tenant_slug?: string; tenant_id?: string }) {
     return apiRequest<LoginResponse>("/api/platform/auth/login", { method: "POST", body });
   },
   me() {
@@ -281,35 +163,204 @@ export const platformApi = {
   getTenant() {
     return apiRequest<Tenant>("/api/platform/tenant");
   },
-  updateModules(enabled_modules: EnabledModule[]) {
+  updateTenant(body: { name?: string; slug?: string; settings?: Record<string, unknown> }) {
+    return apiRequest<Tenant>("/api/platform/tenant", { method: "PATCH", body });
+  },
+  updateModules(enabled_modules: Tenant["enabled_modules"]) {
     return apiRequest<Tenant>("/api/platform/modules", {
       method: "PATCH",
       body: { enabled_modules },
     });
   },
+
   async listApiTokens() {
     return unwrapItems<ApiToken>(await apiRequest<ListResponse<ApiToken>>("/api/platform/api-tokens"));
   },
+  async getApiToken(id: string) {
+    return unwrapItem<ApiToken>(await apiRequest<{ item: ApiToken }>(`/api/platform/api-tokens/${seg(id)}`));
+  },
+  createApiToken(body: {
+    name: string;
+    scopes?: string[];
+    expires_at?: string | null;
+  }) {
+    return apiRequest<CreateApiTokenResponse>("/api/platform/api-tokens", {
+      method: "POST",
+      body,
+    });
+  },
+  async updateApiToken(
+    id: string,
+    body: { name?: string; scopes?: string[] },
+  ) {
+    return unwrapItem<ApiToken>(
+      await apiRequest<{ item: ApiToken }>(`/api/platform/api-tokens/${seg(id)}`, {
+        method: "PATCH",
+        body,
+      }),
+    );
+  },
+  deleteApiToken(id: string) {
+    return apiRequest<{ id: string; revoked: boolean }>(`/api/platform/api-tokens/${seg(id)}`, {
+      method: "DELETE",
+    });
+  },
+  revokeApiToken(id: string) {
+    return apiRequest<{ id: string; revoked: boolean }>(`/api/platform/api-tokens/${seg(id)}`, {
+      method: "DELETE",
+    });
+  },
+
   async listConnectors() {
     return unwrapItems<Connector>(await apiRequest<ListResponse<Connector>>("/api/platform/connectors"));
   },
-  testConnector(id: string) {
-    return apiRequest<{ ok: boolean; message?: string; error?: string; status?: number }>(
-      `/api/platform/connectors/${encodeURIComponent(id)}/test`,
-      { method: "POST" },
+  async getConnector(id: string) {
+    return unwrapItem<Connector>(
+      await apiRequest<{ item: Connector }>(`/api/platform/connectors/${seg(id)}`),
     );
   },
+  async createConnector(body: {
+    name: string;
+    type: Connector["type"];
+    config?: Record<string, unknown>;
+    secrets?: string | Record<string, unknown> | null;
+    is_default?: boolean;
+  }) {
+    return unwrapItem<Connector>(
+      await apiRequest<{ item: Connector }>("/api/platform/connectors", {
+        method: "POST",
+        body,
+      }),
+    );
+  },
+  async updateConnector(
+    id: string,
+    body: {
+      name?: string;
+      type?: Connector["type"];
+      config?: Record<string, unknown>;
+      secrets?: string | Record<string, unknown> | null;
+      is_default?: boolean;
+    },
+  ) {
+    return unwrapItem<Connector>(
+      await apiRequest<{ item: Connector }>(`/api/platform/connectors/${seg(id)}`, {
+        method: "PATCH",
+        body,
+      }),
+    );
+  },
+  deleteConnector(id: string) {
+    return apiRequest<{ id: string; deleted: boolean }>(`/api/platform/connectors/${seg(id)}`, {
+      method: "DELETE",
+    });
+  },
+  testConnector(id: string) {
+    return apiRequest<ConnectorTestResult>(`/api/platform/connectors/${seg(id)}/test`, {
+      method: "POST",
+    });
+  },
+
   async listLlmProviders() {
     return unwrapItems<LlmProvider>(
       await apiRequest<ListResponse<LlmProvider>>("/api/platform/llm-providers"),
     );
   },
+  async getLlmProvider(id: string) {
+    return unwrapItem<LlmProvider>(
+      await apiRequest<{ item: LlmProvider }>(`/api/platform/llm-providers/${seg(id)}`),
+    );
+  },
+  async createLlmProvider(body: {
+    name: string;
+    kind: LlmProvider["kind"];
+    model: string;
+    base_url?: string | null;
+    api_key?: string | null;
+    is_default?: boolean;
+  }) {
+    return unwrapItem<LlmProvider>(
+      await apiRequest<{ item: LlmProvider }>("/api/platform/llm-providers", {
+        method: "POST",
+        body,
+      }),
+    );
+  },
+  async updateLlmProvider(
+    id: string,
+    body: {
+      name?: string;
+      kind?: LlmProvider["kind"];
+      model?: string;
+      base_url?: string | null;
+      api_key?: string | null;
+      is_default?: boolean;
+    },
+  ) {
+    return unwrapItem<LlmProvider>(
+      await apiRequest<{ item: LlmProvider }>(`/api/platform/llm-providers/${seg(id)}`, {
+        method: "PATCH",
+        body,
+      }),
+    );
+  },
+  deleteLlmProvider(id: string) {
+    return apiRequest<{ id: string; deleted: boolean }>(`/api/platform/llm-providers/${seg(id)}`, {
+      method: "DELETE",
+    });
+  },
+
   async listOutboundWebhooks() {
     return unwrapItems<OutboundWebhook>(
       await apiRequest<ListResponse<OutboundWebhook>>("/api/platform/outbound-webhooks"),
     );
   },
-  async listAuditLogs(query: { action?: string; resource_type?: string; limit?: number } = {}) {
+  async getOutboundWebhook(id: string) {
+    return unwrapItem<OutboundWebhook>(
+      await apiRequest<{ item: OutboundWebhook }>(`/api/platform/outbound-webhooks/${seg(id)}`),
+    );
+  },
+  async createOutboundWebhook(body: {
+    name: string;
+    url: string;
+    secret: string;
+    events?: string[];
+    enabled?: boolean;
+  }) {
+    return unwrapItem<OutboundWebhook>(
+      await apiRequest<{ item: OutboundWebhook }>("/api/platform/outbound-webhooks", {
+        method: "POST",
+        body,
+      }),
+    );
+  },
+  async updateOutboundWebhook(
+    id: string,
+    body: {
+      name?: string;
+      url?: string;
+      secret?: string;
+      events?: string[];
+      enabled?: boolean;
+    },
+  ) {
+    return unwrapItem<OutboundWebhook>(
+      await apiRequest<{ item: OutboundWebhook }>(`/api/platform/outbound-webhooks/${seg(id)}`, {
+        method: "PATCH",
+        body,
+      }),
+    );
+  },
+  deleteOutboundWebhook(id: string) {
+    return apiRequest<{ id: string; deleted: boolean }>(
+      `/api/platform/outbound-webhooks/${seg(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  async listAuditLogs(
+    query: { action?: string; resource_type?: string; resource_id?: string; limit?: number; offset?: number } = {},
+  ) {
     return unwrapItems<AuditLog>(
       await apiRequest<ListResponse<AuditLog>>("/api/platform/audit-logs", { query }),
     );
@@ -320,25 +371,69 @@ export const platformApi = {
 /* Eval API                                                            */
 /* ------------------------------------------------------------------ */
 
+export interface CreateEvalProjectBody {
+  name: string;
+  grading_levels?: number;
+  fingerprint_fields?: string[];
+  qc_ratio?: number;
+  symptom_tags_config?: unknown;
+}
+
+export interface CreateEvalRoundBody {
+  name: string;
+  mode?: string;
+  config?: Record<string, unknown>;
+  status?: EvalRound["status"];
+  queries: Array<{
+    query: string;
+    category?: string | null;
+    daily_pv?: number | null;
+    items?: Array<{
+      item_id: string;
+      title: string;
+      category?: string | null;
+      image_url?: string | null;
+      price?: string | number | null;
+      attrs?: unknown;
+      rank: number;
+    }>;
+  }>;
+}
+
 export const evalApi = {
   async listProjects() {
     return unwrapItems<EvalProject>(await apiRequest("/api/eval/projects"));
   },
-  async createProject(body: { name: string }) {
+  createProject(body: CreateEvalProjectBody) {
     return apiRequest<EvalProject>("/api/eval/projects", { method: "POST", body });
   },
+  getProject(id: string) {
+    return apiRequest<EvalProject>(`/api/eval/projects/${seg(id)}`);
+  },
+  updateProject(id: string, body: Partial<CreateEvalProjectBody>) {
+    return apiRequest<EvalProject>(`/api/eval/projects/${seg(id)}`, { method: "PATCH", body });
+  },
+  async listProjectRounds(projectId: string) {
+    const payload = await apiRequest<unknown>(
+      `/api/eval/projects/${seg(projectId)}/rounds`,
+    );
+    return unwrapItems<EvalRound>(payload as ListResponse<EvalRound>);
+  },
+  createRound(projectId: string, body: CreateEvalRoundBody) {
+    return apiRequest<EvalRoundDetail>(`/api/eval/projects/${seg(projectId)}/rounds`, {
+      method: "POST",
+      body,
+    });
+  },
   async listRounds() {
-    const projects = await evalApi.listProjects();
+    const projects = unwrapItems<EvalProject>(await apiRequest("/api/eval/projects"));
     const results = await Promise.all(
       projects.map(async (project) => {
         try {
           const payload = await apiRequest<unknown>(
-            `/api/eval/projects/${encodeURIComponent(project.id)}/rounds`,
+            `/api/eval/projects/${seg(project.id)}/rounds`,
           );
-          return unwrapItems<EvalRound>(payload as ListResponse<EvalRound>).map((round) => ({
-            ...round,
-            project_id: round.project_id ?? round.projectId ?? project.id,
-          }));
+          return unwrapItems<EvalRound>(payload as ListResponse<EvalRound>);
         } catch {
           return [] as EvalRound[];
         }
@@ -346,24 +441,138 @@ export const evalApi = {
     );
     return results.flat();
   },
+  getRound(id: string) {
+    return apiRequest<EvalRoundDetail>(`/api/eval/rounds/${seg(id)}`);
+  },
+  completeRound(id: string, body: { low_score_max_score?: number } = {}) {
+    return apiRequest<{
+      round: EvalRound;
+      event: { id: string; type: string; published: boolean; skipped: boolean } | null;
+    }>(`/api/eval/rounds/${seg(id)}/complete`, { method: "POST", body });
+  },
+  getLowScoreQueries(
+    id: string,
+    query: {
+      max_score?: number;
+      limit?: number;
+      top_k?: number;
+      relevance_threshold?: number;
+      symptom_tag?: string;
+      cursor?: string;
+    } = {},
+  ) {
+    return apiRequest<EvalLowScoreResult>(`/api/eval/rounds/${seg(id)}/low-score-queries`, {
+      query,
+    });
+  },
+  lowScoreQueries(
+    id: string,
+    query: {
+      max_score?: number;
+      limit?: number;
+      top_k?: number;
+      relevance_threshold?: number;
+      symptom_tag?: string;
+      cursor?: string;
+    } = {},
+  ) {
+    return apiRequest<EvalLowScoreResult>(`/api/eval/rounds/${seg(id)}/low-score-queries`, {
+      query,
+    });
+  },
+  preannotateRound(
+    id: string,
+    body: { llm_config_id?: string | null } = {},
+  ) {
+    return apiRequest<EvalPreannotateResult>(`/api/eval/rounds/${seg(id)}/preannotate`, {
+      method: "POST",
+      body,
+    });
+  },
+  preannotate(id: string, body: { llm_config_id?: string | null } = {}) {
+    return apiRequest<EvalPreannotateResult>(`/api/eval/rounds/${seg(id)}/preannotate`, {
+      method: "POST",
+      body,
+    });
+  },
+  aiInsights(
+    id: string,
+    body: {
+      llm_config_id?: string | null;
+      max_score?: number;
+      symptom_tag?: string;
+    } = {},
+  ) {
+    return apiRequest<EvalAiInsights>(`/api/eval/rounds/${seg(id)}/ai-insights`, {
+      method: "POST",
+      body,
+    });
+  },
+  getAiInsights(
+    id: string,
+    body: {
+      llm_config_id?: string | null;
+      max_score?: number;
+      symptom_tag?: string;
+    } = {},
+  ) {
+    return apiRequest<EvalAiInsights>(`/api/eval/rounds/${seg(id)}/ai-insights`, {
+      method: "POST",
+      body,
+    });
+  },
+  pushToCases(
+    id: string,
+    body: { queries?: string[]; max_score?: number; symptom_tag?: string } = {},
+  ) {
+    return apiRequest<EvalPushToCasesResult>(`/api/eval/rounds/${seg(id)}/push-to-cases`, {
+      method: "POST",
+      body,
+    });
+  },
+  submitJudgment(body: {
+    round_id: string;
+    item_row_id: string;
+    grade: number;
+    reason?: string | null;
+    source?: EvalJudgment["source"];
+    symptom_tags?: unknown;
+    annotator_id?: string | null;
+    confidence?: number | null;
+    llm_config_id?: string | null;
+  }) {
+    return apiRequest<EvalJudgment>("/api/eval/judgments", { method: "POST", body });
+  },
+  createGate(projectId: string, body: Record<string, unknown>) {
+    return apiRequest<EvalGateRun>(`/api/eval/projects/${seg(projectId)}/gates`, {
+      method: "POST",
+      body,
+    });
+  },
+  async listProjectGates(projectId: string) {
+    const payload = await apiRequest<unknown>(
+      `/api/eval/projects/${seg(projectId)}/gates`,
+    );
+    return unwrapItems<EvalGateRun>(payload as ListResponse<EvalGateRun>);
+  },
   async listGates() {
-    const projects = await evalApi.listProjects();
+    const projects = unwrapItems<EvalProject>(await apiRequest("/api/eval/projects"));
     const results = await Promise.all(
       projects.map(async (project) => {
         try {
           const payload = await apiRequest<unknown>(
-            `/api/eval/projects/${encodeURIComponent(project.id)}/gates`,
+            `/api/eval/projects/${seg(project.id)}/gates`,
           );
-          return unwrapItems<EvalGateRun>(payload as ListResponse<EvalGateRun>).map((run) => ({
-            ...run,
-            project_id: run.project_id ?? run.projectId ?? project.id,
-          }));
+          return unwrapItems<EvalGateRun>(payload as ListResponse<EvalGateRun>);
         } catch {
           return [] as EvalGateRun[];
         }
       }),
     );
     return results.flat();
+  },
+  getGate(gateRunId: string) {
+    return apiRequest<EvalGateRun>(`/api/eval/gates/${seg(gateRunId)}`);
   },
 };
 
@@ -372,23 +581,112 @@ export const evalApi = {
 /* ------------------------------------------------------------------ */
 
 export const casesApi = {
-  async listClusters() {
-    return unwrapItems<CaseCluster>(await apiRequest("/api/cases/clusters"));
-  },
-  async listCases(query: { status?: string; cluster_id?: string; limit?: number } = {}) {
-    return unwrapItems<CaseItem>(await apiRequest("/api/cases/cases", { query }));
+  ingestBadcases(body: Record<string, unknown>) {
+    return apiRequest<CaseIngestResult>("/api/cases/ingest/badcases", {
+      method: "POST",
+      body,
+    });
   },
   importCases(body: unknown) {
-    return apiRequest<{ created?: number; skipped?: number; imported?: number }>(
-      "/api/cases/ingest/import",
+    return apiRequest<CaseImportResult>("/api/cases/ingest/import", { method: "POST", body });
+  },
+  async listClusters(
+    query: {
+      status?: string;
+      attention?: string | number | boolean;
+      sort?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) {
+    return unwrapItems<CaseCluster>(await apiRequest("/api/cases/clusters", { query }));
+  },
+  getCluster(clusterId: string) {
+    return apiRequest<CaseCluster>(`/api/cases/clusters/${seg(clusterId)}`);
+  },
+  mergeClusters(body: { cluster_ids: string[]; target_cluster_id?: string }) {
+    return apiRequest<{ cluster_id: string; merged_cluster_ids: string[] }>(
+      "/api/cases/clusters/merge",
       { method: "POST", body },
     );
+  },
+  attributeCluster(clusterId: string, body: { force_rule?: boolean } = {}) {
+    return apiRequest<{ attribution: CaseAttribution; cluster: CaseCluster }>(
+      `/api/cases/clusters/${seg(clusterId)}/attribute`,
+      { method: "POST", body },
+    );
+  },
+  handoffCluster(clusterId: string) {
+    return apiRequest<{
+      cluster_id: string;
+      payload: Record<string, unknown>;
+      published: boolean;
+      event_id?: string;
+    }>(`/api/cases/clusters/${seg(clusterId)}/handoff`, { method: "POST" });
+  },
+  splitCluster(
+    clusterId: string,
+    body: { case_ids: string[]; target_cluster_id?: string; title?: string },
+  ) {
+    return apiRequest<{ cluster_id: string; split_case_ids: string[] }>(
+      `/api/cases/clusters/${seg(clusterId)}/split`,
+      { method: "POST", body },
+    );
+  },
+  reclusterCluster(clusterId: string) {
+    return apiRequest<Record<string, unknown>>(`/api/cases/clusters/${seg(clusterId)}/recluster`, {
+      method: "POST",
+    });
+  },
+  updateClusterStatus(clusterId: string, status: string) {
+    return apiRequest<CaseCluster>(`/api/cases/clusters/${seg(clusterId)}/status`, {
+      method: "POST",
+      body: { status },
+    });
+  },
+  async listClusterEvents(clusterId: string) {
+    const payload = await apiRequest<unknown>(
+      `/api/cases/clusters/${seg(clusterId)}/events`,
+    );
+    return unwrapItems<CaseHistoryEvent>(payload as ListResponse<CaseHistoryEvent>);
+  },
+  async getClusterEvents(clusterId: string) {
+    const payload = await apiRequest<unknown>(
+      `/api/cases/clusters/${seg(clusterId)}/events`,
+    );
+    return unwrapItems<CaseHistoryEvent>(payload as ListResponse<CaseHistoryEvent>);
+  },
+  async listCases(
+    query: {
+      status?: string;
+      cluster_id?: string;
+      query_hash?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) {
+    return unwrapItems<CaseItem>(await apiRequest("/api/cases/cases", { query }));
+  },
+  getCase(caseId: string) {
+    return apiRequest<CaseItem>(`/api/cases/cases/${seg(caseId)}`);
   },
 };
 
 /* ------------------------------------------------------------------ */
 /* Rules API                                                           */
 /* ------------------------------------------------------------------ */
+
+export interface RuleInputBody {
+  type: string;
+  match: { mode: string; pattern: string };
+  priority?: number;
+  payload: Record<string, unknown>;
+  starts_at?: string | null;
+  expires_at?: string | null;
+  enabled?: boolean;
+  source_cluster_id?: string | null;
+  source_case_id?: string | null;
+}
 
 export const rulesApi = {
   async listRulesets() {
@@ -397,47 +695,188 @@ export const rulesApi = {
   createRuleset(body: { name: string; slug?: string }) {
     return apiRequest<RuleSet>("/api/rules/rulesets", { method: "POST", body });
   },
-  previewSandbox(body: { query: string; ruleset_id?: string; rulesetId?: string }) {
-    return apiRequest<Record<string, unknown>>("/api/rules/sandbox/preview", {
+  async listRules(rulesetId: string) {
+    return unwrapItems<RuleItem>(await apiRequest(`/api/rules/rulesets/${seg(rulesetId)}/rules`));
+  },
+  addRule(rulesetId: string, body: RuleInputBody) {
+    return apiRequest<RuleItem>(`/api/rules/rulesets/${seg(rulesetId)}/rules`, {
       method: "POST",
       body,
     });
   },
-  getActiveBlocklist() {
-    return apiRequest<Record<string, unknown>>("/api/rules/blocklist/active");
+  deleteRule(rulesetId: string, ruleId: string) {
+    return apiRequest<{ deleted: boolean }>(
+      `/api/rules/rulesets/${seg(rulesetId)}/rules/${seg(ruleId)}`,
+      { method: "DELETE" },
+    );
   },
-  addBlocklistEntries(entries: unknown[]) {
-    return apiRequest<Record<string, unknown>>("/api/rules/blocklist/entries", {
+  createReleaseDraft(rulesetId: string, body: { target?: string } = {}) {
+    return apiRequest<RuleRelease>(`/api/rules/rulesets/${seg(rulesetId)}/releases`, {
       method: "POST",
-      body: { entries },
+      body,
     });
   },
-  async listReleases() {
-    return unwrapItems<RuleRelease>(await apiRequest("/api/rules/releases"));
+  async listReleases(
+    query: { ruleset_id?: string; status?: string } = {},
+  ) {
+    return unwrapItems<RuleRelease>(await apiRequest("/api/rules/releases", { query }));
+  },
+  getRelease(version: string) {
+    return apiRequest<RuleRelease>(`/api/rules/releases/${seg(version)}`);
+  },
+  requestGate(version: string, body: Record<string, unknown> = {}) {
+    return apiRequest<{ release: RuleRelease; event_id?: string }>(
+      `/api/rules/releases/${seg(version)}/gate/request`,
+      { method: "POST", body },
+    );
+  },
+  gateRequest(version: string, body: Record<string, unknown> = {}) {
+    return apiRequest<{ release: RuleRelease; event_id?: string }>(
+      `/api/rules/releases/${seg(version)}/gate-request`,
+      { method: "POST", body },
+    );
   },
   approveRelease(version: string, comment?: string) {
-    return apiRequest<Record<string, unknown>>(
-      `/api/rules/releases/${encodeURIComponent(version)}/approve`,
+    return apiRequest<{ release: RuleRelease; event_id?: string }>(
+      `/api/rules/releases/${seg(version)}/approve`,
+      { method: "POST", body: { comment } },
+    );
+  },
+  rejectRelease(version: string, comment?: string) {
+    return apiRequest<{ release: RuleRelease }>(
+      `/api/rules/releases/${seg(version)}/reject`,
       { method: "POST", body: { comment } },
     );
   },
   activateRelease(version: string) {
-    return apiRequest<Record<string, unknown>>(
-      `/api/rules/releases/${encodeURIComponent(version)}/activate`,
+    return apiRequest<{ release: RuleRelease }>(
+      `/api/rules/releases/${seg(version)}/activate`,
       { method: "POST" },
     );
   },
   rollbackRelease(version: string, reason?: string) {
-    return apiRequest<Record<string, unknown>>(
-      `/api/rules/releases/${encodeURIComponent(version)}/rollback`,
+    return apiRequest<{ release: RuleRelease; reverted_to: string | null; event_id?: string }>(
+      `/api/rules/releases/${seg(version)}/rollback`,
       { method: "POST", body: { reason } },
     );
   },
-  async listAutopilotRuns() {
-    return unwrapItems<Record<string, unknown>>(await apiRequest("/api/rules/autopilot/runs"));
+  getActiveBlocklist() {
+    return apiRequest<RuleBlocklistEnvelope>("/api/rules/blocklist/active");
   },
-  async listAiSuggestions() {
-    return unwrapItems<Record<string, unknown>>(await apiRequest("/api/rules/ai/suggestions"));
+  addBlocklistEntries(entries: unknown[]) {
+    return apiRequest<{
+      blocklist_version: string;
+      envelope: RuleBlocklistEnvelope;
+      entry_ids: string[];
+    }>("/api/rules/blocklist/entries", {
+      method: "POST",
+      body: { entries },
+    });
+  },
+  previewSandbox(body: {
+    query: string;
+    rules?: RuleInputBody[];
+    ruleset_id?: string;
+    rulesetId?: string;
+    top_k?: number;
+  }) {
+    return apiRequest<SandboxPreviewResult>("/api/rules/sandbox/preview", {
+      method: "POST",
+      body,
+    });
+  },
+  generateSuggestion(body: Record<string, unknown>) {
+    return apiRequest<RuleSuggestion>("/api/rules/ai/suggestions", {
+      method: "POST",
+      body,
+    });
+  },
+  async listAiSuggestions(
+    query: { source_cluster_id?: string; status?: string } = {},
+  ) {
+    return unwrapItems<RuleSuggestion>(await apiRequest("/api/rules/ai/suggestions", { query }));
+  },
+  getAiSuggestion(id: string) {
+    return apiRequest<RuleSuggestion>(`/api/rules/ai/suggestions/${seg(id)}`);
+  },
+  acceptAiSuggestion(
+    id: string,
+    body: { ruleset_id?: string; accepted_indexes?: number[] } = {},
+  ) {
+    return apiRequest<{
+      suggestion_id: string;
+      ruleset_id: string;
+      accepted_rule_ids: string[];
+      rules: RuleItem[];
+      duplicate: boolean;
+    }>(`/api/rules/ai/suggestions/${seg(id)}/accept`, { method: "POST", body });
+  },
+  dismissAiSuggestion(id: string) {
+    return apiRequest<RuleSuggestion>(`/api/rules/ai/suggestions/${seg(id)}/dismiss`, {
+      method: "POST",
+    });
+  },
+  acceptSuggestion(
+    id: string,
+    body: { ruleset_id?: string; accepted_indexes?: number[] } = {},
+  ) {
+    return apiRequest<{
+      suggestion_id: string;
+      ruleset_id: string;
+      accepted_rule_ids: string[];
+      rules: RuleItem[];
+      duplicate: boolean;
+    }>(`/api/rules/ai/suggestions/${seg(id)}/accept`, { method: "POST", body });
+  },
+  dismissSuggestion(id: string) {
+    return apiRequest<RuleSuggestion>(`/api/rules/ai/suggestions/${seg(id)}/dismiss`, {
+      method: "POST",
+    });
+  },
+  startAutopilotRun(body: Record<string, unknown>) {
+    return apiRequest<AutopilotRun>("/api/rules/autopilot/runs", {
+      method: "POST",
+      body,
+    });
+  },
+  createAutopilotRun(body: Record<string, unknown>) {
+    return apiRequest<AutopilotRun>("/api/rules/autopilot/runs", {
+      method: "POST",
+      body,
+    });
+  },
+  async listAutopilotRuns(query: { ruleset_id?: string; status?: string } = {}) {
+    return unwrapItems<AutopilotRun>(await apiRequest("/api/rules/autopilot/runs", { query }));
+  },
+  getAutopilotRun(id: string) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}`);
+  },
+  resumeAutopilotRun(id: string, body: { force_gate?: boolean } = {}) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/resume`, {
+      method: "POST",
+      body,
+    });
+  },
+  cancelAutopilotRun(id: string) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/cancel`, {
+      method: "POST",
+    });
+  },
+  async listDeliveryRulesets(query: { status?: string } = {}) {
+    return unwrapItems<DeliveryRulesetSummary>(
+      await apiRequest("/api/rules/delivery/rulesets", { query }),
+    );
+  },
+  getActiveDeliveryRuleset(query: { ruleset_id?: string; ruleset_slug?: string } = {}) {
+    return apiRequest<Record<string, unknown>>("/api/rules/delivery/rulesets/active", { query });
+  },
+  getDeliveryRuleset(version: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/rules/delivery/rulesets/${seg(version)}`,
+    );
+  },
+  getActiveDeliveryBlocklist() {
+    return apiRequest<RuleBlocklistEnvelope>("/api/rules/delivery/blocklist/active");
   },
 };
 
@@ -446,32 +885,78 @@ export const rulesApi = {
 /* ------------------------------------------------------------------ */
 
 export const experimentsApi = {
-  async listExperiments() {
-    return unwrapItems<Experiment>(await apiRequest("/api/experiments/experiments"));
-  },
   async listLayers() {
-    return unwrapItems<Record<string, unknown>>(await apiRequest("/api/experiments/layers"));
+    return unwrapItems<ExperimentLayer>(await apiRequest("/api/experiments/layers"));
+  },
+  createLayer(body: { name: string; description?: string; salt?: string }) {
+    return apiRequest<ExperimentLayer>("/api/experiments/layers", { method: "POST", body });
+  },
+  async listExperiments(query: { layer_id?: string } = {}) {
+    return unwrapItems<Experiment>(await apiRequest("/api/experiments/experiments", { query }));
   },
   createExperiment(body: Record<string, unknown>) {
     return apiRequest<Experiment>("/api/experiments/experiments", { method: "POST", body });
   },
-  planExperiment(body: { goal: string }) {
-    return apiRequest<Record<string, unknown>>("/api/experiments/ai/plan", {
+  getExperiment(id: string) {
+    return apiRequest<Experiment>(`/api/experiments/experiments/${seg(id)}`);
+  },
+  startExperiment(id: string) {
+    return apiRequest<Experiment>(`/api/experiments/experiments/${seg(id)}/start`, {
+      method: "POST",
+    });
+  },
+  getAssignmentConfig(query: { layer_id: string; capabilities?: string }) {
+    return apiRequest<AssignmentConfigEnvelope>("/api/experiments/assignment/config", {
+      query,
+    });
+  },
+  resolveAssignment(body: {
+    layer_id: string;
+    experiment_id?: string;
+    query?: string;
+    query_hash?: string;
+    trace_id?: string;
+    unit_id?: string;
+    user_id?: string;
+    session_id?: string;
+    request_id?: string;
+    bucket?: number;
+    user_context?: Record<string, string>;
+    category_l1?: string;
+    device?: string;
+    market?: string;
+    locale?: string;
+  }) {
+    return apiRequest<AssignmentResolveResponse>("/api/experiments/assignment/resolve", {
       method: "POST",
       body,
     });
   },
+  ingestEvents(body: { events: Array<Record<string, unknown>> }) {
+    return apiRequest<ExperimentTelemetryIngestResult>("/api/experiments/events", {
+      method: "POST",
+      body,
+    });
+  },
+  getReport(id: string) {
+    return apiRequest<ExperimentReport>(`/api/experiments/experiments/${seg(id)}/report`);
+  },
+  async listExperimentAlerts(id: string) {
+    return unwrapItems<ExperimentAlert>(
+      await apiRequest(`/api/experiments/experiments/${seg(id)}/alerts`),
+    );
+  },
   async listAlerts() {
-    const experiments = await experimentsApi.listExperiments();
+    const experiments = unwrapItems<Experiment>(
+      await apiRequest("/api/experiments/experiments"),
+    );
     const results = await Promise.all(
       experiments.map(async (experiment) => {
         try {
           const payload = await apiRequest<unknown>(
-            `/api/experiments/experiments/${encodeURIComponent(experiment.id)}/alerts`,
+            `/api/experiments/experiments/${seg(experiment.id)}/alerts`,
           );
-          return unwrapItems<ExperimentAlert>(payload as ListResponse<ExperimentAlert>).map(
-            (alert) => ({ ...alert, experiment_id: alert.experiment_id ?? experiment.id }),
-          );
+          return unwrapItems<ExperimentAlert>(payload as ListResponse<ExperimentAlert>);
         } catch {
           return [] as ExperimentAlert[];
         }
@@ -480,9 +965,25 @@ export const experimentsApi = {
     return results.flat();
   },
   confirmConclusion(experimentId: string, body: Record<string, unknown>) {
-    return apiRequest<Record<string, unknown>>(
-      `/api/experiments/experiments/${encodeURIComponent(experimentId)}/conclusions`,
+    return apiRequest<ExperimentConclusionResponse>(
+      `/api/experiments/experiments/${seg(experimentId)}/conclusions`,
       { method: "POST", body },
     );
+  },
+  planExperiment(body: {
+    goal: string;
+    ruleset_version?: string;
+    primary_metric_id?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>("/api/experiments/ai/plan", {
+      method: "POST",
+      body,
+    });
+  },
+  interpretConclusion(body: Record<string, unknown>) {
+    return apiRequest<Record<string, unknown>>("/api/experiments/ai/interpret", {
+      method: "POST",
+      body,
+    });
   },
 };

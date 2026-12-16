@@ -175,6 +175,25 @@ describe("DomainEventBus", () => {
     expect(calls).toEqual(["eval"]);
   });
 
+  it("skips subscriber handlers whose module is disabled for the tenant", async () => {
+    await db.run("UPDATE tenants SET enabled_modules = ? WHERE id = ?", [
+      JSON.stringify(["eval"]),
+      TENANT_ID,
+    ]);
+    const calls: string[] = [];
+    const bus = new DomainEventBus({ db });
+    bus.subscribe("eval.round.completed", () => calls.push("eval-subscriber"), "eval");
+    bus.subscribe("eval.round.completed", () => calls.push("cases-subscriber"), "cases");
+    const result = await bus.publish({
+      type: "eval.round.completed",
+      tenantId: TENANT_ID,
+      payload: { round_id: "rnd_1" },
+    });
+    expect(result.skipped).toBe(false);
+    expect(result.handled).toBe(1);
+    expect(calls).toEqual(["eval-subscriber"]);
+  });
+
   it("signs and delivers matching outbound webhooks non-blockingly, recording delivery + audit", async () => {
     await insertWebhook(db, {
       id: "whk_match",

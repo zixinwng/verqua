@@ -51,6 +51,32 @@ export interface ConfirmConclusionResult {
   event?: PublishEventResult<Record<string, unknown>>;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function collectIds(
+  evidence: unknown,
+  keys: readonly string[],
+): string[] {
+  if (!isRecord(evidence)) return [];
+  const sources: Record<string, unknown>[] = [evidence];
+  if (isRecord(evidence.metadata)) sources.push(evidence.metadata);
+  const ids: string[] = [];
+  for (const source of sources) {
+    for (const key of keys) {
+      const value = source[key];
+      if (!Array.isArray(value)) continue;
+      for (const entry of value) {
+        if (typeof entry === "string" && entry.trim() !== "" && !ids.includes(entry)) {
+          ids.push(entry);
+        }
+      }
+    }
+  }
+  return ids;
+}
+
 export async function confirmConclusion(
   db: PlatformDatabase,
   deps: ConclusionDeps,
@@ -131,6 +157,8 @@ export async function confirmConclusion(
     humanConfirmed &&
     (input.decision === "rollout" || input.decision === "rollback")
   ) {
+    const clusterIds = collectIds(evidence, ["cluster_ids", "clusterIds"]);
+    const caseIds = collectIds(evidence, ["case_ids", "caseIds"]);
     eventResult = await deps.bus.publish({
       type: "experiments.concluded",
       tenantId: input.tenantId,
@@ -148,6 +176,8 @@ export async function confirmConclusion(
         config_version: experiment.config_version,
         human_confirmed: true,
         concluded_at: nowIso,
+        ...(clusterIds.length > 0 ? { cluster_ids: clusterIds } : {}),
+        ...(caseIds.length > 0 ? { case_ids: caseIds } : {}),
       },
     });
     eventPublished = !eventResult.skipped;

@@ -212,6 +212,35 @@ describe("experiment telemetry and guardrails", () => {
     expect(report.alerts).toHaveLength(1);
   });
 
+  it("persists ruleset_version from the top-level field or event props", async () => {
+    const { experiment } = await setupExperiment(db);
+    await ingestEvents(db, {}, TENANT_ID, {
+      events: [
+        {
+          event: "exposure",
+          experiment_id: experiment.id,
+          variant_key: "control",
+          unit_id: "u_top",
+          ruleset_version: "rp-main-v12",
+        },
+        {
+          event: "exposure",
+          experiment_id: experiment.id,
+          variant_key: "treatment",
+          unit_id: "u_props",
+          props: { ruleset_version: "rp-main-v13" },
+        },
+      ],
+    });
+    const rows = await db.all<{ unit_id: string; ruleset_version: string | null }>(
+      "SELECT unit_id, ruleset_version FROM exp_events ORDER BY unit_id ASC",
+    );
+    expect(rows).toEqual([
+      { unit_id: "u_props", ruleset_version: "rp-main-v13" },
+      { unit_id: "u_top", ruleset_version: "rp-main-v12" },
+    ]);
+  });
+
   it("handles duplicate event ids without double counting", async () => {
     const { experiment } = await setupExperiment(db);
     const payload = {

@@ -215,7 +215,8 @@ function validateEvent(raw: unknown, nowIso: string): EventValidation {
       unitId,
       eventId,
       configVersion,
-      rulesetVersion: nonEmptyString(raw.ruleset_version) ?? null,
+      rulesetVersion:
+        nonEmptyString(raw.ruleset_version) ?? nonEmptyString(props.ruleset_version) ?? null,
       queryHash,
       traceId,
       rank: optionalInteger(props.rank) ?? null,

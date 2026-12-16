@@ -672,7 +672,7 @@ export interface LocalAssignment {
   ruleset_version: string | null;
   payload: unknown | null;
   requires_server_resolve: boolean;
-  source: "local";
+  source: "local" | "server";
 }
 
 export function resolveAssignment(
@@ -771,6 +771,124 @@ export function resolveAssignment(
       payload: variant.payload ?? null,
       requires_server_resolve: Boolean(experiment.requires_server_resolve),
       source: "local",
+    };
+  }
+  return null;
+}
+
+export interface ServerAssignmentInput extends AssignmentInput {
+  experimentId?: string;
+  bucket?: number;
+}
+
+function selectServerVariant(
+  experiment: AssignmentConfigExperiment,
+  bucket: number,
+): AssignmentConfigVariant | null {
+  const covering = experiment.variants.find(
+    (variant) => bucket >= variant.sub_start && bucket < variant.sub_end,
+  );
+  if (covering) return covering;
+  if (experiment.unallocated === "control") {
+    return experiment.variants.find((variant) => variant.is_control) ?? null;
+  }
+  return null;
+}
+
+/** Server-side assignment resolution that also covers trigger-driven experiments. */
+export function resolveServerAssignment(
+  config: AssignmentConfigEnvelope,
+  input: ServerAssignmentInput,
+): LocalAssignment | null {
+  let hash = input.queryHash;
+  if (input.query !== undefined) {
+    const computed = queryHash(input.query);
+    if (hash !== undefined && hash !== computed) {
+      throw new ExperimentError(400, "query_hash_mismatch");
+    }
+    hash = computed;
+  }
+  const userContext: UserContext = {
+    ...(input.userContext ?? {}),
+    ...(input.userId !== undefined || input.userContext?.user_id !== undefined
+      ? { user_id: input.userId ?? input.userContext?.user_id }
+      : {}),
+    ...(input.sessionId !== undefined || input.userContext?.session_id !== undefined
+      ? { session_id: input.sessionId ?? input.userContext?.session_id }
+      : {}),
+  };
+  const traceId = input.traceId ?? input.requestId ?? "";
+  const targetingContext: TargetingContext = {
+    ...(input.query !== undefined ? { query: input.query } : {}),
+    ...(hash !== undefined ? { queryHash: hash } : {}),
+    ...(input.querySetId !== undefined ? { querySetId: input.querySetId } : {}),
+    ...(input.categoryL1 !== undefined ? { categoryL1: input.categoryL1 } : {}),
+    ...(input.intentType !== undefined ? { intentType: input.intentType } : {}),
+    ...(input.frequencyBucket !== undefined
+      ? { frequencyBucket: input.frequencyBucket }
+      : {}),
+    ...(input.branded !== undefined ? { branded: input.branded } : {}),
+    ...(input.device !== undefined ? { device: input.device } : {}),
+    ...(input.market !== undefined ? { market: input.market } : {}),
+    ...(input.locale !== undefined ? { locale: input.locale } : {}),
+    ...(input.appVersion !== undefined ? { appVersion: input.appVersion } : {}),
+  };
+  const candidates =
+    input.experimentId !== undefined
+      ? config.experiments.filter((experiment) => experiment.experiment_id === input.experimentId)
+      : config.experiments;
+  for (const experiment of candidates) {
+    if (experiment.status !== undefined && experiment.status !== "running") continue;
+    if (!matchesTargeting(experiment.targeting, targetingContext)) continue;
+    const querySet = experiment.query_set as
+      | { query_hashes?: unknown; holdout_hashes?: unknown }
+      | null
+      | undefined;
+    if (querySet !== null && querySet !== undefined) {
+      const hashes = Array.isArray(querySet.query_hashes)
+        ? (querySet.query_hashes as string[])
+        : [];
+      const holdout = Array.isArray(querySet.holdout_hashes)
+        ? (querySet.holdout_hashes as string[])
+        : [];
+      if (hash === undefined || !hashes.includes(hash)) continue;
+      if (holdout.includes(hash)) continue;
+    }
+    const assignmentUnit = experiment.assignment_unit ?? "user";
+    if (assignmentUnit === "query" && hash === undefined) {
+      throw new ExperimentError(400, "missing_unit_id");
+    }
+    const resolvedUnit = resolveUnitId({
+      assignmentUnit,
+      queryHash: hash ?? "",
+      traceId,
+      userContext,
+    });
+    const unitId =
+      input.unitId !== undefined && input.unitId !== ""
+        ? input.unitId
+        : resolvedUnit;
+    if (!unitId) throw new ExperimentError(400, "missing_unit_id");
+    const layerId = experiment.layer_id;
+    const salt = experiment.salt ?? config.salt;
+    const bucket =
+      typeof input.bucket === "number" && Number.isInteger(input.bucket)
+        ? input.bucket
+        : bucketFor(unitId, layerId, salt);
+    if (bucket < experiment.range_start || bucket >= experiment.range_end) continue;
+    const variant = selectServerVariant(experiment, bucket);
+    if (!variant) continue;
+    return {
+      experiment_id: experiment.experiment_id,
+      variant_key: variant.variant_key,
+      config_version: experiment.config_version ?? config.config_version,
+      unit_id: unitId,
+      layer_id: layerId,
+      bucket,
+      ruleset_version: variant.ruleset_version ?? null,
+      payload: variant.payload ?? null,
+      requires_server_resolve: Boolean(experiment.requires_server_resolve),
+      source: "server",
     };
   }
   return null;

@@ -8,6 +8,7 @@ export interface TopNavDefinition {
   to: string;
   labelKey: string;
   module?: EnabledModule;
+  adminOnly?: boolean;
 }
 
 export interface SidebarItemDefinition {
@@ -32,8 +33,12 @@ export const TOP_NAV: readonly TopNavDefinition[] = [
     labelKey: "nav.top.experiments",
     module: "experiments",
   },
-  { id: "admin", to: "/admin/modules", labelKey: "nav.top.admin" },
+  { id: "admin", to: "/admin/modules", labelKey: "nav.top.admin", adminOnly: true },
 ] as const;
+
+export function canAccessAdmin(role: string | null | undefined): boolean {
+  return role === "owner" || role === "admin";
+}
 
 export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
   overview: {

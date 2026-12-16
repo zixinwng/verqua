@@ -8,6 +8,7 @@ import { useTenantStore } from "../stores/tenant";
 import {
   TOP_NAV,
   buildSidebarSections,
+  canAccessAdmin,
   isTopNavActive,
   resolveArea,
 } from "../navigation";
@@ -19,7 +20,11 @@ const auth = useAuthStore();
 const tenant = useTenantStore();
 
 const visibleTopNav = computed(() =>
-  TOP_NAV.filter((item) => !item.module || tenant.isModuleEnabled(item.module)),
+  TOP_NAV.filter(
+    (item) =>
+      (!item.module || tenant.isModuleEnabled(item.module)) &&
+      (!item.adminOnly || canAccessAdmin(auth.role)),
+  ),
 );
 
 const activeArea = computed(() => {

@@ -430,6 +430,49 @@ describe("TrafficLab assignment client", () => {
     client.stop();
   });
 
+  it("accepts the aligned { variant_key, assignment } resolve response shape", async () => {
+    const config = configOf([
+      experiment({
+        requiresServerResolve: true,
+        trigger: { type: "result_diff" },
+      }),
+    ]);
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url.includes("/v1/assignment/resolve")) {
+        return jsonResponse({
+          variant_key: "treatment_a",
+          assignment: {
+            experiment_id: "exp_101",
+            variant_key: "treatment_a",
+            config_version: 9,
+            ruleset_version: "rp-main-v12",
+            payload: { note: "server" },
+          },
+        });
+      }
+      return jsonResponse(config);
+    }) as typeof fetch;
+
+    const client = clientWith(fetchImpl);
+    await client.refreshConfig();
+    const assignment = await client.assignForRequest({
+      query: "phone",
+      queryHash: queryHash("phone"),
+      traceId: "trace",
+      userContext: { user_id: "u_1" },
+    });
+    expect(assignment).toMatchObject({
+      experiment_id: "exp_101",
+      variant_key: "treatment_a",
+      config_version: 9,
+      ruleset_version: "rp-main-v12",
+      payload: { note: "server" },
+      source: "server",
+    });
+    client.stop();
+  });
+
   it("falls back to the control group when resolve exceeds 150ms", async () => {
     const config = configOf([experiment({ requiresServerResolve: true })]);
     const fetchImpl = (async (input: RequestInfo | URL) => {
