@@ -249,6 +249,13 @@ export async function advanceAutopilotRun(
           [row.suggestion_id, tenantId],
         );
         if (!suggestionRow) throw new Error("suggestion not found");
+        if (!suggestionRow.source_cluster_id && row.source_cluster_id) {
+          await runtime.db.run(
+            `UPDATE rule_autopilot_runs SET source_cluster_id = ?, updated_at = ?
+             WHERE id = ? AND tenant_id = ?`,
+            [row.source_cluster_id, rulesNowIso(runtime), row.suggestion_id, tenantId],
+          );
+        }
         if (suggestionRow.status !== "accepted") {
           await acceptSuggestion(runtime, tenantId, row.suggestion_id, {
             ...(row.ruleset_id ? { ruleset_id: row.ruleset_id } : {}),

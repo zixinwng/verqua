@@ -3,7 +3,13 @@ import { ElButton, ElDialog, ElInput, ElStep, ElSteps } from "element-plus";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { evalApi, platformApi, type EvalProject, type LlmProvider } from "../../api/client";
+import {
+  casesApi,
+  evalApi,
+  platformApi,
+  type EvalProject,
+  type LlmProvider,
+} from "../../api/client";
 import { parseQueryBatch } from "../../utils/evalMetrics";
 
 const props = withDefaults(
@@ -11,9 +17,13 @@ const props = withDefaults(
     modelValue: boolean;
     projects: EvalProject[];
     defaultProjectId?: string;
+    clusterId?: string;
+    prefillQueries?: string[];
   }>(),
   {
     defaultProjectId: "",
+    clusterId: "",
+    prefillQueries: () => [],
   },
 );
 
@@ -77,6 +87,24 @@ async function loadProviders() {
   }
 }
 
+async function loadClusterQueries() {
+  if (!props.clusterId) return;
+  try {
+    const cluster = await casesApi.getCluster(props.clusterId);
+    const queries = (cluster.representative_queries ?? [])
+      .map((entry) => entry.query.trim())
+      .filter(Boolean);
+    if (queries.length > 0 && !rawQueries.value.trim()) {
+      rawQueries.value = queries.join("\n");
+    }
+    if (!name.value.trim() && cluster.title) {
+      name.value = cluster.title;
+    }
+  } catch {
+    // Cluster prefill is optional; the user can still enter queries manually.
+  }
+}
+
 function applySample() {
   rawQueries.value = t("eval.roundWizard.sampleQueries");
 }
@@ -97,9 +125,15 @@ watch(
   (open) => {
     if (open) {
       resetForm();
+      if (props.prefillQueries.length > 0) {
+        rawQueries.value = props.prefillQueries.join("\n");
+      } else {
+        void loadClusterQueries();
+      }
       void loadProviders();
     }
   },
+  { immediate: true },
 );
 
 function validateStepOne(): boolean {

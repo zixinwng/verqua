@@ -1,59 +1,148 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import {
+  ElButton,
+  ElDialog,
+  ElInput,
+  ElMessage,
+  ElTabPane,
+  ElTabs,
+  ElTable,
+  ElTableColumn,
+} from "element-plus";
+import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { rulesApi, type RuleBlocklistEnvelope } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
-import AppButton from "../../ui-kit/AppButton.vue";
+import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
-import { formatTime, prettyJson } from "../../utils/format";
+import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
-const entriesInput = ref("[]");
-const submitting = ref(false);
-const actionError = ref("");
+
+const DIMENSIONS = [
+  "blocked_query",
+  "blocked_item",
+  "blocked_shop",
+  "blocked_category",
+] as const;
+type Dimension = (typeof DIMENSIONS)[number];
 
 const state = useAsyncData(
   () => rulesApi.getActiveBlocklist(),
   {} as RuleBlocklistEnvelope,
 );
 
-const summary = computed(() => {
+const activeTab = ref<Dimension>("blocked_query");
+const addVisible = ref(false);
+const submitting = ref(false);
+const formError = ref("");
+const form = reactive({
+  dimension: "blocked_item" as Dimension,
+  value: "",
+  match_mode: "exact" as "exact" | "contains",
+  reason: "",
+});
+
+interface BlocklistRow {
+  id: string;
+  dimension: Dimension;
+  value: string;
+  match_mode: string;
+  reason: string;
+}
+
+const rowsByDimension = computed<Record<Dimension, BlocklistRow[]>>(() => {
   const data = state.data.value;
-  const entries = [
-    ...(data.blocked_queries ?? []),
-    ...(data.blocked_items ?? []),
-    ...(data.blocked_categories ?? []),
-    ...(data.blocked_shops ?? []),
-  ];
   return {
-    version: data.blocklist_version ?? "—",
-    count: entries.length,
-    updated_at: data.compiled_at,
-    entries,
+    blocked_query: (data.blocked_queries ?? []).map((entry) => ({
+      id: entry.entry_id ?? entry.pattern,
+      dimension: "blocked_query",
+      value: entry.pattern,
+      match_mode: entry.mode,
+      reason: "",
+    })),
+    blocked_item: (data.blocked_items ?? []).map((value) => ({
+      id: `item:${value}`,
+      dimension: "blocked_item",
+      value,
+      match_mode: "exact",
+      reason: "",
+    })),
+    blocked_shop: (data.blocked_shops ?? []).map((value) => ({
+      id: `shop:${value}`,
+      dimension: "blocked_shop",
+      value,
+      match_mode: "exact",
+      reason: "",
+    })),
+    blocked_category: (data.blocked_categories ?? []).map((value) => ({
+      id: `category:${value}`,
+      dimension: "blocked_category",
+      value,
+      match_mode: "exact",
+      reason: "",
+    })),
   };
 });
 
-async function addEntries() {
-  actionError.value = "";
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(entriesInput.value);
-  } catch {
-    actionError.value = t("rules.blocklist.invalidJson");
+const activeRows = computed<BlocklistRow[]>(() => rowsByDimension.value[activeTab.value]);
+
+const totalEntries = computed(() =>
+  DIMENSIONS.reduce((sum, dimension) => sum + rowsByDimension.value[dimension].length, 0),
+);
+
+const version = computed(() => state.data.value.blocklist_version ?? "—");
+const compiledAt = computed(() => state.data.value.compiled_at ?? "");
+
+function dimensionLabel(dimension: unknown): string {
+  if (typeof dimension !== "string") return "—";
+  const key = `rules.blocklist.tabs.${dimension}`;
+  const translated = t(key);
+  return translated === key ? dimension : translated;
+}
+
+function matchModeLabel(mode: unknown): string {
+  if (mode === "contains") return t("rules.blocklist.matchContains");
+  if (mode === "exact") return t("rules.blocklist.matchExact");
+  return typeof mode === "string" && mode ? mode : "—";
+}
+
+function openAdd() {
+  form.dimension = activeTab.value;
+  form.value = "";
+  form.match_mode = "exact";
+  form.reason = "";
+  formError.value = "";
+  addVisible.value = true;
+}
+
+async function submitEntry() {
+  formError.value = "";
+  if (!form.dimension) {
+    formError.value = t("rules.blocklist.dimensionRequired");
     return;
   }
-  if (!Array.isArray(parsed)) {
-    actionError.value = t("rules.blocklist.invalidJson");
+  if (!form.value.trim()) {
+    formError.value = t("rules.blocklist.valueRequired");
     return;
   }
   submitting.value = true;
   try {
-    await rulesApi.addBlocklistEntries(parsed);
-    entriesInput.value = "[]";
+    await rulesApi.addBlocklistEntries([
+      {
+        dimension: form.dimension,
+        value: form.value.trim(),
+        match_mode: form.match_mode,
+        reason: form.reason.trim() || undefined,
+      },
+    ]);
+    ElMessage.success(t("rules.blocklist.added"));
+    addVisible.value = false;
+    activeTab.value = form.dimension;
     await state.run();
   } catch {
-    actionError.value = t("rules.blocklist.failed");
+    formError.value = t("rules.blocklist.addFailed");
   } finally {
     submitting.value = false;
   }
@@ -68,7 +157,14 @@ onMounted(state.run);
       :eyebrow="t('rules.blocklist.eyebrow')"
       :title="t('rules.blocklist.title')"
       :subtitle="t('rules.blocklist.subtitle')"
-    />
+    >
+      <template #actions>
+        <ElButton type="primary" data-test="blocklist-add" @click="openAdd">
+          {{ t("rules.blocklist.addAction") }}
+        </ElButton>
+      </template>
+    </PageHeader>
+
     <ErrorState
       v-if="state.error.value"
       :title="t('common.loadingFailed')"
@@ -78,43 +174,115 @@ onMounted(state.run);
     />
     <template v-else>
       <section class="sl-card sl-stack" data-test="blocklist-active">
-        <h2 class="sl-card__title">{{ t("rules.blocklist.activeTitle") }}</h2>
-        <div class="sl-grid">
+        <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
           <div class="sl-metric">
-            <span class="sl-metric__label">{{ t("rules.blocklist.colVersion") }}</span>
-            <span class="sl-metric__value">{{ summary.version }}</span>
+            <span class="sl-metric__label">{{ t("rules.blocklist.versionLabel") }}</span>
+            <span class="sl-metric__value" data-test="blocklist-version">{{ version }}</span>
           </div>
           <div class="sl-metric">
             <span class="sl-metric__label">{{ t("rules.blocklist.colEntries") }}</span>
-            <span class="sl-metric__value">{{ summary.count }}</span>
+            <span class="sl-metric__value">{{ totalEntries }}</span>
           </div>
           <div class="sl-metric">
-            <span class="sl-metric__label">{{ t("rules.blocklist.colUpdatedAt") }}</span>
-            <span class="sl-metric__value" style="font-size: 15px">{{ formatTime(summary.updated_at) }}</span>
+            <span class="sl-metric__label">{{ t("rules.blocklist.compiledAtLabel") }}</span>
+            <span
+              class="sl-metric__value"
+              style="font-size: 15px"
+              data-test="blocklist-compiled-at"
+            >
+              {{ formatTime(compiledAt) }}
+            </span>
           </div>
         </div>
-        <pre v-if="summary.entries.length > 0" class="sl-textarea" style="overflow: auto">{{ prettyJson(summary.entries) }}</pre>
-        <p v-else class="sl-card__description">{{ t("rules.blocklist.empty") }}</p>
       </section>
 
       <section class="sl-card sl-stack">
-        <h2 class="sl-card__title">{{ t("rules.blocklist.addTitle") }}</h2>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("rules.blocklist.entriesLabel") }}</span>
-          <textarea
-            v-model="entriesInput"
-            class="sl-textarea"
-            :placeholder="t('rules.blocklist.entriesPlaceholder')"
-            data-test="blocklist-entries"
+        <h2 class="sl-card__title">{{ t("rules.blocklist.dimensionsTitle") }}</h2>
+        <ElTabs v-model="activeTab" data-test="blocklist-tabs">
+          <ElTabPane
+            v-for="dimension in DIMENSIONS"
+            :key="dimension"
+            :label="dimensionLabel(dimension)"
+            :name="dimension"
+            :data-test="`blocklist-tab-${dimension}`"
           />
-        </label>
-        <div class="sl-inline">
-          <AppButton variant="primary" :loading="submitting" test-id="blocklist-submit" @click="addEntries">
-            {{ submitting ? t("rules.blocklist.adding") : t("rules.blocklist.addAction") }}
-          </AppButton>
-        </div>
-        <p v-if="actionError" class="sl-form-error" role="alert">{{ actionError }}</p>
+        </ElTabs>
+        <ElTable
+          v-if="activeRows.length > 0"
+          :data="activeRows"
+          row-key="id"
+          style="width: 100%"
+          data-test="blocklist-table"
+        >
+          <ElTableColumn :label="t('rules.blocklist.colValue')" min-width="200">
+            <template #default="{ row }">
+              <span style="font-family: var(--font-mono); font-size: 12px">{{ row.value }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.blocklist.colMode')" width="120">
+            <template #default="{ row }">{{ matchModeLabel(row.match_mode) }}</template>
+          </ElTableColumn>
+        </ElTable>
+        <EmptyState
+          v-else
+          :title="t('rules.blocklist.tabEmpty')"
+          :description="t('rules.blocklist.empty')"
+        />
       </section>
     </template>
+
+    <ElDialog
+      v-model="addVisible"
+      :title="t('rules.blocklist.addTitle')"
+      width="520px"
+      :close-on-click-modal="false"
+      data-test="blocklist-add-dialog"
+    >
+      <div class="sl-stack">
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("rules.blocklist.formDimension") }}</span>
+          <select v-model="form.dimension" class="sl-select" data-test="blocklist-form-dimension">
+            <option v-for="dimension in DIMENSIONS" :key="dimension" :value="dimension">
+              {{ dimensionLabel(dimension) }}
+            </option>
+          </select>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("rules.blocklist.formValue") }}</span>
+          <ElInput
+            v-model="form.value"
+            :placeholder="t('rules.blocklist.formValuePlaceholder')"
+            data-test="blocklist-form-value"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("rules.blocklist.formMatchMode") }}</span>
+          <select v-model="form.match_mode" class="sl-select" data-test="blocklist-form-mode">
+            <option value="exact">{{ t("rules.blocklist.matchExact") }}</option>
+            <option value="contains">{{ t("rules.blocklist.matchContains") }}</option>
+          </select>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("rules.blocklist.formReason") }}</span>
+          <ElInput
+            v-model="form.reason"
+            :placeholder="t('rules.blocklist.formReasonPlaceholder')"
+            data-test="blocklist-form-reason"
+          />
+        </label>
+        <p v-if="formError" class="sl-form-error" role="alert">{{ formError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="addVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="submitting"
+          data-test="blocklist-form-submit"
+          @click="submitEntry"
+        >
+          {{ submitting ? t("rules.blocklist.adding") : t("rules.blocklist.addEntryAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>

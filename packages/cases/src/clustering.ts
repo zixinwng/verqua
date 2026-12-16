@@ -31,9 +31,17 @@ const CLUSTER_STATUS_RANK: Record<ClusterStatus, number> = {
 };
 const ATTENTION_STATUSES = new Set<string>(["open", "attributed"]);
 
+export type ClusterQueue =
+  | "all"
+  | "pending_attribution"
+  | "merge_suggestion"
+  | "handoff_sent"
+  | "to_verify";
+
 export interface ClusterListFilters {
   status?: string | readonly string[];
   attention?: boolean;
+  queue?: ClusterQueue | string;
   limit?: number;
   offset?: number;
   sort?: string;
@@ -198,6 +206,31 @@ async function representativesFor(
   return out;
 }
 
+async function clustersWithHistoryPayload(
+  runtime: CasesRuntime,
+  tenantId: string,
+  predicate: (payload: Record<string, unknown>) => boolean,
+): Promise<string[]> {
+  const rows = await runtime.db.all<{ cluster_id: string | null; payload_json: string | null }>(
+    `SELECT cluster_id, payload_json FROM case_history_events
+     WHERE tenant_id = ? AND cluster_id IS NOT NULL`,
+    [tenantId],
+  );
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (!row.cluster_id || !row.payload_json) continue;
+    try {
+      const payload: unknown = JSON.parse(row.payload_json);
+      if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+        if (predicate(payload as Record<string, unknown>)) ids.add(row.cluster_id);
+      }
+    } catch {
+      // Ignore malformed historical payloads.
+    }
+  }
+  return [...ids];
+}
+
 export async function listClusters(
   runtime: CasesRuntime,
   tenantId: string,
@@ -220,6 +253,32 @@ export async function listClusters(
   if (effectiveStatuses.length > 0) {
     clauses.push(`status IN (${inClause(effectiveStatuses.length)})`);
     params.push(...effectiveStatuses);
+  }
+  const queue = typeof filters.queue === "string" ? filters.queue.trim() : "";
+  if (queue === "pending_attribution") {
+    clauses.push("(root_cause_category IS NULL OR status = 'open')");
+  } else if (queue === "merge_suggestion") {
+    const ids = await clustersWithHistoryPayload(
+      runtime,
+      tenantId,
+      (payload) =>
+        payload.type === "ai_merge_suggestion" &&
+        (payload.status === undefined || payload.status === "pending"),
+    );
+    if (ids.length === 0) return [];
+    clauses.push(`id IN (${inClause(ids.length)})`);
+    params.push(...ids);
+  } else if (queue === "handoff_sent") {
+    const ids = await clustersWithHistoryPayload(
+      runtime,
+      tenantId,
+      (payload) => payload.type === "cluster.handoff" || payload.event === "cluster.handoff",
+    );
+    if (ids.length === 0) return [];
+    clauses.push(`id IN (${inClause(ids.length)})`);
+    params.push(...ids);
+  } else if (queue === "to_verify") {
+    clauses.push("status IN ('fixing', 'verified')");
   }
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
   const offset = Math.max(filters.offset ?? 0, 0);

@@ -134,6 +134,7 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     const items = await service.listClusters(tenantIdOf(c), {
       ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
       ...(attention ? { attention: true } : {}),
+      ...(c.req.query("queue") ? { queue: c.req.query("queue")! } : {}),
       ...(c.req.query("sort") ? { sort: c.req.query("sort")! } : {}),
       ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
       ...(Number.isFinite(offsetRaw) && offsetRaw > 0 ? { offset: offsetRaw } : {}),

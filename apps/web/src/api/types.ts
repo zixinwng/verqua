@@ -433,7 +433,7 @@ export interface CaseImportResult {
   created: number;
   deduplicated: number;
   reopened?: number;
-  issues: Array<{ row?: number; field?: string; message: string }>;
+  issues: Array<{ line?: number; row?: number; field?: string; message: string }>;
   cluster_ids: string[];
   batch_id: string;
   preview?: Record<string, unknown>[];
