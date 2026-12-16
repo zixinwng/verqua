@@ -1,8 +1,9 @@
 # Verqua Architecture Baseline
 
-> Status: Wave 0 baseline (2026-12-15). This spec is the living source of truth for
-> the 5-in-1 monorepo boundaries, table namespaces, internal event bus and
-> tenant-level module switches. Update it whenever those contracts change.
+> Status: Wave 6A (2026-12-16). This spec is the living source of truth for
+> the 5-in-1 monorepo boundaries, table namespaces, internal event bus,
+> tenant-level module switches, dual-layer UI architecture and cross-module
+> data-flow contracts. Update it whenever those contracts change.
 
 ## 1. 5-in-1 Product Boundaries
 
@@ -29,8 +30,11 @@ keeping their domain boundaries explicit.
   happens through `@verqua/shared` contracts or the internal event bus.
 - The gateway/data plane may consume compiled rulesets and experiment assignment
   configs, but must not store business data or bypass module switches.
-- UI inherits QueryJudge's approach: pure `ui-kit` primitives only (no Element Plus).
-  Navigation is a top Nav for module switching plus a left Sidebar for module pages.
+- UI uses a dual-layer architecture (see §5): Verqua's search-domain `ui-kit`
+  (AppShell, design tokens, navigation primitives and search-domain components)
+  plus Element Plus for rich form/feedback primitives, with Element Plus CSS
+  variables mapped onto `tokens.css`. Navigation is a top Nav for module
+  switching plus a left Sidebar for module pages.
 - No legacy data migration. The baseline schema starts fresh at migration `0001_init`;
   demo data is planned separately.
 
@@ -81,11 +85,46 @@ type VerquaEventEnvelope<T = unknown> = {
 - Event type format: `<module>.<aggregate>.<action>`, e.g. `eval.gate.completed`,
   `cases.item.created`, `rules.ruleset.published`, `experiments.assignment.updated`.
 - Module-owned events must be delivered only when the target module is enabled for
-  the tenant (`enabled_modules` check at publish and consume time).
+  the tenant (`enabled_modules` check at publish and consume time). In addition,
+  `DomainEventBus` checks every subscriber's owning module before executing its
+  handler: disabling `cases`, `rules`, `eval` or `experiments` skips subscribers
+  belonging to that module even when the event's own target module is enabled.
 - Platform events (e.g. `platform.tenant.updated`) may be observed by any enabled module.
 - Delivery is at-least-once with idempotent consumers keyed by `envelope.id`.
 - Consumer failures must be isolated (no rollback of the producer transaction); use the
   platform outbox for durable retries.
+
+### Cross-module data-flow fixes (Wave 6A)
+
+- **EventBus subscriber guards**: consumers declare their owning module
+  (`eval`, `cases`, `rules`, `experiments`) when subscribing; publish evaluates
+  the tenant's `enabled_modules` and skips handlers for disabled subscriber
+  modules in addition to disabling events targeting disabled modules.
+- **Eval → Cases explicit push & gate isolation**: `POST /rounds/:id/preannotate`
+  runs LLM pre-annotation (tenant default provider / `llm_config_id`, with a
+  deterministic fallback when unconfigured) and returns updated progress counts.
+  `POST /rounds/:id/ai-insights` returns structured `summary`,
+  `degradation_patterns`, `recommended_actions` and `source` (`llm` or
+  `heuristic`). `POST /rounds/:id/push-to-cases` explicitly pushes selected or
+  filtered low-score queries to Cases (`{ pushed, cluster_ids }`). Gate synthetic
+  rounds (`config.gate_run_id`) never auto-publish `eval.round.completed` on
+  completion, so they cannot pollute Cases.
+- **Rules rollback & Experiments closure → Cases**: `rules.ruleset.rolled_back`
+  records an audit event without regressing `attributed` / `verified` / `closed`
+  cases or clusters back to `fixing`. `experiments.concluded` carries
+  `cluster_ids` / `case_ids` from conclusion evidence metadata; Cases writes
+  `linked_experiment_id` and transitions matched clusters/cases to `verified`
+  (rollout) or `attributed` (rollback). Rules activates/rolls back releases from
+  the same conclusion event.
+- **Gateway & runtime seams**: `CaseLoopClient` supports configurable
+  `apiBasePath` (building `${apiBasePath}/ingest/badcases`) and `caseloop.flush()`
+  is scheduled via the gateway background task seam alongside
+  `trafficlab.flushEvents()` in Workers/non-timer mode. `RulePilotClient` sends
+  `ruleset_slug` when `defaultRulesetSlug` is configured (active delivery route
+  supports `ruleset_slug`). `POST /assignment/resolve` returns both
+  `variant_key` and `assignment` and resolves trigger-based experiments
+  server-side; telemetry persists `ruleset_version` from top-level or event
+  `props` into `exp_events.ruleset_version`.
 
 ## 4. Tenant-level Module Switches
 
@@ -110,9 +149,28 @@ Gateway/data-plane capabilities are platform infrastructure and are not part of
 `enabled_modules`. Module switches must be evaluated per tenant, never per user session
 cache that could leak across tenants.
 
-## 5. UI Navigation Baseline
+## 5. Dual-layer UI Architecture & Navigation
 
-- **Top Nav**: module switcher (one entry per enabled module) plus global tenant/project
-  controls.
-- **Left Sidebar**: secondary pages scoped to the active module.
-- UI building blocks come from `ui-kit` primitives; no Element Plus dependency.
+- **Layer 1 — Verqua `ui-kit`**: design tokens (`tokens.css`), app shell
+  (`AppShell.vue`), navigation primitives and search-domain components
+  (`MetricTile`, `CoverageBar`, `CascadeFunnel`, `DiffPanel`, `AiInsightCard`,
+  plus baseline buttons/inputs/tables/status components). Pure UI props/slots/
+  emits with no business store or API coupling.
+- **Layer 2 — Element Plus**: `element-plus` with `@element-plus/icons-vue` for
+  rich form/feedback primitives. `main.ts` registers Element Plus and imports
+  `element-plus/dist/index.css`, `element-plus/theme-chalk/dark/css-vars.css`
+  and `ui-kit/el-overrides.css`. `el-overrides.css` maps `--el-color-primary`,
+  `--el-border-radius-base`, `--el-font-family` and `html.dark` surface/border
+  variables onto `tokens.css`.
+- **Top Nav**: module switcher (one entry per enabled module) plus global
+  tenant/project controls. The Admin entry is visible only to `owner` / `admin`
+  roles; `meta.admin` routes enforce the same role guard.
+- **Left Sidebar**: secondary pages scoped to the active module. `/overview/autopilot`
+  is gated by the `rules` module via `meta.module = "rules"`.
+- **Overview**: real cross-module KPIs (`status=open` badcases, active rulesets,
+  running experiments, latest eval NDCG/gate status) and an AI Action Inbox
+  surfacing pending AI attributions, pending AI rule suggestions, active
+  guardrail alerts and recent autopilot runs.
+- **Typed API client**: `src/api/types.ts` carries exact backend DTOs and
+  `src/api/client.ts` exposes the full Platform / Eval / Cases / Rules /
+  Experiments endpoint surface.

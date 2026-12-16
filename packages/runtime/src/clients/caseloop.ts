@@ -10,6 +10,8 @@ import type {
 
 export interface CaseLoopClientOptions {
   baseUrl?: string;
+  /** Path prefix for the badcase ingest endpoint. Defaults to `/v1`. */
+  apiBasePath?: string;
   ingestUrl?: string;
   ingestToken: string;
   zeroResultSampleRate?: number;
@@ -38,10 +40,12 @@ export interface CaseLoopClient {
 const MAX_BATCH_SIZE = 200;
 
 export function createCaseLoopClient(options: CaseLoopClientOptions): CaseLoopClient {
+  const apiBasePath =
+    (options.apiBasePath ?? "/v1").trim().replace(/\/+$/u, "") || "/v1";
   const ingestUrl = options.ingestUrl
     ? options.ingestUrl
     : options.baseUrl
-      ? joinUrl(options.baseUrl, "/v1/ingest/badcases")
+      ? joinUrl(options.baseUrl, `${apiBasePath}/ingest/badcases`)
       : null;
   if (!ingestUrl) {
     throw new TypeError("caseloop requires baseUrl or ingestUrl");

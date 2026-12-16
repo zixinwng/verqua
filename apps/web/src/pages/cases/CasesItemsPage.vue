@@ -23,7 +23,7 @@ const columns: DataTableColumn[] = [
 function toRows(items: CaseItem[]): DataTableRow[] {
   return items.map((item) => ({
     id: item.id,
-    query: item.query ?? item.query_text ?? "—",
+    query: item.query ?? "—",
     status: item.status ?? "—",
     cluster_id: item.cluster_id ?? "—",
     created_at: item.created_at,

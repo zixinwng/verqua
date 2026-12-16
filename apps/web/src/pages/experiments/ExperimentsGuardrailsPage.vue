@@ -22,7 +22,7 @@ function toRows(items: ExperimentAlert[]): DataTableRow[] {
   return items.map((item, index) => ({
     id: item.id ?? `${item.experiment_id ?? "alert"}-${index}`,
     experiment_id: item.experiment_id ?? "—",
-    kind: item.kind ?? item.type ?? "—",
+    kind: item.alert_type ?? "—",
     severity: item.severity ?? "—",
     status: item.status ?? "—",
   }));

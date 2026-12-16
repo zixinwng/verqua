@@ -51,6 +51,8 @@ export interface RulePilotConfig {
 
 export interface CaseLoopConfig {
   baseUrl: string;
+  /** Optional path prefix for badcase ingest (defaults to `/v1`, e.g. `/v1/cases`). */
+  apiBasePath?: string;
   ingestToken: string;
   zeroResultSampleRate?: number;
   windowThreshold?: number;
@@ -393,6 +395,7 @@ function normalizeCaseLoop(raw: unknown, issues: ConfigIssue[]): CaseLoopConfig 
   }
   const baseUrl = requireString(raw, "baseUrl", "caseloop.baseUrl", issues);
   const ingestToken = requireString(raw, "ingestToken", "caseloop.ingestToken", issues);
+  validateApiBasePath(raw, "caseloop", issues);
   optionalNumber(raw, "zeroResultSampleRate", "caseloop.zeroResultSampleRate", issues, { min: 0 });
   optionalNumber(raw, "windowThreshold", "caseloop.windowThreshold", issues, { min: 0 });
   optionalNumber(raw, "windowMs", "caseloop.windowMs", issues, { min: 0 });

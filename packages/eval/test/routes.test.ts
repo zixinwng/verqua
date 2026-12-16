@@ -251,4 +251,84 @@ describe("eval HTTP routes", () => {
     expect(list.status).toBe(200);
     expect(await jsonBody(list)).toMatchObject({ total: 1 });
   });
+
+  it("preannotates with a deterministic fallback, generates heuristic AI insights and pushes to cases", async () => {
+    const fallbackApp = createEvalRoutes({
+      db,
+      sessionSecret: SESSION_SECRET,
+    });
+    const projectRes = await fallbackApp.request("/projects", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ name: "AI Routes Project", grading_levels: 4 }),
+    });
+    const project = await jsonBody(projectRes);
+    const roundRes = await fallbackApp.request(`/projects/${project.id as string}/rounds`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        name: "AI Round",
+        queries: [
+          {
+            query: "蓝牙耳机",
+            items: [
+              { item_id: "sku_phone", title: "手机壳", rank: 1 },
+              { item_id: "sku_ear", title: "蓝牙耳机", rank: 2 },
+            ],
+          },
+        ],
+      }),
+    });
+    const roundBody = await jsonBody(roundRes);
+    const roundId = (roundBody.round as { id: string }).id;
+
+    const preannotateRes = await fallbackApp.request(`/rounds/${roundId}/preannotate`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({}),
+    });
+    expect(preannotateRes.status).toBe(200);
+    const preannotated = await jsonBody(preannotateRes);
+    expect(preannotated).toMatchObject({
+      round_id: roundId,
+      annotated: 2,
+      total: 2,
+      remaining: 0,
+      source: "fallback",
+    });
+
+    const insightsRes = await fallbackApp.request(`/rounds/${roundId}/ai-insights`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({}),
+    });
+    expect(insightsRes.status).toBe(200);
+    const insights = await jsonBody(insightsRes);
+    expect(insights).toMatchObject({ round_id: roundId, source: "heuristic" });
+    expect(typeof insights.summary).toBe("string");
+    expect((insights.summary as string).length).toBeGreaterThan(0);
+    expect(Array.isArray(insights.degradation_patterns)).toBe(true);
+    expect(Array.isArray(insights.recommended_actions)).toBe(true);
+
+    const pushes: unknown[] = [];
+    const pushApp = createEvalRoutes({
+      db,
+      sessionSecret: SESSION_SECRET,
+      async pushToCases(input) {
+        pushes.push(input);
+        return { pushed: input.queries.length, cluster_ids: ["clu_pushed_1"] };
+      },
+    });
+    const pushRes = await pushApp.request(`/rounds/${roundId}/push-to-cases`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ queries: ["蓝牙耳机"] }),
+    });
+    expect(pushRes.status).toBe(200);
+    expect(await jsonBody(pushRes)).toEqual({
+      pushed: 1,
+      cluster_ids: ["clu_pushed_1"],
+    });
+    expect(pushes).toHaveLength(1);
+  });
 });

@@ -22,10 +22,14 @@ const columns: DataTableColumn[] = [
 
 function toRows(items: EvalGateRun[]): DataTableRow[] {
   return items.map((item) => ({
-    id: item.id,
-    project_id: item.project_id ?? item.projectId ?? "—",
+    id: item.gate_run_id ?? item.id,
+    project_id: item.project_id ?? "—",
     status: item.status ?? "—",
-    passed: typeof item.passed === "boolean" ? (item.passed ? t("common.yes") : t("common.no")) : "—",
+    passed: item.verdict
+      ? item.verdict === "pass"
+        ? t("common.yes")
+        : t("common.no")
+      : "—",
     created_at: item.created_at,
   }));
 }

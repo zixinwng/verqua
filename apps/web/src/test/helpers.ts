@@ -14,6 +14,7 @@ import { useTenantStore } from "../stores/tenant";
 export interface TestAppOptions {
   enabledModules?: EnabledModule[];
   authenticated?: boolean;
+  role?: string;
 }
 
 export interface TestAppContext {
@@ -33,8 +34,13 @@ export function createTestApp(options: TestAppOptions = {}): TestAppContext {
   const auth = useAuthStore();
   if (authenticated) {
     auth.token = "test-token";
-    auth.user = { id: "u1", email: "admin@example.com", name: "管理员" };
-    auth.role = "admin";
+    auth.user = {
+      id: "u1",
+      email: "admin@example.com",
+      name: "管理员",
+      created_at: "2026-12-15T00:00:00.000Z",
+    };
+    auth.role = options.role ?? "admin";
     auth.loaded = true;
   }
   const tenant = useTenantStore();
@@ -43,6 +49,9 @@ export function createTestApp(options: TestAppOptions = {}): TestAppContext {
     slug: "demo",
     name: "演示租户",
     enabled_modules: options.enabledModules ?? [...ALL_MODULES],
+    settings: {},
+    created_at: "2026-12-15T00:00:00.000Z",
+    updated_at: "2026-12-15T00:00:00.000Z",
   });
   const router = createVerquaRouter(createMemoryHistory());
   const i18n = createI18n({

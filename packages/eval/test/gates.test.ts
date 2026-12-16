@@ -356,8 +356,9 @@ describe("offline regression gates", () => {
       }
     }
     await completeRound(db, { bus }, TENANT_ID, baseline!.round.id);
-    expect(roundEvents.length).toBe(1);
+    expect(roundEvents.length).toBe(0);
     await completeRound(db, { bus }, TENANT_ID, candidate!.round.id);
+    expect(roundEvents.length).toBe(0);
 
     const gate = await getGateRun(db, TENANT_ID, created.gateRunId);
     expect(gate).toMatchObject({ status: "completed", verdict: "pass" });

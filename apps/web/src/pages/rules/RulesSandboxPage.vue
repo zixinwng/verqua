@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { rulesApi } from "../../api/client";
+import { rulesApi, type SandboxPreviewResult } from "../../api/client";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AppInput from "../../ui-kit/AppInput.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
@@ -12,7 +12,7 @@ const query = ref("");
 const rulesetId = ref("");
 const previewing = ref(false);
 const errorText = ref("");
-const result = ref<Record<string, unknown> | null>(null);
+const result = ref<SandboxPreviewResult | Record<string, unknown> | null>(null);
 
 async function runPreview() {
   if (!query.value.trim()) return;

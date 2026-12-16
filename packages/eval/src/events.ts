@@ -18,41 +18,45 @@ export function registerEvalEventHandlers(
   bus: DomainEventBus,
   deps: EvalEventDeps,
 ): () => void {
-  return bus.subscribe("rules.gate.requested", async (event: VerquaEventEnvelope<unknown>) => {
-    if (!isRecord(event.payload)) return;
-    const payload = event.payload;
-    const projectId =
-      typeof payload.project_id === "string" && payload.project_id !== ""
-        ? payload.project_id
-        : event.projectId;
-    if (!projectId) return;
-    const request = isRecord(payload.request)
-      ? payload.request
-      : isRecord(payload.gate)
-        ? payload.gate
-        : payload;
-    const result = await createGateRun(
-      deps.db,
-      { ...deps, bus },
-      { tenantId: event.tenantId, projectId },
-      request,
-    );
-    if (!result.ok) {
-      await bus.publish({
-        type: "eval.gate.completed",
-        tenantId: event.tenantId,
-        projectId,
-        source: "eval",
-        payload: {
-          gate_run_id: null,
-          round_id: null,
-          status: "failed",
-          verdict: "inconclusive",
-          error_code: result.error,
-          failed_checks: ["gate_request_failed"],
-          regressed_queries: [],
-        },
-      });
-    }
-  });
+  return bus.subscribe(
+    "rules.gate.requested",
+    async (event: VerquaEventEnvelope<unknown>) => {
+      if (!isRecord(event.payload)) return;
+      const payload = event.payload;
+      const projectId =
+        typeof payload.project_id === "string" && payload.project_id !== ""
+          ? payload.project_id
+          : event.projectId;
+      if (!projectId) return;
+      const request = isRecord(payload.request)
+        ? payload.request
+        : isRecord(payload.gate)
+          ? payload.gate
+          : payload;
+      const result = await createGateRun(
+        deps.db,
+        { ...deps, bus },
+        { tenantId: event.tenantId, projectId },
+        request,
+      );
+      if (!result.ok) {
+        await bus.publish({
+          type: "eval.gate.completed",
+          tenantId: event.tenantId,
+          projectId,
+          source: "eval",
+          payload: {
+            gate_run_id: null,
+            round_id: null,
+            status: "failed",
+            verdict: "inconclusive",
+            error_code: result.error,
+            failed_checks: ["gate_request_failed"],
+            regressed_queries: [],
+          },
+        });
+      }
+    },
+    "eval",
+  );
 }

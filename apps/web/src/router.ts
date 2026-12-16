@@ -8,6 +8,7 @@ import {
 } from "vue-router";
 import type { EnabledModule } from "./api/client";
 import { i18n } from "./i18n";
+import { canAccessAdmin } from "./navigation";
 import { useAuthStore } from "./stores/auth";
 import { useTenantStore } from "./stores/tenant";
 import AppLayout from "./layout/AppLayout.vue";
@@ -55,7 +56,12 @@ export function buildRoutes(): RouteRecordRaw[] {
       component: AppLayout,
       children: [
         { path: "overview", name: "overview", component: OverviewPage },
-        { path: "overview/autopilot", name: "overview-autopilot", component: AutopilotPage },
+        {
+          path: "overview/autopilot",
+          name: "overview-autopilot",
+          component: AutopilotPage,
+          meta: { module: "rules" },
+        },
         {
           path: "eval/projects",
           name: "eval-projects",
@@ -188,6 +194,12 @@ export function createRequireAuthGuard(): NavigationGuard {
     if (!auth.hasToken) {
       return { name: "login", query: { redirect: to.fullPath } };
     }
+    if (!auth.loaded) {
+      await auth.fetchMe();
+    }
+    if (!auth.hasToken) {
+      return { name: "login", query: { redirect: to.fullPath } };
+    }
     const tenant = useTenantStore();
     if (!tenant.loaded) {
       await tenant.load();
@@ -215,9 +227,19 @@ export function createModuleGuard(): NavigationGuard {
   };
 }
 
+export function createAdminGuard(): NavigationGuard {
+  return (to) => {
+    if (!to.meta.admin) return true;
+    const auth = useAuthStore();
+    if (canAccessAdmin(auth.role)) return true;
+    return { name: "overview", replace: true };
+  };
+}
+
 export function installGuards(router: Router): void {
   router.beforeEach(createRequireAuthGuard());
   router.beforeEach(createModuleGuard());
+  router.beforeEach(createAdminGuard());
 }
 
 export function createVerquaRouter(history: RouterHistory = createWebHistory()): Router {

@@ -108,18 +108,40 @@ describe("terminology guard (zh-CN single source)", () => {
     }
   });
 
-  it("uses pure ui-kit primitives with no Element Plus dependency or import", () => {
+  it("integrates Element Plus with token-mapped overrides alongside the ui-kit", () => {
     const packageJson = readFileSync(join(process.cwd(), "package.json"), "utf8");
-    expect(packageJson).not.toContain("element-plus");
-    expect(packageJson).not.toContain("@element-plus");
+    expect(packageJson).toContain("element-plus");
+    expect(packageJson).toContain("@element-plus/icons-vue");
 
-    const sourceFiles = readAllSourceFiles(SRC_ROOT, [".ts", ".vue"]).filter(
-      (file) => !file.endsWith("terminology.test.ts"),
-    );
-    for (const file of sourceFiles) {
-      const content = readFileSync(file, "utf8");
-      expect(content, relative(SRC_ROOT, file)).not.toMatch(/element-plus|ElButton|ElTable|ElMessage/);
+    const mainFile = readFileSync(join(SRC_ROOT, "main.ts"), "utf8");
+    expect(mainFile).toContain("element-plus/dist/index.css");
+    expect(mainFile).toContain("element-plus/theme-chalk/dark/css-vars.css");
+    expect(mainFile).toContain("./ui-kit/el-overrides.css");
+    expect(mainFile).toMatch(/app\.use\(ElementPlus\)/u);
+
+    const overrides = readFileSync(join(SRC_ROOT, "ui-kit/el-overrides.css"), "utf8");
+    expect(overrides).toContain("--el-color-primary");
+    expect(overrides).toContain("--el-border-radius-base");
+    expect(overrides).toContain("--el-font-family");
+    expect(overrides).toContain("html.dark");
+    expect(overrides).toContain("var(--accent");
+    expect(overrides).toContain("var(--surface)");
+
+    const uiKitIndex = readFileSync(join(SRC_ROOT, "ui-kit/index.ts"), "utf8");
+    for (const component of [
+      "MetricTile",
+      "CoverageBar",
+      "CascadeFunnel",
+      "DiffPanel",
+      "AiInsightCard",
+    ]) {
+      expect(uiKitIndex, component).toContain(component);
     }
+    expect(
+      readAllSourceFiles(SRC_ROOT, [".ts", ".vue"]).some((file) =>
+        readFileSync(file, "utf8").includes("@element-plus/icons-vue"),
+      ),
+    ).toBe(true);
   });
 
   it("keeps user-facing Chinese copy in locales/zh-CN.ts for pages, layout and navigation", () => {

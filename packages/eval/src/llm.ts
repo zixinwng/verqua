@@ -1,8 +1,14 @@
 import {
+  decryptSecret,
   randomId,
+  resolveLlmClient,
+  tryGenerateStructured,
+  type EncryptionKeyInput,
   type LlmClient,
+  type LlmProviderRow,
   type PlatformDatabase,
 } from "@verqua/platform";
+import { findLowScoreQueries, type LowScoreQuery, type LowScoreResult } from "./low-score.js";
 import { getProject } from "./projects.js";
 import { getRoundRow, submitJudgment, type EvalItemRow, type EvalJudgment } from "./rounds.js";
 import {
@@ -474,4 +480,315 @@ export async function preannotateRound(
     judgments.push(judgment);
   }
   return { annotated: judgments.length, judgments };
+}
+
+export function createDeterministicEvalLlmClient(): LlmClient {
+  return {
+    provider: "openai_compatible",
+    model: "deterministic-fallback",
+    async generateStructured<T>(request: {
+      system: string;
+      user: string;
+      parse?: (value: unknown) => T;
+    }) {
+      let query = "";
+      let title = "";
+      let levels = 4;
+      try {
+        const parsed = JSON.parse(request.user) as {
+          query?: unknown;
+          item?: { title?: unknown };
+          grading_levels?: unknown;
+        };
+        if (typeof parsed.query === "string") query = parsed.query;
+        if (typeof parsed.item?.title === "string") title = parsed.item.title;
+        if (
+          typeof parsed.grading_levels === "number" &&
+          Number.isInteger(parsed.grading_levels) &&
+          parsed.grading_levels >= 2
+        ) {
+          levels = parsed.grading_levels;
+        }
+      } catch {
+        // fall through to conservative defaults
+      }
+      const tokens = query
+        .toLowerCase()
+        .split(/\s+/u)
+        .map((token) => token.trim())
+        .filter(Boolean);
+      const normalizedTitle = title.toLowerCase();
+      const overlap = tokens.some((token) => normalizedTitle.includes(token));
+      const grade = overlap ? Math.min(levels - 1, 2) : 0;
+      const data = {
+        grade,
+        reason: overlap
+          ? "deterministic_fallback: title matches query terms"
+          : "deterministic_fallback: no relevant title match",
+        confidence: 0.5,
+        symptom_tags: overlap ? [] : ["low_relevance"],
+      };
+      const raw = JSON.stringify(data);
+      return {
+        data: request.parse ? request.parse(data) : (data as unknown as T),
+        raw,
+        provider: "openai_compatible" as const,
+        model: "deterministic-fallback",
+        latencyMs: 0,
+      };
+    },
+  };
+}
+
+export interface ResolvedEvalLlm {
+  client: LlmClient;
+  source: "llm" | "fallback";
+  llmConfigId: string | null;
+  model: string;
+}
+
+export async function resolveEvalLlmClient(
+  db: PlatformDatabase,
+  tenantId: string,
+  options: {
+    llmClient?: LlmClient | null;
+    encryptionKey?: EncryptionKeyInput;
+    llmConfigId?: string | null;
+  } = {},
+): Promise<ResolvedEvalLlm> {
+  const requestedId = options.llmConfigId ?? null;
+  if (options.llmClient) {
+    return {
+      client: options.llmClient,
+      source: "llm",
+      llmConfigId: requestedId,
+      model: options.llmClient.model,
+    };
+  }
+  if (options.encryptionKey) {
+    try {
+      const row = requestedId
+        ? await db.get<LlmProviderRow>(
+            `SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at
+             FROM llm_providers WHERE tenant_id = ? AND id = ?`,
+            [tenantId, requestedId],
+          )
+        : await db.get<LlmProviderRow>(
+            `SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at
+             FROM llm_providers WHERE tenant_id = ? AND is_default = ?
+             ORDER BY created_at ASC, id ASC LIMIT 1`,
+            [tenantId, true],
+          );
+      if (row && row.kind === "openai_compatible" && row.base_url && row.encrypted_api_key) {
+        const apiKey = await decryptSecret(options.encryptionKey, row.encrypted_api_key);
+        const client = resolveLlmClient({
+          provider: row.kind,
+          baseUrl: row.base_url,
+          apiKey,
+          model: row.model,
+        });
+        if (client) {
+          return {
+            client,
+            source: "llm",
+            llmConfigId: row.id,
+            model: row.model,
+          };
+        }
+      }
+    } catch {
+      // Degrade to deterministic fallback when a tenant provider cannot be resolved.
+    }
+  }
+  const fallback = createDeterministicEvalLlmClient();
+  return {
+    client: fallback,
+    source: "fallback",
+    llmConfigId: requestedId,
+    model: fallback.model,
+  };
+}
+
+export interface EvalAiInsights {
+  summary: string;
+  degradation_patterns: string[];
+  recommended_actions: string[];
+  source: "llm" | "heuristic";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+    .map((entry) => entry.trim());
+}
+
+export function buildHeuristicInsights(
+  queries: LowScoreQuery[],
+  metrics: Record<string, unknown> | null = null,
+): EvalAiInsights {
+  const total = queries.length;
+  const zeroResult = queries.filter((query) => query.zero_result).length;
+  const tagCounts = new Map<string, number>();
+  for (const query of queries) {
+    for (const tag of query.symptom_tags) {
+      tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+    }
+  }
+  const topTags = [...tagCounts.entries()]
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .slice(0, 3);
+  const patterns: string[] = [];
+  if (zeroResult > 0) {
+    patterns.push(`零结果查询 ${zeroResult} 个，占比 ${total > 0 ? Math.round((zeroResult / total) * 100) : 0}%`);
+  }
+  for (const [tag, count] of topTags) {
+    patterns.push(`症状 ${tag} 出现 ${count} 次`);
+  }
+  const ndcgDelta =
+    metrics && typeof metrics.ndcg_delta === "number" ? metrics.ndcg_delta : null;
+  const candidateNdcg =
+    metrics && typeof metrics.candidate_ndcg === "number" ? metrics.candidate_ndcg : null;
+  if (ndcgDelta !== null && ndcgDelta < 0) {
+    patterns.push(`门禁 NDCG 下降 ${Math.abs(ndcgDelta).toFixed(4)}`);
+  }
+  if (patterns.length === 0) {
+    patterns.push(total === 0 ? "未发现明显低分查询退化模式" : "低分查询集中在长尾相关性不足");
+  }
+
+  const actions: string[] = [];
+  if (zeroResult > 0) actions.push("针对零结果查询补充召回或兜底规则");
+  if (topTags.length > 0) {
+    actions.push(`围绕主要症状 ${topTags.map(([tag]) => tag).join("、")} 生成并沙箱验证干预规则`);
+  }
+  actions.push("将低分查询推送到问题治理队列以跟踪闭环");
+  if (ndcgDelta !== null && ndcgDelta < 0) {
+    actions.push("复核候选排序变化并回滚负向规则");
+  }
+
+  const summaryParts = [
+    `本轮共识别 ${total} 个低分查询`,
+    zeroResult > 0 ? `其中零结果 ${zeroResult} 个` : "零结果查询为 0",
+    candidateNdcg !== null ? `候选 NDCG=${candidateNdcg.toFixed(4)}` : "",
+    topTags.length > 0 ? `主要症状：${topTags.map(([tag]) => tag).join("、")}` : "",
+  ].filter(Boolean);
+  return {
+    summary: `${summaryParts.join("，")}。`,
+    degradation_patterns: patterns.slice(0, 6),
+    recommended_actions: actions.slice(0, 6),
+    source: "heuristic",
+  };
+}
+
+export async function generateAiInsights(
+  db: PlatformDatabase,
+  input: {
+    tenantId: string;
+    roundId: string;
+    maxScore?: number;
+    symptomTag?: string;
+    llmClient: LlmClient;
+  },
+): Promise<{
+  insights: EvalAiInsights;
+  lowScore: LowScoreResult;
+  metrics: Record<string, unknown> | null;
+}> {
+  const round = await getRoundRow(db, input.tenantId, input.roundId);
+  if (!round) throw new Error("round_not_found");
+  const lowScore = await findLowScoreQueries(db, input.roundId, {
+    maxScore: input.maxScore ?? 1.5,
+    limit: 100,
+    ...(input.symptomTag ? { symptomTag: input.symptomTag } : {}),
+  });
+  const gateRow = await db.get<{ metrics: string | null }>(
+    `SELECT metrics FROM eval_gate_runs
+     WHERE tenant_id = ? AND (candidate_round_id = ? OR baseline_round_id = ?)
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [input.tenantId, input.roundId, input.roundId],
+  );
+  let metrics: Record<string, unknown> | null = null;
+  if (gateRow?.metrics) {
+    try {
+      const parsed = JSON.parse(gateRow.metrics) as unknown;
+      if (isRecord(parsed)) metrics = parsed;
+    } catch {
+      metrics = null;
+    }
+  }
+  const heuristic = buildHeuristicInsights(lowScore.queries, metrics);
+  const attempt = await tryGenerateStructured<unknown>(input.llmClient, {
+    system:
+      "You are an offline search quality analyst. Return strict JSON with summary (string), degradation_patterns (string array), recommended_actions (string array).",
+    user: JSON.stringify({
+      round_id: round.id,
+      metrics,
+      low_score_queries: lowScore.queries.slice(0, 20).map((query) => ({
+        query: query.query,
+        avg_score: query.avg_score,
+        zero_result: query.zero_result,
+        symptom_tags: query.symptom_tags,
+      })),
+    }),
+    temperature: 0.1,
+    maxTokens: 1200,
+  });
+  if (attempt.ok && isRecord(attempt.result.data)) {
+    const data = attempt.result.data;
+    const summary = typeof data.summary === "string" ? data.summary.trim() : "";
+    const patterns = stringList(data.degradation_patterns);
+    const actions = stringList(data.recommended_actions);
+    if (summary && patterns.length > 0 && actions.length > 0) {
+      return {
+        insights: {
+          summary,
+          degradation_patterns: patterns,
+          recommended_actions: actions,
+          source: "llm",
+        },
+        lowScore,
+        metrics,
+      };
+    }
+  }
+  return { insights: heuristic, lowScore, metrics };
+}
+
+export async function countRoundProgress(
+  db: PlatformDatabase,
+  roundId: string,
+): Promise<{
+  total: number;
+  llm_annotated: number;
+  judged: number;
+  remaining: number;
+  progress: number;
+}> {
+  const totalRow = await db.get<{ n: number | string }>(
+    "SELECT COUNT(*) AS n FROM eval_items WHERE round_id = ?",
+    [roundId],
+  );
+  const total = Number(totalRow?.n ?? 0);
+  const llmRow = await db.get<{ n: number | string }>(
+    `SELECT COUNT(DISTINCT item_row_id) AS n FROM eval_judgments
+     WHERE round_id = ? AND source = ?`,
+    [roundId, "llm"],
+  );
+  const judgedRow = await db.get<{ n: number | string }>(
+    "SELECT COUNT(DISTINCT item_row_id) AS n FROM eval_judgments WHERE round_id = ?",
+    [roundId],
+  );
+  const llmAnnotated = Number(llmRow?.n ?? 0);
+  const judged = Number(judgedRow?.n ?? 0);
+  return {
+    total,
+    llm_annotated: llmAnnotated,
+    judged,
+    remaining: Math.max(0, total - llmAnnotated),
+    progress: total === 0 ? 1 : Math.min(1, llmAnnotated / total),
+  };
 }

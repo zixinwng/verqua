@@ -22,9 +22,9 @@ const columns: DataTableColumn[] = [
 
 function toRows(items: CaseCluster[]): DataTableRow[] {
   return items.map((item) => ({
-    id: item.id,
-    title: item.title ?? item.name ?? "—",
-    size: item.case_count ?? item.size ?? "—",
+    id: item.cluster_id,
+    title: item.title ?? "—",
+    size: item.case_count ?? "—",
     status: item.status ?? "—",
     updated_at: item.updated_at,
   }));

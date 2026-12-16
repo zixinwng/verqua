@@ -95,6 +95,19 @@ describe("CaseLoop zero-result reporting", () => {
     client.stop();
   });
 
+  it("honours a custom apiBasePath for the unified Verqua API mount", async () => {
+    const captured: CapturedRequest[] = [];
+    const client = caseloopClient(captureFetch(captured), {
+      zeroResultSampleRate: 1,
+      apiBasePath: "/v1/cases",
+    });
+    client.report(zeroInput());
+    await client.flush();
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.url).toBe("https://caseloop.test/v1/cases/ingest/badcases");
+    client.stop();
+  });
+
   it("respects the sample rate and never reports at rate 0", async () => {
     const captured: CapturedRequest[] = [];
     const skipping = caseloopClient(captureFetch(captured), {

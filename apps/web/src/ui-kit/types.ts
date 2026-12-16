@@ -44,3 +44,11 @@ export interface DemoNoticeCopy {
   body: string;
   exitLabel: string;
 }
+
+export interface CascadeStage {
+  key?: string;
+  label: string;
+  count: number;
+  description?: string;
+  tone?: StatusTone;
+}

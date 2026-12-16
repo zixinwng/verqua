@@ -49,8 +49,13 @@ function targetModuleOf(eventType: string): EnabledModule | null {
     : null;
 }
 
+interface SubscriberEntry {
+  handler: DomainEventHandler;
+  module?: EnabledModule;
+}
+
 export class DomainEventBus {
-  private readonly handlers = new Map<string, Set<DomainEventHandler>>();
+  private readonly handlers = new Map<string, Set<SubscriberEntry>>();
   private readonly pending = new Set<Promise<void>>();
 
   constructor(private readonly options: DomainEventBusOptions = {}) {}
@@ -58,18 +63,27 @@ export class DomainEventBus {
   subscribe<T = unknown>(
     type: string,
     handler: DomainEventHandler<T>,
+    module?: EnabledModule,
   ): () => void {
-    const set = this.handlers.get(type) ?? new Set<DomainEventHandler>();
-    set.add(handler as DomainEventHandler);
+    const entry: SubscriberEntry = {
+      handler: handler as DomainEventHandler,
+      ...(module ? { module } : {}),
+    };
+    const set = this.handlers.get(type) ?? new Set<SubscriberEntry>();
+    set.add(entry);
     this.handlers.set(type, set);
     return () => {
-      set.delete(handler as DomainEventHandler);
+      set.delete(entry);
       if (set.size === 0) this.handlers.delete(type);
     };
   }
 
-  on<T = unknown>(type: string, handler: DomainEventHandler<T>): () => void {
-    return this.subscribe(type, handler);
+  on<T = unknown>(
+    type: string,
+    handler: DomainEventHandler<T>,
+    module?: EnabledModule,
+  ): () => void {
+    return this.subscribe(type, handler, module);
   }
 
   private now(): Date {
@@ -110,11 +124,18 @@ export class DomainEventBus {
     };
 
     const targetModule = targetModuleOf(event.type);
+    let enabledModules: readonly string[] | null = null;
+    const getEnabledModules = async (): Promise<readonly string[]> => {
+      if (enabledModules === null) {
+        enabledModules = await this.resolveEnabledModules(
+          event.tenantId,
+          input.enabledModules,
+        );
+      }
+      return enabledModules;
+    };
     if (targetModule) {
-      const enabled = await this.resolveEnabledModules(
-        event.tenantId,
-        input.enabledModules,
-      );
+      const enabled = await getEnabledModules();
       if (!enabled.includes(targetModule)) {
         return {
           event,
@@ -127,14 +148,21 @@ export class DomainEventBus {
       }
     }
 
-    const callbacks = [
+    const rawCallbacks = [
       ...(this.handlers.get(event.type) ?? []),
       ...(this.handlers.get("*") ?? []),
     ];
+    let callbacks = rawCallbacks;
+    if (rawCallbacks.some((entry) => entry.module)) {
+      const enabled = await getEnabledModules();
+      callbacks = rawCallbacks.filter(
+        (entry) => !entry.module || enabled.includes(entry.module),
+      );
+    }
     let handled = 0;
     let handlerErrors = 0;
     const settled = await Promise.allSettled(
-      callbacks.map((handler) => Promise.resolve().then(() => handler(event))),
+      callbacks.map((entry) => Promise.resolve().then(() => entry.handler(event))),
     );
     for (const outcome of settled) {
       handled += 1;

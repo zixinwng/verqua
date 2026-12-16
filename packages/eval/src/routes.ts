@@ -3,6 +3,7 @@ import {
   requireAuth,
   requireModule,
   type DomainEventBus,
+  type EncryptionKeyInput,
   type PlatformDatabase,
   type PlatformEnv,
 } from "@verqua/platform";
@@ -15,7 +16,13 @@ import {
   type GateDeps,
 } from "./gates/lifecycle.js";
 import { validateGateRequest } from "./gates/request.js";
-import { findLowScoreQueries } from "./low-score.js";
+import { findLowScoreQueries, type LowScoreQuery } from "./low-score.js";
+import {
+  countRoundProgress,
+  generateAiInsights,
+  preannotateRound,
+  resolveEvalLlmClient,
+} from "./llm.js";
 import {
   createProject,
   getProject,
@@ -33,11 +40,23 @@ import {
   type EvalRoundRow,
 } from "./rounds.js";
 
+export interface EvalPushToCasesInput {
+  tenantId: string;
+  projectId: string;
+  roundId: string;
+  queries: LowScoreQuery[];
+}
+
 export interface EvalRoutesDeps extends GateDeps {
   db: PlatformDatabase;
   sessionSecret: string;
   now?: () => Date;
   bus?: DomainEventBus;
+  encryptionKey?: EncryptionKeyInput;
+  /** Optional explicit push seam (tests or custom wiring). */
+  pushToCases?: (
+    input: EvalPushToCasesInput,
+  ) => Promise<{ pushed: number; cluster_ids: string[] }>;
   /** Auto-register the rules.gate.requested consumer when true. */
   registerEvents?: boolean;
 }
@@ -279,6 +298,159 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
         : {}),
     });
     return c.json(result);
+  });
+
+  app.post("/rounds/:id/preannotate", async (c) => {
+    const tenant = c.get("tenant");
+    const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
+    if (!round) return c.json({ error: "not_found" }, 404);
+    const body = (await readJson(c)) ?? {};
+    const llmConfigId =
+      typeof body.llm_config_id === "string"
+        ? body.llm_config_id
+        : typeof body.llmConfigId === "string"
+          ? body.llmConfigId
+          : null;
+    try {
+      const resolved = await resolveEvalLlmClient(deps.db, tenant.id, {
+        llmClient: deps.llmClient,
+        ...(deps.encryptionKey ? { encryptionKey: deps.encryptionKey } : {}),
+        llmConfigId,
+      });
+      const result = await preannotateRound(deps.db, {
+        tenantId: tenant.id,
+        roundId: round.id,
+        llmClient: resolved.client,
+        secondaryClient: deps.cascadeSecondaryClient ?? null,
+        llmConfigId: resolved.source === "llm" ? resolved.llmConfigId : null,
+        ...(deps.confidenceThreshold !== undefined
+          ? { confidenceThreshold: deps.confidenceThreshold }
+          : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      const progress = await countRoundProgress(deps.db, round.id);
+      return c.json({
+        round_id: round.id,
+        annotated: result.annotated,
+        source: resolved.source,
+        llm_config_id: resolved.llmConfigId,
+        model: resolved.model,
+        ...progress,
+      });
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/rounds/:id/ai-insights", async (c) => {
+    const tenant = c.get("tenant");
+    const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
+    if (!round) return c.json({ error: "not_found" }, 404);
+    const body = (await readJson(c)) ?? {};
+    const llmConfigId =
+      typeof body.llm_config_id === "string"
+        ? body.llm_config_id
+        : typeof body.llmConfigId === "string"
+          ? body.llmConfigId
+          : null;
+    try {
+      const resolved = await resolveEvalLlmClient(deps.db, tenant.id, {
+        llmClient: deps.llmClient,
+        ...(deps.encryptionKey ? { encryptionKey: deps.encryptionKey } : {}),
+        llmConfigId,
+      });
+      const result = await generateAiInsights(deps.db, {
+        tenantId: tenant.id,
+        roundId: round.id,
+        ...(typeof body.max_score === "number" ? { maxScore: body.max_score } : {}),
+        ...(typeof body.symptom_tag === "string"
+          ? { symptomTag: body.symptom_tag }
+          : {}),
+        llmClient: resolved.client,
+      });
+      return c.json({
+        round_id: round.id,
+        ...result.insights,
+        low_score_count: result.lowScore.total,
+        metrics: result.metrics,
+        model: resolved.model,
+      });
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/rounds/:id/push-to-cases", async (c) => {
+    const tenant = c.get("tenant");
+    const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
+    if (!round) return c.json({ error: "not_found" }, 404);
+    const body = (await readJson(c)) ?? {};
+    const requested = Array.isArray(body.queries)
+      ? body.queries.filter((value): value is string => typeof value === "string")
+      : null;
+    const maxScore = typeof body.max_score === "number" ? body.max_score : 1.5;
+    const symptomTag = typeof body.symptom_tag === "string" ? body.symptom_tag : undefined;
+    const low = await findLowScoreQueries(deps.db, round.id, {
+      maxScore,
+      limit: 500,
+      ...(symptomTag ? { symptomTag } : {}),
+    });
+    const selected = requested
+      ? low.queries.filter((query) => requested.includes(query.query))
+      : low.queries;
+    if (selected.length === 0) {
+      return c.json({ pushed: 0, cluster_ids: [] });
+    }
+    if (deps.pushToCases) {
+      return c.json(
+        await deps.pushToCases({
+          tenantId: tenant.id,
+          projectId: round.project_id,
+          roundId: round.id,
+          queries: selected,
+        }),
+      );
+    }
+    if (!deps.bus) {
+      return c.json({ pushed: 0, cluster_ids: [] });
+    }
+    const now = (deps.now ? deps.now() : new Date()).toISOString();
+    const published = await deps.bus.publish({
+      type: "eval.round.completed",
+      tenantId: tenant.id,
+      projectId: round.project_id,
+      source: "eval",
+      occurredAt: now,
+      payload: {
+        round_id: round.id,
+        project_id: round.project_id,
+        completed_at: round.completed_at ?? now,
+        low_score_max_score: maxScore,
+        low_score_query_count: selected.length,
+        low_score_queries: selected,
+        pushed_to_cases: true,
+      },
+    });
+    if (published.skipped) {
+      return c.json({ pushed: 0, cluster_ids: [] });
+    }
+    const clusterIds: string[] = [];
+    try {
+      const placeholders = selected.map(() => "?").join(", ");
+      const rows = await deps.db.all<{ cluster_id: string | null }>(
+        `SELECT DISTINCT cluster_id FROM case_items
+         WHERE tenant_id = ? AND cluster_id IS NOT NULL AND query_hash IN (${placeholders})`,
+        [tenant.id, ...selected.map((query) => query.query_hash)],
+      );
+      for (const row of rows) {
+        if (row.cluster_id && !clusterIds.includes(row.cluster_id)) {
+          clusterIds.push(row.cluster_id);
+        }
+      }
+    } catch {
+      // cases tables may not be present in isolated eval databases.
+    }
+    return c.json({ pushed: selected.length, cluster_ids: clusterIds });
   });
 
   app.post("/judgments", async (c) => {

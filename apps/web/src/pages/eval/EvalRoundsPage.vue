@@ -22,7 +22,7 @@ const columns: DataTableColumn[] = [
 function toRows(items: EvalRound[]): DataTableRow[] {
   return items.map((item) => ({
     id: item.id,
-    project_id: item.project_id ?? item.projectId ?? "—",
+    project_id: item.project_id ?? "—",
     status: item.status ?? "—",
     created_at: item.created_at,
   }));

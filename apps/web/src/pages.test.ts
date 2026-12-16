@@ -14,6 +14,23 @@ afterEach(() => {
 });
 
 function fixtureHandler(url: string) {
+  if (url.includes("/api/eval/projects/") && url.endsWith("/gates")) {
+    return {
+      body: {
+        items: [
+          {
+            id: "gate-1",
+            gate_run_id: "gate-1",
+            project_id: "proj-1",
+            status: "completed",
+            verdict: "pass",
+            metrics: { candidate_ndcg: 0.842, baseline_ndcg: 0.79 },
+            created_at: "2026-12-15T08:00:00.000Z",
+          },
+        ],
+      },
+    };
+  }
   if (url.startsWith("/api/eval/projects")) {
     return {
       body: {
@@ -33,7 +50,7 @@ function fixtureHandler(url: string) {
     return {
       body: {
         items: [
-          { id: "cluster-1", title: "品牌词召回不足", case_count: 12, status: "open", updated_at: "2026-12-15T08:00:00.000Z" },
+          { cluster_id: "cluster-1", title: "品牌词召回不足", case_count: 12, status: "open", updated_at: "2026-12-15T08:00:00.000Z" },
         ],
       },
     };
@@ -50,7 +67,25 @@ function fixtureHandler(url: string) {
   if (url.startsWith("/api/rules/rulesets")) {
     return {
       body: {
-        items: [{ id: "rs-1", name: "默认同义词规则集", slug: "default-synonym", created_at: "2026-12-15T08:00:00.000Z" }],
+        items: [{ id: "rs-1", name: "默认同义词规则集", slug: "default-synonym", active_ruleset_version: "rp-default-synonym-v1", created_at: "2026-12-15T08:00:00.000Z" }],
+      },
+    };
+  }
+  if (url.includes("/alerts")) {
+    return {
+      body: {
+        items: [
+          { id: "alert-1", experiment_id: "exp-1", alert_type: "zero_result_guardrail", severity: "critical", status: "open" },
+        ],
+      },
+    };
+  }
+  if (url.includes("/api/rules/autopilot/runs")) {
+    return {
+      body: {
+        items: [
+          { run_id: "run-1", status: "completed", created_at: "2026-12-15T08:00:00.000Z" },
+        ],
       },
     };
   }
@@ -83,10 +118,14 @@ describe("core pages render", () => {
 
     expect(wrapper.find('[data-test="overview-page"]').exists()).toBe(true);
     expect(wrapper.find("h1").text()).toBe("健康度总览");
-    expect(wrapper.find('[data-test="kpi-projects"]').text()).toBe("1");
-    expect(wrapper.find('[data-test="kpi-cases"]').text()).toBe("1");
-    expect(wrapper.find('[data-test="kpi-rulesets"]').text()).toBe("1");
-    expect(wrapper.find('[data-test="kpi-experiments"]').text()).toBe("1");
+    expect(wrapper.find('[data-test="kpi-open-cases"]').text()).toContain("1");
+    expect(wrapper.find('[data-test="kpi-active-rulesets"]').text()).toContain("1");
+    expect(wrapper.find('[data-test="kpi-running-experiments"]').text()).toContain("1");
+    expect(wrapper.find('[data-test="kpi-eval"]').text()).toContain("0.842");
+    expect(wrapper.find('[data-test="ai-action-inbox"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="inbox-attributions"]').text()).toContain("1");
+    expect(wrapper.find('[data-test="inbox-alerts"]').text()).toContain("1");
+    expect(wrapper.find('[data-test="inbox-recent-runs"]').text()).toContain("run-1");
   });
 
   it.each([

@@ -55,17 +55,25 @@ export class CasesService {
     this.started = true;
     const bus = this.runtime.eventBus;
     this.unsubscribers.push(
-      bus.on("eval.round.completed", (event) =>
-        handleEvalRoundCompleted(this.runtime, event).catch(() => undefined),
+      bus.on(
+        "eval.round.completed",
+        (event) => handleEvalRoundCompleted(this.runtime, event).catch(() => undefined),
+        "cases",
       ),
-      bus.on("rules.ruleset.published", (event) =>
-        handleRulesetEvent(this.runtime, event).catch(() => undefined),
+      bus.on(
+        "rules.ruleset.published",
+        (event) => handleRulesetEvent(this.runtime, event).catch(() => undefined),
+        "cases",
       ),
-      bus.on("rules.ruleset.rolled_back", (event) =>
-        handleRulesetEvent(this.runtime, event).catch(() => undefined),
+      bus.on(
+        "rules.ruleset.rolled_back",
+        (event) => handleRulesetEvent(this.runtime, event).catch(() => undefined),
+        "cases",
       ),
-      bus.on("experiments.concluded", (event) =>
-        handleExperimentConcluded(this.runtime, event).catch(() => undefined),
+      bus.on(
+        "experiments.concluded",
+        (event) => handleExperimentConcluded(this.runtime, event).catch(() => undefined),
+        "cases",
       ),
     );
   }

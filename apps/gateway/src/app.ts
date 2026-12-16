@@ -270,6 +270,9 @@ export function createApp(deps: GatewayAppDependencies): Hono {
       if (runtime.trafficlab && runtime.trafficlab.getBufferSize() > 0) {
         schedule(context, runtime.trafficlab.flushEvents());
       }
+      if (runtime.caseloop && runtime.caseloop.getPendingCount() > 0) {
+        schedule(context, runtime.caseloop.flush());
+      }
       const payload: GatewaySearchResponse = {
         ...response,
         meta: { ...response.meta, took_ms: response.took_ms },

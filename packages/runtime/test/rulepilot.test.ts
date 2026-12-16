@@ -117,6 +117,26 @@ describe("RulePilot delivery client", () => {
     client.stop();
   });
 
+  it("passes defaultRulesetSlug as ruleset_slug when configured", async () => {
+    const urls: string[] = [];
+    const client = createRulePilotClient({
+      baseUrl: "https://api.verqua.test",
+      deliveryToken: "token",
+      apiBasePath: "/v1/rules/delivery",
+      defaultRulesetSlug: "main",
+      startPolling: false,
+      fetch: (async (input: RequestInfo | URL) => {
+        urls.push(input.toString());
+        return jsonResponse({ ruleset_id: "rs_1", ruleset_version: "rp-main-v1" });
+      }) as typeof fetch,
+    });
+    expect(await client.getActiveRulesetVersion()).toBe("rp-main-v1");
+    expect(urls[0]).toBe(
+      "https://api.verqua.test/v1/rules/delivery/rulesets/active?ruleset_slug=main",
+    );
+    client.stop();
+  });
+
   it("resolves the active pointer with ruleset_id and caches it briefly", async () => {
     const urls: string[] = [];
     let pointer = "rp-main-v12";
