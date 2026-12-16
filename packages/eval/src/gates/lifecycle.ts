@@ -584,5 +584,5 @@ async function createRoundFromExistingId(
       });
     }
   }
-  return { round, queries: queryRows };
+  return { round, queries: queryRows, judgments: [] };
 }

@@ -1,0 +1,1093 @@
+<script setup lang="ts">
+import {
+  ElButton,
+  ElDialog,
+  ElDrawer,
+  ElMessage,
+  ElTable,
+  ElTableColumn,
+  ElTabPane,
+  ElTabs,
+} from "element-plus";
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { useI18n } from "vue-i18n";
+import { RouterLink, useRoute } from "vue-router";
+import {
+  evalApi,
+  type EvalAiInsights,
+  type EvalItem,
+  type EvalJudgment,
+  type EvalLowScoreResult,
+  type EvalProject,
+  type EvalPushToCasesResult,
+  type EvalQuery,
+  type EvalRound,
+  type EvalRoundDetail,
+} from "../../api/client";
+import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
+import CascadeFunnel from "../../ui-kit/CascadeFunnel.vue";
+import CoverageBar from "../../ui-kit/CoverageBar.vue";
+import DiffPanel from "../../ui-kit/DiffPanel.vue";
+import ErrorState from "../../ui-kit/ErrorState.vue";
+import MetricTile from "../../ui-kit/MetricTile.vue";
+import PageHeader from "../../ui-kit/PageHeader.vue";
+import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import type { CascadeStage, StatusTone } from "../../ui-kit/types";
+import {
+  JUDGMENT_SOURCES,
+  computeRoundMetrics,
+  computeRoundSummary,
+  downloadTextFile,
+  formatMetric,
+  formatSigned,
+  ndcgAtK,
+  resolveItemJudgment,
+} from "../../utils/evalMetrics";
+
+type QueryWithItems = EvalQuery & { items: EvalItem[] };
+
+const { t } = useI18n();
+const route = useRoute();
+const roundId = computed(() => String(route.params.id ?? ""));
+
+const detail = ref<EvalRoundDetail | null>(null);
+const judgments = ref<EvalJudgment[]>([]);
+const loadError = ref("");
+const project = ref<EvalProject | null>(null);
+const projectRounds = ref<EvalRound[]>([]);
+const activeTab = ref("overview");
+const preannotating = ref(false);
+const completing = ref(false);
+
+const insights = ref<EvalAiInsights | null>(null);
+const insightsLoading = ref(false);
+const insightsError = ref("");
+
+const lowScore = ref<EvalLowScoreResult>({ total: 0, queries: [], next_cursor: null });
+const lowScoreLoading = ref(false);
+const maxScoreInput = ref("1.5");
+const symptomTagInput = ref("");
+const selectedQueryIds = ref<string[]>([]);
+const pushing = ref(false);
+const pushResult = ref<EvalPushToCasesResult | null>(null);
+const pushError = ref("");
+const querySetPayload = ref<Record<string, unknown> | null>(null);
+
+const baselineRoundId = ref("");
+const baselineDetail = ref<EvalRoundDetail | null>(null);
+const baselineJudgments = ref<EvalJudgment[]>([]);
+
+const serpModalVisible = ref(false);
+const serpQuery = ref<QueryWithItems | null>(null);
+
+const drawerVisible = ref(false);
+const drilldownQueryId = ref<string | null>(null);
+const manualGrades = reactive<Record<string, string>>({});
+const manualReasons = reactive<Record<string, string>>({});
+const manualSubmitting = ref<string | null>(null);
+
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+const detailWithJudgments = computed<EvalRoundDetail | null>(() =>
+  detail.value ? { ...detail.value, judgments: judgments.value } : null,
+);
+const baselineWithJudgments = computed<EvalRoundDetail | null>(() =>
+  baselineDetail.value
+    ? { ...baselineDetail.value, judgments: baselineJudgments.value }
+    : null,
+);
+
+const summary = computed(() => computeRoundSummary(detailWithJudgments.value));
+const currentMetrics = computed(() => computeRoundMetrics(detailWithJudgments.value, 10));
+const baselineMetrics = computed(() => computeRoundMetrics(baselineWithJudgments.value, 10));
+
+const insightSource = computed(() => insights.value?.source ?? "heuristic");
+const lowScoreCount = computed(() => lowScore.value.total);
+const activeStatus = computed(() => {
+  const status = detail.value?.round.status ?? "";
+  return ["draft", "rating", "arbitrating", "collecting"].includes(status);
+});
+
+const cascadeStages = computed<CascadeStage[]>(() => {
+  const counts = summary.value.sourceCounts;
+  return [
+    {
+      key: "total",
+      label: t("eval.roundDetail.cascade.total"),
+      count: summary.value.totalItems,
+      tone: "accent",
+    },
+    {
+      key: "judged",
+      label: t("eval.roundDetail.cascade.judged"),
+      count: summary.value.judgedItems,
+      tone: "info",
+    },
+    {
+      key: "llm",
+      label: t("eval.roundDetail.cascade.llm"),
+      count: counts.llm ?? 0,
+      tone: "warning",
+    },
+    {
+      key: "human",
+      label: t("eval.roundDetail.cascade.human"),
+      count: (counts.human ?? 0) + (counts.arbitration ?? 0),
+      tone: "success",
+    },
+  ];
+});
+
+const selectedLowScoreRows = computed(() =>
+  (lowScore.value.queries ?? []).filter((row) =>
+    selectedQueryIds.value.includes(row.query_id),
+  ),
+);
+
+const availableBaselines = computed(() =>
+  projectRounds.value.filter((round) => round.id !== roundId.value),
+);
+
+const querySetRoute = computed(() =>
+  querySetPayload.value
+    ? { path: "/experiments/new", query: { query_set: JSON.stringify(querySetPayload.value) } }
+    : null,
+);
+
+const gradeLevels = computed(() => {
+  const levels = project.value?.grading_levels;
+  return typeof levels === "number" && levels >= 2 ? levels : 4;
+});
+const gradeOptions = computed(() =>
+  Array.from({ length: gradeLevels.value }, (_, index) => index),
+);
+
+const comparisonRows = computed(() => {
+  if (!detail.value) return [];
+  return detail.value.queries.map((query) => {
+    const currentGrades = query.items
+      .slice()
+      .sort((left, right) => left.rank - right.rank)
+      .map((item) => resolveItemJudgment(item.id, judgments.value).grade ?? 0);
+    const baselineQuery =
+      baselineDetail.value?.queries.find(
+        (candidate) => candidate.id === query.id || candidate.text === query.text,
+      ) ?? null;
+    const baselineGrades = baselineQuery
+      ? baselineQuery.items
+          .slice()
+          .sort((left, right) => left.rank - right.rank)
+          .map((item) => resolveItemJudgment(item.id, baselineJudgments.value).grade ?? 0)
+      : [];
+    const average = (grades: number[]): number | null =>
+      grades.length === 0
+        ? null
+        : grades.reduce((sum, grade) => sum + grade, 0) / grades.length;
+    const currentAvg = average(currentGrades);
+    const baselineAvg = average(baselineGrades);
+    return {
+      query_id: query.id,
+      query: query.text,
+      currentAvg,
+      baselineAvg,
+      delta:
+        currentAvg !== null && baselineAvg !== null ? currentAvg - baselineAvg : null,
+      currentNdcg: ndcgAtK(currentGrades, 10),
+    };
+  });
+});
+
+const drilldownItems = computed(() => {
+  if (!drilldownQueryId.value || !detail.value) return [];
+  return (
+    detail.value.queries.find((query) => query.id === drilldownQueryId.value)?.items ?? []
+  );
+});
+
+const serpBaselineText = computed(() =>
+  serpQuery.value ? formatSerpSide(findBaselineQuery(serpQuery.value), baselineJudgments.value) : "—",
+);
+const serpCurrentText = computed(() =>
+  serpQuery.value
+    ? formatSerpSide(
+        detail.value?.queries.find(
+          (query) => query.id === serpQuery.value?.id || query.text === serpQuery.value?.text,
+        ) ?? serpQuery.value,
+        judgments.value,
+      )
+    : "—",
+);
+
+function statusLabel(status: unknown): string {
+  if (typeof status !== "string" || !status) return "—";
+  const key = `eval.rounds.status.${status}`;
+  const translated = t(key);
+  return translated === key ? status : translated;
+}
+
+function statusTone(status: unknown): StatusTone {
+  if (status === "done") return "success";
+  if (status === "rating") return "accent";
+  if (status === "arbitrating") return "warning";
+  if (status === "collecting") return "info";
+  return "neutral";
+}
+
+function modeLabel(mode: unknown): string {
+  if (typeof mode !== "string" || !mode) return "—";
+  const key = `eval.rounds.mode.${mode}`;
+  const translated = t(key);
+  return translated === key ? mode : translated;
+}
+
+function formatAverage(value: number | null): string {
+  return value === null ? "—" : value.toFixed(2);
+}
+
+function coverageTone(index: number): StatusTone {
+  return (["accent", "success", "warning", "info", "neutral"] as const)[index] ?? "neutral";
+}
+
+function findBaselineQuery(query: QueryWithItems): QueryWithItems | null {
+  if (!baselineDetail.value) return null;
+  return (
+    baselineDetail.value.queries.find(
+      (candidate) => candidate.id === query.id || candidate.text === query.text,
+    ) ?? null
+  );
+}
+
+function formatSerpSide(query: QueryWithItems | null, itemJudgments: EvalJudgment[]): string {
+  if (!query || query.items.length === 0) return "—";
+  return query.items
+    .slice()
+    .sort((left, right) => left.rank - right.rank)
+    .map((item) => {
+      const resolved = resolveItemJudgment(item.id, itemJudgments);
+      return `${item.rank}. ${item.title} [${t("eval.roundDetail.drilldown.grade")}: ${
+        resolved.grade ?? "—"
+      }]`;
+    })
+    .join("\n");
+}
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function startPollingIfNeeded() {
+  stopPolling();
+  if (!activeStatus.value) return;
+  pollTimer = setInterval(() => {
+    void loadDetail();
+  }, 5000);
+}
+
+async function loadDetail() {
+  try {
+    const response = await evalApi.getRound(roundId.value);
+    detail.value = response;
+    if (Array.isArray(response.judgments)) {
+      judgments.value = response.judgments;
+    } else {
+      try {
+        judgments.value = await evalApi.getRoundJudgments(roundId.value);
+      } catch {
+        judgments.value = [];
+      }
+    }
+    loadError.value = "";
+    startPollingIfNeeded();
+  } catch {
+    loadError.value = t("eval.roundDetail.loadFailed");
+  }
+}
+
+async function loadRelated() {
+  const projectId = detail.value?.round.project_id;
+  if (!projectId) return;
+  try {
+    projectRounds.value = await evalApi.listProjectRounds(projectId);
+  } catch {
+    projectRounds.value = [];
+  }
+  try {
+    project.value = await evalApi.getProject(projectId);
+  } catch {
+    project.value = null;
+  }
+}
+
+async function refreshLowScore() {
+  lowScoreLoading.value = true;
+  const query: {
+    max_score?: number;
+    symptom_tag?: string;
+    limit?: number;
+    top_k?: number;
+  } = { limit: 50, top_k: 5 };
+  const maxScore = Number(maxScoreInput.value);
+  if (Number.isFinite(maxScore)) query.max_score = maxScore;
+  const symptomTag = symptomTagInput.value.trim();
+  if (symptomTag) query.symptom_tag = symptomTag;
+  try {
+    lowScore.value = await evalApi.getLowScoreQueries(roundId.value, query);
+    selectedQueryIds.value = selectedQueryIds.value.filter((id) =>
+      lowScore.value.queries.some((row) => row.query_id === id),
+    );
+  } catch {
+    lowScore.value = { total: 0, queries: [], next_cursor: null };
+  } finally {
+    lowScoreLoading.value = false;
+  }
+}
+
+async function refreshInsights() {
+  insightsLoading.value = true;
+  insightsError.value = "";
+  try {
+    insights.value = await evalApi.aiInsights(roundId.value);
+  } catch {
+    insightsError.value = t("eval.roundDetail.insights.failed");
+  } finally {
+    insightsLoading.value = false;
+  }
+}
+
+async function runPreannotate() {
+  preannotating.value = true;
+  try {
+    const result = await evalApi.preannotateRound(roundId.value);
+    ElMessage.success(t("eval.roundDetail.preannotateDone", { count: result.annotated }));
+    await Promise.all([loadDetail(), refreshLowScore()]);
+    if (!insights.value) void refreshInsights();
+  } catch {
+    ElMessage.error(t("eval.roundDetail.preannotateFailed"));
+  } finally {
+    preannotating.value = false;
+  }
+}
+
+async function completeRound() {
+  completing.value = true;
+  try {
+    const result = await evalApi.completeRound(roundId.value);
+    if (detail.value) detail.value = { ...detail.value, round: result.round };
+    ElMessage.success(t("eval.roundDetail.completeDone"));
+    await loadDetail();
+  } catch {
+    ElMessage.error(t("eval.roundDetail.completeFailed"));
+  } finally {
+    completing.value = false;
+  }
+}
+
+function onLowScoreSelect(queryId: string, event: Event) {
+  const checked = (event.target as HTMLInputElement).checked;
+  if (checked) {
+    if (!selectedQueryIds.value.includes(queryId)) {
+      selectedQueryIds.value = [...selectedQueryIds.value, queryId];
+    }
+  } else {
+    selectedQueryIds.value = selectedQueryIds.value.filter((id) => id !== queryId);
+  }
+}
+
+async function pushSelectedToCases() {
+  const rows = selectedLowScoreRows.value;
+  if (rows.length === 0) return;
+  pushing.value = true;
+  pushError.value = "";
+  const body: {
+    queries: string[];
+    max_score?: number;
+    symptom_tag?: string;
+  } = { queries: rows.map((row) => row.query) };
+  const maxScore = Number(maxScoreInput.value);
+  if (Number.isFinite(maxScore)) body.max_score = maxScore;
+  const symptomTag = symptomTagInput.value.trim();
+  if (symptomTag) body.symptom_tag = symptomTag;
+  try {
+    const result = await evalApi.pushToCases(roundId.value, body);
+    pushResult.value = result;
+    const clusterText = result.cluster_ids.join(", ");
+    const message = t("eval.roundDetail.lowScore.pushDone", { count: result.pushed });
+    ElMessage.success(clusterText ? `${message} (${clusterText})` : message);
+  } catch {
+    pushError.value = t("eval.roundDetail.lowScore.pushFailed");
+    ElMessage.error(pushError.value);
+  } finally {
+    pushing.value = false;
+  }
+}
+
+async function exportQuerySet() {
+  const rows =
+    selectedLowScoreRows.value.length > 0
+      ? selectedLowScoreRows.value
+      : lowScore.value.queries ?? [];
+  const payload = {
+    source_round_id: roundId.value,
+    project_id: detail.value?.round.project_id ?? null,
+    queries: rows.map((row) => ({
+      query: row.query,
+      query_hash: row.query_hash,
+      category: row.category ?? null,
+      daily_pv: row.daily_pv ?? null,
+      avg_score: row.avg_score,
+      symptom_tags: row.symptom_tags,
+    })),
+  };
+  querySetPayload.value = payload;
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+    ElMessage.success(t("eval.roundDetail.lowScore.exportDone", { count: rows.length }));
+  } catch {
+    ElMessage.error(t("eval.roundDetail.lowScore.exportFailed"));
+  }
+}
+
+async function onBaselineChange() {
+  const id = baselineRoundId.value;
+  if (!id) {
+    baselineDetail.value = null;
+    baselineJudgments.value = [];
+    return;
+  }
+  try {
+    const response = await evalApi.getRound(id);
+    baselineDetail.value = response;
+    baselineJudgments.value = response.judgments ?? [];
+  } catch {
+    baselineDetail.value = null;
+    baselineJudgments.value = [];
+  }
+}
+
+function exportMetricsJson() {
+  downloadTextFile(
+    `round-${roundId.value}-metrics.json`,
+    JSON.stringify(
+      {
+        round_id: roundId.value,
+        baseline_round_id: baselineRoundId.value || null,
+        k: currentMetrics.value.k,
+        current: currentMetrics.value,
+        baseline: baselineRoundId.value ? baselineMetrics.value : null,
+        generated_at: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+    "application/json",
+  );
+}
+
+function exportMetricsCsv() {
+  const lines = [
+    "metric,current,baseline,delta",
+    [
+      "ndcg@10",
+      currentMetrics.value.ndcg.toFixed(4),
+      baselineRoundId.value ? baselineMetrics.value.ndcg.toFixed(4) : "",
+      baselineRoundId.value
+        ? (currentMetrics.value.ndcg - baselineMetrics.value.ndcg).toFixed(4)
+        : "",
+    ].join(","),
+    [
+      "precision@10",
+      currentMetrics.value.precision.toFixed(4),
+      baselineRoundId.value ? baselineMetrics.value.precision.toFixed(4) : "",
+      baselineRoundId.value
+        ? (currentMetrics.value.precision - baselineMetrics.value.precision).toFixed(4)
+        : "",
+    ].join(","),
+    [
+      "mrr@10",
+      currentMetrics.value.mrr.toFixed(4),
+      baselineRoundId.value ? baselineMetrics.value.mrr.toFixed(4) : "",
+      baselineRoundId.value
+        ? (currentMetrics.value.mrr - baselineMetrics.value.mrr).toFixed(4)
+        : "",
+    ].join(","),
+  ];
+  downloadTextFile(`round-${roundId.value}-metrics.csv`, lines.join("\n"), "text/csv");
+}
+
+function openSerpCompare(row: unknown) {
+  const queryId = (row as { query_id?: string }).query_id;
+  serpQuery.value =
+    detail.value?.queries.find((query) => query.id === queryId) ?? null;
+  serpModalVisible.value = true;
+}
+
+function openDrilldown(row: unknown) {
+  const queryId = (row as { query_id?: string }).query_id;
+  const query = detail.value?.queries.find((entry) => entry.id === queryId) ?? null;
+  drilldownQueryId.value = query?.id ?? null;
+  if (query) {
+    for (const item of query.items) {
+      const resolved = resolveItemJudgment(item.id, judgments.value);
+      manualGrades[item.id] = String(resolved.grade ?? 1);
+      manualReasons[item.id] = resolved.reason ?? "";
+    }
+  }
+  drawerVisible.value = true;
+}
+
+function itemResolved(item: EvalItem) {
+  return resolveItemJudgment(item.id, judgments.value);
+}
+
+function llmJudgmentFor(itemId: string): EvalJudgment | null {
+  const matches = judgments.value.filter(
+    (judgment) => judgment.item_row_id === itemId && judgment.source === "llm",
+  );
+  return matches[matches.length - 1] ?? null;
+}
+
+async function submitManualJudgment(item: EvalItem) {
+  const grade = Number(manualGrades[item.id]);
+  if (!Number.isInteger(grade)) return;
+  const reason = (manualReasons[item.id] ?? "").trim();
+  manualSubmitting.value = item.id;
+  try {
+    await evalApi.submitJudgment({
+      round_id: roundId.value,
+      item_row_id: item.id,
+      grade,
+      reason: reason || null,
+      source: "human",
+    });
+    ElMessage.success(t("eval.roundDetail.drilldown.manualDone"));
+    await loadDetail();
+  } catch {
+    ElMessage.error(t("eval.roundDetail.drilldown.manualFailed"));
+  } finally {
+    manualSubmitting.value = null;
+  }
+}
+
+onMounted(async () => {
+  await loadDetail();
+  if (!loadError.value) {
+    void loadRelated();
+    void refreshLowScore();
+    void refreshInsights();
+  }
+});
+
+onBeforeUnmount(stopPolling);
+</script>
+
+<template>
+  <div class="sl-stack" data-test="eval-round-detail-page">
+    <PageHeader
+      :eyebrow="t('eval.roundDetail.eyebrow')"
+      :title="detail?.round.name ?? t('eval.roundDetail.title')"
+      :subtitle="detail ? `${detail.round.id} · ${modeLabel(detail.round.mode)}` : ''"
+    >
+      <template v-if="detail" #meta>
+        <div class="sl-inline">
+          <StatusBadge :label="statusLabel(detail.round.status)" :tone="statusTone(detail.round.status)" />
+          <StatusBadge :label="modeLabel(detail.round.mode)" tone="accent" />
+        </div>
+      </template>
+      <template #actions>
+        <div class="sl-inline">
+          <RouterLink class="sl-button sl-button--ghost sl-button--sm" to="/eval/rounds">
+            {{ t("eval.roundDetail.backList") }}
+          </RouterLink>
+          <ElButton
+            :loading="preannotating"
+            data-test="round-preannotate"
+            @click="runPreannotate"
+          >
+            {{ preannotating ? t("eval.roundDetail.preannotating") : t("eval.roundDetail.preannotate") }}
+          </ElButton>
+          <ElButton
+            type="primary"
+            :loading="completing"
+            data-test="round-complete"
+            @click="completeRound"
+          >
+            {{ completing ? t("eval.roundDetail.completing") : t("eval.roundDetail.complete") }}
+          </ElButton>
+        </div>
+      </template>
+    </PageHeader>
+
+    <ErrorState
+      v-if="loadError"
+      :title="t('common.loadingFailed')"
+      :description="loadError"
+      :retry-label="t('common.retry')"
+      @retry="loadDetail"
+    />
+
+    <template v-else-if="detail">
+      <div v-if="activeStatus" class="sl-banner sl-banner--info" data-test="round-active-hint">
+        {{ t("eval.roundDetail.activeHint") }}
+      </div>
+
+      <ElTabs v-model="activeTab" data-test="round-detail-tabs">
+        <ElTabPane :label="t('eval.roundDetail.tabs.overview')" name="overview">
+          <div class="sl-stack">
+            <div class="sl-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
+              <MetricTile
+                :label="t('eval.roundDetail.kpi.totalQueries')"
+                :value="summary.totalQueries"
+                tone="accent"
+                data-test="kpi-total-queries"
+              />
+              <MetricTile
+                :label="t('eval.roundDetail.kpi.judged')"
+                :value="summary.judgedItems"
+                tone="info"
+                data-test="kpi-judged"
+              />
+              <MetricTile
+                :label="t('eval.roundDetail.kpi.avgGrade')"
+                :value="formatAverage(summary.averageGrade)"
+                tone="success"
+                data-test="kpi-avg-grade"
+              />
+              <MetricTile
+                :label="t('eval.roundDetail.kpi.lowScore')"
+                :value="lowScoreCount"
+                tone="warning"
+                data-test="kpi-low-score"
+              />
+            </div>
+
+            <section class="sl-card sl-stack">
+              <h2 class="sl-card__title">{{ t("eval.roundDetail.coverageTitle") }}</h2>
+              <CoverageBar
+                v-for="(source, index) in JUDGMENT_SOURCES"
+                :key="source"
+                :label="`${t(`eval.roundDetail.coverage.${source}`)} (${summary.sourceCounts[source] ?? 0})`"
+                :value="summary.sourceCounts[source] ?? 0"
+                :max="summary.totalJudgments || 1"
+                :tone="coverageTone(index)"
+                :data-test="`coverage-${source}`"
+              />
+            </section>
+
+            <section
+              v-if="detail.round.mode.includes('cascade')"
+              class="sl-card sl-stack"
+              data-test="round-cascade-funnel"
+            >
+              <CascadeFunnel
+                :title="t('eval.roundDetail.cascadeTitle')"
+                :stages="cascadeStages"
+              />
+            </section>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane :label="t('eval.roundDetail.tabs.insights')" name="insights">
+          <div class="sl-stack">
+            <section class="sl-card sl-stack">
+              <div class="sl-inline" style="justify-content: space-between">
+                <h2 class="sl-card__title">{{ t("eval.roundDetail.insights.title") }}</h2>
+                <ElButton
+                  size="small"
+                  :loading="insightsLoading"
+                  data-test="ai-insights-regenerate"
+                  @click="refreshInsights"
+                >
+                  {{
+                    insightsLoading
+                      ? t("eval.roundDetail.insights.regenerating")
+                      : t("eval.roundDetail.insights.regenerate")
+                  }}
+                </ElButton>
+              </div>
+              <p v-if="insightsError" class="sl-form-error" role="alert">{{ insightsError }}</p>
+              <AiInsightCard
+                v-if="insights"
+                :title="t('eval.roundDetail.insights.title')"
+                :summary="insights.summary"
+                :degradation-patterns="insights.degradation_patterns"
+                :recommended-actions="insights.recommended_actions"
+                :source="insightSource"
+                :loading="insightsLoading"
+                data-test="ai-insight-card"
+              />
+              <p v-else-if="!insightsLoading" class="sl-card__description">
+                {{ t("eval.roundDetail.insights.empty") }}
+              </p>
+            </section>
+
+            <section class="sl-card sl-stack">
+              <h2 class="sl-card__title">{{ t("eval.roundDetail.lowScore.title") }}</h2>
+              <div class="sl-inline" style="flex-wrap: wrap; align-items: flex-end">
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.roundDetail.lowScore.maxScore") }}</span>
+                  <input
+                    v-model="maxScoreInput"
+                    class="sl-input"
+                    type="number"
+                    step="0.1"
+                    data-test="low-score-max-score"
+                  />
+                </label>
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.roundDetail.lowScore.symptomTag") }}</span>
+                  <input
+                    v-model="symptomTagInput"
+                    class="sl-input"
+                    :placeholder="t('eval.roundDetail.lowScore.symptomTagPlaceholder')"
+                    data-test="low-score-symptom-tag"
+                  />
+                </label>
+                <ElButton data-test="low-score-apply" @click="refreshLowScore">
+                  {{ t("eval.roundDetail.lowScore.apply") }}
+                </ElButton>
+              </div>
+
+              <ElTable
+                :data="lowScore.queries ?? []"
+                v-loading="lowScoreLoading"
+                :empty-text="t('common.empty')"
+                row-key="query_id"
+                data-test="low-score-table"
+                style="width: 100%"
+              >
+                <ElTableColumn :label="t('eval.roundDetail.lowScore.colSelect')" width="70">
+                  <template #default="{ row }">
+                    <input
+                      type="checkbox"
+                      :checked="selectedQueryIds.includes(row.query_id)"
+                      :data-test="`low-score-select-${row.query_id}`"
+                      @change="onLowScoreSelect(row.query_id, $event)"
+                    />
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn :label="t('eval.roundDetail.lowScore.colQuery')" prop="query" min-width="150" />
+                <ElTableColumn :label="t('eval.roundDetail.lowScore.colAvgScore')" width="110">
+                  <template #default="{ row }">{{ Number(row.avg_score).toFixed(2) }}</template>
+                </ElTableColumn>
+                <ElTableColumn :label="t('eval.roundDetail.lowScore.colSymptomTags')" min-width="170">
+                  <template #default="{ row }">
+                    {{ (row.symptom_tags ?? []).join(", ") || "—" }}
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn :label="t('eval.roundDetail.lowScore.colZero')" width="100">
+                  <template #default="{ row }">
+                    {{ row.zero_result ? t("common.yes") : t("common.no") }}
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn :label="t('eval.roundDetail.lowScore.colReasons')" min-width="180">
+                  <template #default="{ row }">
+                    {{ (row.reasons ?? []).join("; ") || "—" }}
+                  </template>
+                </ElTableColumn>
+                <template #empty>
+                  <span>{{ t("eval.roundDetail.lowScore.empty") }}</span>
+                </template>
+              </ElTable>
+
+              <div class="sl-inline" style="flex-wrap: wrap">
+                <ElButton
+                  type="primary"
+                  :loading="pushing"
+                  :disabled="selectedLowScoreRows.length === 0"
+                  data-test="push-selected-cases"
+                  @click="pushSelectedToCases"
+                >
+                  {{
+                    pushing
+                      ? t("eval.roundDetail.lowScore.pushing")
+                      : t("eval.roundDetail.lowScore.pushSelected")
+                  }}
+                </ElButton>
+                <ElButton data-test="export-query-set" @click="exportQuerySet">
+                  {{ t("eval.roundDetail.lowScore.exportQuerySet") }}
+                </ElButton>
+                <RouterLink
+                  v-if="querySetRoute"
+                  class="sl-button sl-button--secondary sl-button--sm"
+                  :to="querySetRoute"
+                  data-test="experiment-query-set-link"
+                >
+                  {{ t("eval.roundDetail.lowScore.openExperiment") }}
+                </RouterLink>
+              </div>
+
+              <p v-if="pushError" class="sl-form-error" role="alert">{{ pushError }}</p>
+              <div
+                v-if="pushResult"
+                class="sl-banner sl-banner--success sl-stack"
+                data-test="push-result"
+              >
+                <span>{{ t("eval.roundDetail.lowScore.pushDone", { count: pushResult.pushed }) }}</span>
+                <span v-if="pushResult.cluster_ids.length > 0">
+                  {{ t("eval.roundDetail.lowScore.pushClusters", { clusters: pushResult.cluster_ids.join(", ") }) }}
+                </span>
+                <RouterLink to="/cases/clusters" data-test="push-cases-link">
+                  {{ t("eval.roundDetail.lowScore.viewClusters") }}
+                </RouterLink>
+              </div>
+              <p v-if="querySetPayload" class="sl-field__hint" data-test="query-set-ready">
+                {{
+                  t("eval.roundDetail.lowScore.querySetReady", {
+                    count: (querySetPayload.queries as unknown[]).length,
+                  })
+                }}
+              </p>
+            </section>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane :label="t('eval.roundDetail.tabs.compare')" name="compare">
+          <div class="sl-stack">
+            <section class="sl-card sl-stack">
+              <div class="sl-inline" style="flex-wrap: wrap; align-items: flex-end">
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.roundDetail.compare.baseline") }}</span>
+                  <select
+                    v-model="baselineRoundId"
+                    class="sl-select"
+                    data-test="baseline-round-select"
+                    @change="onBaselineChange"
+                  >
+                    <option value="">{{ t("eval.roundDetail.compare.noBaseline") }}</option>
+                    <option v-for="round in availableBaselines" :key="round.id" :value="round.id">
+                      {{ round.name }}
+                    </option>
+                  </select>
+                </label>
+                <div class="sl-inline">
+                  <ElButton data-test="export-metrics-json" @click="exportMetricsJson">
+                    {{ t("eval.roundDetail.compare.exportJson") }}
+                  </ElButton>
+                  <ElButton data-test="export-metrics-csv" @click="exportMetricsCsv">
+                    {{ t("eval.roundDetail.compare.exportCsv") }}
+                  </ElButton>
+                </div>
+              </div>
+
+              <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+                <MetricTile
+                  :label="t('eval.roundDetail.compare.metricNdcg')"
+                  :value="formatMetric(currentMetrics.ndcg)"
+                  :hint="
+                    baselineRoundId
+                      ? t('eval.roundDetail.compare.delta', {
+                          delta: formatSigned(currentMetrics.ndcg - baselineMetrics.ndcg),
+                        })
+                      : t('eval.roundDetail.compare.deltaNone')
+                  "
+                  :tone="
+                    baselineRoundId && currentMetrics.ndcg < baselineMetrics.ndcg
+                      ? 'danger'
+                      : 'success'
+                  "
+                  data-test="metric-ndcg"
+                />
+                <MetricTile
+                  :label="t('eval.roundDetail.compare.metricPrecision')"
+                  :value="formatMetric(currentMetrics.precision)"
+                  :hint="
+                    baselineRoundId
+                      ? t('eval.roundDetail.compare.delta', {
+                          delta: formatSigned(currentMetrics.precision - baselineMetrics.precision),
+                        })
+                      : t('eval.roundDetail.compare.deltaNone')
+                  "
+                  tone="info"
+                  data-test="metric-precision"
+                />
+                <MetricTile
+                  :label="t('eval.roundDetail.compare.metricMrr')"
+                  :value="formatMetric(currentMetrics.mrr)"
+                  :hint="
+                    baselineRoundId
+                      ? t('eval.roundDetail.compare.delta', {
+                          delta: formatSigned(currentMetrics.mrr - baselineMetrics.mrr),
+                        })
+                      : t('eval.roundDetail.compare.deltaNone')
+                  "
+                  tone="accent"
+                  data-test="metric-mrr"
+                />
+              </div>
+              <span class="sl-field__hint">
+                {{ t("eval.roundDetail.compare.kHint", { k: currentMetrics.k }) }}
+              </span>
+            </section>
+
+            <ElTable
+              :data="comparisonRows"
+              :empty-text="t('eval.roundDetail.compare.empty')"
+              data-test="compare-table"
+              style="width: 100%"
+            >
+              <ElTableColumn :label="t('eval.roundDetail.compare.colQuery')" prop="query" min-width="160" />
+              <ElTableColumn :label="t('eval.roundDetail.compare.colCurrent')" width="120">
+                <template #default="{ row }">{{ formatAverage(row.currentAvg) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('eval.roundDetail.compare.colBaseline')" width="120">
+                <template #default="{ row }">{{ formatAverage(row.baselineAvg) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('eval.roundDetail.compare.colDelta')" width="100">
+                <template #default="{ row }">{{ formatSigned(row.delta, 2) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('eval.roundDetail.compare.colActions')" width="230">
+                <template #default="{ row }">
+                  <div class="sl-inline">
+                    <ElButton
+                      size="small"
+                      :data-test="`serp-compare-${row.query_id}`"
+                      @click="openSerpCompare(row)"
+                    >
+                      {{ t("eval.roundDetail.compare.serpCompare") }}
+                    </ElButton>
+                    <ElButton
+                      size="small"
+                      :data-test="`judgment-drilldown-${row.query_id}`"
+                      @click="openDrilldown(row)"
+                    >
+                      {{ t("eval.roundDetail.compare.drilldown") }}
+                    </ElButton>
+                  </div>
+                </template>
+              </ElTableColumn>
+            </ElTable>
+          </div>
+        </ElTabPane>
+      </ElTabs>
+    </template>
+
+    <ElDialog
+      v-model="serpModalVisible"
+      :title="t('eval.roundDetail.serp.title')"
+      width="860px"
+      :close-on-click-modal="false"
+    >
+      <div data-test="serp-diff-modal" class="sl-stack">
+        <DiffPanel
+          :title="serpQuery?.text ?? ''"
+          :before-label="t('eval.roundDetail.serp.beforeLabel')"
+          :after-label="t('eval.roundDetail.serp.afterLabel')"
+          :before="serpBaselineText"
+          :after="serpCurrentText"
+        />
+      </div>
+      <template #footer>
+        <ElButton data-test="serp-diff-close" @click="serpModalVisible = false">
+          {{ t("eval.roundDetail.serp.close") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDrawer
+      v-model="drawerVisible"
+      :title="t('eval.roundDetail.drilldown.title')"
+      size="560px"
+    >
+      <div class="sl-stack" data-test="judgment-drawer">
+        <p v-if="drilldownItems.length === 0" class="sl-card__description">
+          {{ t("eval.roundDetail.drilldown.empty") }}
+        </p>
+        <section
+          v-for="item in drilldownItems"
+          :key="item.id"
+          class="sl-card sl-stack"
+          :data-test="`drilldown-item-${item.id}`"
+        >
+          <header class="sl-inline" style="justify-content: space-between">
+            <strong>{{ item.rank }}. {{ item.title }}</strong>
+            <StatusBadge
+              :label="`${t('eval.roundDetail.drilldown.grade')}: ${itemResolved(item).grade ?? '—'}`"
+              :tone="(itemResolved(item).grade ?? 0) >= 2 ? 'success' : 'warning'"
+            />
+          </header>
+          <div class="sl-stack" style="gap: 4px">
+            <span>
+              {{ t("eval.roundDetail.drilldown.rank") }}: {{ item.rank }}
+            </span>
+            <span>
+              {{ t("eval.roundDetail.drilldown.titleCol") }}: {{ item.title }}
+            </span>
+            <span v-if="itemResolved(item).source">
+              {{ t("eval.roundDetail.drilldown.source") }}: {{ itemResolved(item).source }}
+            </span>
+            <span>
+              {{ t("eval.roundDetail.drilldown.judgeReason") }}:
+              {{ llmJudgmentFor(item.id)?.reason ?? t("eval.roundDetail.drilldown.none") }}
+            </span>
+            <span>
+              {{ t("eval.roundDetail.drilldown.confidence") }}:
+              {{
+                llmJudgmentFor(item.id)?.confidence !== null &&
+                llmJudgmentFor(item.id)?.confidence !== undefined
+                  ? llmJudgmentFor(item.id)?.confidence
+                  : t("eval.roundDetail.drilldown.none")
+              }}
+            </span>
+            <span>
+              {{ t("eval.roundDetail.drilldown.symptomTags") }}:
+              {{
+                (itemResolved(item).symptomTags ?? []).join(", ") ||
+                t("eval.roundDetail.drilldown.none")
+              }}
+            </span>
+          </div>
+
+          <div class="sl-card sl-stack">
+            <h4 class="sl-card__title">{{ t("eval.roundDetail.drilldown.manualTitle") }}</h4>
+            <div class="sl-form-grid">
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("eval.roundDetail.drilldown.manualGrade") }}</span>
+                <select
+                  v-model="manualGrades[item.id]"
+                  class="sl-select"
+                  :data-test="`manual-grade-${item.id}`"
+                >
+                  <option v-for="grade in gradeOptions" :key="grade" :value="String(grade)">
+                    {{ grade }}
+                  </option>
+                </select>
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("eval.roundDetail.drilldown.manualReason") }}</span>
+                <input
+                  v-model="manualReasons[item.id]"
+                  class="sl-input"
+                  :placeholder="t('eval.roundDetail.drilldown.manualReasonPlaceholder')"
+                  :data-test="`manual-reason-${item.id}`"
+                />
+              </label>
+            </div>
+            <div class="sl-inline">
+              <ElButton
+                size="small"
+                type="primary"
+                :loading="manualSubmitting === item.id"
+                :data-test="`manual-submit-${item.id}`"
+                @click="submitManualJudgment(item)"
+              >
+                {{
+                  manualSubmitting === item.id
+                    ? t("eval.roundDetail.drilldown.submitting")
+                    : t("eval.roundDetail.drilldown.manualSubmit")
+                }}
+              </ElButton>
+            </div>
+          </div>
+        </section>
+      </div>
+      <template #footer>
+        <ElButton @click="drawerVisible = false">
+          {{ t("eval.roundDetail.drilldown.close") }}
+        </ElButton>
+      </template>
+    </ElDrawer>
+  </div>
+</template>

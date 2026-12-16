@@ -444,6 +444,11 @@ export const evalApi = {
   getRound(id: string) {
     return apiRequest<EvalRoundDetail>(`/api/eval/rounds/${seg(id)}`);
   },
+  async getRoundJudgments(id: string) {
+    return unwrapItems<EvalJudgment>(
+      await apiRequest<ListResponse<EvalJudgment>>(`/api/eval/rounds/${seg(id)}/judgments`),
+    );
+  },
   completeRound(id: string, body: { low_score_max_score?: number } = {}) {
     return apiRequest<{
       round: EvalRound;
