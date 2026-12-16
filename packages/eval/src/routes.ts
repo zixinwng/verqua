@@ -36,6 +36,7 @@ import {
   createRound,
   getRound,
   getRoundRow,
+  listRoundJudgments,
   submitJudgment,
   type EvalRoundRow,
 } from "./rounds.js";
@@ -241,6 +242,14 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     const detail = await getRound(deps.db, tenant.id, c.req.param("id"));
     if (!detail) return c.json({ error: "not_found" }, 404);
     return c.json(detail);
+  });
+
+  app.get("/rounds/:id/judgments", async (c) => {
+    const tenant = c.get("tenant");
+    const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
+    if (!round) return c.json({ error: "not_found" }, 404);
+    const items = await listRoundJudgments(deps.db, tenant.id, round.id);
+    return c.json({ items, total: items.length });
   });
 
   app.post("/rounds/:id/complete", async (c) => {

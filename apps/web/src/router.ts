@@ -18,6 +18,7 @@ import OverviewPage from "./pages/OverviewPage.vue";
 import AutopilotPage from "./pages/AutopilotPage.vue";
 import EvalProjectsPage from "./pages/eval/EvalProjectsPage.vue";
 import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
+import EvalRoundDetailPage from "./pages/eval/EvalRoundDetailPage.vue";
 import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
 import CasesClustersPage from "./pages/cases/CasesClustersPage.vue";
 import CasesItemsPage from "./pages/cases/CasesItemsPage.vue";
@@ -72,6 +73,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "eval/rounds",
           name: "eval-rounds",
           component: EvalRoundsPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/rounds/:id",
+          name: "eval-round-detail",
+          component: EvalRoundDetailPage,
           meta: { module: "eval" },
         },
         {

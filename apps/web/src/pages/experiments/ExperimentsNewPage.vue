@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { experimentsApi } from "../../api/client";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AppInput from "../../ui-kit/AppInput.vue";
@@ -9,7 +9,31 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import { prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
+
+function parseImportedQuerySet(): unknown | null {
+  const raw = typeof route.query.query_set === "string" ? route.query.query_set : "";
+  if (!raw.trim()) return null;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    const queries = raw
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((query) => ({ query }));
+    return queries.length > 0 ? { queries } : null;
+  }
+}
+
+const importedQuerySet = ref<unknown | null>(parseImportedQuerySet());
+const importedQueryCount = computed(() => {
+  const value = importedQuerySet.value;
+  if (!value || typeof value !== "object") return 0;
+  const queries = (value as { queries?: unknown }).queries;
+  return Array.isArray(queries) ? queries.length : 0;
+});
 
 const goal = ref("");
 const plan = ref<Record<string, unknown> | null>(null);
@@ -45,6 +69,7 @@ async function createExperiment() {
       name: name.value.trim(),
       layer_id: layerId.value.trim(),
       ...(plan.value ? { plan: plan.value } : {}),
+      ...(importedQuerySet.value ? { query_set: importedQuerySet.value } : {}),
     });
     await router.push("/experiments/list");
   } catch {
@@ -62,6 +87,14 @@ async function createExperiment() {
       :title="t('experiments.new.title')"
       :subtitle="t('experiments.new.subtitle')"
     />
+    <section v-if="importedQuerySet" class="sl-card sl-stack" data-test="experiment-query-set">
+      <h2 class="sl-card__title">{{ t("experiments.new.querySetTitle") }}</h2>
+      <p class="sl-card__description">
+        {{ t("experiments.new.querySetLoaded", { count: importedQueryCount }) }}
+      </p>
+      <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(importedQuerySet) }}</pre>
+    </section>
+
     <section class="sl-card sl-stack">
       <p class="sl-card__description">{{ t("experiments.new.hint") }}</p>
       <label class="sl-field">

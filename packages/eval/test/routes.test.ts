@@ -331,4 +331,68 @@ describe("eval HTTP routes", () => {
     });
     expect(pushes).toHaveLength(1);
   });
+
+  it("exposes round judgments in round detail and via the judgments endpoint", async () => {
+    const projectRes = await app.request("/projects", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ name: "Judgment Read Project", grading_levels: 4 }),
+    });
+    const project = await jsonBody(projectRes);
+    const roundRes = await app.request(`/projects/${project.id as string}/rounds`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        name: "Judgment Read Round",
+        queries: [
+          {
+            query: "机械键盘",
+            items: [{ item_id: "sku_kb", title: "机械键盘", rank: 1 }],
+          },
+        ],
+      }),
+    });
+    const roundBody = await jsonBody(roundRes);
+    const roundId = (roundBody.round as { id: string }).id;
+    const queries = roundBody.queries as Array<{ items: Array<{ id: string }> }>;
+    const itemRowId = queries[0]!.items[0]!.id;
+
+    const judgmentRes = await app.request("/judgments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        round_id: roundId,
+        item_row_id: itemRowId,
+        grade: 1,
+        reason: "部分相关",
+      }),
+    });
+    expect(judgmentRes.status).toBe(201);
+
+    const detailRes = await app.request(`/rounds/${roundId}`, {
+      headers: auth(token),
+    });
+    expect(detailRes.status).toBe(200);
+    const detail = await jsonBody(detailRes);
+    const detailJudgments = detail.judgments as Array<Record<string, unknown>>;
+    expect(Array.isArray(detailJudgments)).toBe(true);
+    expect(detailJudgments).toHaveLength(1);
+    expect(detailJudgments[0]).toMatchObject({
+      round_id: roundId,
+      item_row_id: itemRowId,
+      grade: 1,
+      reason: "部分相关",
+    });
+
+    const judgmentsRes = await app.request(`/rounds/${roundId}/judgments`, {
+      headers: auth(token),
+    });
+    expect(judgmentsRes.status).toBe(200);
+    const judgmentsBody = await jsonBody(judgmentsRes);
+    expect(judgmentsBody.items).toHaveLength(1);
+    expect((judgmentsBody.items as Array<Record<string, unknown>>)[0]).toMatchObject({
+      item_row_id: itemRowId,
+      grade: 1,
+    });
+  });
 });

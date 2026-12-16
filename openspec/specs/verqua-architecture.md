@@ -1,6 +1,6 @@
 # Verqua Architecture Baseline
 
-> Status: Wave 6B (2026-12-16). This spec is the living source of truth for
+> Status: Wave 6C (2026-12-16). This spec is the living source of truth for
 > the 5-in-1 monorepo boundaries, table namespaces, internal event bus,
 > tenant-level module switches, dual-layer UI architecture and cross-module
 > data-flow contracts. Update it whenever those contracts change.
@@ -186,3 +186,23 @@ cache that could leak across tenants.
   suggestion/autopilot run; layer/running A/B experiment/telemetry events/
   guardrail alert). Each module checks for its own marker rows before inserting
   so repeated startups never duplicate data.
+- **Eval closed-loop UI (Wave 6C)**: `/eval/projects` manages project
+  `grading_levels` (2-5), `qc_ratio` (0-1), `fingerprint_fields` and
+  `symptom_tags_config` via create/edit dialog, with jump actions to rounds and
+  gates. `/eval/rounds` lists rounds across projects with filters, status/mode
+  badges and a 4-step `RoundCreateWizard` (`components/eval/RoundCreateWizard.vue`)
+  that parses multiline/CSV/JSON queries, selects a judging mode/provider,
+  submits `POST /projects/:id/rounds` and optionally triggers pre-annotation.
+  `/eval/rounds/:id` (`meta.module = "eval"`) provides Overview KPIs +
+  `CoverageBar` + cascade `CascadeFunnel`; AI insights (`POST
+  /rounds/:id/ai-insights`) + low-score triage (`GET /rounds/:id/low-score-queries`)
+  with push-to-cases and experiment `query_set` export; metrics comparison
+  (`NDCG@k`/`Precision@k`/`MRR@k`) against a baseline round with JSON/CSV
+  export, SERP side-by-side diff modal and judgment drilldown drawer with manual
+  judgment submission. The eval HTTP read model exposes judgments inside
+  `GET /rounds/:id` and via `GET /rounds/:id/judgments`. `/eval/gates` lists
+  real verdicts/status/source_ref/metrics, creates gate runs
+  (`POST /projects/:id/gates`) and polls gate detail drawers (`GET
+  /gates/:gate_run_id`) while work is in flight. Experiments new page consumes
+  the exported `query_set` query parameter and forwards it to experiment
+  creation.

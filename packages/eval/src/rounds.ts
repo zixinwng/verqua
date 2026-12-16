@@ -89,6 +89,7 @@ export interface EvalJudgment {
 export interface EvalRoundDetail {
   round: EvalRoundRow;
   queries: Array<EvalQueryRow & { items: EvalItemRow[] }>;
+  judgments: EvalJudgment[];
 }
 
 export interface RoundInputItem {
@@ -204,13 +205,30 @@ export async function getRound(
     round.config !== "{}" || queryIds.size > 0
       ? queries.filter((query) => queryIds.has(query.id))
       : queries;
+  const judgments = await listRoundJudgments(db, tenantId, roundId);
   return {
     round,
     queries: visibleQueries.map((query) => ({
       ...query,
       items: itemsByQuery.get(query.id) ?? [],
     })),
+    judgments,
   };
+}
+
+export async function listRoundJudgments(
+  db: PlatformDatabase,
+  tenantId: string,
+  roundId: string,
+): Promise<EvalJudgment[]> {
+  const round = await getRoundRow(db, tenantId, roundId);
+  if (!round) return [];
+  const rows = await db.all<EvalJudgmentRow>(
+    `SELECT id, tenant_id, round_id, query_id, item_row_id, source, grade, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at
+     FROM eval_judgments WHERE round_id = ? ORDER BY created_at ASC, id ASC`,
+    [roundId],
+  );
+  return rows.map(serializeJudgment);
 }
 
 export async function ensureQuery(
@@ -420,7 +438,7 @@ export async function createRound(
     round.id,
     tenantId,
   ]);
-  return { round, queries };
+  return { round, queries, judgments: [] };
 }
 
 export async function submitJudgment(

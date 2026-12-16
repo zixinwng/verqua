@@ -203,6 +203,7 @@ export interface EvalItem {
 export interface EvalRoundDetail {
   round: EvalRound;
   queries: Array<EvalQuery & { items: EvalItem[] }>;
+  judgments?: EvalJudgment[];
 }
 
 export interface EvalJudgment {
