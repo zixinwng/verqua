@@ -1,6 +1,6 @@
 # Verqua Architecture Baseline
 
-> Status: Wave 6A (2026-12-16). This spec is the living source of truth for
+> Status: Wave 6B (2026-12-16). This spec is the living source of truth for
 > the 5-in-1 monorepo boundaries, table namespaces, internal event bus,
 > tenant-level module switches, dual-layer UI architecture and cross-module
 > data-flow contracts. Update it whenever those contracts change.
@@ -174,3 +174,15 @@ cache that could leak across tenants.
 - **Typed API client**: `src/api/types.ts` carries exact backend DTOs and
   `src/api/client.ts` exposes the full Platform / Eval / Cases / Rules /
   Experiments endpoint surface.
+- **Admin full CRUD (Wave 6B)**: `pages/admin/*.vue` provides Element Plus
+  tables/dialogs/drawers for connectors, LLM providers, API tokens (one-time
+  plaintext token dialog), outbound webhooks, filtered/paginated audit logs and
+  tenant settings/module switches, combined with `ui-kit` page/state components
+  and centralized `zh-CN` copy.
+- **Idempotent demo business data (Wave 6B)**: `apps/api/src/seed.ts` seeds
+  rich linked demo data across Eval, Cases, Rules and Experiments (projects,
+  completed rounds, LLM judgments and gate metrics; badcase clusters/attributions
+  and AI merge suggestion; ruleset/rules/active+draft releases/blocklist/AI
+  suggestion/autopilot run; layer/running A/B experiment/telemetry events/
+  guardrail alert). Each module checks for its own marker rows before inserting
+  so repeated startups never duplicate data.
