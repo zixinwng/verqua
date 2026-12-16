@@ -1,16 +1,39 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { ElMessage } from "element-plus";
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { experimentsApi } from "../../api/client";
+import {
+  experimentsApi,
+  type ExperimentLayer,
+  type ExperimentPlanResult,
+} from "../../api/client";
+import { useAsyncData } from "../../composables/useAsyncData";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AppInput from "../../ui-kit/AppInput.vue";
+import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { prettyJson } from "../../utils/format";
+
+interface VariantDraft {
+  variant_key: string;
+  name: string;
+  weight: string;
+  is_control: boolean;
+  ruleset_version: string;
+}
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+
+const ASSIGNMENT_UNITS = ["user", "session", "query", "request"] as const;
+
+const routeRulesetVersion =
+  typeof route.query.ruleset_version === "string" ? route.query.ruleset_version : "";
+const routeClusterId =
+  typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
 
 function parseImportedQuerySet(): unknown | null {
   const raw = typeof route.query.query_set === "string" ? route.query.query_set : "";
@@ -27,29 +50,130 @@ function parseImportedQuerySet(): unknown | null {
   }
 }
 
-const importedQuerySet = ref<unknown | null>(parseImportedQuerySet());
+const initialQuerySet = parseImportedQuerySet();
 const importedQueryCount = computed(() => {
-  const value = importedQuerySet.value;
+  const value = initialQuerySet;
   if (!value || typeof value !== "object") return 0;
+  if (Array.isArray(value)) return value.length;
   const queries = (value as { queries?: unknown }).queries;
   return Array.isArray(queries) ? queries.length : 0;
 });
 
+const layersState = useAsyncData(() => experimentsApi.listLayers(), [] as ExperimentLayer[]);
+
 const goal = ref("");
-const plan = ref<Record<string, unknown> | null>(null);
-const name = ref("");
-const layerId = ref("");
+const rulesetVersion = ref(routeRulesetVersion);
+const primaryMetric = ref("");
+const planResult = ref<ExperimentPlanResult | null>(null);
 const planning = ref(false);
-const creating = ref(false);
 const planError = ref("");
+
+const layerId = ref("");
+const name = ref("");
+const description = ref("");
+const assignmentUnit = ref<(typeof ASSIGNMENT_UNITS)[number]>("user");
+const rangeStart = ref("0");
+const rangeEnd = ref("10000");
+const guardrailZeroResultMax = ref("");
+const querySetText = ref(initialQuerySet ? prettyJson(initialQuerySet) : "");
+const variants = ref<VariantDraft[]>([
+  {
+    variant_key: "control",
+    name: t("experiments.new.defaultControlName"),
+    weight: "50",
+    is_control: true,
+    ruleset_version: "",
+  },
+  {
+    variant_key: "treatment",
+    name: t("experiments.new.defaultTreatmentName"),
+    weight: "50",
+    is_control: false,
+    ruleset_version: "",
+  },
+]);
+const creating = ref(false);
 const createError = ref("");
 
-async function generatePlan() {
-  if (!goal.value.trim()) return;
-  planning.value = true;
-  planError.value = "";
+const parsedQuerySet = computed<{ ok: boolean; value: unknown }>(() => {
+  const raw = querySetText.value.trim();
+  if (!raw) return { ok: true, value: null };
   try {
-    plan.value = await experimentsApi.planExperiment({ goal: goal.value.trim() });
+    return { ok: true, value: JSON.parse(raw) as unknown };
+  } catch {
+    return { ok: false, value: null };
+  }
+});
+
+const queryTags = computed<string[]>(() => {
+  if (!parsedQuerySet.value.ok) return [];
+  const value = parsedQuerySet.value.value;
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) =>
+        typeof entry === "string"
+          ? entry
+          : entry && typeof entry === "object" && "query" in entry
+            ? String((entry as { query?: unknown }).query ?? "")
+            : "",
+      )
+      .filter(Boolean);
+  }
+  if (value && typeof value === "object") {
+    const queries = (value as { queries?: unknown }).queries;
+    if (Array.isArray(queries)) {
+      return queries
+        .map((entry) =>
+          typeof entry === "string"
+            ? entry
+            : entry && typeof entry === "object" && "query" in entry
+              ? String((entry as { query?: unknown }).query ?? "")
+              : "",
+        )
+        .filter(Boolean);
+    }
+  }
+  return [];
+});
+
+const plan = computed(() => planResult.value?.plan ?? null);
+
+function planSourceLabel(source: string): string {
+  return source === "llm"
+    ? t("experiments.new.planSourceLlm")
+    : t("experiments.new.planSourceHeuristic");
+}
+
+function planSourceTone(source: string): "accent" | "info" {
+  return source === "llm" ? "accent" : "info";
+}
+
+function unitLabel(unit: string): string {
+  const key = `experiments.new.units.${unit}`;
+  const translated = t(key);
+  return translated === key ? unit : translated;
+}
+
+function formatAnalysisValue(value: unknown): string {
+  if (value === null || value === undefined) return t("experiments.new.planNotSet");
+  return typeof value === "string" ? value : String(value);
+}
+
+async function generatePlan() {
+  planError.value = "";
+  const trimmedGoal = goal.value.trim();
+  if (!trimmedGoal) {
+    planError.value = t("experiments.new.goalRequired");
+    return;
+  }
+  planning.value = true;
+  try {
+    const body: { goal: string; ruleset_version?: string; primary_metric_id?: string } = {
+      goal: trimmedGoal,
+    };
+    if (rulesetVersion.value.trim()) body.ruleset_version = rulesetVersion.value.trim();
+    if (primaryMetric.value.trim()) body.primary_metric_id = primaryMetric.value.trim();
+    planResult.value = await experimentsApi.planExperiment(body);
   } catch {
     planError.value = t("experiments.new.planFailed");
   } finally {
@@ -57,20 +181,147 @@ async function generatePlan() {
   }
 }
 
+function applyPlan() {
+  const result = planResult.value;
+  if (!result) return;
+  const draft = result.plan;
+  name.value = draft.name;
+  description.value = draft.hypothesis;
+  assignmentUnit.value = ASSIGNMENT_UNITS.includes(
+    draft.assignment_unit as (typeof ASSIGNMENT_UNITS)[number],
+  )
+    ? (draft.assignment_unit as (typeof ASSIGNMENT_UNITS)[number])
+    : "user";
+  const share = Math.min(100, Math.max(1, draft.traffic_share));
+  rangeStart.value = "0";
+  rangeEnd.value = String(Math.round(share * 100));
+  guardrailZeroResultMax.value =
+    draft.guardrail_zero_result_max === null ? "" : String(draft.guardrail_zero_result_max);
+  variants.value = draft.variants.map((variant) => ({
+    variant_key: variant.key,
+    name: variant.name,
+    weight: String(variant.share),
+    is_control: variant.is_control,
+    ruleset_version: variant.ruleset_version ?? "",
+  }));
+  if (!layerId.value && layersState.data.value.length > 0) {
+    layerId.value = layersState.data.value[0]!.id;
+  }
+  if (!rulesetVersion.value) {
+    const treatment = draft.variants.find((variant) => variant.ruleset_version);
+    if (treatment?.ruleset_version) rulesetVersion.value = treatment.ruleset_version;
+  }
+  ElMessage.success(t("experiments.new.applyPlanDone"));
+}
+
+function addVariant() {
+  const nextIndex = variants.value.length + 1;
+  variants.value.push({
+    variant_key: `variant_${nextIndex}`,
+    name: `variant_${nextIndex}`,
+    weight: "0",
+    is_control: false,
+    ruleset_version: "",
+  });
+}
+
+function removeVariant(index: number) {
+  variants.value.splice(index, 1);
+}
+
+function setControl(index: number) {
+  variants.value = variants.value.map((variant, current) => ({
+    ...variant,
+    is_control: current === index,
+  }));
+}
+
+function validateForm(): { ok: true } | { ok: false; message: string } {
+  if (!name.value.trim()) {
+    return { ok: false, message: t("experiments.new.validation.nameRequired") };
+  }
+  if (!layerId.value.trim()) {
+    return { ok: false, message: t("experiments.new.validation.layerRequired") };
+  }
+  const start = Number(rangeStart.value);
+  const end = Number(rangeEnd.value);
+  if (
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end > 10000 ||
+    start >= end
+  ) {
+    return { ok: false, message: t("experiments.new.validation.rangeInvalid") };
+  }
+  if (guardrailZeroResultMax.value.trim() !== "") {
+    const threshold = Number(guardrailZeroResultMax.value);
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+      return { ok: false, message: t("experiments.new.validation.guardrailInvalid") };
+    }
+  }
+  if (!parsedQuerySet.value.ok) {
+    return { ok: false, message: t("experiments.new.querySetInvalid") };
+  }
+  if (variants.value.length === 0) {
+    return { ok: false, message: t("experiments.new.validation.variantRequired") };
+  }
+  const keys = new Set<string>();
+  for (const variant of variants.value) {
+    const key = variant.variant_key.trim();
+    if (!key) {
+      return { ok: false, message: t("experiments.new.validation.variantKeyRequired") };
+    }
+    if (keys.has(key)) {
+      return { ok: false, message: t("experiments.new.validation.variantDuplicateKey") };
+    }
+    keys.add(key);
+  }
+  const controls = variants.value.filter((variant) => variant.is_control).length;
+  if (controls !== 1) {
+    return { ok: false, message: t("experiments.new.validation.variantControlRequired") };
+  }
+  const weights = variants.value.map((variant) =>
+    variant.weight.trim() === "" ? Number.NaN : Number(variant.weight),
+  );
+  if (
+    weights.some((weight) => !Number.isFinite(weight) || weight < 0) ||
+    weights.reduce((sum, weight) => sum + weight, 0) <= 0
+  ) {
+    return { ok: false, message: t("experiments.new.validation.variantWeightInvalid") };
+  }
+  return { ok: true };
+}
+
 async function createExperiment() {
   createError.value = "";
-  if (!name.value.trim() || !layerId.value.trim()) {
-    createError.value = t("experiments.new.createFailed");
+  const validation = validateForm();
+  if (!validation.ok) {
+    createError.value = validation.message;
     return;
   }
   creating.value = true;
   try {
-    await experimentsApi.createExperiment({
-      name: name.value.trim(),
+    const guardrailText = guardrailZeroResultMax.value.trim();
+    const payload: Record<string, unknown> = {
       layer_id: layerId.value.trim(),
-      ...(plan.value ? { plan: plan.value } : {}),
-      ...(importedQuerySet.value ? { query_set: importedQuerySet.value } : {}),
-    });
+      name: name.value.trim(),
+      ...(description.value.trim() ? { description: description.value.trim() } : {}),
+      assignment_unit: assignmentUnit.value,
+      range_start: Number(rangeStart.value),
+      range_end: Number(rangeEnd.value),
+      guardrail_zero_result_max: guardrailText === "" ? null : Number(guardrailText),
+      ...(parsedQuerySet.value.value !== null ? { query_set: parsedQuerySet.value.value } : {}),
+      variants: variants.value.map((variant) => ({
+        variant_key: variant.variant_key.trim(),
+        name: variant.name.trim() || variant.variant_key.trim(),
+        weight: Number(variant.weight),
+        is_control: Boolean(variant.is_control),
+        ruleset_version: variant.ruleset_version.trim() || null,
+      })),
+    };
+    if (rulesetVersion.value.trim()) payload.ruleset_version = rulesetVersion.value.trim();
+    await experimentsApi.createExperiment(payload);
     await router.push("/experiments/list");
   } catch {
     createError.value = t("experiments.new.createFailed");
@@ -78,6 +329,8 @@ async function createExperiment() {
     creating.value = false;
   }
 }
+
+onMounted(layersState.run);
 </script>
 
 <template>
@@ -87,15 +340,24 @@ async function createExperiment() {
       :title="t('experiments.new.title')"
       :subtitle="t('experiments.new.subtitle')"
     />
-    <section v-if="importedQuerySet" class="sl-card sl-stack" data-test="experiment-query-set">
+
+    <section v-if="routeClusterId" class="sl-card sl-stack" data-test="experiment-cluster-context">
+      <span class="sl-field__hint">{{ t("experiments.new.clusterContext", { id: routeClusterId }) }}</span>
+    </section>
+
+    <section v-if="initialQuerySet" class="sl-card sl-stack" data-test="experiment-query-set">
       <h2 class="sl-card__title">{{ t("experiments.new.querySetTitle") }}</h2>
       <p class="sl-card__description">
         {{ t("experiments.new.querySetLoaded", { count: importedQueryCount }) }}
       </p>
-      <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(importedQuerySet) }}</pre>
+      <div v-if="queryTags.length > 0" class="sl-inline" style="flex-wrap: wrap">
+        <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
+      </div>
+      <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(initialQuerySet) }}</pre>
     </section>
 
     <section class="sl-card sl-stack">
+      <h2 class="sl-card__title">{{ t("experiments.new.planPlannerTitle") }}</h2>
       <p class="sl-card__description">{{ t("experiments.new.hint") }}</p>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("experiments.new.goalLabel") }}</span>
@@ -106,40 +368,275 @@ async function createExperiment() {
           data-test="experiment-goal"
         />
       </label>
+      <div class="sl-form-grid">
+        <AppInput
+          v-model="rulesetVersion"
+          :label="t('experiments.new.rulesetVersionLabel')"
+          :placeholder="t('experiments.new.rulesetVersionPlaceholder')"
+          test-id="experiment-ruleset-version"
+        />
+        <AppInput
+          v-model="primaryMetric"
+          :label="t('experiments.new.primaryMetricLabel')"
+          :placeholder="t('experiments.new.primaryMetricPlaceholder')"
+          test-id="experiment-primary-metric"
+        />
+      </div>
       <div class="sl-inline">
-        <AppButton variant="secondary" :loading="planning" test-id="experiment-plan-button" @click="generatePlan">
+        <AppButton
+          variant="secondary"
+          :loading="planning"
+          test-id="experiment-plan-button"
+          @click="generatePlan"
+        >
           {{ planning ? t("experiments.new.planning") : t("experiments.new.planAction") }}
         </AppButton>
       </div>
-      <p v-if="planError" class="sl-form-error" role="alert">{{ planError }}</p>
-      <div v-if="plan" class="sl-stack" data-test="experiment-plan-result">
-        <h2 class="sl-card__title">{{ t("experiments.new.planTitle") }}</h2>
-        <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(plan) }}</pre>
+      <p v-if="planError" class="sl-form-error" role="alert" data-test="experiment-plan-error">
+        {{ planError }}
+      </p>
+      <div v-if="planResult && plan" class="sl-stack" data-test="experiment-plan-result">
+        <AiInsightCard
+          :title="t('experiments.new.planTitle')"
+          :summary="plan.hypothesis"
+          :degradation-patterns="plan.risks"
+          :recommended-actions="plan.rationale"
+          :source="planResult.source"
+        >
+          <div class="sl-form-grid">
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.planSource") }}</span>
+              <div class="sl-inline">
+                <StatusBadge
+                  :label="`${planResult.source} · ${planSourceLabel(planResult.source)}`"
+                  :tone="planSourceTone(planResult.source)"
+                />
+              </div>
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.planHypothesis") }}</span>
+              <span>{{ plan.hypothesis }}</span>
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.planAssignmentUnit") }}</span>
+              <span>{{ plan.assignment_unit }} · {{ unitLabel(plan.assignment_unit) }}</span>
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.planTrafficShare") }}</span>
+              <span>{{ plan.traffic_share }}%</span>
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.planGuardrailZeroResult") }}</span>
+              <span>{{ formatAnalysisValue(plan.guardrail_zero_result_max) }}</span>
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.planPrimaryMetric") }}</span>
+              <span>{{ formatAnalysisValue(plan.primary_metric_id) }}</span>
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.planGuardrailMetrics") }}</span>
+              <span>{{ plan.guardrail_metric_ids.length ? plan.guardrail_metric_ids.join(", ") : t("experiments.new.planNotSet") }}</span>
+            </div>
+          </div>
+
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.new.planVariants") }}</span>
+            <div class="sl-inline" style="flex-wrap: wrap">
+              <StatusBadge
+                v-for="variant in plan.variants"
+                :key="variant.key"
+                :label="`${variant.key} · ${variant.name} · ${variant.share}%${variant.is_control ? ` · ${t('experiments.new.variantControlLabel')}` : ''}`"
+                :tone="variant.is_control ? 'info' : 'accent'"
+              />
+            </div>
+          </div>
+
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.new.planAnalysis") }}</span>
+            <div class="sl-inline" style="flex-wrap: wrap">
+              <span>{{ t("experiments.new.planAlpha") }}: {{ plan.analysis.alpha }}</span>
+              <span>{{ t("experiments.new.planPower") }}: {{ plan.analysis.power }}</span>
+              <span>{{ t("experiments.new.planMde") }}: {{ plan.analysis.mde_rel }}</span>
+              <span>{{ t("experiments.new.planVarianceReduction") }}: {{ plan.analysis.variance_reduction }}</span>
+              <span>{{ t("experiments.new.planMultipleTesting") }}: {{ plan.analysis.multiple_testing }}</span>
+            </div>
+          </div>
+        </AiInsightCard>
+        <div class="sl-inline">
+          <AppButton
+            variant="primary"
+            test-id="experiment-apply-plan"
+            @click="applyPlan"
+          >
+            {{ t("experiments.new.applyPlanAction") }}
+          </AppButton>
+        </div>
       </div>
     </section>
 
     <section class="sl-card sl-stack">
       <h2 class="sl-card__title">{{ t("experiments.new.createAction") }}</h2>
       <div class="sl-form-grid">
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.new.layerLabel") }}</span>
+          <select v-model="layerId" class="sl-select" data-test="experiment-layer">
+            <option value="">{{ t("experiments.new.layerPlaceholder") }}</option>
+            <option v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id">
+              {{ layer.name }}
+            </option>
+          </select>
+          <span v-if="layersState.loaded.value && layersState.data.value.length === 0" class="sl-field__hint">
+            {{ t("experiments.new.layerEmptyHint") }}
+          </span>
+        </label>
         <AppInput
           v-model="name"
           :label="t('experiments.new.nameLabel')"
           :placeholder="t('experiments.new.namePlaceholder')"
           test-id="experiment-name"
         />
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.new.descriptionLabel") }}</span>
+          <textarea
+            v-model="description"
+            class="sl-textarea"
+            :placeholder="t('experiments.new.descriptionPlaceholder')"
+            data-test="experiment-description"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.new.assignmentUnitLabel") }}</span>
+          <select v-model="assignmentUnit" class="sl-select" data-test="experiment-assignment-unit">
+            <option v-for="unit in ASSIGNMENT_UNITS" :key="unit" :value="unit">
+              {{ unitLabel(unit) }} ({{ unit }})
+            </option>
+          </select>
+        </label>
         <AppInput
-          v-model="layerId"
-          :label="t('experiments.new.layerLabel')"
-          :placeholder="t('experiments.new.layerPlaceholder')"
-          test-id="experiment-layer"
+          v-model="rangeStart"
+          type="number"
+          :label="t('experiments.new.rangeStartLabel')"
+          test-id="experiment-range-start"
         />
-        <AppButton variant="primary" :loading="creating" test-id="experiment-create-button" @click="createExperiment">
-          {{ creating ? t("experiments.new.creating") : t("experiments.new.createAction") }}
-        </AppButton>
+        <AppInput
+          v-model="rangeEnd"
+          type="number"
+          :label="t('experiments.new.rangeEndLabel')"
+          test-id="experiment-range-end"
+        />
+        <AppInput
+          v-model="guardrailZeroResultMax"
+          :label="t('experiments.new.guardrailZeroResultMaxLabel')"
+          :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
+          test-id="experiment-guardrail-zero-result-max"
+        />
       </div>
+
+      <label class="sl-field">
+        <span class="sl-field__label">{{ t("experiments.new.querySetLabel") }}</span>
+        <textarea
+          v-model="querySetText"
+          class="sl-textarea"
+          :placeholder="t('experiments.new.querySetPlaceholder')"
+          data-test="experiment-query-set"
+        />
+        <span v-if="!parsedQuerySet.ok" class="sl-form-error">{{ t("experiments.new.querySetInvalid") }}</span>
+      </label>
+      <div v-if="queryTags.length > 0" class="sl-inline" style="flex-wrap: wrap">
+        <span class="sl-field__label">{{ t("experiments.new.querySetTags") }}:</span>
+        <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
+      </div>
+
+      <div class="sl-card sl-stack">
+        <div class="sl-inline" style="justify-content: space-between; align-items: center">
+          <h3 class="sl-card__title">{{ t("experiments.new.variantsTitle") }}</h3>
+          <AppButton
+            variant="secondary"
+            size="sm"
+            test-id="experiment-add-variant"
+            @click="addVariant"
+          >
+            {{ t("experiments.new.addVariantAction") }}
+          </AppButton>
+        </div>
+        <p class="sl-card__description">{{ t("experiments.new.variantsHint") }}</p>
+        <div
+          v-for="(variant, index) in variants"
+          :key="index"
+          class="sl-card sl-stack"
+          :data-test="`experiment-variant-row-${index}`"
+        >
+          <div class="sl-form-grid">
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.variantKeyLabel") }}</span>
+              <input
+                v-model="variant.variant_key"
+                class="sl-input"
+                :data-test="`experiment-variant-key-${index}`"
+              />
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.variantNameLabel") }}</span>
+              <input
+                v-model="variant.name"
+                class="sl-input"
+                :data-test="`experiment-variant-name-${index}`"
+              />
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.variantWeightLabel") }}</span>
+              <input
+                v-model="variant.weight"
+                class="sl-input"
+                type="number"
+                :data-test="`experiment-variant-weight-${index}`"
+              />
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.variantRulesetLabel") }}</span>
+              <input
+                v-model="variant.ruleset_version"
+                class="sl-input"
+                :data-test="`experiment-variant-ruleset-${index}`"
+              />
+            </label>
+            <label class="sl-inline" style="align-items: center; gap: 8px">
+              <input
+                type="radio"
+                name="experiment-control-variant"
+                :checked="variant.is_control"
+                :data-test="`experiment-variant-control-${index}`"
+                @change="setControl(index)"
+              />
+              <span>{{ t("experiments.new.variantControlLabel") }}</span>
+            </label>
+          </div>
+          <div class="sl-inline">
+            <AppButton
+              variant="danger"
+              size="sm"
+              :test-id="`experiment-variant-remove-${index}`"
+              @click="removeVariant(index)"
+            >
+              {{ t("experiments.new.removeVariantAction") }}
+            </AppButton>
+          </div>
+        </div>
+      </div>
+
       <p v-if="createError" class="sl-form-error" role="alert" data-test="experiment-create-error">
         {{ createError }}
       </p>
+      <div class="sl-inline">
+        <AppButton
+          variant="primary"
+          :loading="creating"
+          test-id="experiment-create-button"
+          @click="createExperiment"
+        >
+          {{ creating ? t("experiments.new.creating") : t("experiments.new.createAction") }}
+        </AppButton>
+      </div>
     </section>
   </div>
 </template>

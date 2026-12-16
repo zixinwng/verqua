@@ -19,11 +19,13 @@ const props = withDefaults(
     defaultProjectId?: string;
     clusterId?: string;
     prefillQueries?: string[];
+    defaultName?: string;
   }>(),
   {
     defaultProjectId: "",
     clusterId: "",
     prefillQueries: () => [],
+    defaultName: "",
   },
 );
 
@@ -112,7 +114,7 @@ function applySample() {
 function resetForm() {
   step.value = 0;
   projectId.value = props.defaultProjectId || "";
-  name.value = "";
+  name.value = props.defaultName || "";
   rawQueries.value = "";
   mode.value = "llm_cascade";
   llmProviderId.value = "";

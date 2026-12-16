@@ -22,6 +22,8 @@ const wizardVisible = ref(false);
 const wizardClusterId = ref(
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "",
 );
+const wizardPrefillQueries = ref<string[]>([]);
+const wizardDefaultName = ref("");
 
 const projectFilter = ref(
   typeof route.query.project_id === "string" ? route.query.project_id : "",
@@ -35,10 +37,27 @@ watch(
 );
 
 watch(
-  () => route.query.cluster_id,
-  (value) => {
-    wizardClusterId.value = typeof value === "string" ? value : "";
-    if (wizardClusterId.value) wizardVisible.value = true;
+  [() => route.query.cluster_id, () => route.query.experiment_id],
+  ([clusterValue, experimentValue]) => {
+    if (typeof clusterValue === "string" && clusterValue) {
+      wizardClusterId.value = clusterValue;
+      wizardVisible.value = true;
+    }
+    if (typeof experimentValue === "string" && experimentValue) {
+      const rawQueries = typeof route.query.queries === "string" ? route.query.queries : "";
+      wizardPrefillQueries.value = rawQueries
+        .split("\n")
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+      const experimentName =
+        typeof route.query.experiment_name === "string" && route.query.experiment_name
+          ? route.query.experiment_name
+          : experimentValue;
+      wizardDefaultName.value = t("eval.roundWizard.experimentRoundName", {
+        name: experimentName,
+      });
+      wizardVisible.value = true;
+    }
   },
   { immediate: true },
 );
@@ -178,6 +197,8 @@ onMounted(loadAll);
       :projects="projectsState.data.value"
       :default-project-id="projectFilter"
       :cluster-id="wizardClusterId"
+      :prefill-queries="wizardPrefillQueries"
+      :default-name="wizardDefaultName"
     />
   </div>
 </template>

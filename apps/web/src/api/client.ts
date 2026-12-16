@@ -26,7 +26,9 @@ import type {
   Experiment,
   ExperimentAlert,
   ExperimentConclusionResponse,
+  ExperimentInterpretation,
   ExperimentLayer,
+  ExperimentPlanResult,
   ExperimentReport,
   ExperimentTelemetryIngestResult,
   ListResponse,
@@ -988,13 +990,23 @@ export const experimentsApi = {
     ruleset_version?: string;
     primary_metric_id?: string;
   }) {
-    return apiRequest<Record<string, unknown>>("/api/experiments/ai/plan", {
+    return apiRequest<ExperimentPlanResult>("/api/experiments/ai/plan", {
       method: "POST",
       body,
     });
   },
-  interpretConclusion(body: Record<string, unknown>) {
-    return apiRequest<Record<string, unknown>>("/api/experiments/ai/interpret", {
+  interpretConclusion(body: {
+    deterministic: {
+      type: string;
+      variant_key?: string;
+      reason?: string;
+      text?: string;
+    };
+    guardrail_breached?: boolean;
+    srm_breached?: boolean;
+    underpowered?: boolean;
+  }) {
+    return apiRequest<ExperimentInterpretation>("/api/experiments/ai/interpret", {
       method: "POST",
       body,
     });

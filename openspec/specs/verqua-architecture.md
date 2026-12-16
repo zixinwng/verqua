@@ -1,6 +1,6 @@
 # Verqua Architecture Baseline
 
-> Status: Wave 6D (2026-12-16). This spec is the living source of truth for
+> Status: Wave 6E (2026-12-16). This spec is the living source of truth for
 > the 5-in-1 monorepo boundaries, table namespaces, internal event bus,
 > tenant-level module switches, dual-layer UI architecture and cross-module
 > data-flow contracts. Update it whenever those contracts change.
@@ -254,3 +254,43 @@ cache that could leak across tenants.
     `rules.ruleset.published` / `rules.ruleset.rolled_back` payloads so
     `cases` links and transitions the source cluster; `cases` cluster list
     supports the four attention queues.
+
+- **Experiments AI closed-loop UI (Wave 6E)**:
+  - `/experiments/list` adds an experiment-layer drawer (`GET /layers`,
+    `POST /layers` with `name`/`description`/`salt`), layer filter select and
+    an experiments table with status badge, layer name, traffic range
+    (`range_start`-`range_end`), decision badge, draft-only start action
+    (`POST /experiments/:id/start`) and links to `/experiments/:id`.
+  - `/experiments/new` accepts `ruleset_version`, `query_set` and
+    `cluster_id` route query params. The AI planner takes a goal, optional
+    `ruleset_version` and `primary_metric_id`, calls `POST /ai/plan`, renders
+    `AiInsightCard` with source/hypothesis/assignment unit/traffic share/
+    variants/zero-result guardrail threshold/analysis parameters/rationale/
+    risks, and "Apply AI Plan to Form" populates the creation form. The
+    validated form posts `POST /experiments` with required `layer_id`
+    dropdown (from `GET /layers`), name/description, assignment unit,
+    traffic range, zero-result guardrail threshold, query-set JSON/tags and
+    a dynamic variants editor defaulting to `control`/`treatment` at 50/50,
+    enforcing non-empty variants, unique keys and exactly one control,
+    with optional per-variant `ruleset_version`.
+  - `/experiments/:id` (`meta.module = "experiments"`) shows header status
+    badge, start and refresh actions; report KPIs via `MetricTile` and a
+    variant comparison table from `GET /experiments/:id/report` (impressions,
+    clicks, CTR, conversions, conversion rate, `guardrail_zero_result`
+    state) plus `suggested_conclusion` summary; guardrail alerts from
+    `GET /experiments/:id/alerts` (`alert_type`, `severity`, `variant_key`,
+    `message`, `suggested_conclusion`); an `AiInsightCard` conclusion
+    interpreter calling `POST /ai/interpret` with deterministic report flags
+    (`guardrail_breached`, `srm_breached`, `underpowered`) and an "Adopt
+    Recommendation" action that prefills the human-confirmed conclusion
+    dialog; `POST /experiments/:id/conclusions` requires `reason`, sends
+    `human_confirmed: true`, optional `evidence` JSON and `cluster_ids`
+    (embedded in `evidence.cluster_ids` and top-level) so Cases transitions
+    linked clusters; and a button sending experiment/guardrail/query context
+    to `/eval/rounds` to open `RoundCreateWizard` with prefilled queries and
+    verification round name.
+  - `/experiments/guardrails` renders `alert_type` correctly alongside
+    experiment name links to `/experiments/:id`, severity badge,
+    `variant_key`, `message` and `suggested_conclusion`.
+  - `RoundCreateWizard` gains optional `defaultName` and `prefillQueries`
+    props so Eval rounds can be prefilled from experiment guardrail context.
