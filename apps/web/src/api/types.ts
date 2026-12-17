@@ -1122,3 +1122,94 @@ export interface GatewayNode {
   created_at: string;
   status: "online" | "stale";
 }
+
+
+/* ------------------------------------------------------------------ */
+/* Eval Gold Labels, Calibration, Blind Review & QC                    */
+/* ------------------------------------------------------------------ */
+
+export interface EvalGoldLabel {
+  id: string;
+  project_id: string;
+  query_id: string;
+  query: string | null;
+  item_id: string;
+  grade: number;
+  fingerprint: string | null;
+  symptom_tags: string[];
+  source: string;
+  version: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalCalibrationRun {
+  id: string;
+  tenant_id?: string;
+  project_id: string;
+  model: string;
+  llm_config_id: string | null;
+  status: string;
+  kappa: number | null;
+  ece: number | null;
+  accuracy: number | null;
+  confusion_matrix: number[][];
+  passed: boolean;
+  kappa_threshold: number;
+  sample_count: number;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface BlindPairItem {
+  item_id: string;
+  title: string;
+  category: string | null;
+  image_url: string | null;
+  price: string | null;
+  rank: number;
+}
+
+export interface BlindPair {
+  pair_id: string;
+  query_id: string;
+  query: string;
+  side_a: { items: BlindPairItem[] };
+  side_b: { items: BlindPairItem[] };
+}
+
+export interface BlindPairsResponse {
+  round_id: string;
+  baseline_round_id: string;
+  pairs: BlindPair[];
+  items: BlindPair[];
+  votes: Array<{
+    id: string;
+    pair_id: string;
+    query_id: string;
+    vote: "A" | "B" | "tie";
+    voter_id?: string | null;
+    created_at: string;
+  }>;
+}
+
+export interface QcDisagreement {
+  item_row_id: string;
+  query_id: string;
+  human_grade: number;
+  qc_grade: number;
+  human_reason: string | null;
+  qc_reason: string | null;
+  human_annotator_id: string | null;
+  qc_annotator_id: string | null;
+}
+
+export interface QcSummary {
+  round_id: string;
+  total_qc_items: number;
+  agreed_count: number;
+  agreement_rate: number;
+  disagreements: QcDisagreement[];
+}

@@ -47,6 +47,10 @@ import type {
   SandboxPreviewResult,
   Tenant,
   UserRole,
+  EvalGoldLabel,
+  EvalCalibrationRun,
+  BlindPairsResponse,
+  QcSummary,
   TenantMember,
   ProjectMember,
   ProjectRole,
@@ -779,56 +783,67 @@ export const evalApi = {
   getGate(gateRunId: string) {
     return apiRequest<EvalGateRun>(`/api/eval/gates/${seg(gateRunId)}`);
   },
-  listGoldLabels(projectId: string) {
-    return apiRequest<{ items: Array<Record<string, unknown>> }>(
-      `/api/eval/projects/${seg(projectId)}/gold-labels`,
+  async listGoldLabels(projectId: string) {
+    return unwrapItems<EvalGoldLabel>(
+      await apiRequest<ListResponse<EvalGoldLabel>>(
+        `/api/eval/projects/${seg(projectId)}/gold-labels`,
+      ),
     );
   },
-  upsertGoldLabels(projectId: string, body: Record<string, unknown>) {
-    return apiRequest<Record<string, unknown>>(
+  upsertGoldLabels(
+    projectId: string,
+    body: { items?: Array<Record<string, unknown>>; labels?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>,
+  ) {
+    return apiRequest<{ items: EvalGoldLabel[]; upserted: number }>(
       `/api/eval/projects/${seg(projectId)}/gold-labels`,
       { method: "POST", body },
     );
   },
   deleteGoldLabel(projectId: string, labelId: string) {
-    return apiRequest<{ deleted: boolean }>(
+    return apiRequest<{ id: string; deleted: boolean }>(
       `/api/eval/projects/${seg(projectId)}/gold-labels/${seg(labelId)}`,
       { method: "DELETE" },
     );
   },
-  listCalibrations(projectId: string) {
-    return apiRequest<{ items: Array<Record<string, unknown>> }>(
-      `/api/eval/projects/${seg(projectId)}/calibrations`,
+  async listCalibrations(projectId: string) {
+    return unwrapItems<EvalCalibrationRun>(
+      await apiRequest<ListResponse<EvalCalibrationRun>>(
+        `/api/eval/projects/${seg(projectId)}/calibrations`,
+      ),
     );
   },
   runCalibration(projectId: string, body: Record<string, unknown> = {}) {
-    return apiRequest<Record<string, unknown>>(
+    return apiRequest<EvalCalibrationRun>(
       `/api/eval/projects/${seg(projectId)}/calibrations`,
       { method: "POST", body },
     );
   },
   getBlindPairs(roundId: string, baselineRoundId?: string) {
-    return apiRequest<Record<string, unknown>>(
+    return apiRequest<BlindPairsResponse>(
       `/api/eval/rounds/${seg(roundId)}/blind-pairs`,
       { query: baselineRoundId ? { baseline_round_id: baselineRoundId } : undefined },
     );
   },
-  submitBlindVote(roundId: string, body: Record<string, unknown>) {
-    return apiRequest<Record<string, unknown>>(
+  submitBlindVote(
+    roundId: string,
+    body: { pair_id?: string; query_id?: string; vote: "A" | "B" | "tie" },
+  ) {
+    return apiRequest<{ recorded: boolean; vote: Record<string, unknown> }>(
       `/api/eval/rounds/${seg(roundId)}/blind-votes`,
       { method: "POST", body },
     );
   },
   getQcSummary(roundId: string) {
-    return apiRequest<Record<string, unknown>>(
-      `/api/eval/rounds/${seg(roundId)}/qc-summary`,
-    );
+    return apiRequest<QcSummary>(`/api/eval/rounds/${seg(roundId)}/qc-summary`);
   },
-  arbitrate(roundId: string, body: Record<string, unknown>) {
-    return apiRequest<Record<string, unknown>>(
-      `/api/eval/rounds/${seg(roundId)}/arbitrate`,
-      { method: "POST", body },
-    );
+  arbitrate(
+    roundId: string,
+    body: { item_row_id: string; grade: number; reason?: string | null; annotator_id?: string | null },
+  ) {
+    return apiRequest<EvalJudgment>(`/api/eval/rounds/${seg(roundId)}/arbitrate`, {
+      method: "POST",
+      body,
+    });
   },
 };
 

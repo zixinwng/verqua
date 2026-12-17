@@ -22,6 +22,7 @@ import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
 import EvalRoundDetailPage from "./pages/eval/EvalRoundDetailPage.vue";
 import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
 import EvalQuerySetsPage from "./pages/eval/EvalQuerySetsPage.vue";
+import EvalCalibrationPage from "./pages/eval/EvalCalibrationPage.vue";
 import CasesClustersPage from "./pages/cases/CasesClustersPage.vue";
 import CasesClusterDetailPage from "./pages/cases/CasesClusterDetailPage.vue";
 import CasesItemsPage from "./pages/cases/CasesItemsPage.vue";
@@ -103,6 +104,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "eval/query-sets",
           name: "eval-query-sets",
           component: EvalQuerySetsPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/calibration",
+          name: "eval-calibration",
+          component: EvalCalibrationPage,
           meta: { module: "eval" },
         },
         {

@@ -41,6 +41,21 @@ import {
   submitJudgment,
   type EvalRoundRow,
 } from "./rounds.js";
+import {
+  deleteGoldLabel,
+  listGoldLabels,
+  upsertGoldLabels,
+} from "./gold-labels.js";
+import {
+  listCalibrationRuns,
+  runGoldLabelCalibration,
+} from "./calibration.js";
+import {
+  arbitrateRoundItem,
+  buildBlindPairs,
+  getQcSummary,
+  recordBlindVote,
+} from "./blind-qc.js";
 
 export interface EvalPushToCasesInput {
   tenantId: string;
@@ -574,6 +589,188 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     if (!project) return c.json({ error: "not_found" }, 404);
     const items = await listGateRuns(deps.db, tenant.id, project.id);
     return c.json({ items, total: items.length });
+  });
+
+  /* --------------------- Gold labels & calibration -------------------- */
+
+  app.get("/projects/:id/gold-labels", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const items = await listGoldLabels(deps.db, tenant.id, project.id);
+    return c.json({ items, total: items.length });
+  });
+
+  app.post("/projects/:id/gold-labels", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+    }
+    try {
+      const result = await upsertGoldLabels(
+        deps.db,
+        tenant.id,
+        project.id,
+        body,
+        deps.now ? { now: deps.now() } : {},
+      );
+      return c.json(result, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.delete("/projects/:id/gold-labels/:labelId", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const labelId = c.req.param("labelId");
+    const deleted = await deleteGoldLabel(deps.db, tenant.id, project.id, labelId);
+    if (!deleted) return c.json({ error: "not_found" }, 404);
+    return c.json({ id: labelId, deleted: true });
+  });
+
+  app.get("/projects/:id/calibrations", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const items = await listCalibrationRuns(deps.db, tenant.id, project.id);
+    return c.json({ items, total: items.length });
+  });
+
+  app.post("/projects/:id/calibrations", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const body = (await readJson(c)) ?? {};
+    const llmConfigId =
+      typeof body.llm_config_id === "string"
+        ? body.llm_config_id
+        : typeof body.llmConfigId === "string"
+          ? body.llmConfigId
+          : null;
+    try {
+      const resolved = await resolveEvalLlmClient(deps.db, tenant.id, {
+        llmClient: deps.llmClient,
+        ...(deps.encryptionKey ? { encryptionKey: deps.encryptionKey } : {}),
+        llmConfigId,
+      });
+      const threshold =
+        typeof body.kappa_threshold === "number"
+          ? body.kappa_threshold
+          : typeof body.kappaThreshold === "number"
+            ? body.kappaThreshold
+            : deps.calibrationKappaThreshold;
+      const run = await runGoldLabelCalibration(deps.db, {
+        tenantId: tenant.id,
+        projectId: project.id,
+        llmClient: resolved.client,
+        llmConfigId: resolved.source === "llm" ? resolved.llmConfigId : null,
+        ...(threshold !== undefined ? { kappaThreshold: threshold } : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json(run, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  /* -------------------- Blind review & QC arbitration ----------------- */
+
+  app.get("/rounds/:id/blind-pairs", async (c) => {
+    const tenant = c.get("tenant");
+    const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
+    if (!round) return c.json({ error: "not_found" }, 404);
+    const baselineRoundId = c.req.query("baseline_round_id");
+    if (!baselineRoundId) {
+      return c.json({ error: "invalid_request", field: "baseline_round_id" }, 400);
+    }
+    try {
+      const result = await buildBlindPairs(
+        deps.db,
+        tenant.id,
+        round.id,
+        baselineRoundId,
+      );
+      return c.json(result);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/rounds/:id/blind-votes", async (c) => {
+    const tenant = c.get("tenant");
+    const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
+    if (!round) return c.json({ error: "not_found" }, 404);
+    const body = (await readJson(c)) ?? {};
+    const actor = c.get("auth");
+    try {
+      const result = await recordBlindVote(deps.db, {
+        tenantId: tenant.id,
+        roundId: round.id,
+        ...(typeof body.query_id === "string" ? { queryId: body.query_id } : {}),
+        ...(typeof body.pair_id === "string" ? { pairId: body.pair_id } : {}),
+        vote: typeof body.vote === "string" ? body.vote : "",
+        voterId:
+          typeof body.voter_id === "string"
+            ? body.voter_id
+            : actor.userId ?? null,
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json(result, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.get("/rounds/:id/qc-summary", async (c) => {
+    const tenant = c.get("tenant");
+    const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
+    if (!round) return c.json({ error: "not_found" }, 404);
+    try {
+      return c.json(await getQcSummary(deps.db, tenant.id, round.id));
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/rounds/:id/arbitrate", async (c) => {
+    const tenant = c.get("tenant");
+    const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
+    if (!round) return c.json({ error: "not_found" }, 404);
+    const body = (await readJson(c)) ?? {};
+    const actor = c.get("auth");
+    const itemRowId =
+      typeof body.item_row_id === "string"
+        ? body.item_row_id
+        : typeof body.itemRowId === "string"
+          ? body.itemRowId
+          : "";
+    if (!itemRowId) {
+      return c.json({ error: "invalid_request", field: "item_row_id" }, 400);
+    }
+    try {
+      const judgment = await arbitrateRoundItem(deps.db, {
+        tenantId: tenant.id,
+        roundId: round.id,
+        itemRowId,
+        grade: body.grade as number,
+        reason: typeof body.reason === "string" ? body.reason : null,
+        annotatorId:
+          typeof body.annotator_id === "string"
+            ? body.annotator_id
+            : actor.userId ?? null,
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json(judgment, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
   });
 
   app.get("/gates/:gate_run_id", async (c) => {

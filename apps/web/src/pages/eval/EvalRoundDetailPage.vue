@@ -9,7 +9,7 @@ import {
   ElTabPane,
   ElTabs,
 } from "element-plus";
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
 import {
@@ -23,6 +23,8 @@ import {
   type EvalQuery,
   type EvalRound,
   type EvalRoundDetail,
+  type BlindPairsResponse,
+  type QcSummary,
 } from "../../api/client";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import CascadeFunnel from "../../ui-kit/CascadeFunnel.vue";
@@ -77,6 +79,19 @@ const querySetPayload = ref<Record<string, unknown> | null>(null);
 const baselineRoundId = ref("");
 const baselineDetail = ref<EvalRoundDetail | null>(null);
 const baselineJudgments = ref<EvalJudgment[]>([]);
+
+const blindBaselineRoundId = ref("");
+const blindPairs = ref<BlindPairsResponse | null>(null);
+const blindLoading = ref(false);
+const blindError = ref("");
+const blindVoting = ref<string | null>(null);
+
+const qcSummary = ref<QcSummary | null>(null);
+const qcLoading = ref(false);
+const qcError = ref("");
+const qcGrades = reactive<Record<string, string>>({});
+const qcReasons = reactive<Record<string, string>>({});
+const qcSubmitting = ref<string | null>(null);
 
 const serpModalVisible = ref(false);
 const serpQuery = ref<QueryWithItems | null>(null);
@@ -450,6 +465,106 @@ async function exportQuerySet() {
     ElMessage.error(t("eval.roundDetail.lowScore.exportFailed"));
   }
 }
+
+async function loadBlindPairs() {
+  blindError.value = "";
+  if (!blindBaselineRoundId.value) {
+    blindPairs.value = null;
+    return;
+  }
+  blindLoading.value = true;
+  try {
+    blindPairs.value = await evalApi.getBlindPairs(
+      roundId.value,
+      blindBaselineRoundId.value,
+    );
+  } catch {
+    blindError.value = t("eval.roundDetail.blind.loadFailed");
+  } finally {
+    blindLoading.value = false;
+  }
+}
+
+async function submitBlindVote(pairId: string, queryId: string, vote: "A" | "B" | "tie") {
+  blindVoting.value = `${pairId}:${vote}`;
+  try {
+    await evalApi.submitBlindVote(roundId.value, {
+      pair_id: pairId,
+      query_id: queryId,
+      vote,
+    });
+    if (blindPairs.value) {
+      blindPairs.value = {
+        ...blindPairs.value,
+        votes: [
+          ...blindPairs.value.votes,
+          {
+            id: `local-${Date.now()}`,
+            pair_id: pairId,
+            query_id: queryId,
+            vote,
+            created_at: new Date().toISOString(),
+          },
+        ],
+      };
+    }
+    ElMessage.success(t("eval.roundDetail.blind.voteSucceeded"));
+  } catch {
+    ElMessage.error(t("eval.roundDetail.blind.voteFailed"));
+  } finally {
+    blindVoting.value = null;
+  }
+}
+
+function latestVoteFor(queryId: string): string | null {
+  const votes = (blindPairs.value?.votes ?? []).filter((vote) => vote.query_id === queryId);
+  return votes.length > 0 ? votes[votes.length - 1]!.vote : null;
+}
+
+async function loadQcSummary() {
+  qcLoading.value = true;
+  qcError.value = "";
+  try {
+    const summary = await evalApi.getQcSummary(roundId.value);
+    qcSummary.value = summary;
+    for (const item of summary.disagreements ?? []) {
+      if (qcGrades[item.item_row_id] === undefined) {
+        qcGrades[item.item_row_id] = String(item.human_grade);
+      }
+      if (qcReasons[item.item_row_id] === undefined) {
+        qcReasons[item.item_row_id] = "";
+      }
+    }
+  } catch {
+    qcError.value = t("eval.roundDetail.qc.loadFailed");
+  } finally {
+    qcLoading.value = false;
+  }
+}
+
+async function submitArbitration(itemRowId: string) {
+  const grade = Number(qcGrades[itemRowId]);
+  if (!Number.isInteger(grade)) return;
+  qcSubmitting.value = itemRowId;
+  try {
+    await evalApi.arbitrate(roundId.value, {
+      item_row_id: itemRowId,
+      grade,
+      reason: (qcReasons[itemRowId] ?? "").trim() || null,
+    });
+    ElMessage.success(t("eval.roundDetail.qc.arbitrateSucceeded"));
+    await Promise.all([loadDetail(), loadQcSummary()]);
+  } catch {
+    ElMessage.error(t("eval.roundDetail.qc.arbitrateFailed"));
+  } finally {
+    qcSubmitting.value = null;
+  }
+}
+
+watch(activeTab, (tab) => {
+  if (tab === "blind") void loadBlindPairs();
+  if (tab === "qc") void loadQcSummary();
+});
 
 async function onBaselineChange() {
   const id = baselineRoundId.value;
@@ -979,6 +1094,199 @@ onBeforeUnmount(stopPolling);
                 </template>
               </ElTableColumn>
             </ElTable>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane :label="t('eval.roundDetail.tabs.blind')" name="blind">
+          <div class="sl-stack" data-test="blind-review-panel">
+            <section class="sl-card sl-stack">
+              <h2 class="sl-card__title">{{ t("eval.roundDetail.blind.title") }}</h2>
+              <p class="sl-card__description">{{ t("eval.roundDetail.blind.hint") }}</p>
+              <div class="sl-inline" style="flex-wrap: wrap; align-items: flex-end">
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.roundDetail.blind.baseline") }}</span>
+                  <select
+                    v-model="blindBaselineRoundId"
+                    class="sl-select"
+                    data-test="blind-baseline-select"
+                  >
+                    <option value="">{{ t("eval.roundDetail.blind.noBaseline") }}</option>
+                    <option v-for="round in availableBaselines" :key="round.id" :value="round.id">
+                      {{ round.name }}
+                    </option>
+                  </select>
+                </label>
+                <ElButton
+                  :loading="blindLoading"
+                  data-test="blind-load"
+                  @click="loadBlindPairs"
+                >
+                  {{
+                    blindLoading
+                      ? t("eval.roundDetail.blind.loading")
+                      : t("eval.roundDetail.blind.loadAction")
+                  }}
+                </ElButton>
+              </div>
+              <p v-if="blindError" class="sl-form-error" role="alert">{{ blindError }}</p>
+            </section>
+
+            <p v-if="blindPairs && blindPairs.pairs.length === 0" class="sl-field__hint">
+              {{ t("eval.roundDetail.blind.empty") }}
+            </p>
+            <section
+              v-for="pair in blindPairs?.pairs ?? []"
+              :key="pair.pair_id"
+              class="sl-card sl-stack"
+              :data-test="`blind-pair-${pair.query_id}`"
+            >
+              <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
+                <strong>{{ pair.query }}</strong>
+                <span v-if="latestVoteFor(pair.query_id)" class="sl-field__hint">
+                  {{ t("eval.roundDetail.blind.voted", { vote: latestVoteFor(pair.query_id) }) }}
+                </span>
+              </div>
+              <div class="sl-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+                <div class="sl-stack">
+                  <span class="sl-field__label">{{ t("eval.roundDetail.blind.sideA") }}</span>
+                  <ol class="sl-stack" style="margin: 0; padding-left: 18px">
+                    <li v-for="entry in pair.side_a.items" :key="entry.item_id">
+                      {{ entry.title }} <span class="sl-field__hint">({{ entry.item_id }})</span>
+                    </li>
+                  </ol>
+                </div>
+                <div class="sl-stack">
+                  <span class="sl-field__label">{{ t("eval.roundDetail.blind.sideB") }}</span>
+                  <ol class="sl-stack" style="margin: 0; padding-left: 18px">
+                    <li v-for="entry in pair.side_b.items" :key="entry.item_id">
+                      {{ entry.title }} <span class="sl-field__hint">({{ entry.item_id }})</span>
+                    </li>
+                  </ol>
+                </div>
+              </div>
+              <div class="sl-inline">
+                <ElButton
+                  :loading="blindVoting === `${pair.pair_id}:A`"
+                  :data-test="`blind-vote-A-${pair.query_id}`"
+                  @click="submitBlindVote(pair.pair_id, pair.query_id, 'A')"
+                >
+                  {{ t("eval.roundDetail.blind.voteA") }}
+                </ElButton>
+                <ElButton
+                  :loading="blindVoting === `${pair.pair_id}:B`"
+                  :data-test="`blind-vote-B-${pair.query_id}`"
+                  @click="submitBlindVote(pair.pair_id, pair.query_id, 'B')"
+                >
+                  {{ t("eval.roundDetail.blind.voteB") }}
+                </ElButton>
+                <ElButton
+                  :loading="blindVoting === `${pair.pair_id}:tie`"
+                  :data-test="`blind-vote-tie-${pair.query_id}`"
+                  @click="submitBlindVote(pair.pair_id, pair.query_id, 'tie')"
+                >
+                  {{ t("eval.roundDetail.blind.voteTie") }}
+                </ElButton>
+              </div>
+            </section>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane :label="t('eval.roundDetail.tabs.qc')" name="qc">
+          <div class="sl-stack" data-test="qc-arbitration-panel">
+            <section class="sl-card sl-stack">
+              <div class="sl-inline" style="justify-content: space-between">
+                <h2 class="sl-card__title">{{ t("eval.roundDetail.qc.title") }}</h2>
+                <ElButton
+                  size="small"
+                  :loading="qcLoading"
+                  data-test="qc-refresh"
+                  @click="loadQcSummary"
+                >
+                  {{ t("eval.roundDetail.qc.refreshAction") }}
+                </ElButton>
+              </div>
+              <p v-if="qcError" class="sl-form-error" role="alert">{{ qcError }}</p>
+              <div v-if="qcSummary" class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+                <MetricTile
+                  :label="t('eval.roundDetail.qc.totalQcItems')"
+                  :value="qcSummary.total_qc_items"
+                  tone="info"
+                  data-test="qc-total-items"
+                />
+                <MetricTile
+                  :label="t('eval.roundDetail.qc.agreedCount')"
+                  :value="qcSummary.agreed_count"
+                  tone="success"
+                  data-test="qc-agreed-count"
+                />
+                <MetricTile
+                  :label="t('eval.roundDetail.qc.agreementRate')"
+                  :value="`${(qcSummary.agreement_rate * 100).toFixed(1)}%`"
+                  tone="accent"
+                  data-test="qc-agreement-rate"
+                />
+              </div>
+            </section>
+
+            <section class="sl-card sl-stack" data-test="qc-disagreements">
+              <h3 class="sl-card__title">{{ t("eval.roundDetail.qc.disagreementsTitle") }}</h3>
+              <span
+                v-if="qcSummary && qcSummary.disagreements.length === 0"
+                class="sl-field__hint"
+              >
+                {{ t("eval.roundDetail.qc.noDisagreements") }}
+              </span>
+              <ElTable
+                v-if="qcSummary && qcSummary.disagreements.length > 0"
+                :data="qcSummary.disagreements"
+                style="width: 100%"
+              >
+                <ElTableColumn :label="t('eval.roundDetail.qc.colItem')" prop="item_row_id" min-width="140" />
+                <ElTableColumn :label="t('eval.roundDetail.qc.colHuman')" prop="human_grade" width="100" />
+                <ElTableColumn :label="t('eval.roundDetail.qc.colQc')" prop="qc_grade" width="100" />
+                <ElTableColumn :label="t('eval.roundDetail.qc.colReasons')" min-width="200">
+                  <template #default="{ row }">
+                    {{ row.human_reason ?? "—" }} / {{ row.qc_reason ?? "—" }}
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn :label="t('eval.roundDetail.qc.colArbitration')" min-width="320">
+                  <template #default="{ row }">
+                    <div class="sl-stack" style="gap: 6px">
+                      <div class="sl-inline" style="flex-wrap: wrap">
+                        <select
+                          v-model="qcGrades[row.item_row_id]"
+                          class="sl-select"
+                          :data-test="`qc-arbitrate-grade-${row.item_row_id}`"
+                        >
+                          <option v-for="grade in gradeOptions" :key="grade" :value="String(grade)">
+                            {{ grade }}
+                          </option>
+                        </select>
+                        <input
+                          v-model="qcReasons[row.item_row_id]"
+                          class="sl-input"
+                          :placeholder="t('eval.roundDetail.qc.arbitrateReasonPlaceholder')"
+                          :data-test="`qc-arbitrate-reason-${row.item_row_id}`"
+                        />
+                        <ElButton
+                          type="primary"
+                          size="small"
+                          :loading="qcSubmitting === row.item_row_id"
+                          :data-test="`qc-arbitrate-submit-${row.item_row_id}`"
+                          @click="submitArbitration(row.item_row_id)"
+                        >
+                          {{
+                            qcSubmitting === row.item_row_id
+                              ? t("eval.roundDetail.qc.arbitrating")
+                              : t("eval.roundDetail.qc.arbitrateSubmit")
+                          }}
+                        </ElButton>
+                      </div>
+                    </div>
+                  </template>
+                </ElTableColumn>
+              </ElTable>
+            </section>
           </div>
         </ElTabPane>
       </ElTabs>

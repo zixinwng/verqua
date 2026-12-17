@@ -87,6 +87,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         icon: "Collection",
       },
       {
+        id: "eval-calibration",
+        to: "/eval/calibration",
+        labelKey: "nav.sidebar.eval.calibration",
+        icon: "DataAnalysis",
+      },
+      {
         id: "eval-gates",
         to: "/eval/gates",
         labelKey: "nav.sidebar.eval.gates",
