@@ -606,11 +606,12 @@ describe("Wave 6E experiments closed-loop flow", () => {
     expect(bodyText).toContain("零结果护栏触发：treatment 零结果率 12.00% 高于阈值 8.00%");
 
     const alertsText = wrapper.find('[data-test="experiment-alerts"]').text();
-    expect(alertsText).toContain("zero_result_guardrail");
-    expect(alertsText).toContain("critical");
+    expect(alertsText).toContain("零结果护栏告警");
+    expect(alertsText).toContain("严重");
     expect(alertsText).toContain("treatment");
     expect(alertsText).toContain("实验组零结果率 12.00% 超过阈值 8.00%");
-    expect(alertsText).toContain("rollback");
+    expect(alertsText).toContain("回滚");
+    expect(wrapper.find('[data-test="experiment-detail-tabs"]').exists()).toBe(true);
 
     expect(interpretBody).not.toBeNull();
     expect(interpretBody).toMatchObject({

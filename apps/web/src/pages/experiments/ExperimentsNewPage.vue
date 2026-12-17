@@ -5,8 +5,10 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import {
   experimentsApi,
+  platformApi,
   type ExperimentLayer,
   type ExperimentPlanResult,
+  type QuerySet,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AppButton from "../../ui-kit/AppButton.vue";
@@ -22,6 +24,7 @@ interface VariantDraft {
   weight: string;
   is_control: boolean;
   ruleset_version: string;
+  algorithmParams: string;
 }
 
 const { t } = useI18n();
@@ -83,6 +86,7 @@ const variants = ref<VariantDraft[]>([
     weight: "50",
     is_control: true,
     ruleset_version: "",
+    algorithmParams: "",
   },
   {
     variant_key: "treatment",
@@ -90,10 +94,14 @@ const variants = ref<VariantDraft[]>([
     weight: "50",
     is_control: false,
     ruleset_version: "",
+    algorithmParams: "",
   },
 ]);
 const creating = ref(false);
 const createError = ref("");
+const querySets = ref<QuerySet[]>([]);
+const selectedQuerySetId = ref("");
+const querySetImporting = ref(false);
 
 const parsedQuerySet = computed<{ ok: boolean; value: unknown }>(() => {
   const raw = querySetText.value.trim();
@@ -203,6 +211,7 @@ function applyPlan() {
     weight: String(variant.share),
     is_control: variant.is_control,
     ruleset_version: variant.ruleset_version ?? "",
+    algorithmParams: "",
   }));
   if (!layerId.value && layersState.data.value.length > 0) {
     layerId.value = layersState.data.value[0]!.id;
@@ -222,6 +231,7 @@ function addVariant() {
     weight: "0",
     is_control: false,
     ruleset_version: "",
+    algorithmParams: "",
   });
 }
 
@@ -277,6 +287,17 @@ function validateForm(): { ok: true } | { ok: false; message: string } {
     }
     keys.add(key);
   }
+  for (const variant of variants.value) {
+    if (!variant.algorithmParams.trim()) continue;
+    try {
+      const parsed = JSON.parse(variant.algorithmParams) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, message: t("p2.experimentNew.algorithmParamsInvalid") };
+      }
+    } catch {
+      return { ok: false, message: t("p2.experimentNew.algorithmParamsInvalid") };
+    }
+  }
   const controls = variants.value.filter((variant) => variant.is_control).length;
   if (controls !== 1) {
     return { ok: false, message: t("experiments.new.validation.variantControlRequired") };
@@ -318,6 +339,9 @@ async function createExperiment() {
         weight: Number(variant.weight),
         is_control: Boolean(variant.is_control),
         ruleset_version: variant.ruleset_version.trim() || null,
+        ...(variant.algorithmParams.trim()
+          ? { algorithm_params: JSON.parse(variant.algorithmParams) as unknown }
+          : {}),
       })),
     };
     if (rulesetVersion.value.trim()) payload.ruleset_version = rulesetVersion.value.trim();
@@ -330,7 +354,46 @@ async function createExperiment() {
   }
 }
 
-onMounted(layersState.run);
+async function loadQuerySets() {
+  try {
+    querySets.value = await platformApi.listQuerySets();
+  } catch {
+    querySets.value = [];
+  }
+}
+
+async function importQuerySet() {
+  const id = selectedQuerySetId.value;
+  if (!id) return;
+  querySetImporting.value = true;
+  try {
+    const detail = await platformApi.getQuerySet(id);
+    querySetText.value = prettyJson({
+      query_set_id: detail.item.id,
+      name: detail.item.name,
+      version: detail.item.version,
+      queries: detail.items.map((item) => ({
+        query: item.query,
+        ...(item.category ? { category: item.category } : {}),
+        ...(item.daily_pv !== null ? { daily_pv: item.daily_pv } : {}),
+      })),
+    });
+  } catch {
+    createError.value = t("experiments.new.createFailed");
+  } finally {
+    querySetImporting.value = false;
+  }
+}
+
+const liveValidation = computed(() => validateForm());
+const selectedLayerName = computed(
+  () => layersState.data.value.find((layer) => layer.id === layerId.value)?.name ?? t("loop.experimentSummary.unselected"),
+);
+
+onMounted(() => {
+  void layersState.run();
+  void loadQuerySets();
+});
 </script>
 
 <template>
@@ -341,6 +404,8 @@ onMounted(layersState.run);
       :subtitle="t('experiments.new.subtitle')"
     />
 
+    <div class="sl-workspace">
+      <div class="sl-workspace__main">
     <section v-if="routeClusterId" class="sl-card sl-stack" data-test="experiment-cluster-context">
       <span class="sl-field__hint">{{ t("experiments.new.clusterContext", { id: routeClusterId }) }}</span>
     </section>
@@ -350,10 +415,10 @@ onMounted(layersState.run);
       <p class="sl-card__description">
         {{ t("experiments.new.querySetLoaded", { count: importedQueryCount }) }}
       </p>
-      <div v-if="queryTags.length > 0" class="sl-inline" style="flex-wrap: wrap">
+      <div v-if="queryTags.length > 0" class="sl-toolbar">
         <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
       </div>
-      <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(initialQuerySet) }}</pre>
+      <pre class="sl-textarea">{{ prettyJson(initialQuerySet) }}</pre>
     </section>
 
     <section class="sl-card sl-stack">
@@ -533,6 +598,21 @@ onMounted(layersState.run);
       </div>
 
       <label class="sl-field">
+        <span class="sl-field__label">{{ t("experimentsNewExtra.querySetImportLabel") }}</span>
+        <select
+          v-model="selectedQuerySetId"
+          class="sl-select"
+          :disabled="querySetImporting"
+          data-test="experiment-query-set-import"
+          @change="importQuerySet"
+        >
+          <option value="">{{ t("experimentsNewExtra.querySetImportPlaceholder") }}</option>
+          <option v-for="set in querySets" :key="set.id" :value="set.id">
+            {{ set.name }} · v{{ set.version }} ({{ set.kind }})
+          </option>
+        </select>
+      </label>
+      <label class="sl-field">
         <span class="sl-field__label">{{ t("experiments.new.querySetLabel") }}</span>
         <textarea
           v-model="querySetText"
@@ -600,7 +680,7 @@ onMounted(layersState.run);
                 :data-test="`experiment-variant-ruleset-${index}`"
               />
             </label>
-            <label class="sl-inline" style="align-items: center; gap: 8px">
+            <label class="sl-inline">
               <input
                 type="radio"
                 name="experiment-control-variant"
@@ -611,6 +691,16 @@ onMounted(layersState.run);
               <span>{{ t("experiments.new.variantControlLabel") }}</span>
             </label>
           </div>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("p2.experimentNew.algorithmParamsLabel") }}</span>
+            <textarea
+              v-model="variant.algorithmParams"
+              class="sl-textarea"
+              rows="2"
+              :placeholder="t('p2.experimentNew.algorithmParamsPlaceholder')"
+              :data-test="`experiment-variant-algorithm-params-${index}`"
+            />
+          </label>
           <div class="sl-inline">
             <AppButton
               variant="danger"
@@ -638,5 +728,50 @@ onMounted(layersState.run);
         </AppButton>
       </div>
     </section>
+      </div>
+
+      <aside class="sl-workspace__rail">
+        <section class="sl-card sl-stack" data-test="experiment-summary-rail">
+          <div class="sl-section-head">
+            <h2 class="sl-section-head__title">{{ t("loop.experimentSummary.title") }}</h2>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.nameLabel") }}</span>
+            <span>{{ name.trim() || t("loop.experimentSummary.unnamed") }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.layerLabel") }}</span>
+            <span>{{ selectedLayerName }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.rangeLabel") }}</span>
+            <span>{{ rangeStart }} - {{ rangeEnd }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.guardrailLabel") }}</span>
+            <span>{{ guardrailZeroResultMax.trim() || t("loop.experimentSummary.unset") }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.variantsLabel") }}</span>
+            <span>{{ variants.length }}</span>
+          </div>
+          <p
+            v-if="!liveValidation.ok"
+            class="sl-form-error"
+            data-test="experiment-summary-validation"
+          >
+            {{ liveValidation.message }}
+          </p>
+          <AppButton
+            variant="primary"
+            :loading="creating"
+            test-id="experiment-summary-create-button"
+            @click="createExperiment"
+          >
+            {{ creating ? t("experiments.new.creating") : t("experiments.new.createAction") }}
+          </AppButton>
+        </section>
+      </aside>
+    </div>
   </div>
 </template>

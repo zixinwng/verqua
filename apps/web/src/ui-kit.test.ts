@@ -6,6 +6,7 @@ import {
   CoverageBar,
   DiffPanel,
   MetricTile,
+  WorkflowGuide,
 } from "./ui-kit";
 
 describe("search-domain ui-kit components", () => {
@@ -67,5 +68,26 @@ describe("search-domain ui-kit components", () => {
     expect(wrapper.text()).toContain("zero_result");
     expect(wrapper.text()).toContain("add fallback rule");
     expect(wrapper.text()).toContain("LLM");
+  });
+
+  it("renders WorkflowGuide stages, hint and actions slot", () => {
+    const wrapper = mount(WorkflowGuide, {
+      props: {
+        stages: [
+          { key: "eval", label: "离线评测", status: "done" },
+          { key: "cases", label: "Badcase 治理", status: "current" },
+          { key: "rules", label: "规则修复", status: "upcoming" },
+        ],
+        hint: "完成归因后可转交规则修复。",
+      },
+      slots: {
+        actions: '<button data-test="guide-cta">转交规则</button>',
+      },
+    });
+    expect(wrapper.find('[data-test="workflow-guide"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("离线评测");
+    expect(wrapper.text()).toContain("Badcase 治理");
+    expect(wrapper.text()).toContain("完成归因后可转交规则修复。");
+    expect(wrapper.find('[data-test="guide-cta"]').exists()).toBe(true);
   });
 });

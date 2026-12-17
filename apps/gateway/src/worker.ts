@@ -36,6 +36,7 @@ export function createWorker(
       return appFetch(request, undefined, executionCtx);
     },
     close(): void {
+      gateway.stopHeartbeat();
       gateway.runtime.close();
     },
   };

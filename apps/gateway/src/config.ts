@@ -14,7 +14,7 @@ export interface ConfigIssue {
 }
 
 export type ConfigSource = "default" | "yaml" | "env";
-export type ConfigSources = Partial<Record<"adapter" | "trafficlab" | "rulepilot" | "caseloop" | "server", ConfigSource>>;
+export type ConfigSources = Partial<Record<"adapter" | "trafficlab" | "rulepilot" | "caseloop" | "heartbeat" | "server", ConfigSource>>;
 
 export type GatewayAdapterConfig =
   | ({ type: "demo" } & Omit<DemoAdapterConfig, "fetch">)
@@ -61,6 +61,14 @@ export interface CaseLoopConfig {
   ingestTimeoutMs?: number;
 }
 
+export interface GatewayHeartbeatConfig {
+  url: string;
+  token: string;
+  nodeId?: string;
+  adminUrl?: string;
+  intervalMs?: number;
+}
+
 export interface GatewayServerConfig {
   port: number;
   host: string;
@@ -69,11 +77,22 @@ export interface GatewayServerConfig {
   upstreamTimeoutMs?: number;
 }
 
-export interface GatewayConfig {
+export interface GatewayProjectConfig {
+  projectId?: string;
   adapter: GatewayAdapterConfig;
   trafficlab?: TrafficLabConfig;
   rulepilot?: RulePilotConfig;
   caseloop?: CaseLoopConfig;
+}
+
+export interface GatewayConfig {
+  defaultProject?: string;
+  projects?: Record<string, GatewayProjectConfig>;
+  adapter: GatewayAdapterConfig;
+  trafficlab?: TrafficLabConfig;
+  rulepilot?: RulePilotConfig;
+  caseloop?: CaseLoopConfig;
+  heartbeat?: GatewayHeartbeatConfig;
   server: GatewayServerConfig;
 }
 
@@ -251,12 +270,35 @@ function applyClientEnv(
   sources[key] = "env";
 }
 
+function applyHeartbeatEnv(
+  raw: Record<string, unknown>,
+  env: EnvMap,
+  sources: ConfigSources,
+): void {
+  const url = env.GATEWAY_HEARTBEAT_URL;
+  const token = env.GATEWAY_HEARTBEAT_TOKEN;
+  const nodeId = env.GATEWAY_NODE_ID;
+  const adminUrl = env.GATEWAY_ADMIN_URL;
+  const intervalRaw = env.GATEWAY_HEARTBEAT_INTERVAL_MS;
+  if (!url && !token && !nodeId && !adminUrl && !intervalRaw) return;
+  const block = ensureRecord(raw, "heartbeat", []);
+  if (!block) return;
+  if (url) block.url = url;
+  if (token) block.token = token;
+  if (nodeId) block.nodeId = nodeId;
+  if (adminUrl) block.adminUrl = adminUrl;
+  const intervalMs = readNumber(intervalRaw);
+  if (intervalMs !== undefined) block.intervalMs = intervalMs;
+  sources.heartbeat = "env";
+}
+
 function applyEnvOverrides(raw: Record<string, unknown>, env: EnvMap, sources: ConfigSources): void {
   applyAdapterEnv(raw, env, sources);
   applyServerEnv(raw, env, sources);
   applyClientEnv(raw, "trafficlab", env, sources);
   applyClientEnv(raw, "rulepilot", env, sources);
   applyClientEnv(raw, "caseloop", env, sources);
+  applyHeartbeatEnv(raw, env, sources);
 }
 
 function requireString(
@@ -404,6 +446,34 @@ function normalizeCaseLoop(raw: unknown, issues: ConfigIssue[]): CaseLoopConfig 
   return { ...raw, baseUrl: baseUrl ?? "", ingestToken: ingestToken ?? "" } as CaseLoopConfig;
 }
 
+function normalizeHeartbeat(raw: unknown, issues: ConfigIssue[]): GatewayHeartbeatConfig | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) {
+    issues.push({ path: "heartbeat", message: "heartbeat must be an object" });
+    return undefined;
+  }
+  const url = requireString(raw, "url", "heartbeat.url", issues);
+  const token = requireString(raw, "token", "heartbeat.token", issues);
+  if (raw.nodeId !== undefined && (typeof raw.nodeId !== "string" || raw.nodeId.trim() === "")) {
+    issues.push({ path: "heartbeat.nodeId", message: "heartbeat.nodeId must be a non-empty string" });
+  }
+  if (raw.adminUrl !== undefined && (typeof raw.adminUrl !== "string" || raw.adminUrl.trim() === "")) {
+    issues.push({ path: "heartbeat.adminUrl", message: "heartbeat.adminUrl must be a non-empty string" });
+  }
+  optionalNumber(raw, "intervalMs", "heartbeat.intervalMs", issues, { min: 1 });
+  return {
+    url: url ?? "",
+    token: token ?? "",
+    ...(typeof raw.nodeId === "string" && raw.nodeId.trim() !== ""
+      ? { nodeId: raw.nodeId.trim() }
+      : {}),
+    ...(typeof raw.adminUrl === "string" && raw.adminUrl.trim() !== ""
+      ? { adminUrl: raw.adminUrl.trim() }
+      : {}),
+    ...(raw.intervalMs !== undefined ? { intervalMs: raw.intervalMs as number } : {}),
+  };
+}
+
 function normalizeServer(raw: unknown, issues: ConfigIssue[]): GatewayServerConfig {
   const record = isRecord(raw) ? raw : {};
   const portValue = record.port ?? DEFAULT_PORT;
@@ -440,18 +510,80 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
   }
   const raw = expandEnvPlaceholders(clone(input), env) as Record<string, unknown>;
   const sources: ConfigSources = {};
-  for (const key of ["adapter", "trafficlab", "rulepilot", "caseloop", "server"] as const) {
+  for (const key of ["adapter", "trafficlab", "rulepilot", "caseloop", "heartbeat", "server"] as const) {
     if (raw[key] !== undefined) sources[key] = "yaml";
   }
 
   applyEnvOverrides(raw, env, sources);
 
   const issues: ConfigIssue[] = [];
-  const adapter = normalizeAdapter(raw.adapter, issues);
-  const trafficlab = normalizeTrafficLab(raw.trafficlab, issues);
-  const rulepilot = normalizeRulePilot(raw.rulepilot, issues);
-  const caseloop = normalizeCaseLoop(raw.caseloop, issues);
   const server = normalizeServer(raw.server, issues);
+
+  let projects: Record<string, GatewayProjectConfig> | undefined;
+  let defaultProject: string | undefined;
+  if (raw.projects !== undefined) {
+    if (!isRecord(raw.projects)) {
+      issues.push({ path: "projects", message: "projects must be an object keyed by project slug" });
+    } else {
+      const parsedProjects: Record<string, GatewayProjectConfig> = {};
+      for (const [slug, entry] of Object.entries(raw.projects)) {
+        if (!isRecord(entry)) {
+          issues.push({ path: `projects.${slug}`, message: "project config must be an object" });
+          continue;
+        }
+        const projAdapter = normalizeAdapter(entry.adapter, issues);
+        const projTraffic = normalizeTrafficLab(entry.trafficlab, issues);
+        const projRulepilot = normalizeRulePilot(entry.rulepilot, issues);
+        const projCaseloop = normalizeCaseLoop(entry.caseloop, issues);
+        if (entry.projectId !== undefined && (typeof entry.projectId !== "string" || entry.projectId.trim() === "")) {
+          issues.push({ path: `projects.${slug}.projectId`, message: "projectId must be a non-empty string" });
+        }
+        if (projAdapter) {
+          parsedProjects[slug] = {
+            ...(typeof entry.projectId === "string" && entry.projectId.trim() !== ""
+              ? { projectId: entry.projectId.trim() }
+              : {}),
+            adapter: projAdapter,
+            ...(projTraffic ? { trafficlab: projTraffic } : {}),
+            ...(projRulepilot ? { rulepilot: projRulepilot } : {}),
+            ...(projCaseloop ? { caseloop: projCaseloop } : {}),
+          };
+        }
+      }
+      const slugs = Object.keys(parsedProjects);
+      if (slugs.length === 0) {
+        issues.push({ path: "projects", message: "projects must define at least one project" });
+      } else {
+        if (raw.defaultProject !== undefined) {
+          if (typeof raw.defaultProject !== "string" || raw.defaultProject.trim() === "") {
+            issues.push({ path: "defaultProject", message: "defaultProject must be a non-empty string" });
+          } else if (!parsedProjects[raw.defaultProject.trim()]) {
+            issues.push({ path: "defaultProject", message: `defaultProject '${raw.defaultProject}' is not in projects` });
+          } else {
+            defaultProject = raw.defaultProject.trim();
+          }
+        } else {
+          defaultProject = slugs[0];
+        }
+      }
+      projects = parsedProjects;
+    }
+  }
+
+  const defaultEntry = projects && defaultProject ? projects[defaultProject] : undefined;
+  const adapter = raw.adapter !== undefined || !defaultEntry
+    ? normalizeAdapter(raw.adapter, issues)
+    : defaultEntry.adapter;
+  const trafficlab = raw.trafficlab !== undefined || !defaultEntry
+    ? normalizeTrafficLab(raw.trafficlab, issues)
+    : defaultEntry.trafficlab;
+  const rulepilot = raw.rulepilot !== undefined || !defaultEntry
+    ? normalizeRulePilot(raw.rulepilot, issues)
+    : defaultEntry.rulepilot;
+  const caseloop = raw.caseloop !== undefined || !defaultEntry
+    ? normalizeCaseLoop(raw.caseloop, issues)
+    : defaultEntry.caseloop;
+  const heartbeat = normalizeHeartbeat(raw.heartbeat, issues);
 
   if (raw.adapter === undefined && sources.adapter === undefined) sources.adapter = "default";
   if (raw.server === undefined && sources.server === undefined) sources.server = "default";
@@ -460,10 +592,13 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
 
   return {
     config: {
+      ...(defaultProject ? { defaultProject } : {}),
+      ...(projects ? { projects } : {}),
       adapter,
       ...(trafficlab ? { trafficlab } : {}),
       ...(rulepilot ? { rulepilot } : {}),
       ...(caseloop ? { caseloop } : {}),
+      ...(heartbeat ? { heartbeat } : {}),
       server,
     },
     sources,

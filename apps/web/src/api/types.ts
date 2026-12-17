@@ -12,7 +12,8 @@ export const ALL_MODULES: readonly EnabledModule[] = [
   "experiments",
 ];
 
-export type UserRole = "owner" | "admin" | "editor" | "viewer";
+export type UserRole = "owner" | "admin" | "editor" | "annotator" | "viewer";
+export type ProjectRole = "project_admin" | "editor" | "annotator" | "viewer";
 
 /* ------------------------------------------------------------------ */
 /* Platform                                                            */
@@ -99,6 +100,42 @@ export interface ConnectorTestResult {
   status?: number;
   message?: string;
   error?: string;
+}
+
+export interface SearchProject {
+  id: string;
+  tenant_id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  primary_connector_id: string | null;
+  staging_connector_id: string | null;
+  field_mapping: Record<string, unknown>;
+  status: "active" | "archived";
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateSearchProjectBody {
+  slug: string;
+  name: string;
+  description?: string | null;
+  primary_connector_id?: string | null;
+  staging_connector_id?: string | null;
+  field_mapping?: Record<string, unknown>;
+  status?: "active" | "archived";
+  is_default?: boolean;
+}
+
+export interface UpdateSearchProjectBody {
+  name?: string;
+  description?: string | null;
+  primary_connector_id?: string | null;
+  staging_connector_id?: string | null;
+  field_mapping?: Record<string, unknown>;
+  status?: "active" | "archived";
+  is_default?: boolean;
 }
 
 export interface LlmProvider {
@@ -471,6 +508,8 @@ export interface RuleItem {
   match: { mode: string; pattern: string };
   priority: number;
   payload: Record<string, unknown>;
+  group_name?: string | null;
+  conditions?: Record<string, string[]>;
   starts_at: string | null;
   expires_at: string | null;
   enabled: boolean;
@@ -550,6 +589,7 @@ export interface SandboxPreviewResult {
   blocklist: RuleBlocklistEnvelope;
   conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
   result: Record<string, unknown>;
+  connector?: { id: string; name: string; type: string };
 }
 
 export interface RuleSuggestion {
@@ -627,6 +667,7 @@ export interface ExperimentVariant {
   is_control: boolean;
   ruleset_version: string | null;
   payload: unknown;
+  algorithm_params?: unknown;
   created_at: string;
 }
 
@@ -689,6 +730,7 @@ export interface AssignmentConfigVariant {
   is_control: boolean;
   ruleset_version: string | null;
   payload: unknown;
+  algorithm_params?: unknown;
 }
 
 export interface AssignmentConfigExperiment {
@@ -726,6 +768,7 @@ export interface ResolvedAssignment {
   bucket: number;
   ruleset_version: string | null;
   payload: Record<string, unknown> | null;
+  algorithm_params?: unknown;
   requires_server_resolve: boolean;
   source: "local" | "server";
 }
@@ -781,6 +824,30 @@ export type ExperimentConclusionDecision =
   | "investigate"
   | "investigate_relevance";
 
+export interface ExperimentSegmentMetrics {
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  ctr: number;
+  first_click_mrr: number;
+  rewrite_rate: number;
+  p95_latency_ms: number | null;
+}
+
+export interface ExperimentSegmentBreakdownRow extends ExperimentSegmentMetrics {
+  variant_key: string;
+  query_bucket: "head" | "torso" | "tail";
+}
+
+export interface ExperimentSrmReport {
+  chi2: number;
+  p_value: number;
+  breached: boolean;
+  df?: number;
+  total_exposures?: number;
+  expected?: Record<string, number>;
+}
+
 export interface ExperimentReport {
   experiment_id: string;
   name: string;
@@ -790,10 +857,19 @@ export interface ExperimentReport {
     variant_key: string;
     is_control: boolean;
     ruleset_version: string | null;
+    algorithm_params?: unknown;
+    exposures?: number;
+    first_click_mrr?: number;
+    rewrite_rate?: number;
+    p95_latency_ms?: number | null;
+    segments?: Record<"head" | "torso" | "tail", ExperimentSegmentMetrics>;
   }>;
   ctr: ExperimentMetricReport;
   conversion_rate: ExperimentMetricReport;
   guardrail_zero_result: ExperimentZeroResultGuardrail | null;
+  segment_breakdown?: ExperimentSegmentBreakdownRow[];
+  segments?: ExperimentSegmentBreakdownRow[];
+  srm?: ExperimentSrmReport;
   alerts: ExperimentAlert[];
   suggested_conclusion: {
     type: ExperimentConclusionDecision;
@@ -877,4 +953,339 @@ export interface ExperimentTelemetryIngestResult {
   duplicates: number;
   invalid_samples: Array<{ index: number; reason: string }>;
   alerts: ExperimentAlert[];
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Query Sets & Diagnostic Workbench                                   */
+/* ------------------------------------------------------------------ */
+
+export type QuerySetKind =
+  | "head"
+  | "torso"
+  | "tail"
+  | "zero_result"
+  | "regression"
+  | "custom";
+
+export interface QuerySet {
+  id: string;
+  tenant_id?: string;
+  project_id: string;
+  name: string;
+  slug: string;
+  kind: QuerySetKind;
+  version: number;
+  description: string | null;
+  created_by?: string | null;
+  item_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuerySetItem {
+  id: string;
+  query_set_id: string;
+  query: string;
+  query_hash: string;
+  category: string | null;
+  daily_pv: number | null;
+  tags: string[];
+  created_at: string;
+}
+
+export interface QuerySetDetailResponse {
+  item: QuerySet;
+  items: QuerySetItem[];
+}
+
+export interface QuerySetExportResponse extends QuerySetDetailResponse {
+  queries: string[];
+}
+
+export interface WorkbenchEngineItem {
+  item_id: string;
+  title: string;
+  score: number;
+  rank: number;
+  category?: string;
+  price?: number | null;
+}
+
+export interface WorkbenchMatchedRule {
+  id: string;
+  type: string;
+  match_mode: string;
+  match_pattern: string;
+  priority: number;
+}
+
+export interface WorkbenchEngine {
+  error?: string;
+  message?: string;
+  connector: { id: string; name: string; type: string } | null;
+  ruleset_version: string | null;
+  blocklist_version?: string | null;
+  matched_rules: WorkbenchMatchedRule[];
+  blocklist_blocked: boolean;
+  blocked_item_ids?: string[];
+  before_items: WorkbenchEngineItem[];
+  after_items: WorkbenchEngineItem[];
+  effective_query: string;
+  expanded_queries: string[];
+  warnings?: Array<Record<string, unknown>>;
+}
+
+export interface WorkbenchExperimentVariant {
+  id?: string;
+  variant_key: string;
+  name?: string;
+  sub_start?: number;
+  sub_end?: number;
+  is_control?: boolean;
+  ruleset_version?: string | null;
+  payload?: unknown;
+}
+
+export interface WorkbenchExperiment {
+  id: string;
+  project_id?: string;
+  layer_id?: string;
+  name: string;
+  description?: string | null;
+  status: string;
+  range_start?: number;
+  range_end?: number;
+  assignment_unit?: string;
+  targeting?: unknown;
+  trigger?: unknown;
+  query_set?: unknown;
+  config_version?: number;
+  variants?: WorkbenchExperimentVariant[];
+}
+
+export interface WorkbenchCase {
+  id: string;
+  project_id?: string;
+  query: string;
+  query_hash?: string;
+  title?: string | null;
+  description?: string | null;
+  source?: string;
+  status?: string;
+  severity?: string;
+  signal_type?: string;
+  affected_pv?: number;
+  symptom_tags?: string[];
+  reasons?: string[];
+  cluster_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface WorkbenchEvalJudgment {
+  id: string;
+  round_id: string;
+  query_id: string;
+  query_text?: string;
+  item_row_id: string;
+  source: string;
+  grade: number;
+  reason?: string | null;
+  confidence?: number | null;
+  symptom_tags?: string[];
+  created_at?: string;
+}
+
+export interface WorkbenchDiagnosis {
+  project_id: string;
+  query: string;
+  query_hash: string;
+  env: "primary" | "staging";
+  engine: WorkbenchEngine;
+  cases: {
+    enabled: boolean;
+    items: WorkbenchCase[];
+    clusters: CaseCluster[];
+  };
+  experiments: {
+    enabled: boolean;
+    items: WorkbenchExperiment[];
+  };
+  eval: {
+    enabled: boolean;
+    queries: Array<Record<string, unknown>>;
+    judgments: WorkbenchEvalJudgment[];
+  };
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Members & Gateway Control Plane                                     */
+/* ------------------------------------------------------------------ */
+
+export interface TenantMember {
+  id: string;
+  user_id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  created_at: string;
+}
+
+export interface ProjectMember {
+  id: string;
+  project_id: string;
+  user_id: string;
+  email: string;
+  name: string;
+  role: ProjectRole;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GatewayNode {
+  id: string;
+  tenant_id?: string;
+  node_id: string;
+  host: string;
+  admin_url: string | null;
+  project_slugs: string[];
+  active_versions: Record<string, unknown>;
+  blocklist_version: string | null;
+  fail_open_count: number;
+  total_requests: number;
+  fail_open_rate: number;
+  last_heartbeat_at: string;
+  created_at: string;
+  status: "online" | "stale";
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Eval Gold Labels, Calibration, Blind Review & QC                    */
+/* ------------------------------------------------------------------ */
+
+export interface EvalGoldLabel {
+  id: string;
+  project_id: string;
+  query_id: string;
+  query: string | null;
+  item_id: string;
+  grade: number;
+  fingerprint: string | null;
+  symptom_tags: string[];
+  source: string;
+  version: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalCalibrationRun {
+  id: string;
+  tenant_id?: string;
+  project_id: string;
+  model: string;
+  llm_config_id: string | null;
+  status: string;
+  kappa: number | null;
+  ece: number | null;
+  accuracy: number | null;
+  confusion_matrix: number[][];
+  passed: boolean;
+  kappa_threshold: number;
+  sample_count: number;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface BlindPairItem {
+  item_id: string;
+  title: string;
+  category: string | null;
+  image_url: string | null;
+  price: string | null;
+  rank: number;
+}
+
+export interface BlindPair {
+  pair_id: string;
+  query_id: string;
+  query: string;
+  side_a: { items: BlindPairItem[] };
+  side_b: { items: BlindPairItem[] };
+}
+
+export interface BlindPairsResponse {
+  round_id: string;
+  baseline_round_id: string;
+  pairs: BlindPair[];
+  items: BlindPair[];
+  votes: Array<{
+    id: string;
+    pair_id: string;
+    query_id: string;
+    vote: "A" | "B" | "tie";
+    voter_id?: string | null;
+    created_at: string;
+  }>;
+}
+
+export interface QcDisagreement {
+  item_row_id: string;
+  query_id: string;
+  human_grade: number;
+  qc_grade: number;
+  human_reason: string | null;
+  qc_reason: string | null;
+  human_annotator_id: string | null;
+  qc_annotator_id: string | null;
+}
+
+export interface QcSummary {
+  round_id: string;
+  total_qc_items: number;
+  agreed_count: number;
+  agreement_rate: number;
+  disagreements: QcDisagreement[];
+}
+
+
+export interface RuleDiagnosticItem {
+  id: string;
+  rule_id: string;
+  type: string;
+  match_mode: string;
+  match_pattern: string;
+  priority: number;
+  group_name: string | null;
+  expires_at?: string | null;
+  reason?: string;
+  shadowed_by?: string;
+}
+
+export interface RuleDiagnostics {
+  ruleset_id: string;
+  expired_rules: RuleDiagnosticItem[];
+  shadowed_rules: RuleDiagnosticItem[];
+  disabled_rules: RuleDiagnosticItem[];
+  summary: {
+    total_rules: number;
+    expired_count: number;
+    shadowed_count: number;
+    disabled_count: number;
+    healthy: boolean;
+  };
+}
+
+export interface BlocklistImpactResult {
+  project_id: string | null;
+  dimension: string;
+  value: string;
+  match_mode: "exact" | "contains";
+  matched_queries: number;
+  estimated_daily_pv: number;
+  sample_queries: string[];
 }

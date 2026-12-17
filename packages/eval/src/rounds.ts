@@ -1,4 +1,11 @@
-import { randomId, type DomainEventBus, type PlatformDatabase, type PublishEventResult } from "@verqua/platform";
+import {
+  ProjectAdapterError,
+  randomId,
+  type DomainEventBus,
+  type PlatformDatabase,
+  type ProjectAdapterResolver,
+  type PublishEventResult,
+} from "@verqua/platform";
 import { sha256Hex } from "@verqua/shared";
 import { EvalError } from "./errors.js";
 import { productFingerprint, queryHash } from "./fingerprint.js";
@@ -22,6 +29,8 @@ export interface EvalRoundRow {
   name: string;
   status: EvalRoundStatus;
   mode: string;
+  source_mode?: string;
+  connector_id?: string | null;
   config: string;
   created_at: string;
   completed_at: string | null;
@@ -90,6 +99,8 @@ export interface EvalRoundDetail {
   round: EvalRoundRow;
   queries: Array<EvalQueryRow & { items: EvalItemRow[] }>;
   judgments: EvalJudgment[];
+  failed_queries?: Array<{ query: string; error: string }>;
+  connector?: { id: string; name: string; type: string };
 }
 
 export interface RoundInputItem {
@@ -112,9 +123,13 @@ export interface RoundInputQuery {
 export interface CreateRoundInput {
   name: string;
   mode?: string;
+  source_mode?: "connector" | "manual";
+  connector_id?: string | null;
+  env?: "primary" | "staging";
+  top_k?: number;
   config?: Record<string, unknown>;
   status?: EvalRoundStatus;
-  queries: RoundInputQuery[];
+  queries: Array<RoundInputQuery | string>;
 }
 
 export interface SubmitJudgmentInput {
@@ -150,7 +165,7 @@ export async function getRoundRow(
 ): Promise<EvalRoundRow | null> {
   return (
     (await db.get<EvalRoundRow>(
-      `SELECT id, tenant_id, project_id, name, status, mode, config, created_at, completed_at
+      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
        FROM eval_rounds WHERE id = ? AND tenant_id = ?`,
       [roundId, tenantId],
     )) ?? null
@@ -361,11 +376,30 @@ export async function insertRoundItems(
   return rows;
 }
 
+async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx]!, idx);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 export async function createRound(
   db: PlatformDatabase,
   tenantId: string,
   projectId: string,
   input: CreateRoundInput,
+  deps: { adapterResolver?: ProjectAdapterResolver } = {},
 ): Promise<EvalRoundDetail> {
   const projectRow = await getProject(db, tenantId, projectId);
   if (!projectRow) throw new EvalError(404, "not_found");
@@ -375,22 +409,86 @@ export async function createRound(
   if (!Array.isArray(input.queries)) {
     throw new EvalError(400, "invalid_request", "queries must be an array");
   }
+  const sourceMode = input.source_mode === "connector" ? "connector" : "manual";
+  const normalizedQueries: RoundInputQuery[] = input.queries.map((entry) => {
+    if (typeof entry === "string") return { query: entry };
+    return entry;
+  });
+  for (const queryInput of normalizedQueries) {
+    if (typeof queryInput.query !== "string" || queryInput.query.trim() === "") {
+      throw new EvalError(400, "invalid_request", "query text is required");
+    }
+  }
+
+  let resolvedConnector: { id: string; name: string; type: string } | undefined;
+  const failedQueries: Array<{ query: string; error: string }> = [];
+  if (sourceMode === "connector") {
+    if (!deps.adapterResolver) {
+      throw new EvalError(
+        422,
+        "project_connector_not_configured",
+        "adapter resolver is not configured",
+      );
+    }
+    let resolved;
+    try {
+      resolved = await deps.adapterResolver.resolve({
+        tenantId,
+        projectId: projectRow.id,
+        ...(input.env ? { env: input.env } : {}),
+        ...(input.connector_id ? { connectorId: input.connector_id } : {}),
+      });
+    } catch (error) {
+      if (error instanceof ProjectAdapterError) {
+        throw new EvalError(error.status, error.code, error.message);
+      }
+      throw error;
+    }
+    resolvedConnector = resolved.connector;
+    const topK = Math.min(Math.max(Number.isInteger(input.top_k) ? input.top_k! : 10, 1), 50);
+    await runWithConcurrency(normalizedQueries, 5, async (queryInput) => {
+      try {
+        const res = await resolved.adapter.search({
+          query: queryInput.query.trim(),
+          top_k: topK,
+        });
+        queryInput.items = res.items.map((item, idx) => ({
+          item_id: item.item_id,
+          title: item.title && item.title.trim() !== "" ? item.title : item.item_id,
+          category: item.category ?? null,
+          image_url: item.image_url ?? null,
+          price: item.price ?? null,
+          attrs: item.attributes ?? null,
+          rank: typeof item.rank === "number" && Number.isInteger(item.rank) && item.rank >= 1 ? item.rank : idx + 1,
+        }));
+      } catch (error) {
+        failedQueries.push({
+          query: queryInput.query,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        queryInput.items = [];
+      }
+    });
+  }
+
   const now = new Date().toISOString();
   const round: EvalRoundRow = {
     id: randomId("evr"),
     tenant_id: tenantId,
-    project_id: projectId,
+    project_id: projectRow.id,
     name: input.name.trim(),
     status: input.status ?? "draft",
     mode: input.mode ?? "human",
+    source_mode: sourceMode,
+    connector_id: resolvedConnector?.id ?? null,
     config: JSON.stringify(input.config ?? {}),
     created_at: now,
     completed_at: null,
   };
   await db.run(
     `INSERT INTO eval_rounds
-      (id, tenant_id, project_id, name, status, mode, config, created_at, completed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       round.id,
       round.tenant_id,
@@ -398,6 +496,8 @@ export async function createRound(
       round.name,
       round.status,
       round.mode,
+      round.source_mode,
+      round.connector_id,
       round.config,
       round.created_at,
       round.completed_at,
@@ -405,13 +505,10 @@ export async function createRound(
   );
   const project = projectRow;
   const queries: Array<EvalQueryRow & { items: EvalItemRow[] }> = [];
-  for (const queryInput of input.queries) {
-    if (typeof queryInput.query !== "string" || queryInput.query.trim() === "") {
-      throw new EvalError(400, "invalid_request", "query text is required");
-    }
+  for (const queryInput of normalizedQueries) {
     const queryRow = await ensureQuery(db, {
       tenantId,
-      projectId,
+      projectId: projectRow.id,
       text: queryInput.query,
       category: queryInput.category ?? null,
       dailyPv: queryInput.daily_pv ?? null,
@@ -419,7 +516,7 @@ export async function createRound(
     });
     const items = await insertRoundItems(db, {
       tenantId,
-      projectId,
+      projectId: projectRow.id,
       roundId: round.id,
       queryId: queryRow.id,
       project,
@@ -438,7 +535,13 @@ export async function createRound(
     round.id,
     tenantId,
   ]);
-  return { round, queries, judgments: [] };
+  return {
+    round,
+    queries,
+    judgments: [],
+    ...(sourceMode === "connector" ? { failed_queries: failedQueries } : {}),
+    ...(resolvedConnector ? { connector: resolvedConnector } : {}),
+  };
 }
 
 export async function submitJudgment(

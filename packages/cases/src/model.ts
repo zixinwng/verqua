@@ -3,7 +3,9 @@ import {
   type LlmClient,
   type PlatformDatabase,
   randomId,
+  resolveTenantProject,
 } from "@verqua/platform";
+import { CasesError } from "./errors.js";
 import type {
   CaseSeverity,
   CaseSignalType,
@@ -30,6 +32,7 @@ export interface CasesActor {
 export interface CaseItemRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   query: string;
   query_hash: string;
   title: string | null;
@@ -59,6 +62,7 @@ export interface CaseItemRow {
 export interface CaseClusterRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   cluster_key: string;
   title: string;
   status: ClusterStatus;
@@ -80,6 +84,7 @@ export interface CaseClusterRow {
 export interface CaseAttributionRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   case_id: string | null;
   cluster_id: string | null;
   category: ClusterRootCauseCategory;
@@ -94,6 +99,7 @@ export interface CaseAttributionRow {
 export interface CaseHistoryEventRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   case_id: string | null;
   cluster_id: string | null;
   actor_type: string;
@@ -116,6 +122,7 @@ export interface IngestBatchResult {
 
 export interface CaseDto {
   id: string;
+  project_id: string;
   query: string;
   query_hash: string;
   title: string | null;
@@ -152,6 +159,7 @@ export interface ClusterRepresentativeQuery {
 
 export interface ClusterDto {
   cluster_id: string;
+  project_id: string;
   title: string;
   status: ClusterStatus;
   signal_bucket: ClusterSignalBucket;
@@ -210,9 +218,22 @@ export function inClause(count: number): string {
   return Array.from({ length: count }, () => "?").join(", ");
 }
 
+export async function resolveCasesProjectId(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectIdOrSlug?: string | null,
+): Promise<string> {
+  const project = await resolveTenantProject(db, tenantId, projectIdOrSlug);
+  if (!project) {
+    throw new CasesError(404, "project_not_found", "Project not found");
+  }
+  return project.id;
+}
+
 export function serializeCase(row: CaseItemRow): CaseDto {
   return {
     id: row.id,
+    project_id: row.project_id,
     query: row.query,
     query_hash: row.query_hash,
     title: row.title,
@@ -263,6 +284,7 @@ export function serializeCluster(
 ): ClusterDto {
   return {
     cluster_id: row.id,
+    project_id: row.project_id,
     title: row.title,
     status: row.status,
     signal_bucket: row.signal_bucket,
@@ -285,6 +307,7 @@ export async function insertHistory(
   runtime: CasesRuntime,
   input: {
     tenantId: string;
+    projectId: string;
     caseId?: string | null;
     clusterId?: string | null;
     actorType: string;
@@ -298,11 +321,12 @@ export async function insertHistory(
 ): Promise<void> {
   await runtime.db.run(
     `INSERT INTO case_history_events
-      (id, tenant_id, case_id, cluster_id, actor_type, actor_id, kind, from_status, to_status, payload_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, case_id, cluster_id, actor_type, actor_id, kind, from_status, to_status, payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       randomId("cev"),
       input.tenantId,
+      input.projectId,
       input.caseId ?? null,
       input.clusterId ?? null,
       input.actorType,

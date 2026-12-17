@@ -133,6 +133,7 @@ export async function startNodeGateway(
           server.close(() => resolve());
           (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
         });
+        gateway.stopHeartbeat();
         gateway.runtime.close();
         await waitUntil.drain();
       })();

@@ -11,6 +11,7 @@ export const TEST_SESSION_SECRET = "rules-test-session-secret-at-least-32-bytes"
 export const TENANT_ID = "ten_rules";
 export const OWNER_ID = "usr_owner";
 export const APPROVER_ID = "usr_approver";
+export const PROJECT_ID = "proj_rules_default";
 
 export async function setupRulesDb(options: { enabledModules?: string[] } = {}) {
   const db = await createSqliteDatabase();
@@ -45,6 +46,13 @@ export async function setupRulesDb(options: { enabledModules?: string[] } = {}) 
   await db.run(
     "INSERT INTO memberships (id, tenant_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?)",
     ["mem_approver", TENANT_ID, APPROVER_ID, "owner", at],
+  );
+  await db.run(
+    `INSERT INTO projects
+      (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+       field_mapping_json, status, is_default, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, NULL, NULL, '{}', 'active', ?, ?, ?)`,
+    [PROJECT_ID, TENANT_ID, "main-search", "Main Search", true, at, at],
   );
   return db;
 }

@@ -1,162 +1,198 @@
 /*
- * SearchLab Shared UI Kit — Baseline Design Tokens (QueryJudge Benchmark)
+ * Verqua Design System — "Field Instrument"
  *
- * Supports both `html.dark` (QueryJudge / CaseLoop / TrafficLab)
- * and `[data-theme="dark"]` (RulePilot).
- *
- * Each product overrides ONLY its brand accent variables (`--accent*`, `--focus`)
- * in its local theme stylesheet imported AFTER this file.
+ * A retrieval-quality instrument: mineral paper surfaces, deep pine ink,
+ * verdigris for action and coral/amber for relevance signals. The visual
+ * language borrows from search result grading sheets and lab notebooks,
+ * not from generic enterprise admin templates.
  */
 
 :root,
 [data-theme="light"] {
   /* Surfaces & Borders */
-  --bg: #F7F8FA;
-  --surface: #FFFFFF;
-  --surface-raised: #F1F3F6;
-  --surface-hover: #E8ECF2;
-  --overlay: rgba(15, 23, 42, 0.32);
-  --line: #E2E6EC;
-  --line-strong: #CBD2DC;
+  --bg: #edf1eb;
+  --bg-deep: #e3e9e1;
+  --surface: #fbfcf8;
+  --surface-raised: #e9eee6;
+  --surface-inset: #e2e9e0;
+  --surface-hover: #dde5db;
+  --ink: #0e2a25;
+  --on-ink: #f3f8f3;
+  --overlay: rgba(10, 28, 24, 0.42);
+  --line: #cfd9cf;
+  --line-strong: #9cafa3;
 
   /* Typography Colors */
-  --text: #0F172A;
-  --text-muted: #475569;
-  --text-faint: #5D6B7E;
+  --text: #10241f;
+  --text-muted: #486057;
+  --text-faint: #6c8178;
 
-  /* Default Accent (QueryJudge Blue — overridden per product) */
-  --accent: #2563EB;
-  --accent-strong: #1D4ED8;
-  --accent-on-tint: #1D4ED8;
-  --accent-fill: #2563EB;
-  --accent-fill-hover: #1D4ED8;
-  --accent-fill-active: #1E40AF;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(37, 99, 235, 0.08);
-  --focus: #2563EB;
+  /* Action Accent (Verdigris) */
+  --accent: #0f7663;
+  --accent-strong: #0a5a4b;
+  --accent-on-tint: #0a5a4b;
+  --accent-fill: #0e6b5a;
+  --accent-fill-hover: #0a5749;
+  --accent-fill-active: #08483d;
+  --on-accent: #f7fbf8;
+  --accent-soft: rgba(15, 118, 99, 0.11);
+  --accent-line: rgba(15, 118, 99, 0.28);
+  --focus: #0f7663;
+
+  /* Signal Colours (Relevance / Attention) */
+  --signal: #de5c31;
+  --signal-soft: rgba(222, 92, 49, 0.12);
+  --highlight: #f6d86b;
+  --highlight-soft: rgba(246, 216, 107, 0.34);
 
   /* Semantic Status */
-  --success: #15803D;
-  --success-on-tint: #15803D;
-  --success-soft: rgba(21, 128, 61, 0.1);
-  --warning: #B45309;
-  --warning-on-tint: #B45309;
-  --warning-soft: rgba(180, 83, 9, 0.1);
-  --warning-fill: #B45309;
-  --warning-fill-hover: #92400E;
-  --warning-fill-active: #78350F;
-  --on-warning: #FFFFFF;
-  --danger: #BE123C;
-  --danger-on-tint: #BE123C;
-  --danger-soft: rgba(190, 18, 60, 0.1);
-  --danger-fill: #BE123C;
-  --danger-fill-hover: #9F1239;
-  --danger-fill-active: #881337;
-  --on-danger: #FFFFFF;
-  --info: #64748B;
-  --info-on-tint: #475569;
-  --info-soft: rgba(100, 116, 139, 0.1);
+  --success: #2b7a4b;
+  --success-on-tint: #20643d;
+  --success-soft: rgba(43, 122, 75, 0.12);
+  --success-fill: #2b7a4b;
+  --success-fill-hover: #22643d;
+  --warning: #b45f0b;
+  --warning-on-tint: #8f4a07;
+  --warning-soft: rgba(214, 143, 32, 0.16);
+  --warning-fill: #c4730d;
+  --warning-fill-hover: #a25e09;
+  --warning-fill-active: #804a07;
+  --on-warning: #fffaf2;
+  --danger: #c73a4a;
+  --danger-on-tint: #a82b3b;
+  --danger-soft: rgba(199, 58, 74, 0.12);
+  --danger-fill: #be3144;
+  --danger-fill-hover: #a32738;
+  --danger-fill-active: #871f2d;
+  --on-danger: #fff8f8;
+  --info: #4e6b7a;
+  --info-on-tint: #3c5562;
+  --info-soft: rgba(78, 107, 122, 0.12);
 
   /* Relevance Grades */
-  --grade-0: #BE123C;
-  --grade-1: #C2410C;
-  --grade-2: #1D4ED8;
-  --grade-3: #15803D;
-  --on-grade: #FFFFFF;
+  --grade-0: #c73a4a;
+  --grade-1: #c4730d;
+  --grade-2: #0e6b5a;
+  --grade-3: #2b7a4b;
+  --on-grade: #ffffff;
 
   /* Typography */
-  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: "Bricolage Grotesque Variable", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, monospace;
 
   /* Spacing Scale */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
+  --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
+  --space-10: 40px;
   --space-12: 48px;
+  --space-16: 64px;
 
-  /* Radii (QJ Benchmark: 4 / 6 / 8 / 9999) */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius: 6px;
-  --radius-md: 8px;
-  --radius-lg: 8px;
+  /* Radii — deliberately tiered */
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
   --radius-full: 9999px;
   --radius-pill: 9999px;
 
   /* Elevation & Motion */
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-popover: 0 10px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
-  --motion: 140ms cubic-bezier(0.2, 0, 0, 1);
-  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--focus) 28%, transparent);
+  --shadow-sm: 0 1px 0 rgba(16, 36, 31, 0.04);
+  --shadow-card: 0 1px 2px rgba(16, 36, 31, 0.05), 0 16px 32px -28px rgba(10, 28, 24, 0.35);
+  --shadow-popover: 0 28px 64px -28px rgba(10, 28, 24, 0.4), 0 2px 8px rgba(10, 28, 24, 0.08);
+  --motion: 160ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--focus) 24%, transparent);
 
   /* Shell & Layout Geometry */
-  --content-narrow: 860px;
-  --content-default: 1120px;
-  --content-wide: 1280px;
-  --content-form: 440px;
-  --shell-header: 56px;
-  --shell-header-phone: 48px;
-  --shell-aside: 220px;
-  --shell-aside-compact: 184px;
-  --nav-item-height: 36px;
-  --page-pad: 24px;
+  --content-narrow: 880px;
+  --content-default: 1160px;
+  --content-wide: 1320px;
+  --content-form: 420px;
+  --shell-header: 64px;
+  --shell-header-phone: 52px;
+  --shell-aside: 232px;
+  --shell-aside-compact: 196px;
+  --nav-item-height: 38px;
+  --page-pad: 28px;
   --tap-min: 36px;
-  --tap-primary: 40px;
+  --tap-primary: 42px;
 }
 
 html.dark,
 [data-theme="dark"] {
-  --bg: #0B0D11;
-  --surface: #12151B;
-  --surface-raised: #191D26;
-  --surface-hover: #222733;
-  --overlay: rgba(0, 0, 0, 0.56);
-  --line: #242936;
-  --line-strong: #343B4D;
+  --bg: #091512;
+  --bg-deep: #0c1c18;
+  --surface: #0f1f1b;
+  --surface-raised: #162c26;
+  --surface-inset: #0c1a17;
+  --surface-hover: #1d3831;
+  --ink: #07110f;
+  --on-ink: #eef5f0;
+  --overlay: rgba(0, 0, 0, 0.62);
+  --line: #24423a;
+  --line-strong: #3b6258;
 
-  --text: #F8FAFC;
-  --text-muted: #94A3B8;
-  --text-faint: #8896AB;
+  --text: #eef5f0;
+  --text-muted: #a6beb4;
+  --text-faint: #7e9a90;
 
-  /* Default Dark Accent (QueryJudge Blue — overridden per product) */
-  --accent: #60A5FA;
-  --accent-strong: #3B82F6;
-  --accent-on-tint: #60A5FA;
-  --accent-fill: #2563EB;
-  --accent-fill-hover: #3B82F6;
-  --accent-fill-active: #1D4ED8;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(96, 165, 250, 0.14);
-  --focus: #60A5FA;
+  --accent: #58d3bc;
+  --accent-strong: #7be3cf;
+  --accent-on-tint: #7be3cf;
+  --accent-fill: #12806c;
+  --accent-fill-hover: #0e6b5a;
+  --accent-fill-active: #0a5749;
+  --on-accent: #f4fbf8;
+  --accent-soft: rgba(88, 211, 188, 0.13);
+  --accent-line: rgba(88, 211, 188, 0.32);
+  --focus: #58d3bc;
 
-  --success: #4ADE80;
-  --success-on-tint: #4ADE80;
-  --success-soft: rgba(74, 222, 128, 0.14);
-  --warning: #FBBF24;
-  --warning-on-tint: #FBBF24;
-  --warning-soft: rgba(251, 191, 36, 0.14);
-  --warning-fill: #D97706;
-  --warning-fill-hover: #B45309;
-  --warning-fill-active: #92400E;
-  --on-warning: #0B0D11;
-  --danger: #FB7185;
-  --danger-on-tint: #FB7185;
-  --danger-soft: rgba(251, 113, 133, 0.14);
-  --danger-fill: #E11D48;
-  --danger-fill-hover: #BE123C;
-  --danger-fill-active: #9F1239;
-  --on-danger: #FFFFFF;
-  --info: #94A3B8;
-  --info-on-tint: #CBD5E1;
-  --info-soft: rgba(148, 163, 184, 0.14);
+  --signal: #ff8b64;
+  --signal-soft: rgba(255, 139, 100, 0.14);
+  --highlight: #f0cb5e;
+  --highlight-soft: rgba(240, 203, 94, 0.18);
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.34);
-  --shadow-popover: 0 14px 34px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
+  --success: #65d095;
+  --success-on-tint: #78dca5;
+  --success-soft: rgba(101, 208, 149, 0.13);
+  --success-fill: #2f8a58;
+  --success-fill-hover: #3a9c66;
+  --warning: #f2b24c;
+  --warning-on-tint: #f5c06b;
+  --warning-soft: rgba(242, 178, 76, 0.14);
+  --warning-fill: #b87313;
+  --warning-fill-hover: #cf861f;
+  --warning-fill-active: #a25e09;
+  --on-warning: #1a1205;
+  --danger: #ff7d8c;
+  --danger-on-tint: #ff98a4;
+  --danger-soft: rgba(255, 125, 140, 0.14);
+  --danger-fill: #c7384b;
+  --danger-fill-hover: #e04a5d;
+  --danger-fill-active: #a32738;
+  --on-danger: #fff7f8;
+  --info: #93b1c1;
+  --info-on-tint: #b2cbd7;
+  --info-soft: rgba(147, 177, 193, 0.12);
+
+  --grade-0: #ff7d8c;
+  --grade-1: #f2b24c;
+  --grade-2: #58d3bc;
+  --grade-3: #65d095;
+
+  --shadow-sm: 0 1px 0 rgba(0, 0, 0, 0.25);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 36px -28px rgba(0, 0, 0, 0.7);
+  --shadow-popover: 0 30px 70px -24px rgba(0, 0, 0, 0.75), 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
 @media (max-width: 959px) {
@@ -164,7 +200,7 @@ html.dark,
   [data-theme="light"],
   html.dark,
   [data-theme="dark"] {
-    --page-pad: 16px;
+    --page-pad: 20px;
   }
 }
 
@@ -173,6 +209,7 @@ html.dark,
   [data-theme="light"],
   html.dark,
   [data-theme="dark"] {
-    --page-pad: 12px;
+    --page-pad: 14px;
+    --shell-header: 56px;
   }
 }

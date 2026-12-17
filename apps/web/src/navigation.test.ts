@@ -29,7 +29,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     ]);
 
     const sidebar = wrapper.findAll(".sl-nav__link").map((link) => link.text());
-    expect(sidebar).toEqual(["健康度总览", "AI 自动修复驾驶舱"]);
+    expect(sidebar).toEqual(["健康度总览", "Query 诊断工作台", "AI 自动修复驾驶舱"]);
   });
 
   it("switches sidebar items when navigating between top-level modules", async () => {
@@ -38,11 +38,11 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const wrapper = await mountAt(ctx, "/overview");
 
     const expectations: Array<[string, string[]]> = [
-      ["/eval/projects", ["评测项目", "标注与仲裁", "回归门禁"]],
+      ["/eval/projects", ["评测项目", "标注与仲裁", "基准词集", "黄金集与 LLM 校准", "回归门禁"]],
       ["/cases/clusters", ["AI 问题簇", "明细 Badcase", "多源导入"]],
       ["/rules/rulesets", ["规则集管理", "沙箱预览", "全局黑名单", "发布与审批"]],
       ["/experiments/list", ["实验列表", "AI 建实验向导", "护栏与结题"]],
-      ["/admin/modules", ["模块开关", "连接器", "LLM 提供方", "API Token", "外部 Webhook", "审计日志"]],
+      ["/admin/modules", ["模块开关", "搜索项目", "成员与权限", "连接器", "网关节点", "LLM 提供方", "API Token", "外部 Webhook", "审计日志"]],
     ];
 
     for (const [path, expected] of expectations) {
@@ -69,5 +69,25 @@ describe("two-level navigation (top nav + sidebar)", () => {
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/rules/rulesets");
     expect(wrapper.findAll(".sl-nav__link").map((l) => l.text())).toContain("沙箱预览");
+  });
+
+  it("renders sidebar closed-loop stage and next-step link for enabled modules", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/eval/projects");
+    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 离线评测");
+    expect(wrapper.find('[data-test="sidebar-next-step"]').text()).toContain("下一步：问题治理");
+
+    await ctx.router.push("/cases/clusters");
+    await flushPromises();
+    expect(wrapper.find('[data-test="sidebar-next-step"]').text()).toContain("下一步：规则修复");
+  });
+
+  it("hides sidebar next-step link when the next module is disabled for the tenant", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ enabledModules: ["eval", "rules"] });
+    const wrapper = await mountAt(ctx, "/eval/projects");
+    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 离线评测");
+    expect(wrapper.find('[data-test="sidebar-next-step"]').exists()).toBe(false);
   });
 });

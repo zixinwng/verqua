@@ -11,7 +11,7 @@ import { createEvalTestDb } from "./helpers.js";
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 
 const EXPECTED_TABLES = [
-  "eval_projects",
+  "eval_project_configs",
   "eval_rounds",
   "eval_queries",
   "eval_items",

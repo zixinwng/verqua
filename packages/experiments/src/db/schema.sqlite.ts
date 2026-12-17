@@ -12,6 +12,7 @@ export const expLayers = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     name: text("name").notNull(),
     description: text("description"),
     salt: text("salt").notNull(),
@@ -19,7 +20,13 @@ export const expLayers = sqliteTable(
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
-  (t) => [uniqueIndex("exp_layers_tenant_name_unique").on(t.tenantId, t.name)],
+  (t) => [
+    uniqueIndex("exp_layers_tenant_project_name_unique").on(
+      t.tenantId,
+      t.projectId,
+      t.name,
+    ),
+  ],
 );
 
 export const expExperiments = sqliteTable(
@@ -27,6 +34,7 @@ export const expExperiments = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     layerId: text("layer_id").notNull(),
     name: text("name").notNull(),
     description: text("description"),
@@ -55,6 +63,11 @@ export const expExperiments = sqliteTable(
       t.layerId,
       t.status,
     ),
+    index("exp_experiments_tenant_project_status_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.status,
+    ),
   ],
 );
 
@@ -70,6 +83,7 @@ export const expVariants = sqliteTable(
     isControl: integer("is_control", { mode: "boolean" }).notNull().default(false),
     rulesetVersion: text("ruleset_version"),
     payload: text("payload").notNull().default("{}"),
+    algorithmParamsJson: text("algorithm_params_json").notNull().default("{}"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
@@ -86,6 +100,7 @@ export const expEvents = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     experimentId: text("experiment_id").notNull(),
     variantKey: text("variant_key"),
     eventName: text("event_name").notNull(),
@@ -99,6 +114,10 @@ export const expEvents = sqliteTable(
     itemId: text("item_id"),
     resultCount: integer("result_count"),
     tookMs: integer("took_ms"),
+    firstClickRank: integer("first_click_rank"),
+    latencyMs: real("latency_ms"),
+    rewritten: integer("rewritten"),
+    queryBucket: text("query_bucket"),
     props: text("props").notNull().default("{}"),
     context: text("context").notNull().default("{}"),
     occurredAt: text("occurred_at").notNull(),
@@ -119,6 +138,7 @@ export const expAlerts = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     experimentId: text("experiment_id").notNull(),
     alertType: text("alert_type").notNull(),
     severity: text("severity").notNull().default("warning"),
@@ -132,6 +152,11 @@ export const expAlerts = sqliteTable(
   },
   (t) => [
     index("exp_alerts_experiment_status_idx").on(t.experimentId, t.status),
+    index("exp_alerts_tenant_project_status_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.status,
+    ),
   ],
 );
 
@@ -140,6 +165,7 @@ export const expConclusions = sqliteTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     experimentId: text("experiment_id").notNull(),
     decision: text("decision").notNull(),
     variantKey: text("variant_key"),

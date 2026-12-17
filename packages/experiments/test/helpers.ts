@@ -9,6 +9,7 @@ import { applyExperimentMigrations } from "../src/index.js";
 
 export const TENANT_ID = "ten_exp";
 export const OWNER_ID = "usr_exp_owner";
+export const PROJECT_ID = "proj_exp_default";
 export const SESSION_SECRET = "experiments-test-session-secret-at-least-32-bytes";
 
 export async function createExperimentTestDb(): Promise<PlatformDatabase> {
@@ -49,6 +50,13 @@ export async function seedExperimentTenant(
   await db.run(
     "INSERT INTO memberships (id, tenant_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?)",
     [`mem_${ownerId}`, tenantId, ownerId, "owner", at],
+  );
+  await db.run(
+    `INSERT INTO projects
+      (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+       field_mapping_json, status, is_default, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, NULL, NULL, '{}', 'active', ?, ?, ?)`,
+    [`proj_${tenantId}`, tenantId, "main-search", "Main Search", true, at, at],
   );
   const token = signSessionToken(
     { userId: ownerId, tenantId, role: "owner" },

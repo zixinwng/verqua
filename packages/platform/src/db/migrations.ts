@@ -86,6 +86,25 @@ CREATE TABLE IF NOT EXISTS "connectors" (
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "connectors_tenant_id_idx" ON "connectors" ("tenant_id");
 --> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "projects" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "slug" text NOT NULL,
+  "name" text NOT NULL,
+  "description" text,
+  "primary_connector_id" text REFERENCES "connectors"("id"),
+  "staging_connector_id" text REFERENCES "connectors"("id"),
+  "field_mapping_json" text NOT NULL DEFAULT '{}',
+  "status" text NOT NULL DEFAULT 'active',
+  "is_default" integer NOT NULL DEFAULT 0,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "projects_tenant_slug_unique" ON "projects" ("tenant_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "projects_tenant_status_idx" ON "projects" ("tenant_id", "status");
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "llm_providers" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
@@ -124,7 +143,74 @@ CREATE TABLE IF NOT EXISTS "webhook_deliveries" (
   "expires_at" text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "webhook_deliveries_tenant_source_delivery_unique" ON "webhook_deliveries" ("tenant_id", "source", "delivery_id");`;
+CREATE UNIQUE INDEX IF NOT EXISTS "webhook_deliveries_tenant_source_delivery_unique" ON "webhook_deliveries" ("tenant_id", "source", "delivery_id");--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "query_sets" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "name" text NOT NULL,
+  "slug" text NOT NULL,
+  "kind" text NOT NULL,
+  "version" integer NOT NULL DEFAULT 1,
+  "description" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "query_sets_tenant_project_slug_unique" ON "query_sets" ("tenant_id", "project_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "query_sets_project_id_idx" ON "query_sets" ("project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "query_set_items" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "query_set_id" text NOT NULL REFERENCES "query_sets"("id") ON DELETE CASCADE,
+  "query" text NOT NULL,
+  "query_hash" text NOT NULL,
+  "category" text,
+  "daily_pv" integer,
+  "tags_json" text NOT NULL DEFAULT '[]',
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "query_set_items_query_set_hash_unique" ON "query_set_items" ("query_set_id", "query_hash");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "query_set_items_query_set_id_idx" ON "query_set_items" ("query_set_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "project_memberships" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+  "role" text NOT NULL,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "project_memberships_project_user_unique" ON "project_memberships" ("project_id", "user_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "project_memberships_user_id_idx" ON "project_memberships" ("user_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "gateway_nodes" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "node_id" text NOT NULL,
+  "host" text NOT NULL,
+  "admin_url" text,
+  "project_slugs_json" text NOT NULL DEFAULT '[]',
+  "active_versions_json" text NOT NULL DEFAULT '{}',
+  "blocklist_version" text,
+  "fail_open_count" integer NOT NULL DEFAULT 0,
+  "total_requests" integer NOT NULL DEFAULT 0,
+  "last_heartbeat_at" text NOT NULL,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "gateway_nodes_tenant_node_unique" ON "gateway_nodes" ("tenant_id", "node_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "gateway_nodes_tenant_id_idx" ON "gateway_nodes" ("tenant_id");
+`;
 
 /** PostgreSQL baseline migration. Mirrors `packages/platform/drizzle-pg/0001_init.sql`. */
 export const PG_BASELINE_SQL = `CREATE TABLE IF NOT EXISTS "tenants" (
@@ -206,6 +292,25 @@ CREATE TABLE IF NOT EXISTS "connectors" (
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "connectors_tenant_id_idx" ON "connectors" ("tenant_id");
 --> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "projects" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "slug" text NOT NULL,
+  "name" text NOT NULL,
+  "description" text,
+  "primary_connector_id" text REFERENCES "connectors"("id"),
+  "staging_connector_id" text REFERENCES "connectors"("id"),
+  "field_mapping_json" text NOT NULL DEFAULT '{}',
+  "status" text NOT NULL DEFAULT 'active',
+  "is_default" boolean NOT NULL DEFAULT false,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "projects_tenant_slug_unique" ON "projects" ("tenant_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "projects_tenant_status_idx" ON "projects" ("tenant_id", "status");
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "llm_providers" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
@@ -244,7 +349,74 @@ CREATE TABLE IF NOT EXISTS "webhook_deliveries" (
   "expires_at" text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "webhook_deliveries_tenant_source_delivery_unique" ON "webhook_deliveries" ("tenant_id", "source", "delivery_id");`;
+CREATE UNIQUE INDEX IF NOT EXISTS "webhook_deliveries_tenant_source_delivery_unique" ON "webhook_deliveries" ("tenant_id", "source", "delivery_id");--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "query_sets" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "name" text NOT NULL,
+  "slug" text NOT NULL,
+  "kind" text NOT NULL,
+  "version" integer NOT NULL DEFAULT 1,
+  "description" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "query_sets_tenant_project_slug_unique" ON "query_sets" ("tenant_id", "project_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "query_sets_project_id_idx" ON "query_sets" ("project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "query_set_items" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "query_set_id" text NOT NULL REFERENCES "query_sets"("id") ON DELETE CASCADE,
+  "query" text NOT NULL,
+  "query_hash" text NOT NULL,
+  "category" text,
+  "daily_pv" integer,
+  "tags_json" text NOT NULL DEFAULT '[]',
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "query_set_items_query_set_hash_unique" ON "query_set_items" ("query_set_id", "query_hash");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "query_set_items_query_set_id_idx" ON "query_set_items" ("query_set_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "project_memberships" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+  "role" text NOT NULL,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "project_memberships_project_user_unique" ON "project_memberships" ("project_id", "user_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "project_memberships_user_id_idx" ON "project_memberships" ("user_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "gateway_nodes" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "node_id" text NOT NULL,
+  "host" text NOT NULL,
+  "admin_url" text,
+  "project_slugs_json" text NOT NULL DEFAULT '[]',
+  "active_versions_json" text NOT NULL DEFAULT '{}',
+  "blocklist_version" text,
+  "fail_open_count" integer NOT NULL DEFAULT 0,
+  "total_requests" integer NOT NULL DEFAULT 0,
+  "last_heartbeat_at" text NOT NULL,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "gateway_nodes_tenant_node_unique" ON "gateway_nodes" ("tenant_id", "node_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "gateway_nodes_tenant_id_idx" ON "gateway_nodes" ("tenant_id");
+`;
 
 export const BASELINE_SQL: Record<Dialect, string> = {
   sqlite: SQLITE_BASELINE_SQL,

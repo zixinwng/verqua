@@ -12,6 +12,7 @@ import {
   seedApiToken,
   seedExperimentTenant,
   SESSION_SECRET,
+  TENANT_ID,
 } from "./helpers.js";
 
 function auth(token: string) {
@@ -357,5 +358,88 @@ describe("experiment HTTP routes", () => {
       headers: auth(token),
     });
     expect(missingExperiment.status).toBe(404);
+  });
+
+  it("isolates layers/experiments by project_id and rejects cross-project layer/ruleset references", async () => {
+    const at = "2026-12-15T00:00:00.000Z";
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, NULL, NULL, '{}', 'active', ?, ?, ?)`,
+      ["proj_shop", TENANT_ID, "shop-search", "Shop Search", false, at, at],
+    );
+
+    // Same layer name allowed in two projects
+    const lMain = await app.request("/layers", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ project_id: `proj_${TENANT_ID}`, name: "ranking" }),
+    });
+    expect(lMain.status).toBe(201);
+    const mainLayer = (await jsonBody(lMain)) as { id: string; project_id: string };
+    expect(mainLayer.project_id).toBe(`proj_${TENANT_ID}`);
+
+    const lShop = await app.request("/layers", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ project_id: "proj_shop", name: "ranking" }),
+    });
+    expect(lShop.status).toBe(201);
+    const shopLayer = (await jsonBody(lShop)) as { id: string; project_id: string };
+    expect(shopLayer.project_id).toBe("proj_shop");
+
+    // List layers filtered by project_id
+    const shopLayers = (await jsonBody(
+      await app.request("/layers?project_id=proj_shop", { headers: auth(token) }),
+    )) as { items: Array<{ id: string }> };
+    expect(shopLayers.items.map((l) => l.id)).toEqual([shopLayer.id]);
+
+    // Cross-project layer_id rejected with 400 cross_project_operation_forbidden
+    const crossLayer = await app.request("/experiments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        project_id: "proj_shop",
+        layer_id: mainLayer.id,
+        name: "Invalid Cross Layer",
+        variants: [
+          { variant_key: "control", is_control: true, weight: 50 },
+          { variant_key: "treatment", is_control: false, weight: 50 },
+        ],
+      }),
+    });
+    expect(crossLayer.status).toBe(400);
+    expect(await jsonBody(crossLayer)).toMatchObject({ error: "cross_project_operation_forbidden" });
+
+    // Create running experiment in mainLayer and verify assignment/config?project_id filters out mismatch
+    const expRes = await app.request("/experiments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        project_id: `proj_${TENANT_ID}`,
+        layer_id: mainLayer.id,
+        name: "Main Ranking Exp",
+        status: "running",
+        variants: [
+          { variant_key: "control", is_control: true, weight: 50 },
+          { variant_key: "treatment", is_control: false, weight: 50 },
+        ],
+      }),
+    });
+    expect(expRes.status).toBe(201);
+
+    const cfgMatch = await app.request(
+      `/assignment/config?layer_id=${mainLayer.id}&project_id=proj_${TENANT_ID}`,
+      { headers: auth(token) },
+    );
+    expect(cfgMatch.status).toBe(200);
+    expect(((await jsonBody(cfgMatch)) as { experiments: unknown[] }).experiments).toHaveLength(1);
+
+    const cfgMismatch = await app.request(
+      `/assignment/config?layer_id=${mainLayer.id}&project_id=proj_shop`,
+      { headers: auth(token) },
+    );
+    expect(cfgMismatch.status).toBe(404);
   });
 });

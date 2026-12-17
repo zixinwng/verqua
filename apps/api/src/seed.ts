@@ -43,14 +43,18 @@ interface DemoConnectorConfig {
 
 const DEMO_FINGERPRINT_FIELDS = ["title", "category", "image_url", "price"];
 
-const DEMO_PROJECT_ID = "evp_demo_ecommerce";
+const DEMO_PROJECT_ID = "proj_demo_main";
+const DEMO_SHOP_PROJECT_ID = "proj_demo_shop";
+const DEMO_MAIN_CONNECTOR_ID = "con_demo_main";
+const DEMO_STAGING_CONNECTOR_ID = "con_demo_staging";
 const DEMO_BASELINE_ROUND_ID = "evr_demo_baseline";
 const DEMO_CANDIDATE_ROUND_ID = "evr_demo_candidate";
 const DEMO_GATE_ID = "gate_demo_wave6b";
 
 const DEMO_RULESET_ID = "rs_demo_main";
-const DEMO_RELEASE_V1 = "rp-main-v1";
-const DEMO_RELEASE_V2 = "rp-main-v2";
+const DEMO_SHOP_RULESET_ID = "rs_demo_shop";
+const DEMO_RELEASE_V1 = "rp-main-search-main-v1";
+const DEMO_RELEASE_V2 = "rp-main-search-main-v2";
 const DEMO_EXPERIMENT_ID = "exp_demo_search_rank";
 
 const DEMO_CLUSTER_SYNONYM = "clu_demo_synonym";
@@ -439,22 +443,42 @@ async function insertEvalDemoData(
   at: string,
 ): Promise<void> {
   const existing = await tx.get<{ id: string }>(
-    "SELECT id FROM eval_projects WHERE tenant_id = ? LIMIT 1",
+    "SELECT id FROM eval_project_configs WHERE tenant_id = ? LIMIT 1",
     [tenantId],
   );
   if (existing) return;
 
   await tx.run(
-    `INSERT INTO eval_projects
-      (id, tenant_id, name, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at)
+    `INSERT INTO eval_project_configs
+      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      DEMO_PROJECT_ID,
+      "evc_demo_main",
       tenantId,
-      "电商主搜相关性评测",
+      DEMO_PROJECT_ID,
       4,
       JSON.stringify(DEMO_FINGERPRINT_FIELDS),
       0.2,
+      JSON.stringify({
+        enabled: true,
+        require_below_grade: 2,
+        tags: ECOMMERCE_SYMPTOM_TAGS,
+      }),
+      at,
+      at,
+    ],
+  );
+  await tx.run(
+    `INSERT INTO eval_project_configs
+      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      "evc_demo_shop",
+      tenantId,
+      DEMO_SHOP_PROJECT_ID,
+      4,
+      JSON.stringify(DEMO_FINGERPRINT_FIELDS),
+      0.1,
       JSON.stringify({
         enabled: true,
         require_below_grade: 2,
@@ -744,14 +768,15 @@ async function insertCasesDemoData(
   for (const cluster of clusters) {
     await tx.run(
       `INSERT INTO case_clusters (
-         id, tenant_id, cluster_key, title, status, signal_bucket,
+         id, tenant_id, project_id, cluster_key, title, status, signal_bucket,
          root_cause_category, root_cause_summary, confidence, recommendation,
          affected_pv, case_count, centroid_embedding_json, assignee_id,
          linked_ruleset_version, linked_experiment_id, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
       [
         cluster.id,
         tenantId,
+        DEMO_PROJECT_ID,
         cluster.key,
         cluster.title,
         cluster.status,
@@ -770,19 +795,38 @@ async function insertCasesDemoData(
       ],
     );
   }
+  await tx.run(
+    `INSERT INTO case_clusters (
+       id, tenant_id, project_id, cluster_key, title, status, signal_bucket,
+       root_cause_category, root_cause_summary, confidence, recommendation,
+       affected_pv, case_count, centroid_embedding_json, assignee_id,
+       linked_ruleset_version, linked_experiment_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, 'open', 'low_relevance', NULL, NULL, NULL, NULL, 680, 1, NULL, ?, NULL, NULL, ?, ?)`,
+    [
+      "clu_demo_shop_001",
+      tenantId,
+      DEMO_SHOP_PROJECT_ID,
+      "ck_demo_shop_001",
+      "旗舰店权重排序偏差",
+      adminId,
+      at,
+      at,
+    ],
+  );
 
   for (const item of DEMO_CASES) {
     await tx.run(
       `INSERT INTO case_items (
-         id, tenant_id, query, query_hash, title, description, source, status,
+         id, tenant_id, project_id, query, query_hash, title, description, source, status,
          severity, signal_type, affected_pv, occurrence_count, recurrence_count,
          symptom_tags_json, reasons_json, snapshot_items_json, metadata_json, batch_id,
          cluster_id, source_round_id, experiment_id, variant_key,
          linked_ruleset_version, linked_experiment_id, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)`,
       [
         item.id,
         tenantId,
+        DEMO_PROJECT_ID,
         item.query,
         queryHash(item.query),
         item.title,
@@ -812,6 +856,29 @@ async function insertCasesDemoData(
       ],
     );
   }
+
+  await tx.run(
+    `INSERT INTO case_items (
+       id, tenant_id, project_id, query, query_hash, title, description, source, status,
+       severity, signal_type, affected_pv, occurrence_count, recurrence_count,
+       symptom_tags_json, reasons_json, snapshot_items_json, metadata_json, batch_id,
+       cluster_id, source_round_id, experiment_id, variant_key,
+       linked_ruleset_version, linked_experiment_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'feedback', 'new', 'medium', 'low_relevance', 680, 1, 0, NULL, NULL, NULL, NULL, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
+    [
+      "cas_demo_shop_001",
+      tenantId,
+      DEMO_SHOP_PROJECT_ID,
+      "旗舰店",
+      queryHash("旗舰店"),
+      "商家搜官方旗舰店未置顶",
+      "商家搜索场景下官方旗舰店排名靠后。",
+      "batch_demo_shop_001",
+      "clu_demo_shop_001",
+      at,
+      at,
+    ],
+  );
 
   const attributions = [
     {
@@ -848,12 +915,13 @@ async function insertCasesDemoData(
   for (const attribution of attributions) {
     await tx.run(
       `INSERT INTO case_attributions (
-         id, tenant_id, case_id, cluster_id, category, hypothesis, confidence,
+         id, tenant_id, project_id, case_id, cluster_id, category, hypothesis, confidence,
          evidence_json, status, proposed_by, created_at
-       ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 'proposed', 'agent', ?)`,
+       ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, 'proposed', 'agent', ?)`,
       [
         attribution.id,
         tenantId,
+        DEMO_PROJECT_ID,
         attribution.clusterId,
         attribution.category,
         attribution.hypothesis,
@@ -871,12 +939,13 @@ async function insertCasesDemoData(
 
   await tx.run(
     `INSERT INTO case_history_events (
-       id, tenant_id, case_id, cluster_id, actor_type, actor_id, kind,
+       id, tenant_id, project_id, case_id, cluster_id, actor_type, actor_id, kind,
        from_status, to_status, payload_json, created_at
-     ) VALUES (?, ?, NULL, ?, 'system', NULL, 'note', NULL, NULL, ?, ?)`,
+     ) VALUES (?, ?, ?, NULL, ?, 'system', NULL, 'note', NULL, NULL, ?, ?)`,
     [
       "che_demo_merge_suggestion",
       tenantId,
+      DEMO_PROJECT_ID,
       DEMO_CLUSTER_RANKING,
       JSON.stringify({
         type: "ai_merge_suggestion",
@@ -908,15 +977,30 @@ async function insertRulesDemoData(
 
   await tx.run(
     `INSERT INTO rule_sets
-      (id, tenant_id, slug, name, active_ruleset_version, next_seq, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, slug, name, active_ruleset_version, next_seq, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       DEMO_RULESET_ID,
       tenantId,
+      DEMO_PROJECT_ID,
       "main",
       "主搜核心规则集",
       DEMO_RELEASE_V1,
       3,
+      at,
+      at,
+    ],
+  );
+  await tx.run(
+    `INSERT INTO rule_sets
+      (id, tenant_id, project_id, slug, name, active_ruleset_version, next_seq, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?)`,
+    [
+      DEMO_SHOP_RULESET_ID,
+      tenantId,
+      DEMO_SHOP_PROJECT_ID,
+      "default",
+      "商家搜索规则集",
       at,
       at,
     ],
@@ -949,17 +1033,53 @@ async function insertRulesDemoData(
 
   await tx.run(
     `INSERT INTO rule_blocklist_entries
-      (id, tenant_id, blocklist_version, seq, dimension, value, match_mode, reason, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, blocklist_version, seq, dimension, value, match_mode, reason, created_by, created_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      "blk_demo_org_001",
+      tenantId,
+      "gb-org-v1",
+      1,
+      "blocked_query",
+      "违禁词测试",
+      "exact",
+      "组织级合规黑名单示例",
+      "demo-seed",
+      at,
+    ],
+  );
+  await tx.run(
+    `INSERT INTO rule_blocklist_entries
+      (id, tenant_id, project_id, blocklist_version, seq, dimension, value, match_mode, reason, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       "blk_demo_001",
       tenantId,
+      DEMO_PROJECT_ID,
       "gb-v1",
       1,
       "blocked_query",
       "测试刷单",
       "exact",
       "屏蔽违规测试查询",
+      "demo-seed",
+      at,
+    ],
+  );
+  await tx.run(
+    `INSERT INTO rule_blocklist_entries
+      (id, tenant_id, project_id, blocklist_version, seq, dimension, value, match_mode, reason, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      "blk_demo_shop_001",
+      tenantId,
+      DEMO_SHOP_PROJECT_ID,
+      "gb-v1",
+      1,
+      "blocked_query",
+      "违规店铺",
+      "exact",
+      "商家搜索项目级屏蔽词",
       "demo-seed",
       at,
     ],
@@ -999,14 +1119,15 @@ async function insertRulesDemoData(
 
   await tx.run(
     `INSERT INTO rule_releases (
-       id, tenant_id, ruleset_id, ruleset_slug, ruleset_version, seq, target, status,
+       id, tenant_id, project_id, ruleset_id, ruleset_slug, ruleset_version, seq, target, status,
        compiled_payload_json, conflict_summary_json, preview_snapshot_json,
        gate_run_id, gate_mode, gate_verdict, gate_result_json, linked_experiment_id,
        approval_requested_by, approved_by, published_by, created_at, published_at, rolled_back_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     [
       "rel_demo_v1",
       tenantId,
+      DEMO_PROJECT_ID,
       DEMO_RULESET_ID,
       "main",
       DEMO_RELEASE_V1,
@@ -1036,14 +1157,15 @@ async function insertRulesDemoData(
   );
   await tx.run(
     `INSERT INTO rule_releases (
-       id, tenant_id, ruleset_id, ruleset_slug, ruleset_version, seq, target, status,
+       id, tenant_id, project_id, ruleset_id, ruleset_slug, ruleset_version, seq, target, status,
        compiled_payload_json, conflict_summary_json, preview_snapshot_json,
        gate_run_id, gate_mode, gate_verdict, gate_result_json, linked_experiment_id,
        approval_requested_by, approved_by, published_by, created_at, published_at, rolled_back_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL)`,
     [
       "rel_demo_v2",
       tenantId,
+      DEMO_PROJECT_ID,
       DEMO_RULESET_ID,
       "main",
       DEMO_RELEASE_V2,
@@ -1058,11 +1180,12 @@ async function insertRulesDemoData(
 
   await tx.run(
     `INSERT INTO rule_approvals
-      (id, tenant_id, ruleset_id, ruleset_version, status, requested_by, requested_at, approver_id, decided_at, comment)
-     VALUES (?, ?, ?, ?, 'approved', ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, ruleset_id, ruleset_version, status, requested_by, requested_at, approver_id, decided_at, comment)
+     VALUES (?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?, ?)`,
     [
       "apr_demo_v1",
       tenantId,
+      DEMO_PROJECT_ID,
       DEMO_RULESET_ID,
       DEMO_RELEASE_V1,
       adminId,
@@ -1091,16 +1214,17 @@ async function insertRulesDemoData(
   ];
   await tx.run(
     `INSERT INTO rule_autopilot_runs (
-       id, tenant_id, kind, ruleset_id, suggestion_id, source_cluster_id, source_case_id,
+       id, tenant_id, project_id, kind, ruleset_id, suggestion_id, source_cluster_id, source_case_id,
        source_query, provider, model, confidence_max, status, rules_json, warnings_json,
        accepted_rules_json, accepted_at, current_step, steps_json, source_ref_json,
        preview_snapshot_json, ruleset_version, gate_run_id, experiment_id, error_json,
        idempotency_key, created_by, created_at, updated_at
-     ) VALUES (?, ?, 'suggestion', ?, NULL, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, NULL, NULL,
+     ) VALUES (?, ?, ?, 'suggestion', ?, NULL, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, NULL, NULL,
        'queued', '[]', ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?)`,
     [
       "sug_demo_001",
       tenantId,
+      DEMO_PROJECT_ID,
       DEMO_RULESET_ID,
       DEMO_CLUSTER_SYNONYM,
       "cas_demo_001",
@@ -1141,16 +1265,17 @@ async function insertRulesDemoData(
   }));
   await tx.run(
     `INSERT INTO rule_autopilot_runs (
-       id, tenant_id, kind, ruleset_id, suggestion_id, source_cluster_id, source_case_id,
+       id, tenant_id, project_id, kind, ruleset_id, suggestion_id, source_cluster_id, source_case_id,
        source_query, provider, model, confidence_max, status, rules_json, warnings_json,
        accepted_rules_json, accepted_at, current_step, steps_json, source_ref_json,
        preview_snapshot_json, ruleset_version, gate_run_id, experiment_id, error_json,
        idempotency_key, created_by, created_at, updated_at
-     ) VALUES (?, ?, 'run', ?, ?, ?, ?, ?, ?, ?, ?, 'waiting_gate', '[]', '[]',
+     ) VALUES (?, ?, ?, 'run', ?, ?, ?, ?, ?, ?, ?, ?, 'waiting_gate', '[]', '[]',
        NULL, NULL, 'gate', ?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?)`,
     [
       "run_demo_001",
       tenantId,
+      DEMO_PROJECT_ID,
       DEMO_RULESET_ID,
       "sug_demo_001",
       DEMO_CLUSTER_SYNONYM,
@@ -1191,11 +1316,12 @@ async function insertExperimentsDemoData(
 
   await tx.run(
     `INSERT INTO exp_layers
-      (id, tenant_id, name, description, salt, allocation_version, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, name, description, salt, allocation_version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       "exp_layer_demo_main",
       tenantId,
+      DEMO_PROJECT_ID,
       "main_search_layer",
       "主搜流量分层实验",
       "0123456789abcdef",
@@ -1205,12 +1331,29 @@ async function insertExperimentsDemoData(
     ],
   );
   await tx.run(
+    `INSERT INTO exp_layers
+      (id, tenant_id, project_id, name, description, salt, allocation_version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      "exp_layer_demo_shop",
+      tenantId,
+      DEMO_SHOP_PROJECT_ID,
+      "shop_search_layer",
+      "商家搜索流量分层实验",
+      "fedcba9876543210",
+      1,
+      at,
+      at,
+    ],
+  );
+  await tx.run(
     `INSERT INTO exp_experiments
-      (id, tenant_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, NULL, ?, ?)`,
+      (id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, NULL, ?, ?)`,
     [
       DEMO_EXPERIMENT_ID,
       tenantId,
+      DEMO_PROJECT_ID,
       "exp_layer_demo_main",
       "主搜规则优化 A/B 实验",
       "验证 v2 规则集对搜索点击率与零结果率的影响",
@@ -1275,11 +1418,12 @@ async function insertExperimentsDemoData(
       : { result_count: event.resultCount ?? 10 };
     await tx.run(
       `INSERT INTO exp_events
-        (id, tenant_id, experiment_id, variant_key, event_name, unit_id, event_id, config_version, ruleset_version, query_hash, trace_id, rank, item_id, result_count, took_ms, props, context, occurred_at, received_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, tenant_id, project_id, experiment_id, variant_key, event_name, unit_id, event_id, config_version, ruleset_version, query_hash, trace_id, rank, item_id, result_count, took_ms, props, context, occurred_at, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         `expev_demo_${seq}`,
         tenantId,
+        DEMO_PROJECT_ID,
         DEMO_EXPERIMENT_ID,
         event.variantKey,
         event.eventName,
@@ -1303,11 +1447,12 @@ async function insertExperimentsDemoData(
 
   await tx.run(
     `INSERT INTO exp_alerts
-      (id, tenant_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       "expa_demo_001",
       tenantId,
+      DEMO_PROJECT_ID,
       DEMO_EXPERIMENT_ID,
       "zero_result_guardrail",
       "critical",
@@ -1354,7 +1499,6 @@ export async function seedDemoData(
       tenantId = randomId("ten");
       const adminId = randomId("usr");
       const reviewerId = randomId("usr");
-      const connectorId = randomId("con");
       const adminPasswordHash = await hashPassword(DEMO_ADMIN_PASSWORD);
       const reviewerPasswordHash = await hashPassword(DEMO_PASSWORD);
       await tx.run(
@@ -1395,13 +1539,66 @@ export async function seedDemoData(
           (id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          connectorId,
+          DEMO_MAIN_CONNECTOR_ID,
           tenantId,
-          "Demo Search",
+          "demo-main-search",
           "demo",
           JSON.stringify(connectorConfig),
           null,
           true,
+          at,
+          at,
+        ],
+      );
+      await tx.run(
+        `INSERT INTO connectors
+          (id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          DEMO_STAGING_CONNECTOR_ID,
+          tenantId,
+          "demo-staging-search",
+          "demo",
+          JSON.stringify(connectorConfig),
+          null,
+          false,
+          at,
+          at,
+        ],
+      );
+      await tx.run(
+        `INSERT INTO projects
+          (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+           field_mapping_json, status, is_default, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+        [
+          DEMO_PROJECT_ID,
+          tenantId,
+          "main-search",
+          "主搜",
+          "电商主搜核心场景",
+          DEMO_MAIN_CONNECTOR_ID,
+          DEMO_STAGING_CONNECTOR_ID,
+          JSON.stringify({ title: "title", category: "category", price: "price" }),
+          true,
+          at,
+          at,
+        ],
+      );
+      await tx.run(
+        `INSERT INTO projects
+          (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+           field_mapping_json, status, is_default, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 'active', ?, ?, ?)`,
+        [
+          DEMO_SHOP_PROJECT_ID,
+          tenantId,
+          "shop-search",
+          "商家搜索",
+          "店铺与品牌直达搜索场景",
+          DEMO_MAIN_CONNECTOR_ID,
+          JSON.stringify({ title: "title", shop_id: "shop_id" }),
+          false,
           at,
           at,
         ],

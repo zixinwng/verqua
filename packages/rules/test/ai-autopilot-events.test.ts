@@ -6,7 +6,7 @@ import {
 } from "@verqua/platform";
 import { randomId } from "@verqua/platform";
 import { RulesService } from "../src/index.js";
-import { TENANT_ID, setupRulesDb } from "./helpers.js";
+import { PROJECT_ID, TENANT_ID, setupRulesDb } from "./helpers.js";
 
 function fakeLlm(raw: unknown): LlmClient {
   return {
@@ -107,6 +107,7 @@ describe("rules AI cockpit and autopilot orchestration", () => {
     await bus.publish({
       type: "cases.cluster.handoff",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "cases",
       payload: {
         event: "cluster.handoff",
@@ -146,7 +147,7 @@ describe("rules AI cockpit and autopilot orchestration", () => {
       actor_id: "usr_owner",
     });
     expect(run.status).toBe("waiting_gate");
-    expect(run.ruleset_version).toBe("rp-main-v1");
+    expect(run.ruleset_version).toBe("rp-main-search-main-v1");
     expect(run.suggestion_id).toBeTruthy();
     expect(run.preview_snapshot).not.toBeNull();
     expect((run.preview_snapshot as { result: unknown }).result).toBeDefined();
@@ -162,18 +163,19 @@ describe("rules AI cockpit and autopilot orchestration", () => {
 
     const rules = await service.listRules(TENANT_ID, ruleset.id);
     expect(rules).toHaveLength(1);
-    const release = await service.getRelease(TENANT_ID, "rp-main-v1");
+    const release = await service.getRelease(TENANT_ID, "rp-main-search-main-v1");
     expect(release.status).toBe("pending_gate");
     expect(release.preview_snapshot).not.toBeNull();
 
     await bus.publish({
       type: "eval.gate.completed",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "eval",
       payload: {
         gate_run_id: "gate_auto_1",
         verdict: "pass",
-        ruleset_version: "rp-main-v1",
+        ruleset_version: "rp-main-search-main-v1",
         mode: "fast_llm",
       },
     });
@@ -181,7 +183,7 @@ describe("rules AI cockpit and autopilot orchestration", () => {
     expect(completed.status).toBe("completed");
     expect(completed.gate_run_id).toBe("gate_auto_1");
     expect(completed.steps.every((step) => step.status === "succeeded")).toBe(true);
-    const awaiting = await service.getRelease(TENANT_ID, "rp-main-v1");
+    const awaiting = await service.getRelease(TENANT_ID, "rp-main-search-main-v1");
     expect(awaiting.status).toBe("pending_approval");
   });
 
@@ -235,7 +237,7 @@ describe("rules AI cockpit and autopilot orchestration", () => {
       { forceGate: true },
     );
     expect(resumed.status).toBe("waiting_gate");
-    expect(resumed.ruleset_version).toBe("rp-main-v1");
+    expect(resumed.ruleset_version).toBe("rp-main-search-main-v1");
     expect(resumed.error).toBeNull();
     expect(resumed.steps.find((step) => step.name === "validating")?.attempts).toBe(2);
     expect((await llmService.listRules(TENANT_ID, ruleset.id)).length).toBe(1);

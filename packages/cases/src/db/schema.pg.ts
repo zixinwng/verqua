@@ -15,6 +15,7 @@ export const caseItems = pgTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     query: text("query").notNull(),
     queryHash: text("query_hash").notNull(),
     title: text("title"),
@@ -42,6 +43,7 @@ export const caseItems = pgTable(
   },
   (t) => [
     index("case_items_tenant_status_idx").on(t.tenantId, t.status),
+    index("case_items_tenant_project_status_idx").on(t.tenantId, t.projectId, t.status),
     index("case_items_tenant_query_hash_idx").on(
       t.tenantId,
       t.queryHash,
@@ -57,6 +59,7 @@ export const caseClusters = pgTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     clusterKey: text("cluster_key").notNull(),
     title: text("title").notNull(),
     status: text("status").notNull().default("open"),
@@ -75,8 +78,9 @@ export const caseClusters = pgTable(
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [
-    uniqueIndex("case_clusters_tenant_key_unique").on(
+    uniqueIndex("case_clusters_tenant_project_key_unique").on(
       t.tenantId,
+      t.projectId,
       t.clusterKey,
     ),
     index("case_clusters_tenant_status_pv_idx").on(
@@ -92,6 +96,7 @@ export const caseAttributions = pgTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     caseId: text("case_id"),
     clusterId: text("cluster_id"),
     category: text("category").notNull(),
@@ -116,6 +121,7 @@ export const caseHistoryEvents = pgTable(
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
     caseId: text("case_id"),
     clusterId: text("cluster_id"),
     actorType: text("actor_type").notNull(),

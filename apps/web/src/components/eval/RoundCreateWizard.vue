@@ -9,6 +9,7 @@ import {
   platformApi,
   type EvalProject,
   type LlmProvider,
+  type QuerySet,
 } from "../../api/client";
 import { parseQueryBatch } from "../../utils/evalMetrics";
 
@@ -52,9 +53,15 @@ const rawQueries = ref("");
 const mode = ref<(typeof MODES)[number]>("llm_cascade");
 const llmProviderId = ref("");
 const preannotate = ref(false);
+const sourceMode = ref<"manual" | "connector">("manual");
+const env = ref<"primary" | "staging">("primary");
+const topK = ref(10);
 const providers = ref<LlmProvider[]>([]);
 const submitting = ref(false);
 const error = ref("");
+const querySets = ref<QuerySet[]>([]);
+const selectedQuerySetId = ref("");
+const querySetLoading = ref(false);
 
 const parseResult = computed<{ queries: ReturnType<typeof parseQueryBatch>; error: boolean }>(() => {
   try {
@@ -89,6 +96,39 @@ async function loadProviders() {
   }
 }
 
+async function loadQuerySets() {
+  try {
+    querySets.value = await platformApi.listQuerySets(
+      projectId.value ? { project_id: projectId.value } : {},
+    );
+  } catch {
+    querySets.value = [];
+  }
+}
+
+async function applyQuerySet() {
+  const id = selectedQuerySetId.value;
+  if (!id) return;
+  querySetLoading.value = true;
+  try {
+    const detail = await platformApi.getQuerySet(id);
+    rawQueries.value = JSON.stringify(
+      detail.items.map((item) => ({
+        query: item.query,
+        ...(item.category ? { category: item.category } : {}),
+        ...(item.daily_pv !== null ? { daily_pv: item.daily_pv } : {}),
+      })),
+      null,
+      2,
+    );
+    if (!name.value.trim()) name.value = detail.item.name;
+  } catch {
+    error.value = t("eval.roundWizard.parseError");
+  } finally {
+    querySetLoading.value = false;
+  }
+}
+
 async function loadClusterQueries() {
   if (!props.clusterId) return;
   try {
@@ -119,6 +159,8 @@ function resetForm() {
   mode.value = "llm_cascade";
   llmProviderId.value = "";
   preannotate.value = false;
+  selectedQuerySetId.value = "";
+  querySets.value = [];
   error.value = "";
 }
 
@@ -133,10 +175,15 @@ watch(
         void loadClusterQueries();
       }
       void loadProviders();
+      void loadQuerySets();
     }
   },
   { immediate: true },
 );
+
+watch(projectId, () => {
+  if (props.modelValue) void loadQuerySets();
+});
 
 function validateStepOne(): boolean {
   if (!projectId.value) {
@@ -182,13 +229,18 @@ async function submit() {
     const detail = await evalApi.createRound(projectId.value, {
       name: name.value.trim(),
       mode: mode.value,
+      source_mode: sourceMode.value,
+      ...(sourceMode.value === "connector" ? { env: env.value, top_k: topK.value } : {}),
       config,
-      queries: parseResult.value.queries.map((entry) => ({
-        query: entry.query,
-        ...(entry.category !== undefined ? { category: entry.category } : {}),
-        ...(entry.daily_pv !== undefined ? { daily_pv: entry.daily_pv } : {}),
-        items: [],
-      })),
+      queries:
+        sourceMode.value === "connector"
+          ? parseResult.value.queries.map((entry) => entry.query)
+          : parseResult.value.queries.map((entry) => ({
+              query: entry.query,
+              ...(entry.category !== undefined ? { category: entry.category } : {}),
+              ...(entry.daily_pv !== undefined ? { daily_pv: entry.daily_pv } : {}),
+              items: [],
+            })),
     });
     const roundId = detail.round.id;
     if (preannotate.value) {
@@ -226,15 +278,38 @@ async function submit() {
       </ElSteps>
 
       <template v-if="step === 0">
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("eval.roundWizard.project") }}</span>
-          <select v-model="projectId" class="sl-select" data-test="wizard-project">
-            <option value="">{{ t("eval.roundWizard.projectPlaceholder") }}</option>
-            <option v-for="project in props.projects" :key="project.id" :value="project.id">
-              {{ project.name }}
-            </option>
-          </select>
-        </label>
+        <div class="sl-form-grid">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("eval.roundWizard.project") }}</span>
+            <select v-model="projectId" class="sl-select" data-test="wizard-project">
+              <option value="">{{ t("eval.roundWizard.projectPlaceholder") }}</option>
+              <option v-for="project in props.projects" :key="project.id" :value="project.id">
+                {{ project.name }}
+              </option>
+            </select>
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("projectScope.sourceModeConnector") }} / {{ t("projectScope.sourceModeManual") }}</span>
+            <select v-model="sourceMode" class="sl-select" data-test="wizard-source-mode">
+              <option value="manual">{{ t("projectScope.sourceModeManual") }}</option>
+              <option value="connector">{{ t("projectScope.sourceModeConnector") }}</option>
+            </select>
+          </label>
+        </div>
+
+        <div v-if="sourceMode === 'connector'" class="sl-form-grid" data-test="wizard-connector-options">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("projectScope.envPrimary") }}</span>
+            <select v-model="env" class="sl-select" data-test="wizard-connector-env">
+              <option value="primary">{{ t("projectScope.envPrimary") }}</option>
+              <option value="staging">{{ t("projectScope.envStaging") }}</option>
+            </select>
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">Top-K</span>
+            <input v-model.number="topK" type="number" min="1" max="50" class="sl-input" data-test="wizard-connector-topk" />
+          </label>
+        </div>
 
         <ElInput
           v-model="name"
@@ -244,10 +319,26 @@ async function submit() {
           <template #prepend>{{ t("eval.roundWizard.name") }}</template>
         </ElInput>
 
-        <div class="sl-inline">
-          <ElButton size="small" data-test="wizard-preset-sample" @click="applySample">
-            {{ t("eval.roundWizard.presetSample") }}
-          </ElButton>
+        <div class="sl-form-grid">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("roundWizardExtra.querySetLabel") }}</span>
+            <select
+              v-model="selectedQuerySetId"
+              class="sl-select"
+              data-test="wizard-query-set"
+              @change="applyQuerySet"
+            >
+              <option value="">{{ t("roundWizardExtra.querySetPlaceholder") }}</option>
+              <option v-for="set in querySets" :key="set.id" :value="set.id">
+                {{ set.name }} · v{{ set.version }} ({{ set.kind }})
+              </option>
+            </select>
+          </label>
+          <div class="sl-inline" style="align-items: flex-end">
+            <ElButton size="small" data-test="wizard-preset-sample" @click="applySample">
+              {{ t("eval.roundWizard.presetSample") }}
+            </ElButton>
+          </div>
         </div>
 
         <ElInput

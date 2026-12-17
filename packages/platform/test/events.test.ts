@@ -102,9 +102,29 @@ describe("DomainEventBus", () => {
     await bus.publish({
       type: "eval.round.completed",
       tenantId: TENANT_ID,
+      projectId: "prj_1",
       payload: { round_id: "rnd_2" },
     });
     expect(received).toHaveLength(1);
+  });
+
+  it("requires projectId on business-module events while allowing platform events without projectId", async () => {
+    const bus = new DomainEventBus({ db });
+    await expect(
+      bus.publish({
+        type: "eval.round.completed",
+        tenantId: TENANT_ID,
+        payload: { round_id: "rnd_missing" },
+      }),
+    ).rejects.toThrow(/projectId is required/u);
+
+    const platformResult = await bus.publish({
+      type: "platform.tenant.updated",
+      tenantId: TENANT_ID,
+      payload: { slug: "demo" },
+    });
+    expect(platformResult.skipped).toBe(false);
+    expect(platformResult.event.projectId).toBeUndefined();
   });
 
   it("isolates consumer failures from the publisher", async () => {
@@ -119,6 +139,7 @@ describe("DomainEventBus", () => {
     const result = await bus.publish({
       type: "rules.gate.requested",
       tenantId: TENANT_ID,
+      projectId: "prj_1",
       payload: { gate_id: "g1" },
     });
     expect(result.skipped).toBe(false);
@@ -150,6 +171,7 @@ describe("DomainEventBus", () => {
     const skipped = await bus.publish({
       type: "cases.cluster.handoff",
       tenantId: TENANT_ID,
+      projectId: "prj_1",
       payload: { cluster_id: "c1" },
     });
     expect(skipped).toMatchObject({
@@ -168,6 +190,7 @@ describe("DomainEventBus", () => {
     const delivered = await bus.publish({
       type: "eval.gate.completed",
       tenantId: TENANT_ID,
+      projectId: "prj_1",
       payload: { gate_id: "g1" },
     });
     expect(delivered.skipped).toBe(false);
@@ -187,6 +210,7 @@ describe("DomainEventBus", () => {
     const result = await bus.publish({
       type: "eval.round.completed",
       tenantId: TENANT_ID,
+      projectId: "prj_1",
       payload: { round_id: "rnd_1" },
     });
     expect(result.skipped).toBe(false);
@@ -239,6 +263,7 @@ describe("DomainEventBus", () => {
     const result = await bus.publish({
       type: "eval.round.completed",
       tenantId: TENANT_ID,
+      projectId: "prj_1",
       payload: { round_id: "rnd_9" },
     });
     expect(result.webhookScheduled).toBe(2);
@@ -300,6 +325,7 @@ describe("DomainEventBus", () => {
     await bus.publish({
       type: "experiments.concluded",
       tenantId: TENANT_ID,
+      projectId: "prj_1",
       payload: { experiment_id: "exp_1" },
     });
     await bus.flush();
@@ -333,6 +359,7 @@ describe("DomainEventBus", () => {
     await timeoutBus.publish({
       type: "rules.ruleset.published",
       tenantId: TENANT_ID,
+      projectId: "prj_1",
       payload: { ruleset_id: "rs_1" },
     });
     await timeoutBus.flush();

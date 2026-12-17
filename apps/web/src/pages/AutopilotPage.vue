@@ -25,6 +25,7 @@ import PageHeader from "../ui-kit/PageHeader.vue";
 import StatusBadge from "../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../ui-kit/types";
 import { formatTime, prettyJson } from "../utils/format";
+import { formatStatusLabel } from "../utils/labels";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -113,7 +114,7 @@ function statusLabel(status: unknown): string {
   if (typeof status !== "string" || !status) return "—";
   const key = `overview.autopilot.status.${status}`;
   const translated = t(key);
-  return translated === key ? status : translated;
+  return translated === key ? formatStatusLabel(status) : translated;
 }
 
 function statusTone(status: unknown): StatusTone {

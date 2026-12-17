@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS "case_items" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
   "query" text NOT NULL,
   "query_hash" text NOT NULL,
   "title" text,
@@ -29,6 +30,8 @@ CREATE TABLE IF NOT EXISTS "case_items" (
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "case_items_tenant_status_idx" ON "case_items" ("tenant_id", "status");
 --> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "case_items_tenant_project_status_idx" ON "case_items" ("tenant_id", "project_id", "status");
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "case_items_tenant_query_hash_idx" ON "case_items" ("tenant_id", "query_hash", "status");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "case_items_tenant_cluster_idx" ON "case_items" ("tenant_id", "cluster_id");
@@ -38,6 +41,7 @@ CREATE INDEX IF NOT EXISTS "case_items_tenant_affected_pv_idx" ON "case_items" (
 CREATE TABLE IF NOT EXISTS "case_clusters" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
   "cluster_key" text NOT NULL,
   "title" text NOT NULL,
   "status" text NOT NULL DEFAULT 'open',
@@ -56,13 +60,14 @@ CREATE TABLE IF NOT EXISTS "case_clusters" (
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "case_clusters_tenant_key_unique" ON "case_clusters" ("tenant_id", "cluster_key");
+CREATE UNIQUE INDEX IF NOT EXISTS "case_clusters_tenant_project_key_unique" ON "case_clusters" ("tenant_id", "project_id", "cluster_key");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "case_clusters_tenant_status_pv_idx" ON "case_clusters" ("tenant_id", "status", "affected_pv");
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "case_attributions" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
   "case_id" text,
   "cluster_id" text,
   "category" text NOT NULL,
@@ -81,6 +86,7 @@ CREATE INDEX IF NOT EXISTS "case_attributions_case_idx" ON "case_attributions" (
 CREATE TABLE IF NOT EXISTS "case_history_events" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
   "case_id" text,
   "cluster_id" text,
   "actor_type" text NOT NULL,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import type { StatusTone } from "./types";
 
 const props = withDefaults(
@@ -12,12 +13,20 @@ const props = withDefaults(
     tone: "accent",
   },
 );
+
+const isLongText = computed(
+  () => typeof props.value === "string" && props.value.length > 6,
+);
 </script>
 
 <template>
   <div class="sl-card sl-metric metric-tile" :class="`metric-tile--${props.tone}`">
     <span class="sl-metric__label metric-tile__label">{{ props.label }}</span>
-    <span class="sl-metric__value metric-tile__value">{{ props.value }}</span>
+    <span
+      class="sl-metric__value metric-tile__value"
+      :class="{ 'metric-tile__value--text': isLongText }"
+      >{{ props.value }}</span
+    >
     <span v-if="props.hint" class="metric-tile__hint">{{ props.hint }}</span>
   </div>
 </template>
@@ -26,8 +35,13 @@ const props = withDefaults(
 .metric-tile {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   border-top: 2px solid var(--accent);
+  padding: 18px 20px;
+}
+
+.metric-tile--accent {
+  border-top-color: var(--accent);
 }
 
 .metric-tile--success {
@@ -47,8 +61,16 @@ const props = withDefaults(
   border-top-color: var(--line-strong);
 }
 
+.metric-tile__value--text {
+  font-size: 20px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
 .metric-tile__hint {
   font-size: 12px;
+  line-height: 1.45;
   color: var(--text-faint);
 }
 </style>

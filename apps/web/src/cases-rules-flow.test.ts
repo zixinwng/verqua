@@ -568,7 +568,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
         rulesets.push(created);
         return { body: created, status: 201 };
       }
-      if (url === "/api/rules/rulesets" && method === "GET") {
+      if (url.startsWith("/api/rules/rulesets") && !url.includes("/rulesets/") && method === "GET") {
         return { body: { items: rulesets } };
       }
       if (url === "/api/rules/rulesets/rs-1/rules" && method === "GET") {
@@ -1165,7 +1165,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
 
     const fetchMock = installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/rules/blocklist/active" && method === "GET") {
+      if (url.startsWith("/api/rules/blocklist/active") && method === "GET") {
         return { body: envelope };
       }
       if (url === "/api/rules/blocklist/entries" && method === "POST" && init.body) {
@@ -1297,7 +1297,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
 
     const fetchMock = installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/rules/rulesets" && method === "GET") {
+      if (url.startsWith("/api/rules/rulesets") && !url.includes("/rulesets/") && method === "GET") {
         return {
           body: {
             items: [

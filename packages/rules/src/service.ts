@@ -44,6 +44,13 @@ import {
 } from "./delivery.js";
 import { previewRuleset, type SandboxPreviewInput } from "./sandbox.js";
 import {
+  diagnoseRuleset,
+  estimateBlocklistImpact,
+  type BlocklistImpactInput,
+  type RulesetDiagnostics,
+  type BlocklistImpactResult,
+} from "./governance.js";
+import {
   advanceAutopilotRun,
   cancelAutopilotRun,
   getAutopilotRun,
@@ -96,12 +103,12 @@ export class RulesService {
     this.started = false;
   }
 
-  createRuleset(tenantId: string, input?: { slug?: string; name?: string }) {
+  createRuleset(tenantId: string, input?: { project_id?: string; slug?: string; name?: string }) {
     return createRuleset(this.runtime, tenantId, input);
   }
 
-  listRulesets(tenantId: string) {
-    return listRulesets(this.runtime, tenantId);
+  listRulesets(tenantId: string, filters?: { project_id?: string }) {
+    return listRulesets(this.runtime, tenantId, filters);
   }
 
   getRuleset(tenantId: string, rulesetId: string): Promise<RuleSetRow> {
@@ -128,7 +135,10 @@ export class RulesService {
     return createReleaseDraft(this.runtime, tenantId, rulesetId, options);
   }
 
-  listReleases(tenantId: string, filters?: { ruleset_id?: string; statuses?: string[] }) {
+  listReleases(
+    tenantId: string,
+    filters?: { project_id?: string; ruleset_id?: string; statuses?: string[] },
+  ) {
     return listReleases(this.runtime, tenantId, filters);
   }
 
@@ -168,19 +178,33 @@ export class RulesService {
     return addBlocklistVersion(this.runtime, tenantId, input);
   }
 
-  getActiveBlocklist(tenantId: string) {
-    return getActiveBlocklistEnvelope(this.runtime, tenantId);
+  getActiveBlocklist(tenantId: string, projectId?: string | null) {
+    return getActiveBlocklistEnvelope(this.runtime, tenantId, projectId);
   }
 
   preview(input: SandboxPreviewInput) {
     return previewRuleset(this.runtime, input);
   }
 
+  diagnoseRuleset(tenantId: string, rulesetId: string): Promise<RulesetDiagnostics> {
+    return diagnoseRuleset(this.runtime, tenantId, rulesetId);
+  }
+
+  estimateBlocklistImpact(
+    tenantId: string,
+    input: BlocklistImpactInput,
+  ): Promise<BlocklistImpactResult> {
+    return estimateBlocklistImpact(this.runtime, tenantId, input);
+  }
+
   generateSuggestion(tenantId: string, input: GenerateSuggestionInput) {
     return generateSuggestion(this.runtime, tenantId, input);
   }
 
-  listSuggestions(tenantId: string, filters?: { source_cluster_id?: string; status?: string; limit?: number }) {
+  listSuggestions(
+    tenantId: string,
+    filters?: { project_id?: string; source_cluster_id?: string; status?: string; limit?: number },
+  ) {
     return listSuggestions(this.runtime, tenantId, filters);
   }
 
@@ -226,7 +250,10 @@ export class RulesService {
     return getAutopilotRun(this.runtime, tenantId, runId);
   }
 
-  listAutopilotRuns(tenantId: string, filters?: { ruleset_id?: string; status?: string; limit?: number }) {
+  listAutopilotRuns(
+    tenantId: string,
+    filters?: { project_id?: string; ruleset_id?: string; status?: string; limit?: number },
+  ) {
     return listAutopilotRuns(this.runtime, tenantId, filters);
   }
 
@@ -240,17 +267,17 @@ export class RulesService {
 
   deliveryActiveRuleset(
     tenantId: string,
-    selector?: { ruleset_id?: string; ruleset_slug?: string },
+    selector?: { project_id?: string; ruleset_id?: string; ruleset_slug?: string },
   ) {
     return getActiveDeliveryRuleset(this.runtime, tenantId, selector);
   }
 
-  deliveryListRulesets(tenantId: string, statuses?: string[]) {
-    return listDeliveryRulesets(this.runtime, tenantId, statuses);
+  deliveryListRulesets(tenantId: string, statuses?: string[], projectId?: string) {
+    return listDeliveryRulesets(this.runtime, tenantId, statuses, projectId);
   }
 
-  deliveryBlocklist(tenantId: string) {
-    return getActiveBlocklistDelivery(this.runtime, tenantId);
+  deliveryBlocklist(tenantId: string, projectId?: string | null) {
+    return getActiveBlocklistDelivery(this.runtime, tenantId, projectId);
   }
 
   handleClusterHandoff(event: Parameters<typeof handleClusterHandoff>[1]) {

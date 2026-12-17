@@ -15,11 +15,14 @@ import AppLayout from "./layout/AppLayout.vue";
 import LandingPage from "./pages/LandingPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import OverviewPage from "./pages/OverviewPage.vue";
+import OverviewWorkbenchPage from "./pages/OverviewWorkbenchPage.vue";
 import AutopilotPage from "./pages/AutopilotPage.vue";
 import EvalProjectsPage from "./pages/eval/EvalProjectsPage.vue";
 import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
 import EvalRoundDetailPage from "./pages/eval/EvalRoundDetailPage.vue";
 import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
+import EvalQuerySetsPage from "./pages/eval/EvalQuerySetsPage.vue";
+import EvalCalibrationPage from "./pages/eval/EvalCalibrationPage.vue";
 import CasesClustersPage from "./pages/cases/CasesClustersPage.vue";
 import CasesClusterDetailPage from "./pages/cases/CasesClusterDetailPage.vue";
 import CasesItemsPage from "./pages/cases/CasesItemsPage.vue";
@@ -33,11 +36,14 @@ import ExperimentsNewPage from "./pages/experiments/ExperimentsNewPage.vue";
 import ExperimentsDetailPage from "./pages/experiments/ExperimentsDetailPage.vue";
 import ExperimentsGuardrailsPage from "./pages/experiments/ExperimentsGuardrailsPage.vue";
 import AdminModulesPage from "./pages/admin/AdminModulesPage.vue";
+import AdminProjectsPage from "./pages/admin/AdminProjectsPage.vue";
 import AdminConnectorsPage from "./pages/admin/AdminConnectorsPage.vue";
 import AdminLlmPage from "./pages/admin/AdminLlmPage.vue";
 import AdminTokensPage from "./pages/admin/AdminTokensPage.vue";
 import AdminWebhooksPage from "./pages/admin/AdminWebhooksPage.vue";
 import AdminAuditPage from "./pages/admin/AdminAuditPage.vue";
+import AdminMembersPage from "./pages/admin/AdminMembersPage.vue";
+import AdminGatewaysPage from "./pages/admin/AdminGatewaysPage.vue";
 import ModuleDisabledPage from "./pages/ModuleDisabledPage.vue";
 import NotFoundPage from "./pages/NotFoundPage.vue";
 
@@ -60,6 +66,11 @@ export function buildRoutes(): RouteRecordRaw[] {
       children: [
         { path: "overview", name: "overview", component: OverviewPage },
         {
+          path: "overview/workbench",
+          name: "overview-workbench",
+          component: OverviewWorkbenchPage,
+        },
+        {
           path: "overview/autopilot",
           name: "overview-autopilot",
           component: AutopilotPage,
@@ -68,6 +79,12 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "eval/projects",
           name: "eval-projects",
+          component: EvalProjectsPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/settings",
+          name: "eval-settings",
           component: EvalProjectsPage,
           meta: { module: "eval" },
         },
@@ -81,6 +98,18 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "eval/rounds/:id",
           name: "eval-round-detail",
           component: EvalRoundDetailPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/query-sets",
+          name: "eval-query-sets",
+          component: EvalQuerySetsPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/calibration",
+          name: "eval-calibration",
+          component: EvalCalibrationPage,
           meta: { module: "eval" },
         },
         {
@@ -168,9 +197,27 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { admin: true },
         },
         {
+          path: "admin/projects",
+          name: "admin-projects",
+          component: AdminProjectsPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/members",
+          name: "admin-members",
+          component: AdminMembersPage,
+          meta: { admin: true },
+        },
+        {
           path: "admin/connectors",
           name: "admin-connectors",
           component: AdminConnectorsPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/gateways",
+          name: "admin-gateways",
+          component: AdminGatewaysPage,
           meta: { admin: true },
         },
         {

@@ -6,6 +6,7 @@ import type {
 import { RulesError } from "./errors.js";
 import {
   isRecord,
+  resolveRulesProject,
   rowToConflictRule,
   rowToRuleSource,
   rulesNow,
@@ -46,10 +47,14 @@ export async function getReleaseRow(
 export async function listReleaseRows(
   runtime: RulesRuntime,
   tenantId: string,
-  filters: { ruleset_id?: string; statuses?: string[] } = {},
+  filters: { project_id?: string; ruleset_id?: string; statuses?: string[] } = {},
 ): Promise<RuleReleaseRow[]> {
   const clauses = ["tenant_id = ?"];
   const params: unknown[] = [tenantId];
+  if (filters.project_id) {
+    clauses.push("project_id = ?");
+    params.push(filters.project_id);
+  }
   if (filters.ruleset_id) {
     clauses.push("ruleset_id = ?");
     params.push(filters.ruleset_id);
@@ -69,7 +74,7 @@ export async function listReleaseRows(
 export async function listReleases(
   runtime: RulesRuntime,
   tenantId: string,
-  filters: { ruleset_id?: string; statuses?: string[] } = {},
+  filters: { project_id?: string; ruleset_id?: string; statuses?: string[] } = {},
 ) {
   const rows = await listReleaseRows(runtime, tenantId, filters);
   return rows.map((row) => serializeRelease(row));
@@ -139,10 +144,11 @@ export async function createReleaseDraft(
   options: { target?: string; status?: ReleaseStatus } = {},
 ) {
   const ruleset = await getRulesetRow(runtime, tenantId, rulesetId);
+  const project = await resolveRulesProject(runtime.db, tenantId, ruleset.project_id);
   const itemRows = await loadRulesetItemRows(runtime, tenantId, rulesetId);
   const sources: RuleSource[] = itemRows.map(rowToRuleSource);
   const seq = Number(ruleset.next_seq ?? 1);
-  const version = `rp-${ruleset.slug}-v${seq}`;
+  const version = `rp-${project.slug}-${ruleset.slug}-v${seq}`;
   const target = options.target === "production" ? "production" : "trafficlab";
   const status = options.status ?? "draft";
   const now = rulesNow(runtime);
@@ -155,7 +161,7 @@ export async function createReleaseDraft(
     compiled_at: nowIso,
     rules: sources,
   });
-  const blocklist = await getActiveBlocklistEnvelope(runtime, tenantId);
+  const blocklist = await getActiveBlocklistEnvelope(runtime, tenantId, ruleset.project_id);
   const conflicts = detectConflicts(
     itemRows.map(rowToConflictRule),
     { now, blocklist },
@@ -168,14 +174,15 @@ export async function createReleaseDraft(
     );
     await tx.run(
       `INSERT INTO rule_releases (
-         id, tenant_id, ruleset_id, ruleset_slug, ruleset_version, seq, target, status,
+         id, tenant_id, project_id, ruleset_id, ruleset_slug, ruleset_version, seq, target, status,
          compiled_payload_json, conflict_summary_json, preview_snapshot_json,
          gate_run_id, gate_mode, gate_verdict, gate_result_json, linked_experiment_id,
          approval_requested_by, approved_by, published_by, created_at, published_at, rolled_back_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL)`,
       [
         randomId("rel"),
         tenantId,
+        ruleset.project_id,
         ruleset.id,
         ruleset.slug,
         version,
@@ -238,10 +245,11 @@ export async function requestGate(
   const compiled = safeJson<CompiledRulesetEnvelope | null>(row.compiled_payload_json, null);
   let eventId: string | undefined;
   if (runtime.eventBus) {
+    const gateProjectId = options.projectId ?? row.project_id;
     const result = await runtime.eventBus.publish({
       type: "rules.gate.requested",
       tenantId,
-      ...(options.projectId ? { projectId: options.projectId } : {}),
+      projectId: gateProjectId,
       source: "rules",
       payload: {
         ruleset_id: row.ruleset_id,
@@ -259,7 +267,7 @@ export async function requestGate(
           role: "target",
         })) ?? [],
         requested_by: actorId,
-        ...(options.projectId ? { project_id: options.projectId } : {}),
+        project_id: gateProjectId,
         ...(options.gateRequest ? { request: options.gateRequest } : {}),
       },
     });
@@ -297,12 +305,13 @@ async function ensureApprovalRequest(
   if (!existing) {
     await runtime.db.run(
       `INSERT INTO rule_approvals (
-         id, tenant_id, ruleset_id, ruleset_version, status, requested_by, requested_at,
+         id, tenant_id, project_id, ruleset_id, ruleset_version, status, requested_by, requested_at,
          approver_id, decided_at, comment
-       ) VALUES (?, ?, ?, ?, 'pending', ?, ?, NULL, NULL, NULL)`,
+       ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL, NULL, NULL)`,
       [
         randomId("apr"),
         tenantId,
+        release.project_id,
         release.ruleset_id,
         release.ruleset_version,
         updated.approval_requested_by ?? requestedBy,
@@ -454,9 +463,11 @@ export async function approveRelease(
     const result = await runtime.eventBus.publish({
       type: "rules.ruleset.published",
       tenantId,
+      projectId: row.project_id,
       source: "rules",
       payload: {
         event: "ruleset.published",
+        project_id: row.project_id,
         ruleset_id: row.ruleset_id,
         ruleset_slug: row.ruleset_slug,
         ruleset_version: version,
@@ -601,9 +612,11 @@ export async function rollbackRelease(
     const result = await runtime.eventBus.publish({
       type: "rules.ruleset.rolled_back",
       tenantId,
+      projectId: row.project_id,
       source: "rules",
       payload: {
         event: "ruleset.rolled_back",
+        project_id: row.project_id,
         ruleset_id: row.ruleset_id,
         ruleset_slug: row.ruleset_slug,
         ruleset_version: version,

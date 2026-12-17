@@ -39,6 +39,7 @@ export type ClusterQueue =
   | "to_verify";
 
 export interface ClusterListFilters {
+  project_id?: string;
   status?: string | readonly string[];
   attention?: boolean;
   queue?: ClusterQueue | string;
@@ -98,6 +99,7 @@ export async function assignCaseToCluster(
   runtime: CasesRuntime,
   caseId: string,
   tenantId: string,
+  projectId: string,
   query: string,
   signalType: CaseSignalType,
   options: { excludeClusterId?: string } = {},
@@ -106,9 +108,9 @@ export async function assignCaseToCluster(
   const embedded = embedQuery(query);
   const clusters = await runtime.db.all<CaseClusterRow>(
     `SELECT * FROM case_clusters
-     WHERE tenant_id = ? AND status <> 'closed'
+     WHERE tenant_id = ? AND project_id = ? AND status <> 'closed'
      ORDER BY affected_pv DESC, case_count DESC, id ASC`,
-    [tenantId],
+    [tenantId, projectId],
   );
   let best: { id: string; score: number } | null = null;
   for (const cluster of clusters) {
@@ -135,8 +137,8 @@ export async function assignCaseToCluster(
     let clusterKey = baseKey;
     for (let attempt = 2; attempt <= 12; attempt += 1) {
       const exists = await runtime.db.get<{ id: string }>(
-        "SELECT id FROM case_clusters WHERE tenant_id = ? AND cluster_key = ?",
-        [tenantId, clusterKey],
+        "SELECT id FROM case_clusters WHERE tenant_id = ? AND project_id = ? AND cluster_key = ?",
+        [tenantId, projectId, clusterKey],
       );
       if (!exists) break;
       clusterKey = `${baseKey}-${attempt}`;
@@ -144,14 +146,15 @@ export async function assignCaseToCluster(
     clusterId = randomId("clu");
     await runtime.db.run(
       `INSERT INTO case_clusters (
-         id, tenant_id, cluster_key, title, status, signal_bucket,
+         id, tenant_id, project_id, cluster_key, title, status, signal_bucket,
          root_cause_category, root_cause_summary, confidence, recommendation,
          affected_pv, case_count, centroid_embedding_json, assignee_id,
          linked_ruleset_version, linked_experiment_id, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, 'open', ?, NULL, NULL, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, 'open', ?, NULL, NULL, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL, ?, ?)`,
       [
         clusterId,
         tenantId,
+        projectId,
         clusterKey,
         query.trim().slice(0, 120),
         bucket,
@@ -165,6 +168,7 @@ export async function assignCaseToCluster(
     );
     await insertHistory(runtime, {
       tenantId,
+      projectId,
       clusterId,
       actorType: "system",
       actorId: null,
@@ -244,6 +248,10 @@ export async function listClusters(
         : [];
   const clauses = ["tenant_id = ?"];
   const params: unknown[] = [tenantId];
+  if (filters.project_id) {
+    clauses.push("project_id = ?");
+    params.push(filters.project_id);
+  }
   let effectiveStatuses = statuses;
   if (filters.attention) {
     effectiveStatuses = effectiveStatuses.length > 0
@@ -343,6 +351,14 @@ export async function mergeClusters(
   if (rows.length !== ids.length) {
     throw new CasesError(404, "not_found", "Cluster not found");
   }
+  const projectIds = new Set(rows.map((row) => row.project_id));
+  if (projectIds.size > 1) {
+    throw new CasesError(
+      400,
+      "cross_project_operation_forbidden",
+      "Cannot merge clusters from different projects",
+    );
+  }
   const target =
     input.target_cluster_id === undefined
       ? [...rows].sort(
@@ -381,6 +397,7 @@ export async function mergeClusters(
     await recomputeCluster(runtime, tenantId, sourceId);
     await insertHistory(runtime, {
       tenantId,
+      projectId: target.project_id,
       clusterId: sourceId,
       actorType: "system",
       actorId: null,
@@ -393,6 +410,7 @@ export async function mergeClusters(
   }
   await insertHistory(runtime, {
     tenantId,
+    projectId: target.project_id,
     clusterId: target.id,
     actorType: "system",
     actorId: null,
@@ -433,7 +451,14 @@ export async function splitCluster(
     if (input.target_cluster_id === source.id) {
       throw new CasesError(422, "invalid_params", "Target cluster must differ from source");
     }
-    await getClusterRow(runtime, tenantId, input.target_cluster_id);
+    const targetCluster = await getClusterRow(runtime, tenantId, input.target_cluster_id);
+    if (targetCluster.project_id !== source.project_id) {
+      throw new CasesError(
+        400,
+        "cross_project_operation_forbidden",
+        "Cannot split cases into a cluster from another project",
+      );
+    }
     targetId = input.target_cluster_id;
   } else {
     const buckets = new Set(members.map((member) => signalBucketFor(member.signal_type)));
@@ -445,12 +470,12 @@ export async function splitCluster(
     const clusterKey = `ck_${sha256Hex(`${bucket}\u0000${normalizeQuery(title)}\u0000${targetId}`).slice(0, 40)}`;
     await runtime.db.run(
       `INSERT INTO case_clusters (
-         id, tenant_id, cluster_key, title, status, signal_bucket,
+         id, tenant_id, project_id, cluster_key, title, status, signal_bucket,
          root_cause_category, root_cause_summary, confidence, recommendation,
          affected_pv, case_count, centroid_embedding_json, assignee_id,
          linked_ruleset_version, linked_experiment_id, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, 'open', ?, NULL, NULL, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL, ?, ?)`,
-      [targetId, tenantId, clusterKey, title, bucket, now, now],
+       ) VALUES (?, ?, ?, ?, ?, 'open', ?, NULL, NULL, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL, ?, ?)`,
+      [targetId, tenantId, source.project_id, clusterKey, title, bucket, now, now],
     );
   }
   const now = runtimeNow(runtime);
@@ -465,6 +490,7 @@ export async function splitCluster(
   await recomputeCluster(runtime, tenantId, targetId);
   await insertHistory(runtime, {
     tenantId,
+    projectId: source.project_id,
     clusterId: source.id,
     actorType: "system",
     actorId: null,
@@ -484,7 +510,7 @@ export async function reclusterCluster(
   tenantId: string,
   clusterId: string,
 ): Promise<{ cluster_id: string; moved_cases: number; processed: number; moved_to_cluster_ids: string[] }> {
-  await getClusterRow(runtime, tenantId, clusterId);
+  const source = await getClusterRow(runtime, tenantId, clusterId);
   const members = await runtime.db.all<CaseItemRow>(
     `SELECT * FROM case_items
      WHERE tenant_id = ? AND cluster_id = ?
@@ -498,6 +524,7 @@ export async function reclusterCluster(
       runtime,
       member.id,
       tenantId,
+      source.project_id,
       member.query,
       member.signal_type,
       { excludeClusterId: clusterId },

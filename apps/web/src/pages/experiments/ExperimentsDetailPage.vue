@@ -20,6 +20,11 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
+import {
+  formatAlertTypeLabel,
+  formatDecisionLabel,
+  formatSeverityLabel,
+} from "../../utils/labels";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -57,6 +62,7 @@ const conclusionError = ref("");
 const concluding = ref(false);
 const lastConclusion = ref<ExperimentConclusion | null>(null);
 const lastEventPublished = ref(false);
+const activeTab = ref<"report" | "alerts" | "interpret">("report");
 
 interface VariantComparisonRow {
   variant_key: string;
@@ -69,6 +75,9 @@ interface VariantComparisonRow {
   conversion_rate: number;
   zero_result_rate: number | null;
   zero_breached: boolean;
+  first_click_mrr: number;
+  rewrite_rate: number;
+  p95_latency_ms: number | null;
 }
 
 function statusLabel(status: unknown): string {
@@ -155,9 +164,42 @@ const variantRows = computed<VariantComparisonRow[]>(() => {
       conversion_rate: cvr?.rate ?? 0,
       zero_result_rate: zero?.rate ?? null,
       zero_breached: Boolean(zero?.breached),
+      first_click_mrr: variant.first_click_mrr ?? 0,
+      rewrite_rate: variant.rewrite_rate ?? 0,
+      p95_latency_ms: variant.p95_latency_ms ?? null,
     };
   });
 });
+
+const overallMrr = computed(() => {
+  const variants = report.value?.variants ?? [];
+  if (variants.length === 0) return 0;
+  return (
+    variants.reduce((sum, variant) => sum + (variant.first_click_mrr ?? 0), 0) /
+    variants.length
+  );
+});
+const overallRewriteRate = computed(() => {
+  const rows = variantRows.value;
+  const exposures = rows.reduce((sum, row) => sum + row.exposures, 0);
+  if (exposures === 0) return 0;
+  return rows.reduce((sum, row) => sum + row.rewrite_rate * row.exposures, 0) / exposures;
+});
+const overallP95Latency = computed<number | null>(() => {
+  const values = variantRows.value
+    .map((row) => row.p95_latency_ms)
+    .filter((value): value is number => typeof value === "number");
+  return values.length > 0 ? Math.max(...values) : null;
+});
+const segmentRows = computed(() => report.value?.segment_breakdown ?? report.value?.segments ?? []);
+const srmBreached = computed(() => Boolean(report.value?.srm?.breached));
+
+function segmentLabel(bucket: unknown): string {
+  if (typeof bucket !== "string" || !bucket) return "—";
+  const key = `p2.experimentDetail.segments.${bucket}`;
+  const translated = t(key);
+  return translated === key ? bucket : translated;
+}
 
 const totalImpressions = computed(() =>
   variantRows.value.reduce((sum, row) => sum + row.exposures, 0),
@@ -536,8 +578,35 @@ onMounted(loadAll);
         <span class="sl-field__hint">{{ t("experiments.detail.conclusionSubmitted") }}</span>
       </section>
 
-      <section class="sl-stack" data-test="experiment-report">
-        <div class="sl-inline" style="justify-content: space-between; align-items: center">
+      <div class="sl-toolbar" data-test="experiment-detail-tabs">
+        <AppButton
+          :variant="activeTab === 'report' ? 'primary' : 'secondary'"
+          size="sm"
+          test-id="experiment-tab-report"
+          @click="activeTab = 'report'"
+        >
+          {{ t("loop.experimentTabs.report") }}
+        </AppButton>
+        <AppButton
+          :variant="activeTab === 'alerts' ? 'primary' : 'secondary'"
+          size="sm"
+          test-id="experiment-tab-alerts"
+          @click="activeTab = 'alerts'"
+        >
+          {{ t("loop.experimentTabs.alerts", { count: alerts.length }) }}
+        </AppButton>
+        <AppButton
+          :variant="activeTab === 'interpret' ? 'primary' : 'secondary'"
+          size="sm"
+          test-id="experiment-tab-interpret"
+          @click="activeTab = 'interpret'"
+        >
+          {{ t("loop.experimentTabs.interpret") }}
+        </AppButton>
+      </div>
+
+      <section v-show="activeTab === 'report'" class="sl-stack" data-test="experiment-report">
+        <div class="sl-section-head">
           <h2 class="sl-card__title">{{ t("experiments.detail.reportTitle") }}</h2>
           <span v-if="report" class="sl-field__hint">
             {{ t("experiments.detail.reportComputedAt", { time: formatTime(report.computed_at) }) }}
@@ -552,6 +621,17 @@ onMounted(loadAll);
           @retry="loadAll"
         />
         <template v-else-if="report">
+          <div
+            v-if="srmBreached"
+            class="sl-banner sl-banner--danger"
+            role="alert"
+            data-test="experiment-srm-banner"
+          >
+            {{ t("p2.experimentDetail.srmBreached") }}
+            <span v-if="report.srm">
+              (χ² = {{ report.srm.chi2.toFixed(3) }}, p = {{ report.srm.p_value.toExponential(3) }})
+            </span>
+          </div>
           <div class="sl-form-grid">
             <MetricTile
               data-test="experiment-kpi-impressions"
@@ -576,6 +656,24 @@ onMounted(loadAll);
               :value="guardrailStateLabel"
               :hint="guardrailStateHint"
               :tone="guardrailStateTone"
+            />
+            <MetricTile
+              data-test="experiment-kpi-mrr"
+              :label="t('p2.experimentDetail.kpiMrr')"
+              :value="overallMrr.toFixed(3)"
+              tone="success"
+            />
+            <MetricTile
+              data-test="experiment-kpi-rewrite-rate"
+              :label="t('p2.experimentDetail.kpiRewriteRate')"
+              :value="formatPercent(overallRewriteRate)"
+              tone="info"
+            />
+            <MetricTile
+              data-test="experiment-kpi-p95-latency"
+              :label="t('p2.experimentDetail.kpiP95Latency')"
+              :value="overallP95Latency === null ? '—' : overallP95Latency.toFixed(1)"
+              tone="warning"
             />
           </div>
 
@@ -622,9 +720,57 @@ onMounted(loadAll);
               <ElTableColumn :label="t('experiments.detail.colCvr')" width="110">
                 <template #default="{ row }">{{ formatPercent(row.conversion_rate) }}</template>
               </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colMrr')" width="110">
+                <template #default="{ row }">{{ Number(row.first_click_mrr).toFixed(3) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colRewrite')" width="110">
+                <template #default="{ row }">{{ formatPercent(row.rewrite_rate) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colP95')" width="110">
+                <template #default="{ row }">
+                  {{ row.p95_latency_ms === null ? "—" : `${row.p95_latency_ms} ms` }}
+                </template>
+              </ElTableColumn>
               <ElTableColumn :label="t('experiments.detail.colZeroResult')" min-width="180">
                 <template #default="{ row }">
                   <StatusBadge :label="zeroResultCell(row)" :tone="zeroResultTone(row)" />
+                </template>
+              </ElTableColumn>
+            </ElTable>
+          </section>
+
+          <section class="sl-card sl-stack" data-test="experiment-segment-section">
+            <h3 class="sl-card__title">{{ t("p2.experimentDetail.segmentTitle") }}</h3>
+            <ElTable
+              :data="segmentRows"
+              :empty-text="t('common.empty')"
+              data-test="experiment-segment-table"
+              style="width: 100%"
+            >
+              <ElTableColumn :label="t('experiments.detail.colVariant')" min-width="120">
+                <template #default="{ row }">{{ row.variant_key }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colSegment')" width="140">
+                <template #default="{ row }">{{ segmentLabel(row.query_bucket) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colExposures')" width="90">
+                <template #default="{ row }">{{ formatCount(row.exposures) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colClicks')" width="90">
+                <template #default="{ row }">{{ formatCount(row.clicks) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colCtr')" width="100">
+                <template #default="{ row }">{{ formatPercent(row.ctr) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colMrr')" width="100">
+                <template #default="{ row }">{{ Number(row.first_click_mrr).toFixed(3) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colRewrite')" width="100">
+                <template #default="{ row }">{{ formatPercent(row.rewrite_rate) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('p2.experimentDetail.colP95')" width="110">
+                <template #default="{ row }">
+                  {{ row.p95_latency_ms === null ? "—" : `${row.p95_latency_ms} ms` }}
                 </template>
               </ElTableColumn>
             </ElTable>
@@ -647,7 +793,7 @@ onMounted(loadAll);
         </template>
       </section>
 
-      <section class="sl-card sl-stack" data-test="experiment-alerts">
+      <section v-show="activeTab === 'alerts'" class="sl-card sl-stack" data-test="experiment-alerts">
         <h2 class="sl-card__title">{{ t("experiments.detail.alertsTitle") }}</h2>
         <span v-if="alertsError" class="sl-form-error">{{ alertsError }}</span>
         <ElTable
@@ -659,12 +805,16 @@ onMounted(loadAll);
         >
           <ElTableColumn :label="t('experiments.detail.alertType')" min-width="160">
             <template #default="{ row }">
-              <code>{{ row.alert_type }}</code>
+              <span :title="row.alert_type">{{ formatAlertTypeLabel(row.alert_type) }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('experiments.detail.alertSeverity')" width="120">
             <template #default="{ row }">
-              <StatusBadge :label="row.severity" :tone="severityTone(row.severity)" />
+              <StatusBadge
+                :label="formatSeverityLabel(row.severity)"
+                :title="row.severity"
+                :tone="severityTone(row.severity)"
+              />
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('experiments.detail.alertVariant')" width="120">
@@ -674,13 +824,13 @@ onMounted(loadAll);
             <template #default="{ row }">{{ row.message }}</template>
           </ElTableColumn>
           <ElTableColumn :label="t('experiments.detail.alertSuggested')" width="140">
-            <template #default="{ row }">{{ row.suggested_conclusion ?? "—" }}</template>
+            <template #default="{ row }">{{ formatDecisionLabel(row.suggested_conclusion) }}</template>
           </ElTableColumn>
         </ElTable>
         <p v-else class="sl-card__description">{{ t("experiments.detail.alertsEmpty") }}</p>
       </section>
 
-      <section class="sl-card sl-stack" data-test="experiment-ai-interpret">
+      <section v-show="activeTab === 'interpret'" class="sl-card sl-stack" data-test="experiment-ai-interpret">
         <AiInsightCard
           :title="t('experiments.detail.aiTitle')"
           :summary="aiSummary"

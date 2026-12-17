@@ -8,14 +8,16 @@ import {
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   rulesApi,
   type RuleInputBody,
+  type RuleDiagnostics,
   type RuleItem,
   type RuleSet,
 } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -24,8 +26,22 @@ import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
 
-const state = useAsyncData(() => rulesApi.listRulesets(), [] as RuleSet[]);
+const state = useAsyncData(
+  () =>
+    rulesApi.listRulesets(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  [] as RuleSet[],
+);
+
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    void state.run();
+  },
+);
 
 const CREATE_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const RULE_TYPES = [
@@ -52,6 +68,11 @@ const detailError = ref("");
 const latestReleaseVersion = ref("");
 const creatingRelease = ref(false);
 
+const diagnosticsVisible = ref(false);
+const diagnosticsLoading = ref(false);
+const diagnosticsError = ref("");
+const diagnostics = ref<RuleDiagnostics | null>(null);
+
 const addVisible = ref(false);
 const savingRule = ref(false);
 const ruleError = ref("");
@@ -62,6 +83,8 @@ const ruleForm = reactive({
   priority: "100",
   enabled: true,
   sourceClusterId: "",
+  groupName: "",
+  conditionsText: "",
   targetQuery: "",
   direction: "two_way",
   terms: "",
@@ -170,6 +193,21 @@ async function deleteRule(ruleId: string) {
   }
 }
 
+async function openDiagnostics() {
+  if (!activeRuleset.value) return;
+  diagnosticsVisible.value = true;
+  diagnosticsLoading.value = true;
+  diagnosticsError.value = "";
+  diagnostics.value = null;
+  try {
+    diagnostics.value = await rulesApi.getRulesetDiagnostics(activeRuleset.value.id);
+  } catch {
+    diagnosticsError.value = t("p2.rules.diagnosticsLoadFailed");
+  } finally {
+    diagnosticsLoading.value = false;
+  }
+}
+
 async function createRelease() {
   if (!activeRuleset.value) return;
   creatingRelease.value = true;
@@ -195,6 +233,8 @@ function resetRuleForm() {
   ruleForm.priority = "100";
   ruleForm.enabled = true;
   ruleForm.sourceClusterId = "";
+  ruleForm.groupName = "";
+  ruleForm.conditionsText = "";
   ruleForm.targetQuery = "";
   ruleForm.direction = "two_way";
   ruleForm.terms = "";
@@ -345,6 +385,20 @@ async function submitRule() {
     ruleError.value = built.error ?? t("rules.rulesets.ruleAddFailed");
     return;
   }
+  let conditions: Record<string, string[]> = {};
+  if (ruleForm.conditionsText.trim()) {
+    try {
+      const parsed = JSON.parse(ruleForm.conditionsText) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        ruleError.value = t("p2.rules.conditionsInvalid");
+        return;
+      }
+      conditions = parsed as Record<string, string[]>;
+    } catch {
+      ruleError.value = t("p2.rules.conditionsInvalid");
+      return;
+    }
+  }
   const body: RuleInputBody = {
     type: ruleForm.type,
     match: {
@@ -353,6 +407,8 @@ async function submitRule() {
     },
     priority,
     payload: built.payload,
+    group_name: ruleForm.groupName.trim() || null,
+    conditions,
     enabled: ruleForm.enabled,
     source_cluster_id: ruleForm.sourceClusterId.trim() || null,
   };
@@ -504,6 +560,14 @@ onMounted(state.run);
           </ElButton>
           <ElButton
             size="small"
+            :loading="diagnosticsLoading"
+            data-test="ruleset-diagnostics-button"
+            @click="openDiagnostics"
+          >
+            {{ t("p2.rules.diagnosticsAction") }}
+          </ElButton>
+          <ElButton
+            size="small"
             :loading="creatingRelease"
             data-test="ruleset-create-release"
             @click="createRelease"
@@ -543,6 +607,16 @@ onMounted(state.run);
               <span style="font-family: var(--font-mono); font-size: 12px">
                 {{ row.source_cluster_id ?? "—" }}
               </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('p2.rules.colGroup')" width="140">
+            <template #default="{ row }">{{ row.group_name ?? "—" }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('p2.rules.colConditions')" min-width="160">
+            <template #default="{ row }">
+              <code style="font-size: 11.5px">
+                {{ Object.keys(row.conditions ?? {}).length ? prettyJson(row.conditions).replace(/\s+/gu, " ") : "—" }}
+              </code>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('rules.rulesets.colEnabled')" width="90">
@@ -631,6 +705,24 @@ onMounted(state.run);
               v-model="ruleForm.sourceClusterId"
               :placeholder="t('rules.rulesets.formSourceClusterPlaceholder')"
               data-test="rule-form-source-cluster"
+            />
+          </label>
+        </div>
+        <div class="sl-form-grid">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("p2.rules.groupNameLabel") }}</span>
+            <ElInput
+              v-model="ruleForm.groupName"
+              :placeholder="t('p2.rules.groupNamePlaceholder')"
+              data-test="rule-form-group-name"
+            />
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("p2.rules.conditionsLabel") }}</span>
+            <ElInput
+              v-model="ruleForm.conditionsText"
+              :placeholder="t('p2.rules.conditionsPlaceholder')"
+              data-test="rule-form-conditions"
             />
           </label>
         </div>
@@ -783,6 +875,77 @@ onMounted(state.run);
           {{ savingRule ? t("common.saving") : t("rules.rulesets.addRuleAction") }}
         </ElButton>
       </template>
+    </ElDrawer>
+
+    <ElDrawer
+      v-model="diagnosticsVisible"
+      :title="t('p2.rules.diagnosticsTitle')"
+      size="560px"
+      data-test="ruleset-diagnostics-drawer"
+    >
+      <div class="sl-stack" v-loading="diagnosticsLoading">
+        <p v-if="diagnosticsError" class="sl-form-error" role="alert">{{ diagnosticsError }}</p>
+        <template v-if="diagnostics">
+          <div class="sl-inline" style="flex-wrap: wrap">
+            <StatusBadge
+              :label="
+                diagnostics.summary.healthy
+                  ? t('p2.rules.diagnosticsHealthy')
+                  : t('p2.rules.diagnosticsIssueCount', {
+                      count:
+                        diagnostics.summary.expired_count +
+                        diagnostics.summary.shadowed_count +
+                        diagnostics.summary.disabled_count,
+                    })
+              "
+              :tone="diagnostics.summary.healthy ? 'success' : 'warning'"
+            />
+            <span class="sl-field__hint">
+              {{ diagnostics.summary.total_rules }} rules
+            </span>
+          </div>
+          <section class="sl-card sl-stack" data-test="diagnostics-expired">
+            <h3 class="sl-card__title">
+              {{ t("p2.rules.diagnosticsExpired") }} ({{ diagnostics.expired_rules.length }})
+            </h3>
+            <span v-if="diagnostics.expired_rules.length === 0" class="sl-field__hint">
+              {{ t("p2.rules.diagnosticsEmpty") }}
+            </span>
+            <ul v-else class="sl-stack" style="margin: 0; padding-left: 18px">
+              <li v-for="rule in diagnostics.expired_rules" :key="rule.id">
+                {{ rule.type }} · {{ rule.match_mode }} · {{ rule.match_pattern }} ({{ rule.id }})
+              </li>
+            </ul>
+          </section>
+          <section class="sl-card sl-stack" data-test="diagnostics-shadowed">
+            <h3 class="sl-card__title">
+              {{ t("p2.rules.diagnosticsShadowed") }} ({{ diagnostics.shadowed_rules.length }})
+            </h3>
+            <span v-if="diagnostics.shadowed_rules.length === 0" class="sl-field__hint">
+              {{ t("p2.rules.diagnosticsEmpty") }}
+            </span>
+            <ul v-else class="sl-stack" style="margin: 0; padding-left: 18px">
+              <li v-for="rule in diagnostics.shadowed_rules" :key="rule.id">
+                {{ rule.type }} · {{ rule.match_mode }} · {{ rule.match_pattern }}
+                ({{ t("p2.rules.diagnosticsShadowedBy") }} {{ rule.shadowed_by }})
+              </li>
+            </ul>
+          </section>
+          <section class="sl-card sl-stack" data-test="diagnostics-disabled">
+            <h3 class="sl-card__title">
+              {{ t("p2.rules.diagnosticsDisabled") }} ({{ diagnostics.disabled_rules.length }})
+            </h3>
+            <span v-if="diagnostics.disabled_rules.length === 0" class="sl-field__hint">
+              {{ t("p2.rules.diagnosticsEmpty") }}
+            </span>
+            <ul v-else class="sl-stack" style="margin: 0; padding-left: 18px">
+              <li v-for="rule in diagnostics.disabled_rules" :key="rule.id">
+                {{ rule.type }} · {{ rule.match_mode }} · {{ rule.match_pattern }} ({{ rule.id }})
+              </li>
+            </ul>
+          </section>
+        </template>
+      </div>
     </ElDrawer>
   </div>
 </template>

@@ -8,8 +8,10 @@ export {
 export {
   createAdapterFromConfig,
   createGateway,
+  reportGatewayHeartbeat,
   type Gateway,
   type GatewayBootstrapOptions,
+  type GatewayHeartbeatReportInput,
 } from "./bootstrap.js";
 export {
   ConfigError,
@@ -24,6 +26,7 @@ export {
   type EnvMap,
   type GatewayAdapterConfig,
   type GatewayConfig,
+  type GatewayHeartbeatConfig,
   type GatewayServerConfig,
   type LoadedConfig,
   type RulePilotConfig,

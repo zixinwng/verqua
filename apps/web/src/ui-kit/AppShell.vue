@@ -1,8 +1,56 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  Aim,
+  Brush,
+  CircleCheck,
+  Collection,
+  Connection,
+  Cpu,
+  Document,
+  EditPen,
+  FolderOpened,
+  Key,
+  Link,
+  MagicStick,
+  Odometer,
+  Operation,
+  SetUp,
+  Stamp,
+  TrendCharts,
+  Upload,
+  Warning,
+} from "@element-plus/icons-vue";
+import { ElIcon } from "element-plus";
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import DemoStatusChip from "./DemoStatusChip.vue";
 import { COMMON_UI_COPY, DEMO_NOTICE_COPY } from "./copy";
 import type { NavItem, NavSection } from "./types";
+
+const NAV_ICONS: Record<string, Component> = {
+  Aim,
+  Brush,
+  CircleCheck,
+  Collection,
+  Connection,
+  Cpu,
+  Document,
+  EditPen,
+  FolderOpened,
+  Key,
+  Link,
+  MagicStick,
+  Odometer,
+  Operation,
+  SetUp,
+  Stamp,
+  TrendCharts,
+  Upload,
+  Warning,
+};
+
+function navIcon(name?: string): Component | undefined {
+  return name ? NAV_ICONS[name] : undefined;
+}
 
 const props = withDefaults(
   defineProps<{
@@ -161,6 +209,9 @@ onBeforeUnmount(() => {
                   :aria-current="checkActive(item) ? 'page' : undefined"
                   @click.prevent="handleNavigate(item.to)"
                 >
+                  <ElIcon v-if="navIcon(item.icon)" class="sl-nav__icon" aria-hidden="true">
+                    <component :is="navIcon(item.icon)" />
+                  </ElIcon>
                   <span class="sl-nav__label">{{ item.label }}</span>
                   <span
                     v-if="item.badge !== undefined && item.badge !== null && item.badge !== 0"
@@ -225,6 +276,9 @@ onBeforeUnmount(() => {
                     :aria-current="checkActive(item) ? 'page' : undefined"
                     @click.prevent="handleNavigate(item.to)"
                   >
+                    <ElIcon v-if="navIcon(item.icon)" class="sl-nav__icon" aria-hidden="true">
+                      <component :is="navIcon(item.icon)" />
+                    </ElIcon>
                     <span class="sl-nav__label">{{ item.label }}</span>
                     <span
                       v-if="item.badge !== undefined && item.badge !== null && item.badge !== 0"

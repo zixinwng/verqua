@@ -8,8 +8,10 @@ import {
 import {
   createEvalTestDb,
   makeFakeLlmClient,
+  OTHER_TENANT_ID,
   SESSION_SECRET,
   seedEvalTenant,
+  TENANT_ID,
 } from "./helpers.js";
 
 function auth(token: string) {
@@ -394,5 +396,56 @@ describe("eval HTTP routes", () => {
       item_row_id: itemRowId,
       grade: 1,
     });
+  });
+
+  it("lazily initializes eval_project_configs for platform projects and rejects unknown or cross-tenant projects", async () => {
+    const at = "2026-12-15T00:00:00.000Z";
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["proj_platform_1", TENANT_ID, "main-search", "主搜", null, null, null, "{}", "active", true, at, at],
+    );
+
+    // Lazily creates default eval_project_configs on read
+    const getCfg = await app.request("/projects/proj_platform_1", { headers: auth(token) });
+    expect(getCfg.status).toBe(200);
+    expect(await jsonBody(getCfg)).toMatchObject({
+      id: "proj_platform_1",
+      name: "主搜",
+      grading_levels: 4,
+      qc_ratio: 0.1,
+    });
+
+    const patchCfg = await app.request("/projects/proj_platform_1/config", {
+      method: "PATCH",
+      headers: auth(token),
+      body: JSON.stringify({ grading_levels: 5, qc_ratio: 0.25 }),
+    });
+    expect(patchCfg.status).toBe(200);
+    expect(await jsonBody(patchCfg)).toMatchObject({
+      id: "proj_platform_1",
+      grading_levels: 5,
+      qc_ratio: 0.25,
+    });
+
+    // Unknown project returns 404 project_not_found
+    const missing = await app.request("/projects/proj_unknown/rounds", { headers: auth(token) });
+    expect(missing.status).toBe(404);
+    expect(await jsonBody(missing)).toMatchObject({ error: "project_not_found" });
+
+    // Cross-tenant project returns 404 project_not_found
+    const other = await seedEvalTenant(db, { tenantId: OTHER_TENANT_ID, ownerId: "usr_eval_other" });
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["proj_other_1", other.tenantId, "other", "Other", null, null, null, "{}", "active", true, at, at],
+    );
+    const crossTenant = await app.request("/projects/proj_other_1", { headers: auth(token) });
+    expect(crossTenant.status).toBe(404);
+    expect(await jsonBody(crossTenant)).toMatchObject({ error: "project_not_found" });
   });
 });

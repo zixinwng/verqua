@@ -93,17 +93,25 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   /* ----------------------------- Rulesets ----------------------------- */
 
   app.get("/rulesets", async (c) => {
-    const items = await service.listRulesets(tenantIdOf(c));
+    const items = await service.listRulesets(tenantIdOf(c), {
+      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
+    });
     return c.json({ items });
   });
 
   app.post("/rulesets", async (c) => {
     const body = await readJson(c);
     const created = await service.createRuleset(tenantIdOf(c), {
+      ...(typeof body.project_id === "string" ? { project_id: body.project_id } : {}),
       ...(typeof body.slug === "string" ? { slug: body.slug } : {}),
       ...(typeof body.name === "string" ? { name: body.name } : {}),
     });
     return c.json(created, 201);
+  });
+
+  app.get("/rulesets/:id/diagnostics", async (c) => {
+    const result = await service.diagnoseRuleset(tenantIdOf(c), c.req.param("id"));
+    return c.json(result);
   });
 
   app.get("/rulesets/:id/rules", async (c) => {
@@ -145,6 +153,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
 
   app.get("/releases", async (c) => {
     const items = await service.listReleases(tenantIdOf(c), {
+      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
       ...(c.req.query("ruleset_id") ? { ruleset_id: c.req.query("ruleset_id")! } : {}),
       ...(statusList(c.req.query("status"))
         ? { statuses: statusList(c.req.query("status"))! }
@@ -244,14 +253,52 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   /* ----------------------------- Blocklist ---------------------------- */
 
   app.get("/blocklist/active", async (c) => {
-    const envelope = await service.getActiveBlocklist(tenantIdOf(c));
+    const projectId = c.req.query("project_id");
+    const envelope = await service.getActiveBlocklist(
+      tenantIdOf(c),
+      projectId === "null" ? null : projectId,
+    );
     return c.json(envelope);
+  });
+
+  app.post("/blocklist/impact", async (c) => {
+    const body = await readJson(c);
+    if (typeof body.dimension !== "string" || typeof body.value !== "string") {
+      throw new RulesError(422, "invalid_params", "dimension and value are required");
+    }
+    const result = await service.estimateBlocklistImpact(tenantIdOf(c), {
+      ...(body.project_id === null
+        ? { project_id: null }
+        : typeof body.project_id === "string"
+          ? { project_id: body.project_id }
+          : {}),
+      dimension: body.dimension,
+      value: body.value,
+      ...(body.match_mode === "exact" || body.match_mode === "contains"
+        ? { match_mode: body.match_mode }
+        : {}),
+    });
+    return c.json(result);
   });
 
   app.post("/blocklist/entries", async (c) => {
     const body = await readJson(c);
+    const scope = body.scope === "org" ? "org" : body.scope === "project" ? "project" : undefined;
+    const isOrg = scope === "org" || body.project_id === null;
+    if (isOrg) {
+      const actor = c.get("auth");
+      if (actor.type === "user" && actor.role !== "owner" && actor.role !== "admin") {
+        return c.json({ error: "forbidden", message: "Org-level blocklist requires admin role" }, 403);
+      }
+    }
     const entries = Array.isArray(body.entries) ? body.entries : [];
     const result = await service.addBlocklistEntries(tenantIdOf(c), {
+      ...(scope ? { scope } : {}),
+      ...(body.project_id === null
+        ? { project_id: null }
+        : typeof body.project_id === "string"
+          ? { project_id: body.project_id }
+          : {}),
       entries: entries as Parameters<RulesService["addBlocklistEntries"]>[1]["entries"],
       created_by: actorIdOf(c),
     });
@@ -265,6 +312,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     const query = typeof body.query === "string" ? body.query : "";
     if (!query.trim()) throw new RulesError(422, "invalid_params", "query is required");
     let rules: RuleSource[] | undefined;
+    let rulesetProjectId: string | undefined;
     if (Array.isArray(body.rules)) {
       rules = body.rules.map((entry, index) => {
         if (!isRecord(entry)) throw new RulesError(422, "invalid_params", "rule must be an object");
@@ -280,11 +328,16 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
             starts_at: parsed.starts_at,
             expires_at: parsed.expires_at,
             enabled: parsed.enabled,
+            ...(Object.keys(parsed.conditions ?? {}).length > 0
+              ? { conditions: parsed.conditions }
+              : {}),
           } satisfies RuleSourceType;
         }
         return entry as unknown as RuleSourceType;
       });
     } else if (typeof body.ruleset_id === "string") {
+      const rulesetRow = await service.getRuleset(tenantIdOf(c), body.ruleset_id);
+      rulesetProjectId = rulesetRow.project_id;
       const rows = await loadRulesetItemRows({ db: deps.db }, tenantIdOf(c), body.ruleset_id);
       rules = rows
         .filter((row: RuleItemRow) => Boolean(row.enabled))
@@ -293,9 +346,30 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     if (!rules) {
       throw new RulesError(422, "invalid_params", "rules or ruleset_id is required");
     }
+    const explicitProjectId =
+      typeof body.project_id === "string" && body.project_id.trim() !== ""
+        ? body.project_id.trim()
+        : undefined;
+    if (explicitProjectId && rulesetProjectId && explicitProjectId !== rulesetProjectId) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "ruleset belongs to a different project",
+      );
+    }
+    const env =
+      body.env === "primary" || body.env === "staging" ? body.env : undefined;
     const input: SandboxPreviewInput = {
       rules,
       query,
+      tenant_id: tenantIdOf(c),
+      ...((explicitProjectId ?? rulesetProjectId)
+        ? { project_id: explicitProjectId ?? rulesetProjectId }
+        : {}),
+      ...(env ? { env } : {}),
+      ...(typeof body.connector_id === "string" && body.connector_id.trim() !== ""
+        ? { connector_id: body.connector_id.trim() }
+        : {}),
       ...(typeof body.top_k === "number" ? { top_k: body.top_k } : {}),
       ...(typeof body.ruleset_id === "string" ? { ruleset_id: body.ruleset_id } : {}),
       ...(typeof body.ruleset_slug === "string" ? { ruleset_slug: body.ruleset_slug } : {}),
@@ -312,6 +386,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   app.post("/ai/suggestions", async (c) => {
     const body = await readJson(c);
     const suggestion = await service.generateSuggestion(tenantIdOf(c), {
+      ...(typeof body.project_id === "string" ? { project_id: body.project_id } : {}),
       ...(typeof body.source_cluster_id === "string"
         ? { source_cluster_id: body.source_cluster_id }
         : {}),
@@ -338,6 +413,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
 
   app.get("/ai/suggestions", async (c) => {
     const items = await service.listSuggestions(tenantIdOf(c), {
+      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
       ...(c.req.query("source_cluster_id")
         ? { source_cluster_id: c.req.query("source_cluster_id")! }
         : {}),
@@ -379,6 +455,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   app.post("/autopilot/runs", async (c) => {
     const body = await readJson(c);
     const run = await service.startAutopilot(tenantIdOf(c), {
+      ...(typeof body.project_id === "string" ? { project_id: body.project_id } : {}),
       ...(typeof body.ruleset_id === "string" ? { ruleset_id: body.ruleset_id } : {}),
       ...(typeof body.suggestion_id === "string" ? { suggestion_id: body.suggestion_id } : {}),
       ...(typeof body.source_cluster_id === "string"
@@ -407,6 +484,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
 
   app.get("/autopilot/runs", async (c) => {
     const items = await service.listAutopilotRuns(tenantIdOf(c), {
+      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
       ...(c.req.query("ruleset_id") ? { ruleset_id: c.req.query("ruleset_id")! } : {}),
       ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
     });
@@ -442,12 +520,14 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     const items = await service.deliveryListRulesets(
       tenantIdOf(c),
       statusList(c.req.query("status")),
+      c.req.query("project_id"),
     );
     return c.json({ items });
   });
 
   app.get("/delivery/rulesets/active", async (c) => {
-    const selector: { ruleset_id?: string; ruleset_slug?: string } = {};
+    const selector: { project_id?: string; ruleset_id?: string; ruleset_slug?: string } = {};
+    if (c.req.query("project_id")) selector.project_id = c.req.query("project_id")!;
     if (c.req.query("ruleset_id")) selector.ruleset_id = c.req.query("ruleset_id")!;
     if (c.req.query("ruleset_slug")) selector.ruleset_slug = c.req.query("ruleset_slug")!;
     const response = await service.deliveryActiveRuleset(tenantIdOf(c), selector);
@@ -472,7 +552,10 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   });
 
   app.get("/delivery/blocklist/active", async (c) => {
-    const response = await service.deliveryBlocklist(tenantIdOf(c));
+    const response = await service.deliveryBlocklist(
+      tenantIdOf(c),
+      c.req.query("project_id"),
+    );
     c.header("ETag", response.etag);
     c.header("Cache-Control", "private, max-age=5");
     c.header("Vary", "Authorization");

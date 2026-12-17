@@ -336,6 +336,14 @@ try {
     ),
   );
 
+  const systemProjectResponse = await http(apiUrl, "/v1/platform/projects", {
+    method: "POST",
+    token: ownerToken,
+    body: { slug: "wave5-e2e", name: "Wave 5 E2E Project", is_default: true },
+  });
+  expectStatus("create system project", systemProjectResponse, 201);
+  const projectId = systemProjectResponse.body.item.id;
+
   const layerResponse = await http(apiUrl, "/v1/experiments/layers", {
     method: "POST",
     token: ownerToken,
@@ -344,14 +352,6 @@ try {
   expectStatus("create experiment layer", layerResponse, 201);
   const layerId = layerResponse.body.id;
   const layerSalt = layerResponse.body.salt;
-
-  const projectResponse = await http(apiUrl, "/v1/eval/projects", {
-    method: "POST",
-    token: ownerToken,
-    body: { name: "Wave 5 E2E Project" },
-  });
-  expectStatus("create eval project", projectResponse, 201);
-  const projectId = projectResponse.body.id;
 
   // ------------------------------------------------------------------
   // 2. Start demo-search and the Node gateway (pointing at the real API
@@ -584,8 +584,8 @@ try {
   expectStatus("create release draft", releaseResponse, 201);
   const version = releaseResponse.body.ruleset_version;
   check(
-    "release draft is versioned as rp-<slug>-v1",
-    version === "rp-e2e-search-v1" && releaseResponse.body.status === "draft",
+    "release draft is versioned as rp-<project_slug>-<slug>-v1",
+    version === "rp-wave5-e2e-e2e-search-v1" && releaseResponse.body.status === "draft",
     JSON.stringify(releaseResponse.body),
   );
 
@@ -978,6 +978,111 @@ try {
     "active delivery pointer serves the promoted ruleset",
     activeDelivery.body.ruleset_version === version,
     JSON.stringify(activeDelivery.body),
+  );
+
+  // ------------------------------------------------------------------
+  // 6. P0-2 verification: Connector binding, real-engine sandbox,
+  //    connector-mode eval round, and two-tier blocklist isolation.
+  // ------------------------------------------------------------------
+  const connectorResponse = await http(apiUrl, "/v1/platform/connectors", {
+    method: "POST",
+    token: ownerToken,
+    body: {
+      name: "E2E Demo Search",
+      type: "demo",
+      config: { base_url: demoUrl },
+      is_default: true,
+    },
+  });
+  expectStatus("create demo connector", connectorResponse, 201);
+  const connectorId = connectorResponse.body.item.id;
+
+  const bindRes = await http(apiUrl, `/v1/platform/projects/${projectId}`, {
+    method: "PATCH",
+    token: ownerToken,
+    body: { primary_connector_id: connectorId },
+  });
+  expectStatus("bind connector to project", bindRes, 200);
+
+  const shopProjectRes = await http(apiUrl, "/v1/platform/projects", {
+    method: "POST",
+    token: ownerToken,
+    body: { slug: "shop-e2e", name: "Shop E2E", primary_connector_id: connectorId },
+  });
+  expectStatus("create second project", shopProjectRes, 201);
+  const shopProjectId = shopProjectRes.body.item.id;
+
+  const sandboxRes = await http(apiUrl, "/v1/rules/sandbox/preview", {
+    method: "POST",
+    token: ownerToken,
+    body: { project_id: projectId, query: "耳机", rules: [] },
+  });
+  expectStatus("connector-backed sandbox preview", sandboxRes, 200);
+  check(
+    "sandbox preview resolves the project connector and returns engine items",
+    sandboxRes.body.connector?.id === connectorId &&
+      Array.isArray(sandboxRes.body.result?.items) &&
+      sandboxRes.body.result.items.length > 0,
+    JSON.stringify(sandboxRes.body),
+  );
+
+  const evalConnRoundRes = await http(apiUrl, `/v1/eval/projects/${projectId}/rounds`, {
+    method: "POST",
+    token: ownerToken,
+    body: {
+      name: "E2E Connector Fetch Round",
+      source_mode: "connector",
+      top_k: 5,
+      queries: ["耳机"],
+    },
+  });
+  expectStatus("connector-mode eval round", evalConnRoundRes, 201);
+  check(
+    "eval round in connector mode fetches SERPs from the bound connector",
+    evalConnRoundRes.body.round?.source_mode === "connector" &&
+      evalConnRoundRes.body.round?.connector_id === connectorId &&
+      evalConnRoundRes.body.queries?.[0]?.items?.length > 0,
+    JSON.stringify(evalConnRoundRes.body),
+  );
+
+  const orgBlockRes = await http(apiUrl, "/v1/rules/blocklist/entries", {
+    method: "POST",
+    token: ownerToken,
+    body: {
+      project_id: null,
+      entries: [{ dimension: "blocked_query", value: "违禁词E2E" }],
+    },
+  });
+  expectStatus("add org blocklist entry", orgBlockRes, 201);
+  const shopBlockRes = await http(apiUrl, "/v1/rules/blocklist/entries", {
+    method: "POST",
+    token: ownerToken,
+    body: {
+      project_id: shopProjectId,
+      entries: [{ dimension: "blocked_query", value: "商家黑名单E2E" }],
+    },
+  });
+  expectStatus("add shop project blocklist entry", shopBlockRes, 201);
+
+  const mainBlDelivery = await http(
+    apiUrl,
+    `/v1/rules/delivery/blocklist/active?project_id=${projectId}`,
+    { token: deliveryToken },
+  );
+  expectStatus("fetch main project blocklist delivery", mainBlDelivery, 200);
+  const shopBlDelivery = await http(
+    apiUrl,
+    `/v1/rules/delivery/blocklist/active?project_id=${shopProjectId}`,
+    { token: deliveryToken },
+  );
+  expectStatus("fetch shop project blocklist delivery", shopBlDelivery, 200);
+  check(
+    "two-tier blocklist merges org entries into every project without leaking project entries",
+    mainBlDelivery.body.blocked_queries.some((q) => q.pattern === "违禁词E2E") &&
+      !mainBlDelivery.body.blocked_queries.some((q) => q.pattern === "商家黑名单E2E") &&
+      shopBlDelivery.body.blocked_queries.some((q) => q.pattern === "违禁词E2E") &&
+      shopBlDelivery.body.blocked_queries.some((q) => q.pattern === "商家黑名单E2E"),
+    JSON.stringify({ main: mainBlDelivery.body, shop: shopBlDelivery.body }),
   );
 
   process.stdout.write(

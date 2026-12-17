@@ -87,6 +87,7 @@ export async function handleEvalRoundCompleted(
     runtime,
     event.tenantId,
     {
+      ...(event.projectId ? { project_id: event.projectId } : {}),
       source: "queryjudge",
       batch_id: `eval_round_${roundId}`,
       items,
@@ -116,13 +117,16 @@ export async function handleRulesetEvent(
 
   for (const clusterId of clusterIds) {
     const row = await runtime.db.get<CaseClusterRow>(
-      "SELECT * FROM case_clusters WHERE id = ? AND tenant_id = ?",
-      [clusterId, event.tenantId],
+      event.projectId
+        ? "SELECT * FROM case_clusters WHERE id = ? AND tenant_id = ? AND project_id = ?"
+        : "SELECT * FROM case_clusters WHERE id = ? AND tenant_id = ?",
+      event.projectId ? [clusterId, event.tenantId, event.projectId] : [clusterId, event.tenantId],
     );
     if (!row) continue;
     if (isRollback) {
       await insertHistory(runtime, {
         tenantId: event.tenantId,
+        projectId: row.project_id,
         clusterId,
         actorType: "system",
         actorId: null,
@@ -147,6 +151,7 @@ export async function handleRulesetEvent(
     );
     await insertHistory(runtime, {
       tenantId: event.tenantId,
+      projectId: row.project_id,
       clusterId,
       actorType: "system",
       actorId: null,
@@ -160,13 +165,16 @@ export async function handleRulesetEvent(
 
   for (const caseId of caseIds) {
     const row = await runtime.db.get<CaseItemRow>(
-      "SELECT * FROM case_items WHERE id = ? AND tenant_id = ?",
-      [caseId, event.tenantId],
+      event.projectId
+        ? "SELECT * FROM case_items WHERE id = ? AND tenant_id = ? AND project_id = ?"
+        : "SELECT * FROM case_items WHERE id = ? AND tenant_id = ?",
+      event.projectId ? [caseId, event.tenantId, event.projectId] : [caseId, event.tenantId],
     );
     if (!row) continue;
     if (isRollback) {
       await insertHistory(runtime, {
         tenantId: event.tenantId,
+        projectId: row.project_id,
         caseId,
         actorType: "system",
         actorId: null,
@@ -191,6 +199,7 @@ export async function handleRulesetEvent(
     );
     await insertHistory(runtime, {
       tenantId: event.tenantId,
+      projectId: row.project_id,
       caseId,
       actorType: "system",
       actorId: null,
@@ -238,8 +247,10 @@ export async function handleExperimentConcluded(
     clusterParams.push(rulesetVersion);
   }
   if (matchesEntity(clusterIds, null) && clusterClauses.length > 0) {
+    const clusterProjectClause = event.projectId ? " AND project_id = ?" : "";
+    if (event.projectId) clusterParams.push(event.projectId);
     const clusters = await runtime.db.all<CaseClusterRow>(
-      `SELECT * FROM case_clusters WHERE tenant_id = ? AND (${clusterClauses.join(" OR ")})`,
+      `SELECT * FROM case_clusters WHERE tenant_id = ? AND (${clusterClauses.join(" OR ")})${clusterProjectClause}`,
       clusterParams,
     );
     const autoClose = payload.trust === "auto" || payload.auto_close === true;
@@ -255,6 +266,7 @@ export async function handleExperimentConcluded(
       );
       await insertHistory(runtime, {
         tenantId: event.tenantId,
+        projectId: cluster.project_id,
         clusterId: cluster.id,
         actorType: "system",
         actorId: null,
@@ -287,8 +299,10 @@ export async function handleExperimentConcluded(
     caseParams.push(rulesetVersion);
   }
   if (matchesEntity(caseIds, null) && caseClauses.length > 0) {
+    const caseProjectClause = event.projectId ? " AND project_id = ?" : "";
+    if (event.projectId) caseParams.push(event.projectId);
     const cases = await runtime.db.all<CaseItemRow>(
-      `SELECT * FROM case_items WHERE tenant_id = ? AND (${caseClauses.join(" OR ")})`,
+      `SELECT * FROM case_items WHERE tenant_id = ? AND (${caseClauses.join(" OR ")})${caseProjectClause}`,
       caseParams,
     );
     const autoClose = payload.trust === "auto" || payload.auto_close === true;
@@ -304,6 +318,7 @@ export async function handleExperimentConcluded(
       );
       await insertHistory(runtime, {
         tenantId: event.tenantId,
+        projectId: row.project_id,
         caseId: row.id,
         actorType: "system",
         actorId: null,

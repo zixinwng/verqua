@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DomainEventBus, type PlatformDatabase } from "@verqua/platform";
 import { CasesService } from "../src/index.js";
-import { TENANT_ID, setupCasesDb } from "./helpers.js";
+import { PROJECT_ID, TENANT_ID, setupCasesDb } from "./helpers.js";
 
 describe("cases internal event bus integration", () => {
   let db: PlatformDatabase;
@@ -18,6 +18,7 @@ describe("cases internal event bus integration", () => {
     await bus.publish({
       type: "eval.round.completed",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "eval",
       payload: {
         round_id: "rnd_001",
@@ -61,6 +62,7 @@ describe("cases internal event bus integration", () => {
     await bus.publish({
       type: "rules.ruleset.published",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "rules",
       payload: {
         ruleset_id: "rs_main",
@@ -79,6 +81,7 @@ describe("cases internal event bus integration", () => {
     await bus.publish({
       type: "experiments.concluded",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "experiments",
       payload: {
         experiment_id: "exp_101",
@@ -95,6 +98,7 @@ describe("cases internal event bus integration", () => {
     await bus.publish({
       type: "experiments.concluded",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "experiments",
       payload: {
         experiment_id: "exp_101",
@@ -119,6 +123,7 @@ describe("cases internal event bus integration", () => {
     await bus.publish({
       type: "rules.ruleset.published",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "rules",
       payload: {
         ruleset_id: "rs_main",
@@ -130,6 +135,7 @@ describe("cases internal event bus integration", () => {
     await bus.publish({
       type: "experiments.concluded",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "experiments",
       payload: { experiment_id: "exp_rb", decision: "rollout", ruleset_version: "rp-main-v1" },
     });
@@ -138,6 +144,7 @@ describe("cases internal event bus integration", () => {
     await bus.publish({
       type: "rules.ruleset.rolled_back",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "rules",
       payload: {
         ruleset_id: "rs_main",
@@ -161,6 +168,7 @@ describe("cases internal event bus integration", () => {
     await bus.publish({
       type: "experiments.concluded",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "experiments",
       payload: {
         experiment_id: "exp_explicit",
@@ -179,6 +187,7 @@ describe("cases internal event bus integration", () => {
     await bus.publish({
       type: "experiments.concluded",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       source: "experiments",
       payload: {
         experiment_id: "exp_explicit",
@@ -234,6 +243,7 @@ describe("cases internal event bus integration", () => {
     const result = await disabledBus.publish({
       type: "cases.cluster.handoff",
       tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
       payload: {
         event: "cluster.handoff",
         cluster_id: "clu_x",

@@ -6,6 +6,7 @@ import { assignCaseToCluster, recomputeCluster } from "./clustering.js";
 import {
   insertHistory,
   parseStringArray,
+  resolveCasesProjectId,
   runtimeNow,
   type CasesActor,
   type CasesRuntime,
@@ -136,6 +137,7 @@ async function ingestValidated(
   input: IngestBatchInput,
   actor: CasesActor,
 ): Promise<IngestBatchResult> {
+  const projectId = await resolveCasesProjectId(runtime.db, tenantId, input.project_id);
   const batchId = input.batch_id ?? randomId("ing");
   const hashes = new Map<IngestItemInput, string>();
   for (const item of input.items) hashes.set(item, queryHash(item.query));
@@ -158,9 +160,9 @@ async function ingestValidated(
 
     const existing = await runtime.db.get<CaseItemRow>(
       `SELECT * FROM case_items
-       WHERE tenant_id = ? AND query_hash = ? AND status <> 'closed'
+       WHERE tenant_id = ? AND project_id = ? AND query_hash = ? AND status <> 'closed'
        ORDER BY updated_at DESC, id DESC LIMIT 1`,
-      [tenantId, group.queryHash],
+      [tenantId, projectId, group.queryHash],
     );
     let resolvedCaseId: string;
     let targetSignalType: CaseSignalType = group.signalType;
@@ -213,9 +215,9 @@ async function ingestValidated(
     } else {
       const closed = await runtime.db.get<CaseItemRow>(
         `SELECT * FROM case_items
-         WHERE tenant_id = ? AND query_hash = ? AND status = 'closed'
+         WHERE tenant_id = ? AND project_id = ? AND query_hash = ? AND status = 'closed'
          ORDER BY updated_at DESC, id DESC LIMIT 1`,
-        [tenantId, group.queryHash],
+        [tenantId, projectId, group.queryHash],
       );
       if (closed) {
         mergeKind = "reopen";
@@ -266,6 +268,7 @@ async function ingestValidated(
         );
         await insertHistory(runtime, {
           tenantId,
+          projectId,
           caseId: closed.id,
           actorType: "system",
           actorId: null,
@@ -280,15 +283,16 @@ async function ingestValidated(
         ingested += 1;
         await runtime.db.run(
           `INSERT INTO case_items (
-             id, tenant_id, query, query_hash, title, description, source, status,
+             id, tenant_id, project_id, query, query_hash, title, description, source, status,
              severity, signal_type, affected_pv, occurrence_count, recurrence_count,
              symptom_tags_json, reasons_json, snapshot_items_json, metadata_json, batch_id,
              cluster_id, source_round_id, experiment_id, variant_key,
              linked_ruleset_version, linked_experiment_id, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
           [
             resolvedCaseId,
             tenantId,
+            projectId,
             group.query,
             group.queryHash,
             group.title ?? null,
@@ -316,6 +320,7 @@ async function ingestValidated(
 
     await insertHistory(runtime, {
       tenantId,
+      projectId,
       caseId: resolvedCaseId,
       actorType: mergeKind === "reopen" ? "system" : actorType,
       actorId: mergeKind === "reopen" ? null : actorId,
@@ -363,6 +368,7 @@ async function ingestValidated(
         runtime,
         resolvedCaseId,
         tenantId,
+        projectId,
         group.query,
         targetSignalType,
       );
@@ -441,6 +447,10 @@ export async function importCases(
     throw new CasesError(422, "invalid_params", "Import contains no valid rows", parsed.issues);
   }
 
+  const rawProjectId =
+    rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) && typeof (rawInput as Record<string, unknown>).project_id === "string"
+      ? ((rawInput as Record<string, unknown>).project_id as string)
+      : undefined;
   let ingested = 0;
   let deduplicated = 0;
   let reopened = 0;
@@ -452,6 +462,7 @@ export async function importCases(
       runtime,
       tenantId,
       {
+        ...(rawProjectId ? { project_id: rawProjectId } : {}),
         source: "csv_import",
         batch_id: batchId,
         items: chunk.map((item) => ({ ...item, source: "csv_import" as const })),

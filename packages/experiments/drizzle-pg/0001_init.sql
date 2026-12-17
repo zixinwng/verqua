@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS "exp_layers" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "name" text NOT NULL,
   "description" text,
   "salt" text NOT NULL,
@@ -9,11 +10,12 @@ CREATE TABLE IF NOT EXISTS "exp_layers" (
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "exp_layers_tenant_name_unique" ON "exp_layers" ("tenant_id", "name");
+CREATE UNIQUE INDEX IF NOT EXISTS "exp_layers_tenant_project_name_unique" ON "exp_layers" ("tenant_id", "project_id", "name");
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "exp_experiments" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "layer_id" text NOT NULL REFERENCES "exp_layers"("id"),
   "name" text NOT NULL,
   "description" text,
@@ -37,6 +39,8 @@ CREATE TABLE IF NOT EXISTS "exp_experiments" (
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "exp_experiments_tenant_layer_status_idx" ON "exp_experiments" ("tenant_id", "layer_id", "status");
 --> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_experiments_tenant_project_status_idx" ON "exp_experiments" ("tenant_id", "project_id", "status");
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "exp_variants" (
   "id" text PRIMARY KEY NOT NULL,
   "experiment_id" text NOT NULL REFERENCES "exp_experiments"("id"),
@@ -47,6 +51,7 @@ CREATE TABLE IF NOT EXISTS "exp_variants" (
   "is_control" boolean NOT NULL DEFAULT false,
   "ruleset_version" text,
   "payload" text NOT NULL DEFAULT '{}',
+  "algorithm_params_json" text NOT NULL DEFAULT '{}',
   "created_at" text NOT NULL
 );
 --> statement-breakpoint
@@ -57,6 +62,7 @@ CREATE INDEX IF NOT EXISTS "exp_variants_experiment_id_idx" ON "exp_variants" ("
 CREATE TABLE IF NOT EXISTS "exp_events" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "experiment_id" text NOT NULL REFERENCES "exp_experiments"("id"),
   "variant_key" text,
   "event_name" text NOT NULL,
@@ -70,6 +76,10 @@ CREATE TABLE IF NOT EXISTS "exp_events" (
   "item_id" text,
   "result_count" integer,
   "took_ms" integer,
+  "first_click_rank" integer,
+  "latency_ms" real,
+  "rewritten" integer,
+  "query_bucket" text,
   "props" text NOT NULL DEFAULT '{}',
   "context" text NOT NULL DEFAULT '{}',
   "occurred_at" text NOT NULL,
@@ -83,6 +93,7 @@ CREATE INDEX IF NOT EXISTS "exp_events_experiment_event_variant_idx" ON "exp_eve
 CREATE TABLE IF NOT EXISTS "exp_alerts" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "experiment_id" text NOT NULL REFERENCES "exp_experiments"("id"),
   "alert_type" text NOT NULL,
   "severity" text NOT NULL DEFAULT 'warning',
@@ -97,9 +108,12 @@ CREATE TABLE IF NOT EXISTS "exp_alerts" (
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "exp_alerts_experiment_status_idx" ON "exp_alerts" ("experiment_id", "status");
 --> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_alerts_tenant_project_status_idx" ON "exp_alerts" ("tenant_id", "project_id", "status");
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "exp_conclusions" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
   "experiment_id" text NOT NULL REFERENCES "exp_experiments"("id"),
   "decision" text NOT NULL,
   "variant_key" text,

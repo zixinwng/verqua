@@ -13,13 +13,21 @@ import {
 } from "@verqua/runtime";
 import type { GatewayConfig } from "./config.js";
 
+export interface GatewayMetricsSnapshot {
+  total_requests: number;
+  fail_open_count: number;
+}
+
 export interface GatewayAppDependencies {
   config: GatewayConfig;
   runtime: SearchLabRuntime;
   adapter: SearchAdapter;
+  projects?: Record<string, { adapter: SearchAdapter; runtime: SearchLabRuntime }>;
+  defaultProject?: string;
   waitUntil?: (task: Promise<unknown>) => void;
   logger?: RuntimeLogger;
   now?: () => number;
+  metrics?: GatewayMetricsSnapshot;
 }
 
 export type GatewaySearchMeta = SearchMeta & { took_ms: number };
@@ -239,7 +247,26 @@ export function createApp(deps: GatewayAppDependencies): Hono {
     return context.json(errorBody("INTERNAL_ERROR", "unexpected gateway failure"), 500);
   });
 
-  app.post("/v1/search", async (context) => {
+  function resolveProjectTarget(
+    projectSlug?: string,
+  ): { adapter: SearchAdapter; runtime: SearchLabRuntime } | null {
+    if (!projectSlug) return { adapter, runtime };
+    if (deps.projects) {
+      return deps.projects[projectSlug] ?? null;
+    }
+    if (projectSlug === (deps.defaultProject ?? "default")) {
+      return { adapter, runtime };
+    }
+    return null;
+  }
+
+  async function handleSearch(context: Context, projectSlug?: string) {
+    if (deps.metrics) deps.metrics.total_requests += 1;
+    const target = resolveProjectTarget(projectSlug);
+    if (!target) {
+      return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
+    }
+    const targetRuntime = target.runtime;
     const traceId = requestTraceId(context);
     context.header("x-searchlab-trace-id", traceId);
 
@@ -263,15 +290,27 @@ export function createApp(deps: GatewayAppDependencies): Hono {
     }
 
     try {
-      if (runtime.trafficlab && runtime.trafficlab.getSnapshot() === null) {
-        await runtime.trafficlab.refreshConfig();
+      if (targetRuntime.trafficlab && targetRuntime.trafficlab.getSnapshot() === null) {
+        await targetRuntime.trafficlab.refreshConfig();
       }
-      const response = await runtime.search({ ...parsed.request, trace_id: traceId });
-      if (runtime.trafficlab && runtime.trafficlab.getBufferSize() > 0) {
-        schedule(context, runtime.trafficlab.flushEvents());
+      const response = await targetRuntime.search({ ...parsed.request, trace_id: traceId });
+      if (targetRuntime.trafficlab && targetRuntime.trafficlab.getBufferSize() > 0) {
+        schedule(context, targetRuntime.trafficlab.flushEvents());
       }
-      if (runtime.caseloop && runtime.caseloop.getPendingCount() > 0) {
-        schedule(context, runtime.caseloop.flush());
+      if (targetRuntime.caseloop && targetRuntime.caseloop.getPendingCount() > 0) {
+        schedule(context, targetRuntime.caseloop.flush());
+      }
+      if (deps.metrics) {
+        const warnings = response.meta.warnings ?? [];
+        const rulesetFailOpen = warnings.some(
+          (warning) =>
+            warning.code === "RULESET_UNAVAILABLE" || warning.code === "RULESET_INVALID",
+        );
+        const rulepilotConfigured = Boolean(
+          (projectSlug && config.projects?.[projectSlug]?.rulepilot) || config.rulepilot,
+        );
+        const missingRuleset = rulepilotConfigured && response.meta.ruleset_version === null;
+        if (rulesetFailOpen || missingRuleset) deps.metrics.fail_open_count += 1;
       }
       const payload: GatewaySearchResponse = {
         ...response,
@@ -288,9 +327,23 @@ export function createApp(deps: GatewayAppDependencies): Hono {
         errorStatus(error) as ContentfulStatusCode,
       );
     }
-  });
+  }
 
-  async function userEvent(context: Context, name: "click" | "conversion") {
+  app.post("/v1/search", (context) => handleSearch(context));
+  app.post("/v1/projects/:projectSlug/search", (context) =>
+    handleSearch(context, context.req.param("projectSlug")),
+  );
+
+  async function userEvent(
+    context: Context,
+    name: "click" | "conversion",
+    projectSlug?: string,
+  ) {
+    const target = resolveProjectTarget(projectSlug);
+    if (!target) {
+      return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
+    }
+    const targetRuntime = target.runtime;
     let body: unknown;
     try {
       body = await context.req.json();
@@ -302,7 +355,7 @@ export function createApp(deps: GatewayAppDependencies): Hono {
       return context.json(errorBody("INVALID_EVENT", validated), 400);
     }
     const event: TelemetryEvent = { ...validated, event: name };
-    const trafficlab = runtime.trafficlab;
+    const trafficlab = targetRuntime.trafficlab;
     if (!trafficlab) {
       deps.logger?.debug?.("gateway.event_not_forwarded", { event: name, reason: "no_trafficlab" });
       return context.json(
@@ -327,23 +380,42 @@ export function createApp(deps: GatewayAppDependencies): Hono {
 
   app.post("/v1/events/click", (context) => userEvent(context, "click"));
   app.post("/v1/events/conversion", (context) => userEvent(context, "conversion"));
+  app.post("/v1/projects/:projectSlug/events/click", (context) =>
+    userEvent(context, "click", context.req.param("projectSlug")),
+  );
+  app.post("/v1/projects/:projectSlug/events/conversion", (context) =>
+    userEvent(context, "conversion", context.req.param("projectSlug")),
+  );
 
-  app.post("/internal/cache/invalidate", async (context) => {
+  async function handleBlocklistInvalidate(context: Context, projectSlug?: string) {
     const supplied = bearerToken(context.req.header("authorization"));
     if (!constantTimeEquals(supplied, config.server.internalToken)) {
       return context.json(errorBody("UNAUTHORIZED", "invalid or missing internal token"), 401);
     }
-    if (!runtime.rulepilot) {
+    const target = resolveProjectTarget(projectSlug);
+    if (!target) {
+      return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
+    }
+    const targetRuntime = target.runtime;
+    if (!targetRuntime.rulepilot) {
       return context.json({ invalidated: false, changed: false, blocklist_version: null }, 200);
     }
-    const before = runtime.rulepilot.getCachedBlocklist()?.blocklist_version ?? null;
-    const updated = await runtime.rulepilot.invalidateBlocklist();
+    const before = targetRuntime.rulepilot.getCachedBlocklist()?.blocklist_version ?? null;
+    const updated = await targetRuntime.rulepilot.invalidateBlocklist();
     const version = updated?.blocklist_version ?? before;
     return context.json(
       { invalidated: true, changed: version !== before, blocklist_version: version },
       200,
     );
-  });
+  }
+
+  app.post("/internal/cache/invalidate", (context) => handleBlocklistInvalidate(context));
+  app.post("/internal/projects/:projectSlug/blocklist/invalidate", (context) =>
+    handleBlocklistInvalidate(context, context.req.param("projectSlug")),
+  );
+  app.post("/internal/projects/:projectSlug/cache/invalidate", (context) =>
+    handleBlocklistInvalidate(context, context.req.param("projectSlug")),
+  );
 
   app.get("/healthz", (context) =>
     context.json({ status: "ok", uptime_ms: Math.max(0, now() - startedAt) }, 200),

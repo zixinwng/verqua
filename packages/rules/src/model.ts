@@ -1,8 +1,12 @@
-import type {
-  DomainEventBus,
-  LlmClient,
-  PlatformDatabase,
+import {
+  resolveTenantProject,
+  type DomainEventBus,
+  type LlmClient,
+  type PlatformDatabase,
+  type ProjectAdapterResolver,
+  type ProjectRow,
 } from "@verqua/platform";
+import { RulesError } from "./errors.js";
 import type { MatchMode, RuleType } from "@verqua/shared";
 import type { SearchAdapter } from "@verqua/runtime";
 import type { RuleSource } from "./rules/compiler.js";
@@ -16,11 +20,13 @@ export interface RulesRuntime {
   llmClient?: LlmClient | null;
   now?: () => Date;
   adapter?: SearchAdapter;
+  adapterResolver?: ProjectAdapterResolver;
 }
 
 export interface RuleSetRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   slug: string;
   name: string;
   active_ruleset_version: string | null;
@@ -38,6 +44,8 @@ export interface RuleItemRow {
   match_pattern: string;
   priority: number;
   payload_json: string;
+  group_name?: string | null;
+  conditions_json?: string;
   starts_at: string | null;
   expires_at: string | null;
   enabled: number | boolean;
@@ -50,6 +58,7 @@ export interface RuleItemRow {
 export interface RuleReleaseRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   ruleset_id: string;
   ruleset_slug: string;
   ruleset_version: string;
@@ -75,6 +84,7 @@ export interface RuleReleaseRow {
 export interface RuleBlocklistEntryRow {
   id: string;
   tenant_id: string;
+  project_id: string | null;
   blocklist_version: string;
   seq: number;
   dimension: string;
@@ -88,6 +98,7 @@ export interface RuleBlocklistEntryRow {
 export interface RuleApprovalRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   ruleset_id: string;
   ruleset_version: string;
   status: string;
@@ -101,6 +112,7 @@ export interface RuleApprovalRow {
 export interface RuleAutopilotRunRow {
   id: string;
   tenant_id: string;
+  project_id: string;
   kind: string;
   ruleset_id: string | null;
   suggestion_id: string | null;
@@ -152,6 +164,7 @@ export function safeJson<T>(raw: string | null | undefined, fallback: T): T {
 
 export function rowToRuleSource(row: RuleItemRow): RuleSource {
   const payload = safeJson<AuthoringPayload>(row.payload_json, {} as AuthoringPayload);
+  const conditions = safeJson<Record<string, string[]>>(row.conditions_json, {});
   return {
     id: row.id,
     type: row.type,
@@ -162,6 +175,7 @@ export function rowToRuleSource(row: RuleItemRow): RuleSource {
     starts_at: row.starts_at,
     expires_at: row.expires_at,
     enabled: Boolean(row.enabled),
+    ...(conditions && Object.keys(conditions).length > 0 ? { conditions } : {}),
   };
 }
 
@@ -180,6 +194,7 @@ export function rowToConflictRule(row: RuleItemRow) {
 }
 
 export function serializeRuleItem(row: RuleItemRow) {
+  const conditions = safeJson<Record<string, string[]>>(row.conditions_json, {});
   return {
     id: row.id,
     ruleset_id: row.ruleset_id,
@@ -187,6 +202,8 @@ export function serializeRuleItem(row: RuleItemRow) {
     match: { mode: row.match_mode, pattern: row.match_pattern },
     priority: Number(row.priority ?? 0),
     payload: safeJson<AuthoringPayload>(row.payload_json, {} as AuthoringPayload),
+    group_name: row.group_name ?? null,
+    conditions: conditions && typeof conditions === "object" ? conditions : {},
     starts_at: row.starts_at,
     expires_at: row.expires_at,
     enabled: Boolean(row.enabled),
@@ -197,12 +214,25 @@ export function serializeRuleItem(row: RuleItemRow) {
   };
 }
 
+export async function resolveRulesProject(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectIdOrSlug?: string | null,
+): Promise<ProjectRow> {
+  const project = await resolveTenantProject(db, tenantId, projectIdOrSlug);
+  if (!project) {
+    throw new RulesError(404, "project_not_found", "Project not found");
+  }
+  return project;
+}
+
 export function serializeRuleSet(
   row: RuleSetRow,
   extra: { rule_count?: number } = {},
 ) {
   return {
     id: row.id,
+    project_id: row.project_id,
     slug: row.slug,
     name: row.name,
     active_ruleset_version: row.active_ruleset_version,
@@ -219,6 +249,7 @@ export function serializeRelease(
 ) {
   return {
     id: row.id,
+    project_id: row.project_id,
     ruleset_id: row.ruleset_id,
     ruleset_slug: row.ruleset_slug,
     ruleset_version: row.ruleset_version,
@@ -326,5 +357,7 @@ export function toRuleInputFromStored(
     enabled: true,
     source_cluster_id: sourceClusterId ?? null,
     source_case_id: rule.source_case_id,
+    group_name: null,
+    conditions: {},
   };
 }

@@ -30,7 +30,12 @@ export interface RuntimeResult {
 }
 
 export interface ExecuteRulesetInput {
-  request: { query: string; top_k: number };
+  request: {
+    query: string;
+    top_k: number;
+    filters?: Record<string, string[]>;
+    user_context?: Record<string, unknown>;
+  };
   ruleset: SandboxCompiledRulesetEnvelope;
   blocklist: CompiledGlobalBlocklistEnvelope;
   adapter: SandboxSearchAdapter;
@@ -96,6 +101,30 @@ function matchesRule(
     default:
       return false;
   }
+}
+
+function ruleConditionsMatch(
+  conditions: Record<string, unknown> | undefined,
+  request: ExecuteRulesetInput["request"],
+): boolean {
+  if (!conditions) return true;
+  for (const field of ["device", "category_l1", "user_segment"] as const) {
+    const expectedRaw = conditions[field];
+    const expected = asStrings(expectedRaw);
+    if (expected.length === 0) continue;
+    const actual = new Set<string>();
+    const fromFilters = request.filters?.[field];
+    if (Array.isArray(fromFilters)) {
+      for (const value of fromFilters) if (typeof value === "string") actual.add(value);
+    }
+    const fromContext = request.user_context?.[field];
+    if (typeof fromContext === "string") actual.add(fromContext);
+    else if (Array.isArray(fromContext)) {
+      for (const value of fromContext) if (typeof value === "string") actual.add(value);
+    }
+    if (!expected.some((value) => actual.has(value))) return false;
+  }
+  return true;
 }
 
 function itemMatches(
@@ -177,7 +206,15 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
 
   const nowMs = now.getTime();
   const matching = ruleset.rules
-    .filter((rule) => isActive(rule, nowMs) && matchesRule(rule, normalized, warnings))
+    .filter(
+      (rule) =>
+        isActive(rule, nowMs) &&
+        ruleConditionsMatch(
+          rule.conditions as Record<string, unknown> | undefined,
+          request,
+        ) &&
+        matchesRule(rule, normalized, warnings),
+    )
     .sort(
       (left, right) => right.priority - left.priority || left.rule_id.localeCompare(right.rule_id),
     );

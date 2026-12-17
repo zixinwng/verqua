@@ -1,3 +1,4 @@
+import { ProjectAdapterError } from "@verqua/platform";
 import { createDemoAdapter } from "@verqua/adapters";
 import {
   executeRuleset,
@@ -12,11 +13,13 @@ import type {
   CompiledGlobalBlocklistEnvelope,
   CompiledRulesetEnvelope,
 } from "@verqua/shared";
-import { rulesNow, type RulesRuntime } from "./model.js";
+import { RulesError } from "./errors.js";
+import { resolveRulesProject, rulesNow, type RulesRuntime } from "./model.js";
 import type { RuleSource } from "./rules/compiler.js";
 import { compileRuleset } from "./rules/compiler.js";
 import { detectConflicts, type ConflictSummary } from "./rules/conflicts.js";
 import { emptyBlocklistEnvelope } from "./rules/blocklist.js";
+import { getActiveBlocklistEnvelope } from "./rulesets.js";
 
 function toSandboxItem(item: SearchAdapterItem, index: number): SandboxSearchItem {
   return {
@@ -65,6 +68,10 @@ export interface SandboxPreviewInput {
   rules: RuleSource[];
   query: string;
   top_k?: number;
+  tenant_id?: string;
+  project_id?: string;
+  env?: "primary" | "staging";
+  connector_id?: string;
   ruleset_id?: string;
   ruleset_slug?: string;
   ruleset_version?: string;
@@ -79,6 +86,7 @@ export interface SandboxPreviewResult {
   blocklist: CompiledGlobalBlocklistEnvelope;
   conflicts: ConflictSummary;
   result: RuntimeResult;
+  connector?: { id: string; name: string; type: string };
 }
 
 /**
@@ -99,10 +107,22 @@ export async function previewRuleset(
     compiled_at: compiledAt,
     rules: input.rules,
   });
-  const blocklist =
+
+  const project =
+    input.tenant_id && (input.project_id || runtime.adapterResolver)
+      ? await resolveRulesProject(runtime.db, input.tenant_id, input.project_id)
+      : null;
+
+  let blocklist =
     input.blocklist ??
-    (runtime as { blocklistEnvelope?: CompiledGlobalBlocklistEnvelope }).blocklistEnvelope ??
-    emptyBlocklistEnvelope(compiledAt);
+    (runtime as { blocklistEnvelope?: CompiledGlobalBlocklistEnvelope }).blocklistEnvelope;
+  if (!blocklist && input.tenant_id && project) {
+    blocklist = await getActiveBlocklistEnvelope(runtime, input.tenant_id, project.id);
+  }
+  if (!blocklist) {
+    blocklist = emptyBlocklistEnvelope(compiledAt);
+  }
+
   const conflicts = detectConflicts(
     input.rules.map((rule) => ({
       id: rule.id,
@@ -117,7 +137,31 @@ export async function previewRuleset(
     })),
     { now, blocklist },
   );
-  const adapter = input.adapter ?? runtime.adapter ?? createDemoAdapter({ mode: "in-process" });
+
+  let adapter = input.adapter ?? runtime.adapter;
+  let connector: { id: string; name: string; type: string } | undefined;
+  if (!adapter && runtime.adapterResolver && input.tenant_id) {
+    const resolvedProjectId = project?.id ?? input.project_id ?? "";
+    try {
+      const resolved = await runtime.adapterResolver.resolve({
+        tenantId: input.tenant_id,
+        projectId: resolvedProjectId,
+        ...(input.env ? { env: input.env } : {}),
+        ...(input.connector_id ? { connectorId: input.connector_id } : {}),
+      });
+      adapter = resolved.adapter;
+      connector = resolved.connector;
+    } catch (error) {
+      if (error instanceof ProjectAdapterError) {
+        throw new RulesError(error.status, error.code, error.message);
+      }
+      throw error;
+    }
+  }
+  if (!adapter) {
+    adapter = createDemoAdapter({ mode: "in-process" });
+  }
+
   const result = await executeRuleset({
     request: {
       query: input.query,
@@ -128,5 +172,5 @@ export async function previewRuleset(
     adapter: toSandboxAdapter(adapter),
     now,
   });
-  return { ruleset, blocklist, conflicts, result };
+  return { ruleset, blocklist, conflicts, result, ...(connector ? { connector } : {}) };
 }

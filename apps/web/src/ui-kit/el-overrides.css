@@ -1,82 +1,725 @@
 /*
- * Element Plus theme bridge: map Element Plus CSS variables onto Verqua's
- * ui-kit design tokens (tokens.css), including html.dark surfaces/borders.
+ * Element Plus → Verqua Field Instrument bridge.
+ * Every Element Plus surface, control and overlay is mapped onto the
+ * Verqua design tokens so both component systems read as one product.
  */
 
-:root {
+:root,
+html.dark,
+[data-theme="dark"] {
+  /* Brand / semantic ramps */
   --el-color-primary: var(--accent-fill);
-  --el-color-primary-light-3: var(--accent);
-  --el-color-primary-light-5: var(--accent-soft);
-  --el-color-primary-light-7: var(--accent-soft);
-  --el-color-primary-light-8: var(--accent-soft);
+  --el-color-primary-light-3: color-mix(in srgb, var(--accent) 72%, var(--surface));
+  --el-color-primary-light-5: color-mix(in srgb, var(--accent) 48%, var(--surface));
+  --el-color-primary-light-7: color-mix(in srgb, var(--accent) 26%, var(--surface));
+  --el-color-primary-light-8: color-mix(in srgb, var(--accent) 16%, var(--surface));
   --el-color-primary-light-9: var(--accent-soft);
   --el-color-primary-dark-2: var(--accent-fill-active);
 
-  --el-color-success: var(--success);
-  --el-color-warning: var(--warning);
-  --el-color-danger: var(--danger-fill);
-  --el-color-error: var(--danger-fill);
-  --el-color-info: var(--info);
+  --el-color-success: var(--success-fill);
+  --el-color-success-light-3: color-mix(in srgb, var(--success) 72%, var(--surface));
+  --el-color-success-light-5: color-mix(in srgb, var(--success) 46%, var(--surface));
+  --el-color-success-light-7: color-mix(in srgb, var(--success) 24%, var(--surface));
+  --el-color-success-light-8: color-mix(in srgb, var(--success) 16%, var(--surface));
+  --el-color-success-light-9: var(--success-soft);
+  --el-color-success-dark-2: var(--success-fill-hover);
 
+  --el-color-warning: var(--warning-fill);
+  --el-color-warning-light-3: color-mix(in srgb, var(--warning) 72%, var(--surface));
+  --el-color-warning-light-5: color-mix(in srgb, var(--warning) 46%, var(--surface));
+  --el-color-warning-light-7: color-mix(in srgb, var(--warning) 24%, var(--surface));
+  --el-color-warning-light-8: color-mix(in srgb, var(--warning) 16%, var(--surface));
+  --el-color-warning-light-9: var(--warning-soft);
+  --el-color-warning-dark-2: var(--warning-fill-hover);
+
+  --el-color-danger: var(--danger-fill);
+  --el-color-danger-light-3: color-mix(in srgb, var(--danger) 72%, var(--surface));
+  --el-color-danger-light-5: color-mix(in srgb, var(--danger) 46%, var(--surface));
+  --el-color-danger-light-7: color-mix(in srgb, var(--danger) 24%, var(--surface));
+  --el-color-danger-light-8: color-mix(in srgb, var(--danger) 16%, var(--surface));
+  --el-color-danger-light-9: var(--danger-soft);
+  --el-color-danger-dark-2: var(--danger-fill-hover);
+
+  --el-color-error: var(--danger-fill);
+  --el-color-error-light-3: color-mix(in srgb, var(--danger) 72%, var(--surface));
+  --el-color-error-light-5: color-mix(in srgb, var(--danger) 46%, var(--surface));
+  --el-color-error-light-7: color-mix(in srgb, var(--danger) 24%, var(--surface));
+  --el-color-error-light-8: color-mix(in srgb, var(--danger) 16%, var(--surface));
+  --el-color-error-light-9: var(--danger-soft);
+  --el-color-error-dark-2: var(--danger-fill-hover);
+
+  --el-color-info: var(--info);
+  --el-color-info-light-3: color-mix(in srgb, var(--info) 72%, var(--surface));
+  --el-color-info-light-5: color-mix(in srgb, var(--info) 46%, var(--surface));
+  --el-color-info-light-7: color-mix(in srgb, var(--info) 24%, var(--surface));
+  --el-color-info-light-8: color-mix(in srgb, var(--info) 16%, var(--surface));
+  --el-color-info-light-9: var(--info-soft);
+  --el-color-info-dark-2: var(--info-on-tint);
+
+  /* Surfaces */
   --el-bg-color: var(--surface);
   --el-bg-color-page: var(--bg);
-  --el-bg-color-overlay: var(--surface-raised);
+  --el-bg-color-overlay: var(--surface);
   --el-fill-color: var(--surface-raised);
   --el-fill-color-light: var(--surface-raised);
   --el-fill-color-lighter: var(--surface);
+  --el-fill-color-extra-light: var(--surface-inset);
+  --el-fill-color-dark: var(--surface-hover);
+  --el-fill-color-darker: var(--surface-hover);
   --el-fill-color-blank: var(--surface);
+  --el-mask-color: color-mix(in srgb, var(--surface) 78%, transparent);
+  --el-mask-color-extra-light: color-mix(in srgb, var(--surface) 42%, transparent);
 
+  /* Text */
   --el-text-color-primary: var(--text);
   --el-text-color-regular: var(--text-muted);
   --el-text-color-secondary: var(--text-muted);
   --el-text-color-placeholder: var(--text-faint);
   --el-text-color-disabled: var(--text-faint);
 
+  /* Borders */
   --el-border-color: var(--line);
   --el-border-color-light: var(--line);
   --el-border-color-lighter: var(--line);
-  --el-border-color-extra-light: var(--line);
+  --el-border-color-extra-light: color-mix(in srgb, var(--line) 55%, transparent);
   --el-border-color-dark: var(--line-strong);
-  --el-border-color-darker: var(--line-strong);
+  --el-border-color-darker: var(--text-faint);
+  --el-border-color-hover: var(--line-strong);
+  --el-border: 1px solid var(--line);
   --el-border-radius-base: var(--radius-sm);
   --el-border-radius-small: var(--radius-xs);
   --el-border-radius-round: var(--radius-full);
+  --el-border-radius-circle: 50%;
 
+  /* Type */
   --el-font-family: var(--font-sans);
+  --el-font-size-base: 13.5px;
+  --el-font-size-small: 12.5px;
+  --el-font-size-extra-small: 12px;
+
+  /* Elevation & Overlay */
   --el-box-shadow: var(--shadow-card);
   --el-box-shadow-light: var(--shadow-sm);
   --el-box-shadow-lighter: var(--shadow-sm);
   --el-box-shadow-dark: var(--shadow-popover);
+  --el-overlay-color: var(--overlay);
+  --el-overlay-color-light: var(--overlay);
+  --el-overlay-color-lighter: var(--overlay);
+
+  /* Disabled */
+  --el-disabled-bg-color: var(--surface-raised);
+  --el-disabled-text-color: var(--text-faint);
+  --el-disabled-border-color: var(--line);
+
+  /* Component-level defaults */
+  --el-component-size: 36px;
+  --el-component-size-small: 30px;
+  --el-component-size-large: 42px;
 }
 
-html.dark,
-[data-theme="dark"] {
-  --el-color-primary: var(--accent);
-  --el-color-primary-light-3: var(--accent-fill-hover);
-  --el-color-primary-light-5: var(--accent-soft);
-  --el-color-primary-light-7: var(--accent-soft);
-  --el-color-primary-light-8: var(--accent-soft);
-  --el-color-primary-light-9: var(--accent-soft);
-  --el-color-primary-dark-2: var(--accent-fill-active);
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+.el-button {
+  --el-button-font-weight: 600;
+  --el-button-bg-color: var(--surface);
+  --el-button-text-color: var(--text);
+  --el-button-border-color: var(--line-strong);
+  --el-button-hover-bg-color: var(--surface-hover);
+  --el-button-hover-text-color: var(--text);
+  --el-button-hover-border-color: var(--text-faint);
+  --el-button-active-bg-color: var(--surface-hover);
+  --el-button-active-border-color: var(--line-strong);
+  --el-button-outline-color: var(--focus);
+  font-family: var(--font-display);
+  letter-spacing: -0.005em;
+  border-radius: var(--radius-sm);
+  transition: background var(--motion), border-color var(--motion), color var(--motion),
+    box-shadow var(--motion);
+}
 
-  --el-bg-color: var(--surface);
-  --el-bg-color-page: var(--bg);
-  --el-bg-color-overlay: var(--surface-raised);
-  --el-fill-color: var(--surface-raised);
-  --el-fill-color-light: var(--surface-raised);
-  --el-fill-color-lighter: var(--surface);
-  --el-fill-color-blank: var(--surface);
+.el-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 
-  --el-text-color-primary: var(--text);
-  --el-text-color-regular: var(--text-muted);
-  --el-text-color-secondary: var(--text-muted);
-  --el-text-color-placeholder: var(--text-faint);
-  --el-text-color-disabled: var(--text-faint);
+.el-button--primary {
+  --el-button-bg-color: var(--accent-fill);
+  --el-button-text-color: var(--on-accent);
+  --el-button-border-color: transparent;
+  --el-button-hover-bg-color: var(--accent-fill-hover);
+  --el-button-hover-text-color: var(--on-accent);
+  --el-button-hover-border-color: transparent;
+  --el-button-active-bg-color: var(--accent-fill-active);
+  --el-button-active-border-color: transparent;
+}
 
-  --el-border-color: var(--line);
-  --el-border-color-light: var(--line);
-  --el-border-color-lighter: var(--line);
-  --el-border-color-extra-light: var(--line);
-  --el-border-color-dark: var(--line-strong);
-  --el-border-color-darker: var(--line-strong);
+.el-button--danger {
+  --el-button-bg-color: var(--danger-fill);
+  --el-button-text-color: var(--on-danger);
+  --el-button-border-color: transparent;
+  --el-button-hover-bg-color: var(--danger-fill-hover);
+  --el-button-hover-text-color: var(--on-danger);
+  --el-button-hover-border-color: transparent;
+}
+
+.el-button--success {
+  --el-button-bg-color: var(--success-fill);
+  --el-button-text-color: #fff;
+  --el-button-border-color: transparent;
+}
+
+.el-button--warning {
+  --el-button-bg-color: var(--warning-fill);
+  --el-button-text-color: var(--on-warning);
+  --el-button-border-color: transparent;
+}
+
+.el-button.is-text,
+.el-button.is-link {
+  --el-button-bg-color: transparent;
+  --el-button-hover-bg-color: var(--surface-raised);
+  --el-button-border-color: transparent;
+  --el-button-hover-border-color: transparent;
+  box-shadow: none;
+}
+
+.el-button.is-link {
+  color: var(--accent-on-tint);
+}
+
+.el-button.is-link:hover {
+  color: var(--accent);
+  background: transparent;
+}
+
+.el-button.is-circle {
+  border-radius: var(--radius-full);
+}
+
+.el-button--small {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+
+.el-button--large {
+  height: 42px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+
+/* ── Inputs & Selects ────────────────────────────────────────────────────── */
+.el-input {
+  --el-input-height: 36px;
+  --el-input-bg-color: var(--surface);
+  --el-input-text-color: var(--text);
+  --el-input-border-color: var(--line-strong);
+  --el-input-hover-border-color: var(--text-faint);
+  --el-input-focus-border-color: var(--accent);
+  --el-input-border-radius: var(--radius-sm);
+  --el-input-placeholder-color: var(--text-faint);
+  font-family: var(--font-sans);
+}
+
+.el-input__wrapper,
+.el-select__wrapper {
+  background-color: var(--surface);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--line-strong) inset;
+  transition: box-shadow var(--motion), background var(--motion);
+}
+
+.el-input__wrapper:hover,
+.el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--text-faint) inset;
+}
+
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--accent) inset, var(--focus-ring);
+}
+
+.el-textarea__inner {
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--line-strong) inset;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  padding: 9px 11px;
+}
+
+.el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px var(--text-faint) inset;
+}
+
+.el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px var(--accent) inset, var(--focus-ring);
+}
+
+.el-input__inner {
+  color: var(--text);
+}
+
+.el-input-number {
+  --el-input-number-controls-height: 18px;
+}
+
+/* ── Form ────────────────────────────────────────────────────────────────── */
+.el-form-item {
+  margin-bottom: 16px;
+}
+
+.el-form-item__label {
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding-bottom: 4px;
+}
+
+.el-form-item__error {
+  font-size: 12px;
+  color: var(--danger-on-tint);
+}
+
+/* ── Tables ──────────────────────────────────────────────────────────────── */
+.el-table {
+  --el-table-bg-color: var(--surface);
+  --el-table-tr-bg-color: var(--surface);
+  --el-table-header-bg-color: var(--surface-raised);
+  --el-table-header-text-color: var(--text-muted);
+  --el-table-text-color: var(--text);
+  --el-table-border-color: var(--line);
+  --el-table-border: 1px solid var(--line);
+  --el-table-row-hover-bg-color: color-mix(in srgb, var(--accent-soft) 50%, transparent);
+  --el-table-current-row-bg-color: var(--accent-soft);
+  --el-table-expanded-cell-bg-color: var(--surface);
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  overflow: hidden;
+}
+
+.el-table th.el-table__cell {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  padding: 9px 0;
+}
+
+.el-table td.el-table__cell {
+  padding: 10px 0;
+}
+
+.el-table .cell {
+  line-height: 1.5;
+  padding: 0 12px;
+}
+
+.el-table--border::after,
+.el-table--border::before,
+.el-table__inner-wrapper::before {
+  background-color: var(--line);
+}
+
+.el-table__empty-text {
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+/* ── Dialogs & Drawers ───────────────────────────────────────────────────── */
+.el-overlay {
+  background-color: var(--overlay);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.el-dialog {
+  --el-dialog-bg-color: var(--surface);
+  --el-dialog-border-radius: var(--radius-lg);
+  --el-dialog-padding-primary: 24px;
+  --el-dialog-title-font-size: 18px;
+  --el-dialog-content-font-size: 13.5px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-popover);
+  overflow: hidden;
+}
+
+.el-dialog__header {
+  padding: 20px 24px 10px;
+  margin-right: 0;
+}
+
+.el-dialog__title {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+.el-dialog__headerbtn {
+  top: 14px;
+  right: 14px;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+}
+
+.el-dialog__headerbtn:hover {
+  background: var(--surface-raised);
+}
+
+.el-dialog__headerbtn .el-dialog__close {
+  color: var(--text-muted);
+}
+
+.el-dialog__body {
+  padding: 8px 24px 20px;
+  color: var(--text-muted);
+}
+
+.el-dialog__footer {
+  padding: 12px 24px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.el-drawer {
+  --el-drawer-bg-color: var(--surface);
+  --el-drawer-padding-primary: 24px;
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow-popover);
+}
+
+.el-drawer__header {
+  margin-bottom: 0;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+}
+
+.el-drawer__title {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+.el-drawer__body {
+  padding: 20px 24px;
+  color: var(--text-muted);
+}
+
+.el-drawer__footer {
+  padding: 14px 24px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.el-drawer__close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+}
+
+.el-drawer__close-btn:hover {
+  background: var(--surface-raised);
+}
+
+/* ── Message Box / Popover / Popper ──────────────────────────────────────── */
+.el-message-box {
+  --el-messagebox-title-color: var(--text);
+  --el-messagebox-content-color: var(--text-muted);
+  --el-messagebox-border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-popover);
+  padding: 22px 24px;
+}
+
+.el-message-box__title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.el-message-box__content {
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.el-message-box__btns {
+  padding-top: 14px;
+}
+
+.el-message {
+  --el-message-bg-color: var(--surface);
+  --el-message-border-color: var(--line);
+  --el-message-text-color: var(--text);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-popover);
+  padding: 11px 16px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.el-message--success {
+  border-left: 3px solid var(--success);
+}
+
+.el-message--warning {
+  border-left: 3px solid var(--warning);
+}
+
+.el-message--error {
+  border-left: 3px solid var(--danger);
+}
+
+.el-message--info {
+  border-left: 3px solid var(--info);
+}
+
+.el-popper.is-light,
+.el-select__popper,
+.el-picker__popper {
+  background: var(--surface) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: var(--radius) !important;
+  box-shadow: var(--shadow-popover) !important;
+}
+
+.el-popper.is-light .el-popper__arrow::before {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+}
+
+.el-select-dropdown__item {
+  color: var(--text);
+  font-size: 13px;
+  border-radius: var(--radius-xs);
+  margin: 2px 6px;
+  padding: 0 12px;
+}
+
+.el-select-dropdown__item.is-hovering {
+  background: var(--surface-raised);
+}
+
+.el-select-dropdown__item.is-selected {
+  color: var(--accent-on-tint);
+  font-weight: 600;
+  background: var(--accent-soft);
+}
+
+.el-select-dropdown__wrap {
+  padding: 4px 0;
+}
+
+.el-dropdown-menu {
+  background: var(--surface);
+  padding: 6px;
+}
+
+.el-dropdown-menu__item {
+  border-radius: var(--radius-xs);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.el-dropdown-menu__item:not(.is-disabled):hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+/* ── Tags / Alerts / Tabs / Pagination ───────────────────────────────────── */
+.el-tag {
+  --el-tag-border-radius: var(--radius-xs);
+  border: none;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 12px;
+  padding: 0 8px;
+  height: 23px;
+  line-height: 23px;
+}
+
+.el-alert {
+  --el-alert-padding: 11px 14px;
+  --el-alert-border-radius-base: var(--radius-sm);
+  border: 1px solid transparent;
+  border-left-width: 3px;
+  align-items: flex-start;
+}
+
+.el-alert--info.is-light {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+  color: var(--accent-on-tint);
+}
+
+.el-alert--success.is-light {
+  background: var(--success-soft);
+  border-left-color: var(--success);
+  color: var(--success-on-tint);
+}
+
+.el-alert--warning.is-light {
+  background: var(--warning-soft);
+  border-left-color: var(--warning-fill);
+  color: var(--warning-on-tint);
+}
+
+.el-alert--error.is-light {
+  background: var(--danger-soft);
+  border-left-color: var(--danger);
+  color: var(--danger-on-tint);
+}
+
+.el-alert__title {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.el-tabs__header {
+  margin-bottom: 18px;
+}
+
+.el-tabs__nav-wrap::after {
+  height: 1px;
+  background: var(--line);
+}
+
+.el-tabs__active-bar {
+  height: 2px;
+  background: var(--signal);
+  border-radius: 2px;
+}
+
+.el-tabs__item {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-muted);
+  height: 42px;
+}
+
+.el-tabs__item:hover {
+  color: var(--text);
+}
+
+.el-tabs__item.is-active {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.el-tabs--card > .el-tabs__header .el-tabs__item.is-active {
+  background: var(--surface);
+  border-bottom-color: var(--surface);
+}
+
+.el-pagination {
+  --el-pagination-bg-color: transparent;
+  --el-pagination-button-bg-color: var(--surface);
+  --el-pagination-button-color: var(--text-muted);
+  --el-pagination-hover-color: var(--accent-on-tint);
+  --el-pagination-font-size: 13px;
+  font-family: var(--font-sans);
+}
+
+.el-pagination button,
+.el-pager li {
+  min-width: 30px;
+  height: 30px;
+  border-radius: var(--radius-xs);
+  background: var(--surface) !important;
+  border: 1px solid var(--line);
+  color: var(--text-muted);
+}
+
+.el-pager li.is-active {
+  background: var(--ink) !important;
+  border-color: var(--ink);
+  color: var(--on-ink);
+  font-weight: 600;
+}
+
+/* ── Switch / Checkbox / Steps ───────────────────────────────────────────── */
+.el-switch {
+  --el-switch-on-color: var(--accent-fill);
+  --el-switch-off-color: var(--line-strong);
+}
+
+.el-checkbox {
+  --el-checkbox-checked-bg-color: var(--accent-fill);
+  --el-checkbox-checked-input-border-color: var(--accent-fill);
+  --el-checkbox-input-border-color-hover: var(--accent);
+  --el-checkbox-text-color: var(--text);
+  --el-checkbox-input-border: 1px solid var(--line-strong);
+  font-family: var(--font-sans);
+}
+
+.el-steps {
+  --el-step-title-font-size: 14px;
+  --el-step-description-font-size: 12px;
+}
+
+.el-step__title {
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+
+.el-step__title.is-process {
+  color: var(--text);
+}
+
+.el-step__head.is-process {
+  color: var(--accent-on-tint);
+  border-color: var(--accent);
+}
+
+.el-step__icon {
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.el-step__icon.is-text {
+  border-color: var(--line-strong);
+  color: var(--text-muted);
+}
+
+.el-step__head.is-process .el-step__icon.is-text {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.el-step__line {
+  background: var(--line);
+}
+
+.el-timeline-item__node {
+  background: var(--accent);
+}
+
+.el-timeline-item__tail {
+  border-left-color: var(--line);
+}
+
+.el-timeline-item__timestamp {
+  color: var(--text-faint);
+}
+
+.el-loading-mask {
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.el-loading-spinner .path {
+  stroke: var(--accent);
 }

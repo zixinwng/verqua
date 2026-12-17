@@ -3,6 +3,7 @@ import type { MatchMode, RuleType } from "@verqua/shared";
 import { RulesError } from "../errors.js";
 import {
   isRecord,
+  resolveRulesProject,
   rulesNowIso,
   safeJson,
   serializeSuggestion,
@@ -23,6 +24,7 @@ const SYSTEM_PROMPT = [
 ].join("\n");
 
 export interface GenerateSuggestionInput {
+  project_id?: string;
   source_cluster_id?: string;
   source_case_id?: string;
   query?: string;
@@ -231,6 +233,17 @@ export async function generateSuggestion(
     rules = [buildFallbackRule(input, query, category)];
   }
 
+  const project = await resolveRulesProject(runtime.db, tenantId, input.project_id);
+  if (input.ruleset_id) {
+    const rs = await runtime.db.get<RuleSetRow>(
+      "SELECT * FROM rule_sets WHERE id = ? AND tenant_id = ?",
+      [input.ruleset_id, tenantId],
+    );
+    if (!rs) throw new RulesError(404, "ruleset_not_found", "Ruleset not found");
+    if (rs.project_id !== project.id) {
+      throw new RulesError(400, "cross_project_operation_forbidden", "Ruleset belongs to another project");
+    }
+  }
   const now = rulesNowIso(runtime);
   const id = input.idempotency_key
     ? await (async () => {
@@ -245,15 +258,16 @@ export async function generateSuggestion(
   const confidenceMax = rules.reduce((max, rule) => Math.max(max, rule.confidence), 0);
   await runtime.db.run(
     `INSERT INTO rule_autopilot_runs (
-       id, tenant_id, kind, ruleset_id, suggestion_id, source_cluster_id, source_case_id,
+       id, tenant_id, project_id, kind, ruleset_id, suggestion_id, source_cluster_id, source_case_id,
        source_query, provider, model, confidence_max, status, rules_json, warnings_json,
        accepted_rules_json, accepted_at, current_step, steps_json, source_ref_json,
        preview_snapshot_json, ruleset_version, gate_run_id, experiment_id, error_json,
        idempotency_key, created_by, created_at, updated_at
-     ) VALUES (?, ?, 'suggestion', ?, NULL, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, NULL, NULL, 'queued', '[]', ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, 'suggestion', ?, NULL, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, NULL, NULL, 'queued', '[]', ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?)`,
     [
       id,
       tenantId,
+      project.id,
       input.ruleset_id ?? null,
       input.source_cluster_id ?? null,
       input.source_case_id ?? null,
@@ -293,10 +307,14 @@ export async function getSuggestion(
 export async function listSuggestions(
   runtime: RulesRuntime,
   tenantId: string,
-  filters: { source_cluster_id?: string; status?: string; limit?: number } = {},
+  filters: { project_id?: string; source_cluster_id?: string; status?: string; limit?: number } = {},
 ) {
   const clauses = ["tenant_id = ?", "kind = 'suggestion'"];
   const params: unknown[] = [tenantId];
+  if (filters.project_id) {
+    clauses.push("project_id = ?");
+    params.push(filters.project_id);
+  }
   if (filters.source_cluster_id) {
     clauses.push("source_cluster_id = ?");
     params.push(filters.source_cluster_id);

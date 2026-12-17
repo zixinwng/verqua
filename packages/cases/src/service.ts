@@ -102,6 +102,7 @@ export class CasesService {
   listCases(
     tenantId: string,
     filters: {
+      project_id?: string;
       status?: string;
       cluster_id?: string;
       query_hash?: string;
@@ -111,6 +112,10 @@ export class CasesService {
   ): Promise<CaseDto[]> {
     const clauses = ["tenant_id = ?"];
     const params: unknown[] = [tenantId];
+    if (filters.project_id) {
+      clauses.push("project_id = ?");
+      params.push(filters.project_id);
+    }
     if (filters.status) {
       const statuses = filters.status.split(",").map((value) => value.trim()).filter(Boolean);
       if (statuses.length > 0) {
@@ -244,11 +249,12 @@ export class CasesService {
     );
     await this.runtime.db.run(
       `INSERT INTO case_history_events
-        (id, tenant_id, case_id, cluster_id, actor_type, actor_id, kind, from_status, to_status, payload_json, created_at)
-       VALUES (?, ?, NULL, ?, 'system', NULL, 'transition', ?, ?, ?, ?)`,
+        (id, tenant_id, project_id, case_id, cluster_id, actor_type, actor_id, kind, from_status, to_status, payload_json, created_at)
+       VALUES (?, ?, ?, NULL, ?, 'system', NULL, 'transition', ?, ?, ?, ?)`,
       [
         randomId("cev"),
         tenantId,
+        row.project_id,
         clusterId,
         row.status,
         status,

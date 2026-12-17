@@ -165,12 +165,13 @@ export async function attributeCluster(
   };
   await runtime.db.run(
     `INSERT INTO case_attributions (
-       id, tenant_id, case_id, cluster_id, category, hypothesis, confidence,
+       id, tenant_id, project_id, case_id, cluster_id, category, hypothesis, confidence,
        evidence_json, status, proposed_by, created_at
-     ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 'proposed', ?, ?)`,
+     ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, 'proposed', ?, ?)`,
     [
       attributionId,
       tenantId,
+      cluster.project_id,
       clusterId,
       result.root_cause_category,
       result.root_cause_summary,
@@ -200,6 +201,7 @@ export async function attributeCluster(
   );
   await insertHistory(runtime, {
     tenantId,
+    projectId: cluster.project_id,
     clusterId,
     actorType: "system",
     actorId: null,
@@ -229,6 +231,7 @@ export async function attributeCluster(
 
 export interface ClusterHandoffPayload {
   event: "cluster.handoff";
+  project_id: string;
   cluster_id: string;
   title: string;
   root_cause_category: ClusterRootCauseCategory | null;
@@ -256,6 +259,7 @@ export async function handoffCluster(
   const now = runtimeNow(runtime);
   const payload: ClusterHandoffPayload = {
     event: "cluster.handoff",
+    project_id: cluster.project_id,
     cluster_id: cluster.cluster_id,
     title: cluster.title,
     root_cause_category: cluster.root_cause_category,
@@ -273,6 +277,7 @@ export async function handoffCluster(
     const result = await runtime.eventBus.publish({
       type: "cases.cluster.handoff",
       tenantId,
+      projectId: cluster.project_id,
       source: "cases",
       payload,
     });
@@ -281,6 +286,7 @@ export async function handoffCluster(
   }
   await insertHistory(runtime, {
     tenantId,
+    projectId: cluster.project_id,
     clusterId,
     actorType: actor.type,
     actorId: actor.id ?? null,

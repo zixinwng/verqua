@@ -274,7 +274,7 @@ async function tenantForProject(
   projectId: string,
 ): Promise<string> {
   const row = await db.get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM eval_projects WHERE id = ?",
+    "SELECT tenant_id FROM projects WHERE id = ?",
     [projectId],
   );
   if (!row) throw new Error("eval project not found");

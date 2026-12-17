@@ -9,9 +9,14 @@ import {
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { rulesApi, type RuleBlocklistEnvelope } from "../../api/client";
+import {
+  rulesApi,
+  type BlocklistImpactResult,
+  type RuleBlocklistEnvelope,
+} from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -19,6 +24,8 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
+const blocklistScope = ref<"project" | "org">("project");
 
 const DIMENSIONS = [
   "blocked_query",
@@ -29,7 +36,10 @@ const DIMENSIONS = [
 type Dimension = (typeof DIMENSIONS)[number];
 
 const state = useAsyncData(
-  () => rulesApi.getActiveBlocklist(),
+  () =>
+    rulesApi.getActiveBlocklist({
+      project_id: blocklistScope.value === "project" ? projectStore.activeProjectId || null : null,
+    }),
   {} as RuleBlocklistEnvelope,
 );
 
@@ -37,6 +47,9 @@ const activeTab = ref<Dimension>("blocked_query");
 const addVisible = ref(false);
 const submitting = ref(false);
 const formError = ref("");
+const impactLoading = ref(false);
+const impactError = ref("");
+const impactResult = ref<BlocklistImpactResult | null>(null);
 const form = reactive({
   dimension: "blocked_item" as Dimension,
   value: "",
@@ -114,7 +127,32 @@ function openAdd() {
   form.match_mode = "exact";
   form.reason = "";
   formError.value = "";
+  impactError.value = "";
+  impactResult.value = null;
   addVisible.value = true;
+}
+
+async function previewImpact() {
+  impactError.value = "";
+  if (!form.value.trim()) {
+    impactError.value = t("rules.blocklist.valueRequired");
+    return;
+  }
+  impactLoading.value = true;
+  try {
+    impactResult.value = await rulesApi.estimateBlocklistImpact({
+      project_id:
+        blocklistScope.value === "org" ? null : projectStore.activeProjectId || undefined,
+      dimension: form.dimension,
+      value: form.value.trim(),
+      match_mode: form.match_mode,
+    });
+  } catch {
+    impactError.value = t("p2.blocklist.impactFailed");
+    impactResult.value = null;
+  } finally {
+    impactLoading.value = false;
+  }
 }
 
 async function submitEntry() {
@@ -129,14 +167,20 @@ async function submitEntry() {
   }
   submitting.value = true;
   try {
-    await rulesApi.addBlocklistEntries([
+    await rulesApi.addBlocklistEntries(
+      [
+        {
+          dimension: form.dimension,
+          value: form.value.trim(),
+          match_mode: form.match_mode,
+          reason: form.reason.trim() || undefined,
+        },
+      ],
       {
-        dimension: form.dimension,
-        value: form.value.trim(),
-        match_mode: form.match_mode,
-        reason: form.reason.trim() || undefined,
+        project_id:
+          blocklistScope.value === "org" ? null : projectStore.activeProjectId || undefined,
       },
-    ]);
+    );
     ElMessage.success(t("rules.blocklist.added"));
     addVisible.value = false;
     activeTab.value = form.dimension;
@@ -149,6 +193,9 @@ async function submitEntry() {
 }
 
 onMounted(state.run);
+watch([() => projectStore.activeProjectId, blocklistScope], () => {
+  void state.run();
+});
 </script>
 
 <template>
@@ -159,9 +206,19 @@ onMounted(state.run);
       :subtitle="t('rules.blocklist.subtitle')"
     >
       <template #actions>
-        <ElButton type="primary" data-test="blocklist-add" @click="openAdd">
-          {{ t("rules.blocklist.addAction") }}
-        </ElButton>
+        <div class="sl-toolbar">
+          <select
+            v-model="blocklistScope"
+            class="sl-select"
+            data-test="blocklist-scope-toggle"
+          >
+            <option value="project">{{ t("projectScope.blocklistProject") }}</option>
+            <option value="org">{{ t("projectScope.blocklistOrg") }}</option>
+          </select>
+          <ElButton type="primary" data-test="blocklist-add" @click="openAdd">
+            {{ t("rules.blocklist.addAction") }}
+          </ElButton>
+        </div>
       </template>
     </PageHeader>
 
@@ -270,6 +327,40 @@ onMounted(state.run);
             data-test="blocklist-form-reason"
           />
         </label>
+        <div class="sl-inline">
+          <ElButton
+            :loading="impactLoading"
+            data-test="blocklist-impact-button"
+            @click="previewImpact"
+          >
+            {{
+              impactLoading
+                ? t("p2.blocklist.impactLoading")
+                : t("p2.blocklist.impactAction")
+            }}
+          </ElButton>
+        </div>
+        <p v-if="impactError" class="sl-form-error" role="alert">{{ impactError }}</p>
+        <section
+          v-if="impactResult"
+          class="sl-card sl-stack"
+          data-test="blocklist-impact-result"
+        >
+          <h3 class="sl-card__title">{{ t("p2.blocklist.impactTitle") }}</h3>
+          <div class="sl-inline" style="flex-wrap: wrap">
+            <span>{{ t("p2.blocklist.impactMatched") }}: {{ impactResult.matched_queries }}</span>
+            <span>{{ t("p2.blocklist.impactDailyPv") }}: {{ impactResult.estimated_daily_pv }}</span>
+          </div>
+          <div class="sl-stack">
+            <span class="sl-field__label">{{ t("p2.blocklist.impactSamples") }}</span>
+            <span v-if="impactResult.sample_queries.length === 0" class="sl-field__hint">
+              {{ t("p2.blocklist.impactEmpty") }}
+            </span>
+            <ul v-else class="sl-stack" style="margin: 0; padding-left: 18px">
+              <li v-for="query in impactResult.sample_queries" :key="query">{{ query }}</li>
+            </ul>
+          </div>
+        </section>
         <p v-if="formError" class="sl-form-error" role="alert">{{ formError }}</p>
       </div>
       <template #footer>

@@ -90,6 +90,11 @@ function mapVariantInput(value: unknown): ExperimentVariantInput {
         ? { rulesetVersion: null }
         : {}),
     ...(value.payload !== undefined ? { payload: value.payload } : {}),
+    ...(value.algorithm_params !== undefined
+      ? { algorithm_params: value.algorithm_params }
+      : value.algorithmParams !== undefined
+        ? { algorithmParams: value.algorithmParams }
+        : {}),
   };
 }
 
@@ -105,7 +110,12 @@ export function createExperimentRoutes(
 
   app.get("/layers", async (c) => {
     const tenant = c.get("tenant");
-    const items = await listLayers(deps.db, tenant.id);
+    const projectId = c.req.query("project_id");
+    const items = await listLayers(
+      deps.db,
+      tenant.id,
+      projectId !== undefined && projectId !== "" ? projectId : undefined,
+    );
     return c.json({ items, layers: items });
   });
 
@@ -116,6 +126,7 @@ export function createExperimentRoutes(
     try {
       const layer = await createLayer(deps.db, {
         tenantId: tenant.id,
+        ...(typeof body.project_id === "string" ? { projectId: body.project_id } : {}),
         name: typeof body.name === "string" ? body.name : "",
         ...(typeof body.description === "string"
           ? { description: body.description }
@@ -132,10 +143,12 @@ export function createExperimentRoutes(
   app.get("/experiments", async (c) => {
     const tenant = c.get("tenant");
     const layerId = c.req.query("layer_id");
+    const projectId = c.req.query("project_id");
     const items = await listExperiments(
       deps.db,
       tenant.id,
       layerId !== undefined && layerId !== "" ? layerId : undefined,
+      projectId !== undefined && projectId !== "" ? projectId : undefined,
     );
     return c.json({ items, experiments: items });
   });
@@ -147,6 +160,7 @@ export function createExperimentRoutes(
     try {
       const input: CreateExperimentInput = {
         tenantId: tenant.id,
+        ...(typeof body.project_id === "string" ? { projectId: body.project_id } : {}),
         layerId:
           typeof body.layer_id === "string"
             ? body.layer_id
@@ -234,12 +248,14 @@ export function createExperimentRoutes(
     async (c) => {
       const tenant = c.get("tenant");
       const layerId = c.req.query("layer_id");
+      const projectId = c.req.query("project_id");
       if (!layerId) return c.json({ error: "invalid_params", field: "layer_id" }, 400);
       const capabilities = (c.req.query("capabilities") ?? "")
         .split(",")
         .map((value) => value.trim());
       const config = await compileAssignmentConfig(deps.db, tenant.id, layerId, {
         localResolve: capabilities.includes("local_resolve"),
+        ...(projectId ? { projectId } : {}),
       });
       if (!config) return c.json({ error: "not_found" }, 404);
       return c.json(config);
@@ -349,6 +365,7 @@ export function createExperimentRoutes(
     const rows = await deps.db.all<{
       id: string;
       tenant_id: string;
+      project_id: string;
       experiment_id: string;
       alert_type: string;
       severity: string;
@@ -360,7 +377,7 @@ export function createExperimentRoutes(
       created_at: string;
       updated_at: string;
     }>(
-      `SELECT id, tenant_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
+      `SELECT id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
        FROM exp_alerts WHERE experiment_id = ? AND tenant_id = ? ORDER BY created_at DESC, id DESC`,
       [experiment.id, tenant.id],
     );

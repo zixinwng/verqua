@@ -9,7 +9,7 @@ import {
 export type MembershipRole = "owner" | "admin" | "editor" | "viewer";
 export type ConnectorType = "demo" | "rest_json" | "elasticsearch" | "opensearch";
 export type LlmProviderKind = "openai_compatible" | "workers_ai";
-export type WebhookDeliveryStatus = "pending" | "delivered" | "failed";
+export type ProjectStatus = "active" | "archived";
 
 export const DEFAULT_ENABLED_MODULES_JSON =
   '["eval","cases","rules","experiments"]';
@@ -126,6 +126,36 @@ export const connectors = sqliteTable(
   (t) => [index("connectors_tenant_id_idx").on(t.tenantId)],
 );
 
+export const projects = sqliteTable(
+  "projects",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    primaryConnectorId: text("primary_connector_id").references(() => connectors.id),
+    stagingConnectorId: text("staging_connector_id").references(() => connectors.id),
+    fieldMappingJson: text("field_mapping_json").notNull().default("{}"),
+    status: text("status", {
+      enum: ["active", "archived"],
+    })
+      .notNull()
+      .default("active"),
+    isDefault: integer("is_default", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("projects_tenant_slug_unique").on(t.tenantId, t.slug),
+    index("projects_tenant_status_idx").on(t.tenantId, t.status),
+  ],
+);
+
 export const llmProviders = sqliteTable(
   "llm_providers",
   {
@@ -186,12 +216,114 @@ export const webhookDeliveries = sqliteTable(
   ],
 );
 
+export const querySets = sqliteTable(
+  "query_sets",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    kind: text("kind").notNull(),
+    version: integer("version").notNull().default(1),
+    description: text("description"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("query_sets_tenant_project_slug_unique").on(
+      t.tenantId,
+      t.projectId,
+      t.slug,
+    ),
+    index("query_sets_project_id_idx").on(t.projectId),
+  ],
+);
+
+export const querySetItems = sqliteTable(
+  "query_set_items",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    querySetId: text("query_set_id")
+      .notNull()
+      .references(() => querySets.id, { onDelete: "cascade" }),
+    query: text("query").notNull(),
+    queryHash: text("query_hash").notNull(),
+    category: text("category"),
+    dailyPv: integer("daily_pv"),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("query_set_items_query_set_hash_unique").on(
+      t.querySetId,
+      t.queryHash,
+    ),
+    index("query_set_items_query_set_id_idx").on(t.querySetId),
+  ],
+);
+
+export const projectMemberships = sqliteTable(
+  "project_memberships",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("project_memberships_project_user_unique").on(
+      t.projectId,
+      t.userId,
+    ),
+    index("project_memberships_user_id_idx").on(t.userId),
+  ],
+);
+
+export const gatewayNodes = sqliteTable(
+  "gateway_nodes",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    host: text("host").notNull(),
+    adminUrl: text("admin_url"),
+    projectSlugsJson: text("project_slugs_json").notNull().default("[]"),
+    activeVersionsJson: text("active_versions_json")
+      .notNull()
+      .default("{}"),
+    blocklistVersion: text("blocklist_version"),
+    failOpenCount: integer("fail_open_count").notNull().default(0),
+    totalRequests: integer("total_requests").notNull().default(0),
+    lastHeartbeatAt: text("last_heartbeat_at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("gateway_nodes_tenant_node_unique").on(t.tenantId, t.nodeId),
+    index("gateway_nodes_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
+export type QuerySetRow = typeof querySets.$inferSelect;
+export type QuerySetItemRow = typeof querySetItems.$inferSelect;
 export type TenantRow = typeof tenants.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
 export type MembershipRow = typeof memberships.$inferSelect;
 export type ApiTokenRow = typeof apiTokens.$inferSelect;
 export type AuditLogRow = typeof auditLogs.$inferSelect;
 export type ConnectorRow = typeof connectors.$inferSelect;
+export type ProjectRow = typeof projects.$inferSelect;
 export type LlmProviderRow = typeof llmProviders.$inferSelect;
 export type OutboundWebhookRow = typeof outboundWebhooks.$inferSelect;
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;

@@ -2,6 +2,7 @@ export interface NavItem {
   id: string;
   label: string;
   to: string;
+  icon?: string;
   badge?: number | string | null;
   exact?: boolean;
 }
@@ -43,6 +44,12 @@ export interface DemoNoticeCopy {
   shortLabel: string;
   body: string;
   exitLabel: string;
+}
+
+export interface WorkflowStageItem {
+  key: string;
+  label: string;
+  status: "done" | "current" | "upcoming";
 }
 
 export interface CascadeStage {
