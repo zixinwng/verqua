@@ -12,6 +12,7 @@ Verqua 将 SearchLab 的 5 个独立项目（`QueryJudge`、`CaseLoop`、`RulePi
 - **架构基线**：[`openspec/specs/verqua-architecture.md`](./openspec/specs/verqua-architecture.md) 与当前源码/测试为事实来源。`openspec/changes/archive/` 与 SearchLab 下的兄弟仓库只读，不能作为新需求依据。
 - **当前进行中的变更**（以 `openspec/changes/*/tasks.md` 勾选状态为准，不要假设已完成）：
   - `p0-1-system-projects-schema`：已完成（平台 `projects` 表与 `/v1/platform/projects`、`eval_project_configs`、Cases/Rules/Experiments 全量 `project_id` 隔离、两级黑名单 `project_id IS NULL` + 项目合并、`rp-<project_slug>-<ruleset_slug>-v<n>`、业务事件强制 `projectId`、双项目 demo seed）。
+  - `p0-2-connector-and-gateway`：已完成（`createProjectAdapterResolver`、`rules` 沙箱真实引擎+两级黑名单、`eval` `source_mode: "connector"` 自动拉取 SERP、`gateway` `projects` 多项目配置与 `/v1/projects/:projectSlug/*` 路由）。
   - `redesign-frontend-closed-loop-ux`：部分 Web 设计 tokens/页面已改，任务清单尚未勾选；新增工具模块（如 `utils/labels.ts`）在对应任务完成前可能不存在。
 
 ## 关键约束与易踩点

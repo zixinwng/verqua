@@ -6,6 +6,7 @@ import {
   type EncryptionKeyInput,
   type PlatformDatabase,
   type PlatformEnv,
+  type ProjectAdapterResolver,
 } from "@verqua/platform";
 import { EvalError } from "./errors.js";
 import { registerEvalEventHandlers } from "./events.js";
@@ -54,6 +55,7 @@ export interface EvalRoutesDeps extends GateDeps {
   now?: () => Date;
   bus?: DomainEventBus;
   encryptionKey?: EncryptionKeyInput;
+  adapterResolver?: ProjectAdapterResolver;
   /** Optional explicit push seam (tests or custom wiring). */
   pushToCases?: (
     input: EvalPushToCasesInput,
@@ -251,17 +253,33 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     const body = await readJson(c);
     if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
     try {
-      const detail = await createRound(deps.db, tenant.id, c.req.param("id"), {
-        name: typeof body.name === "string" ? body.name : "",
-        ...(typeof body.mode === "string" ? { mode: body.mode } : {}),
-        ...(isRecord(body.config) ? { config: body.config } : {}),
-        ...(typeof body.status === "string"
-          ? { status: body.status as EvalRoundRow["status"] }
-          : {}),
-        queries: Array.isArray(body.queries)
-          ? (body.queries as Parameters<typeof createRound>[3]["queries"])
-          : [],
-      });
+      const sourceMode =
+        body.source_mode === "connector" || body.source_mode === "manual"
+          ? body.source_mode
+          : undefined;
+      const env =
+        body.env === "primary" || body.env === "staging" ? body.env : undefined;
+      const detail = await createRound(
+        deps.db,
+        tenant.id,
+        c.req.param("id"),
+        {
+          name: typeof body.name === "string" ? body.name : "",
+          ...(typeof body.mode === "string" ? { mode: body.mode } : {}),
+          ...(sourceMode ? { source_mode: sourceMode } : {}),
+          ...(env ? { env } : {}),
+          ...(typeof body.connector_id === "string" ? { connector_id: body.connector_id } : {}),
+          ...(typeof body.top_k === "number" ? { top_k: body.top_k } : {}),
+          ...(isRecord(body.config) ? { config: body.config } : {}),
+          ...(typeof body.status === "string"
+            ? { status: body.status as EvalRoundRow["status"] }
+            : {}),
+          queries: Array.isArray(body.queries)
+            ? (body.queries as Parameters<typeof createRound>[3]["queries"])
+            : [],
+        },
+        { adapterResolver: deps.adapterResolver },
+      );
       return c.json(detail, 201);
     } catch (error) {
       return handleEvalError(c, error);

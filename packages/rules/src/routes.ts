@@ -287,6 +287,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     const query = typeof body.query === "string" ? body.query : "";
     if (!query.trim()) throw new RulesError(422, "invalid_params", "query is required");
     let rules: RuleSource[] | undefined;
+    let rulesetProjectId: string | undefined;
     if (Array.isArray(body.rules)) {
       rules = body.rules.map((entry, index) => {
         if (!isRecord(entry)) throw new RulesError(422, "invalid_params", "rule must be an object");
@@ -307,6 +308,8 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
         return entry as unknown as RuleSourceType;
       });
     } else if (typeof body.ruleset_id === "string") {
+      const rulesetRow = await service.getRuleset(tenantIdOf(c), body.ruleset_id);
+      rulesetProjectId = rulesetRow.project_id;
       const rows = await loadRulesetItemRows({ db: deps.db }, tenantIdOf(c), body.ruleset_id);
       rules = rows
         .filter((row: RuleItemRow) => Boolean(row.enabled))
@@ -315,9 +318,30 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     if (!rules) {
       throw new RulesError(422, "invalid_params", "rules or ruleset_id is required");
     }
+    const explicitProjectId =
+      typeof body.project_id === "string" && body.project_id.trim() !== ""
+        ? body.project_id.trim()
+        : undefined;
+    if (explicitProjectId && rulesetProjectId && explicitProjectId !== rulesetProjectId) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "ruleset belongs to a different project",
+      );
+    }
+    const env =
+      body.env === "primary" || body.env === "staging" ? body.env : undefined;
     const input: SandboxPreviewInput = {
       rules,
       query,
+      tenant_id: tenantIdOf(c),
+      ...((explicitProjectId ?? rulesetProjectId)
+        ? { project_id: explicitProjectId ?? rulesetProjectId }
+        : {}),
+      ...(env ? { env } : {}),
+      ...(typeof body.connector_id === "string" && body.connector_id.trim() !== ""
+        ? { connector_id: body.connector_id.trim() }
+        : {}),
       ...(typeof body.top_k === "number" ? { top_k: body.top_k } : {}),
       ...(typeof body.ruleset_id === "string" ? { ruleset_id: body.ruleset_id } : {}),
       ...(typeof body.ruleset_slug === "string" ? { ruleset_slug: body.ruleset_slug } : {}),

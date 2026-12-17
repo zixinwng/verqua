@@ -4,6 +4,7 @@ export * from "./db/database.js";
 export * from "./db/migrations.js";
 export * from "./types.js";
 export * from "./projects.js";
+export * from "./adapter-resolver.js";
 export * from "./ids.js";
 export * from "./crypto.js";
 export * from "./password.js";

@@ -5,6 +5,7 @@ import { createExperimentRoutes } from "@verqua/experiments";
 import {
   DomainEventBus,
   createPlatformRoutes,
+  createProjectAdapterResolver,
   type EncryptionKeyInput,
   type LlmClient,
   type PlatformDatabase,
@@ -54,6 +55,12 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       ...(deps.now ? { now: deps.now } : {}),
     });
 
+  const adapterResolver = createProjectAdapterResolver({
+    db: deps.db,
+    encryptionKey: deps.encryptionKey,
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+  });
+
   const casesService =
     deps.services?.cases ??
     new CasesService({
@@ -68,6 +75,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     new RulesService({
       db: deps.db,
       eventBus: bus,
+      adapterResolver,
       ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
@@ -85,6 +93,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     bus,
     encryptionKey: deps.encryptionKey,
+    adapterResolver,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
     ...(deps.cascadeSecondaryClient !== undefined

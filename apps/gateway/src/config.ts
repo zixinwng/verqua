@@ -69,7 +69,17 @@ export interface GatewayServerConfig {
   upstreamTimeoutMs?: number;
 }
 
+export interface GatewayProjectConfig {
+  projectId?: string;
+  adapter: GatewayAdapterConfig;
+  trafficlab?: TrafficLabConfig;
+  rulepilot?: RulePilotConfig;
+  caseloop?: CaseLoopConfig;
+}
+
 export interface GatewayConfig {
+  defaultProject?: string;
+  projects?: Record<string, GatewayProjectConfig>;
   adapter: GatewayAdapterConfig;
   trafficlab?: TrafficLabConfig;
   rulepilot?: RulePilotConfig;
@@ -447,11 +457,72 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
   applyEnvOverrides(raw, env, sources);
 
   const issues: ConfigIssue[] = [];
-  const adapter = normalizeAdapter(raw.adapter, issues);
-  const trafficlab = normalizeTrafficLab(raw.trafficlab, issues);
-  const rulepilot = normalizeRulePilot(raw.rulepilot, issues);
-  const caseloop = normalizeCaseLoop(raw.caseloop, issues);
   const server = normalizeServer(raw.server, issues);
+
+  let projects: Record<string, GatewayProjectConfig> | undefined;
+  let defaultProject: string | undefined;
+  if (raw.projects !== undefined) {
+    if (!isRecord(raw.projects)) {
+      issues.push({ path: "projects", message: "projects must be an object keyed by project slug" });
+    } else {
+      const parsedProjects: Record<string, GatewayProjectConfig> = {};
+      for (const [slug, entry] of Object.entries(raw.projects)) {
+        if (!isRecord(entry)) {
+          issues.push({ path: `projects.${slug}`, message: "project config must be an object" });
+          continue;
+        }
+        const projAdapter = normalizeAdapter(entry.adapter, issues);
+        const projTraffic = normalizeTrafficLab(entry.trafficlab, issues);
+        const projRulepilot = normalizeRulePilot(entry.rulepilot, issues);
+        const projCaseloop = normalizeCaseLoop(entry.caseloop, issues);
+        if (entry.projectId !== undefined && (typeof entry.projectId !== "string" || entry.projectId.trim() === "")) {
+          issues.push({ path: `projects.${slug}.projectId`, message: "projectId must be a non-empty string" });
+        }
+        if (projAdapter) {
+          parsedProjects[slug] = {
+            ...(typeof entry.projectId === "string" && entry.projectId.trim() !== ""
+              ? { projectId: entry.projectId.trim() }
+              : {}),
+            adapter: projAdapter,
+            ...(projTraffic ? { trafficlab: projTraffic } : {}),
+            ...(projRulepilot ? { rulepilot: projRulepilot } : {}),
+            ...(projCaseloop ? { caseloop: projCaseloop } : {}),
+          };
+        }
+      }
+      const slugs = Object.keys(parsedProjects);
+      if (slugs.length === 0) {
+        issues.push({ path: "projects", message: "projects must define at least one project" });
+      } else {
+        if (raw.defaultProject !== undefined) {
+          if (typeof raw.defaultProject !== "string" || raw.defaultProject.trim() === "") {
+            issues.push({ path: "defaultProject", message: "defaultProject must be a non-empty string" });
+          } else if (!parsedProjects[raw.defaultProject.trim()]) {
+            issues.push({ path: "defaultProject", message: `defaultProject '${raw.defaultProject}' is not in projects` });
+          } else {
+            defaultProject = raw.defaultProject.trim();
+          }
+        } else {
+          defaultProject = slugs[0];
+        }
+      }
+      projects = parsedProjects;
+    }
+  }
+
+  const defaultEntry = projects && defaultProject ? projects[defaultProject] : undefined;
+  const adapter = raw.adapter !== undefined || !defaultEntry
+    ? normalizeAdapter(raw.adapter, issues)
+    : defaultEntry.adapter;
+  const trafficlab = raw.trafficlab !== undefined || !defaultEntry
+    ? normalizeTrafficLab(raw.trafficlab, issues)
+    : defaultEntry.trafficlab;
+  const rulepilot = raw.rulepilot !== undefined || !defaultEntry
+    ? normalizeRulePilot(raw.rulepilot, issues)
+    : defaultEntry.rulepilot;
+  const caseloop = raw.caseloop !== undefined || !defaultEntry
+    ? normalizeCaseLoop(raw.caseloop, issues)
+    : defaultEntry.caseloop;
 
   if (raw.adapter === undefined && sources.adapter === undefined) sources.adapter = "default";
   if (raw.server === undefined && sources.server === undefined) sources.server = "default";
@@ -460,6 +531,8 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
 
   return {
     config: {
+      ...(defaultProject ? { defaultProject } : {}),
+      ...(projects ? { projects } : {}),
       adapter,
       ...(trafficlab ? { trafficlab } : {}),
       ...(rulepilot ? { rulepilot } : {}),

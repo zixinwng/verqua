@@ -8,6 +8,7 @@ import {
   applyMigrations,
   createD1Database,
   createPgDatabase,
+  createProjectAdapterResolver,
   createSqliteDatabase,
   type D1DatabaseLike,
   type EncryptionKeyInput,
@@ -149,6 +150,12 @@ export async function bootstrapApi(
       ...(options.encryptionKey ? { encryptionKey: options.encryptionKey } : {}),
     });
 
+  const adapterResolver = createProjectAdapterResolver({
+    db,
+    encryptionKey: options.encryptionKey,
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+  });
+
   const cases = new CasesService({
     db,
     eventBus: bus,
@@ -158,6 +165,7 @@ export async function bootstrapApi(
   const rules = new RulesService({
     db,
     eventBus: bus,
+    adapterResolver,
     ...(options.llmClient !== undefined ? { llmClient: options.llmClient } : {}),
     ...(options.now ? { now: options.now } : {}),
   });

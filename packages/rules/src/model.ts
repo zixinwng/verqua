@@ -3,6 +3,7 @@ import {
   type DomainEventBus,
   type LlmClient,
   type PlatformDatabase,
+  type ProjectAdapterResolver,
   type ProjectRow,
 } from "@verqua/platform";
 import { RulesError } from "./errors.js";
@@ -19,6 +20,7 @@ export interface RulesRuntime {
   llmClient?: LlmClient | null;
   now?: () => Date;
   adapter?: SearchAdapter;
+  adapterResolver?: ProjectAdapterResolver;
 }
 
 export interface RuleSetRow {
