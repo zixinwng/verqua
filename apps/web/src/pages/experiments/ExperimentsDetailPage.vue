@@ -20,6 +20,11 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
+import {
+  formatAlertTypeLabel,
+  formatDecisionLabel,
+  formatSeverityLabel,
+} from "../../utils/labels";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -57,6 +62,7 @@ const conclusionError = ref("");
 const concluding = ref(false);
 const lastConclusion = ref<ExperimentConclusion | null>(null);
 const lastEventPublished = ref(false);
+const activeTab = ref<"report" | "alerts" | "interpret">("report");
 
 interface VariantComparisonRow {
   variant_key: string;
@@ -536,8 +542,35 @@ onMounted(loadAll);
         <span class="sl-field__hint">{{ t("experiments.detail.conclusionSubmitted") }}</span>
       </section>
 
-      <section class="sl-stack" data-test="experiment-report">
-        <div class="sl-inline" style="justify-content: space-between; align-items: center">
+      <div class="sl-toolbar" data-test="experiment-detail-tabs">
+        <AppButton
+          :variant="activeTab === 'report' ? 'primary' : 'secondary'"
+          size="sm"
+          test-id="experiment-tab-report"
+          @click="activeTab = 'report'"
+        >
+          {{ t("loop.experimentTabs.report") }}
+        </AppButton>
+        <AppButton
+          :variant="activeTab === 'alerts' ? 'primary' : 'secondary'"
+          size="sm"
+          test-id="experiment-tab-alerts"
+          @click="activeTab = 'alerts'"
+        >
+          {{ t("loop.experimentTabs.alerts", { count: alerts.length }) }}
+        </AppButton>
+        <AppButton
+          :variant="activeTab === 'interpret' ? 'primary' : 'secondary'"
+          size="sm"
+          test-id="experiment-tab-interpret"
+          @click="activeTab = 'interpret'"
+        >
+          {{ t("loop.experimentTabs.interpret") }}
+        </AppButton>
+      </div>
+
+      <section v-show="activeTab === 'report'" class="sl-stack" data-test="experiment-report">
+        <div class="sl-section-head">
           <h2 class="sl-card__title">{{ t("experiments.detail.reportTitle") }}</h2>
           <span v-if="report" class="sl-field__hint">
             {{ t("experiments.detail.reportComputedAt", { time: formatTime(report.computed_at) }) }}
@@ -647,7 +680,7 @@ onMounted(loadAll);
         </template>
       </section>
 
-      <section class="sl-card sl-stack" data-test="experiment-alerts">
+      <section v-show="activeTab === 'alerts'" class="sl-card sl-stack" data-test="experiment-alerts">
         <h2 class="sl-card__title">{{ t("experiments.detail.alertsTitle") }}</h2>
         <span v-if="alertsError" class="sl-form-error">{{ alertsError }}</span>
         <ElTable
@@ -659,12 +692,16 @@ onMounted(loadAll);
         >
           <ElTableColumn :label="t('experiments.detail.alertType')" min-width="160">
             <template #default="{ row }">
-              <code>{{ row.alert_type }}</code>
+              <span :title="row.alert_type">{{ formatAlertTypeLabel(row.alert_type) }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('experiments.detail.alertSeverity')" width="120">
             <template #default="{ row }">
-              <StatusBadge :label="row.severity" :tone="severityTone(row.severity)" />
+              <StatusBadge
+                :label="formatSeverityLabel(row.severity)"
+                :title="row.severity"
+                :tone="severityTone(row.severity)"
+              />
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('experiments.detail.alertVariant')" width="120">
@@ -674,13 +711,13 @@ onMounted(loadAll);
             <template #default="{ row }">{{ row.message }}</template>
           </ElTableColumn>
           <ElTableColumn :label="t('experiments.detail.alertSuggested')" width="140">
-            <template #default="{ row }">{{ row.suggested_conclusion ?? "—" }}</template>
+            <template #default="{ row }">{{ formatDecisionLabel(row.suggested_conclusion) }}</template>
           </ElTableColumn>
         </ElTable>
         <p v-else class="sl-card__description">{{ t("experiments.detail.alertsEmpty") }}</p>
       </section>
 
-      <section class="sl-card sl-stack" data-test="experiment-ai-interpret">
+      <section v-show="activeTab === 'interpret'" class="sl-card sl-stack" data-test="experiment-ai-interpret">
         <AiInsightCard
           :title="t('experiments.detail.aiTitle')"
           :summary="aiSummary"

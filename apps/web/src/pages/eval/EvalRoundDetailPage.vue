@@ -32,6 +32,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import WorkflowGuide, { type WorkflowStageItem } from "../../ui-kit/WorkflowGuide.vue";
 import type { CascadeStage, StatusTone } from "../../ui-kit/types";
 import {
   JUDGMENT_SOURCES,
@@ -571,6 +572,23 @@ async function submitManualJudgment(item: EvalItem) {
   }
 }
 
+const evalStages = computed<WorkflowStageItem[]>(() => {
+  const done = detail.value?.round.status === "done";
+  return [
+    { key: "eval", label: t("loop.stages.eval"), status: done ? "done" : "current" },
+    { key: "cases", label: t("loop.stages.cases"), status: done ? "current" : "upcoming" },
+    { key: "rules", label: t("loop.stages.rules"), status: "upcoming" },
+    { key: "experiments", label: t("loop.stages.experiments"), status: "upcoming" },
+  ];
+});
+
+const evalStageHint = computed(() => {
+  const status = detail.value?.round.status;
+  if (status === "done") return t("loop.evalGuideHintDone");
+  if (status === "rating" || status === "arbitrating") return t("loop.evalGuideHintRating");
+  return t("loop.evalGuideHintDraft");
+});
+
 onMounted(async () => {
   await loadDetail();
   if (!loadError.value) {
@@ -632,6 +650,8 @@ onBeforeUnmount(stopPolling);
       <div v-if="activeStatus" class="sl-banner sl-banner--info" data-test="round-active-hint">
         {{ t("eval.roundDetail.activeHint") }}
       </div>
+
+      <WorkflowGuide :stages="evalStages" :hint="evalStageHint" />
 
       <ElTabs v-model="activeTab" data-test="round-detail-tabs">
         <ElTabPane :label="t('eval.roundDetail.tabs.overview')" name="overview">

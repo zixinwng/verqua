@@ -2,6 +2,7 @@ export interface NavItem {
   id: string;
   label: string;
   to: string;
+  icon?: string;
   badge?: number | string | null;
   exact?: boolean;
 }

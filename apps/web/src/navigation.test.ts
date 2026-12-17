@@ -70,4 +70,24 @@ describe("two-level navigation (top nav + sidebar)", () => {
     expect(ctx.router.currentRoute.value.path).toBe("/rules/rulesets");
     expect(wrapper.findAll(".sl-nav__link").map((l) => l.text())).toContain("沙箱预览");
   });
+
+  it("renders sidebar closed-loop stage and next-step link for enabled modules", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/eval/projects");
+    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 离线评测");
+    expect(wrapper.find('[data-test="sidebar-next-step"]').text()).toContain("下一步：问题治理");
+
+    await ctx.router.push("/cases/clusters");
+    await flushPromises();
+    expect(wrapper.find('[data-test="sidebar-next-step"]').text()).toContain("下一步：规则修复");
+  });
+
+  it("hides sidebar next-step link when the next module is disabled for the tenant", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ enabledModules: ["eval", "rules"] });
+    const wrapper = await mountAt(ctx, "/eval/projects");
+    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 离线评测");
+    expect(wrapper.find('[data-test="sidebar-next-step"]').exists()).toBe(false);
+  });
 });

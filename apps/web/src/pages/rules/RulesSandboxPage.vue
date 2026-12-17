@@ -461,8 +461,9 @@ onMounted(loadBase);
       :subtitle="t('rules.sandbox.subtitle')"
     />
 
+    <div class="sl-workspace sl-workspace--split" data-test="sandbox-workspace">
     <section class="sl-card sl-stack" data-test="sandbox-ai-section">
-      <div class="sl-stack" style="gap: 4px">
+      <div class="sl-stack">
         <h2 class="sl-card__title">{{ t("rules.sandbox.aiTitle") }}</h2>
         <p class="sl-card__description">{{ t("rules.sandbox.aiSubtitle") }}</p>
       </div>
@@ -637,8 +638,8 @@ onMounted(loadBase);
       </p>
     </section>
 
-    <section class="sl-card sl-stack">
-      <div class="sl-stack" style="gap: 4px">
+    <section class="sl-card sl-stack" data-test="sandbox-live-section">
+      <div class="sl-stack">
         <h2 class="sl-card__title">{{ t("rules.sandbox.liveTitle") }}</h2>
         <p class="sl-card__description">{{ t("rules.sandbox.liveSubtitle") }}</p>
       </div>
@@ -821,12 +822,13 @@ onMounted(loadBase);
           </div>
         </template>
 
-        <div class="sl-stack" style="gap: 6px">
+        <div class="sl-stack">
           <span class="sl-field__label">{{ t("rules.sandbox.rawResultTitle") }}</span>
-          <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(previewResult) }}</pre>
+          <pre class="sl-textarea">{{ prettyJson(previewResult) }}</pre>
         </div>
       </template>
       <p v-else class="sl-card__description">{{ t("rules.sandbox.resultEmpty") }}</p>
     </section>
+    </div>
   </div>
 </template>

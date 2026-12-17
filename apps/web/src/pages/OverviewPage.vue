@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ArrowRight } from "@element-plus/icons-vue";
+import { ElIcon } from "element-plus";
 import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -18,6 +20,8 @@ import PageHeader from "../ui-kit/PageHeader.vue";
 import StatusBadge from "../ui-kit/StatusBadge.vue";
 import { useAsyncData } from "../composables/useAsyncData";
 import { formatTime } from "../utils/format";
+import { formatStatusLabel } from "../utils/labels";
+import { recommendNextAction } from "../utils/nextAction";
 
 interface OverviewData {
   openCases: number;
@@ -43,6 +47,13 @@ const EMPTY_OVERVIEW: OverviewData = {
   pendingSuggestions: 0,
   activeAlerts: 0,
   recentRuns: [],
+};
+
+const MODULE_ROUTES: Record<EnabledModule, string> = {
+  eval: "/eval/projects",
+  cases: "/cases/clusters",
+  rules: "/rules/rulesets",
+  experiments: "/experiments/list",
 };
 
 const { t } = useI18n();
@@ -103,8 +114,8 @@ const loader = async (): Promise<OverviewData> => {
           ? "warning"
           : "neutral";
   const gateStatuses: string[] = [];
-  if (verdict) gateStatuses.push(verdict);
-  if (gate?.status) gateStatuses.push(gate.status);
+  if (verdict) gateStatuses.push(formatStatusLabel(verdict));
+  if (gate?.status) gateStatuses.push(formatStatusLabel(gate.status));
   const latestGateStatus = [...new Set(gateStatuses)].join(" / ");
 
   return {
@@ -136,19 +147,33 @@ const quickLinks = computed(() => {
   return links.filter((link) => tenant.isModuleEnabled(link.module));
 });
 
+const pendingTotal = computed(
+  () => data.value.pendingAttributions + data.value.pendingSuggestions + data.value.activeAlerts,
+);
+
+const nextAction = computed(() =>
+  recommendNextAction({
+    alertsCount: data.value.activeAlerts,
+    suggestionsCount: data.value.pendingSuggestions,
+    attributionsCount: data.value.pendingAttributions,
+    recentRunsCount: data.value.recentRuns.length,
+  }),
+);
+
 onMounted(run);
 </script>
 
 <template>
-  <div class="sl-stack" data-test="overview-page">
+  <div class="overview" data-test="overview-page">
     <PageHeader
       :eyebrow="t('overview.health.eyebrow')"
       :title="t('overview.health.title')"
       :subtitle="t('overview.health.subtitle')"
     >
       <template #actions>
-        <router-link class="sl-button sl-button--secondary sl-button--sm" to="/overview/autopilot">
+        <router-link class="sl-button sl-button--secondary sl-button--md" to="/overview/autopilot">
           {{ t("nav.sidebar.overview.autopilot") }}
+          <ElIcon :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
         </router-link>
       </template>
     </PageHeader>
@@ -162,7 +187,7 @@ onMounted(run);
       @retry="run"
     />
     <template v-else>
-      <div class="sl-grid">
+      <div class="overview__metrics">
         <MetricTile
           :label="t('overview.health.kpiOpenCases')"
           :value="data.openCases"
@@ -193,89 +218,475 @@ onMounted(run);
         />
       </div>
 
-      <section class="sl-card sl-stack" data-test="ai-action-inbox">
-        <div>
-          <h2 class="sl-card__title">{{ t("overview.health.inboxTitle") }}</h2>
-          <p class="sl-card__description">{{ t("overview.health.inboxDescription") }}</p>
-        </div>
-        <div class="sl-grid">
-          <div class="sl-metric" data-test="inbox-attributions">
-            <span class="sl-metric__label">{{ t("overview.health.inboxAttributions") }}</span>
-            <span class="sl-metric__value">{{ data.pendingAttributions }}</span>
+      <section class="sl-card overview__next-action" data-test="overview-next-action">
+        <div class="sl-section-head">
+          <div>
+            <p class="sl-section-head__sub">{{ t("loop.overviewNextActionLabel") }}</p>
+            <h2 class="sl-section-head__title">{{ nextAction.title }}</h2>
+            <p class="sl-card__description">{{ nextAction.description }}</p>
           </div>
-          <div class="sl-metric" data-test="inbox-suggestions">
-            <span class="sl-metric__label">{{ t("overview.health.inboxSuggestions") }}</span>
-            <span class="sl-metric__value">{{ data.pendingSuggestions }}</span>
-          </div>
-          <div class="sl-metric" data-test="inbox-alerts">
-            <span class="sl-metric__label">{{ t("overview.health.inboxAlerts") }}</span>
-            <span class="sl-metric__value">{{ data.activeAlerts }}</span>
-          </div>
-          <div class="sl-metric" data-test="inbox-autopilot">
-            <span class="sl-metric__label">{{ t("overview.health.inboxAutopilot") }}</span>
-            <span class="sl-metric__value">{{ data.recentRuns.length }}</span>
-          </div>
-        </div>
-        <div v-if="data.recentRuns.length > 0" class="sl-stack" data-test="inbox-recent-runs">
-          <h3 class="sl-card__title">{{ t("overview.health.inboxRecentRunsTitle") }}</h3>
-          <ul class="sl-stack" style="list-style: none; margin: 0; padding: 0; gap: 8px">
-            <li
-              v-for="runItem in data.recentRuns"
-              :key="runItem.run_id"
-              class="sl-inline"
-              style="justify-content: space-between"
-            >
-              <span class="length-chip" style="font-family: var(--font-mono); font-size: 12px">
-                {{ runItem.run_id }}
-              </span>
-              <span class="sl-inline">
-                <StatusBadge :label="runItem.status" tone="info" />
-                <span style="font-size: 12px; color: var(--text-faint)">
-                  {{ formatTime(runItem.created_at) }}
-                </span>
-              </span>
-            </li>
-          </ul>
-        </div>
-        <p v-else class="sl-card__description">{{ t("overview.health.inboxNoRuns") }}</p>
-      </section>
-
-      <section class="sl-card sl-stack">
-        <div>
-          <h2 class="sl-card__title">{{ t("overview.health.modulesTitle") }}</h2>
-          <p class="sl-card__description">{{ t("overview.health.modulesDescription") }}</p>
-        </div>
-        <div class="sl-grid">
-          <div
-            v-for="module in tenant.enabledModules"
-            :key="module"
-            class="sl-card"
-            :data-test="`enabled-module-${module}`"
-          >
-            <div class="sl-inline" style="justify-content: space-between">
-              <strong>{{ t(`modules.${module}.name`) }}</strong>
-              <StatusBadge :label="t('common.enabled')" tone="success" />
-            </div>
-            <p class="sl-card__description" style="margin-top: 6px">
-              {{ t(`modules.${module}.description`) }}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section v-if="quickLinks.length > 0" class="sl-card sl-stack">
-        <h2 class="sl-card__title">{{ t("overview.health.quickTitle") }}</h2>
-        <div class="sl-inline">
           <router-link
-            v-for="link in quickLinks"
-            :key="link.to"
-            class="sl-button sl-button--secondary sl-button--sm"
-            :to="link.to"
+            class="sl-button sl-button--primary sl-button--md"
+            :to="nextAction.to"
+            data-test="overview-next-action-cta"
           >
-            {{ link.label }}
+            {{ nextAction.ctaLabel }}
           </router-link>
         </div>
       </section>
+
+      <div class="overview__grid">
+        <section class="sl-card overview__inbox" data-test="ai-action-inbox">
+          <header class="overview__section-head">
+            <div>
+              <h2 class="sl-card__title">{{ t("overview.health.inboxTitle") }}</h2>
+              <p class="sl-card__description">{{ t("overview.health.inboxDescription") }}</p>
+            </div>
+            <span class="overview__pending" :class="{ 'is-clear': pendingTotal === 0 }">
+              {{ pendingTotal }}
+            </span>
+          </header>
+
+          <div class="overview__queue">
+            <router-link
+              class="queue-row"
+              :class="{ 'is-idle': data.pendingAttributions === 0 }"
+              to="/cases/clusters"
+              data-test="inbox-attributions"
+            >
+              <span class="queue-row__main">
+                <span class="queue-row__label">{{ t("overview.health.inboxAttributions") }}</span>
+                <span class="queue-row__hint">{{ t("overview.health.inboxAttributionsHint") }}</span>
+              </span>
+              <span class="queue-row__value">{{ data.pendingAttributions }}</span>
+              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
+            </router-link>
+
+            <router-link
+              class="queue-row"
+              :class="{ 'is-idle': data.pendingSuggestions === 0 }"
+              to="/overview/autopilot"
+              data-test="inbox-suggestions"
+            >
+              <span class="queue-row__main">
+                <span class="queue-row__label">{{ t("overview.health.inboxSuggestions") }}</span>
+                <span class="queue-row__hint">{{ t("overview.health.inboxSuggestionsHint") }}</span>
+              </span>
+              <span class="queue-row__value">{{ data.pendingSuggestions }}</span>
+              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
+            </router-link>
+
+            <router-link
+              class="queue-row"
+              :class="{ 'is-idle': data.activeAlerts === 0 }"
+              to="/experiments/guardrails"
+              data-test="inbox-alerts"
+            >
+              <span class="queue-row__main">
+                <span class="queue-row__label">{{ t("overview.health.inboxAlerts") }}</span>
+                <span class="queue-row__hint">{{ t("overview.health.inboxAlertsHint") }}</span>
+              </span>
+              <span class="queue-row__value">{{ data.activeAlerts }}</span>
+              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
+            </router-link>
+
+            <router-link
+              class="queue-row"
+              :class="{ 'is-idle': data.recentRuns.length === 0 }"
+              to="/overview/autopilot"
+              data-test="inbox-autopilot"
+            >
+              <span class="queue-row__main">
+                <span class="queue-row__label">{{ t("overview.health.inboxAutopilot") }}</span>
+                <span class="queue-row__hint">{{ t("overview.health.inboxAutopilotHint") }}</span>
+              </span>
+              <span class="queue-row__value">{{ data.recentRuns.length }}</span>
+              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
+            </router-link>
+          </div>
+
+          <div v-if="data.recentRuns.length > 0" class="overview__runs" data-test="inbox-recent-runs">
+            <h3 class="overview__subhead">{{ t("overview.health.inboxRecentRunsTitle") }}</h3>
+            <ul class="overview__run-list">
+              <li v-for="runItem in data.recentRuns" :key="runItem.run_id" class="overview__run">
+                <span class="overview__run-id">{{ runItem.run_id }}</span>
+                <span class="overview__run-meta">
+                  <StatusBadge :label="formatStatusLabel(runItem.status)" :title="runItem.status" tone="info" />
+                  <span class="overview__run-time">{{ formatTime(runItem.created_at) }}</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+          <p v-else class="sl-card__description">{{ t("overview.health.inboxNoRuns") }}</p>
+        </section>
+
+        <div class="overview__side">
+          <section class="sl-card overview__modules">
+            <header class="overview__section-head overview__section-head--compact">
+              <div>
+                <h2 class="sl-card__title">{{ t("overview.health.modulesTitle") }}</h2>
+                <p class="sl-card__description">{{ t("overview.health.modulesDescription") }}</p>
+              </div>
+            </header>
+            <ul class="module-list">
+              <li
+                v-for="(module, index) in tenant.enabledModules"
+                :key="module"
+                :data-test="`enabled-module-${module}`"
+              >
+                <router-link class="module-row" :to="MODULE_ROUTES[module] ?? '/overview'">
+                  <span class="module-row__index">{{ String(index + 1).padStart(2, "0") }}</span>
+                  <span class="module-row__copy">
+                    <strong>{{ t(`modules.${module}.name`) }}</strong>
+                    <span>{{ t(`modules.${module}.description`) }}</span>
+                  </span>
+                  <StatusBadge :label="t('common.enabled')" tone="success" />
+                </router-link>
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="quickLinks.length > 0" class="sl-card overview__quick">
+            <h2 class="sl-card__title">{{ t("overview.health.quickTitle") }}</h2>
+            <div class="overview__quick-grid">
+              <router-link
+                v-for="link in quickLinks"
+                :key="link.to"
+                class="quick-link"
+                :to="link.to"
+              >
+                <span>{{ link.label }}</span>
+                <ElIcon :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
+              </router-link>
+            </div>
+          </section>
+        </div>
+      </div>
     </template>
   </div>
 </template>
+
+<style scoped>
+.overview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.overview__metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--line);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.overview__metrics :deep(.metric-tile) {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--surface);
+  padding: 20px 22px;
+}
+
+.overview__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.overview__inbox {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.overview__section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.overview__section-head--compact {
+  display: block;
+}
+
+.overview__pending {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+
+.overview__pending.is-clear {
+  background: var(--success-soft);
+  color: var(--success-on-tint);
+}
+
+.overview__queue {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.queue-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 2px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  text-decoration: none;
+  transition: background var(--motion), padding var(--motion);
+}
+
+.queue-row:hover {
+  background: color-mix(in srgb, var(--accent-soft) 42%, transparent);
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.queue-row:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-xs);
+}
+
+.queue-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.queue-row__label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.queue-row__hint {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.queue-row__value {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--signal);
+  min-width: 28px;
+  text-align: right;
+}
+
+.queue-row.is-idle .queue-row__value {
+  color: var(--text-faint);
+}
+
+.queue-row__arrow {
+  color: var(--text-faint);
+  flex: 0 0 auto;
+}
+
+.queue-row:hover .queue-row__arrow {
+  color: var(--accent-on-tint);
+}
+
+.overview__runs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.overview__subhead {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.overview__run-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.overview__run {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.overview__run-id {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.overview__run-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.overview__run-time {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.overview__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.overview__modules,
+.overview__quick {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.module-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.module-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  text-decoration: none;
+  transition: background var(--motion);
+}
+
+.module-row:hover strong {
+  color: var(--accent-on-tint);
+}
+
+.module-row:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.module-row__index {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--signal);
+  flex: 0 0 auto;
+}
+
+.module-row__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.module-row__copy strong {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  transition: color var(--motion);
+}
+
+.module-row__copy span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+.overview__quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quick-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  text-decoration: none;
+  transition: border-color var(--motion), background var(--motion), color var(--motion);
+}
+
+.quick-link:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+}
+
+.quick-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 1020px) {
+  .overview__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .overview__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .overview__metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .overview__quick-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .module-row {
+    flex-wrap: wrap;
+  }
+}
+</style>

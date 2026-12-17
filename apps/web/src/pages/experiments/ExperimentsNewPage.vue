@@ -330,6 +330,11 @@ async function createExperiment() {
   }
 }
 
+const liveValidation = computed(() => validateForm());
+const selectedLayerName = computed(
+  () => layersState.data.value.find((layer) => layer.id === layerId.value)?.name ?? t("loop.experimentSummary.unselected"),
+);
+
 onMounted(layersState.run);
 </script>
 
@@ -341,6 +346,8 @@ onMounted(layersState.run);
       :subtitle="t('experiments.new.subtitle')"
     />
 
+    <div class="sl-workspace">
+      <div class="sl-workspace__main">
     <section v-if="routeClusterId" class="sl-card sl-stack" data-test="experiment-cluster-context">
       <span class="sl-field__hint">{{ t("experiments.new.clusterContext", { id: routeClusterId }) }}</span>
     </section>
@@ -350,10 +357,10 @@ onMounted(layersState.run);
       <p class="sl-card__description">
         {{ t("experiments.new.querySetLoaded", { count: importedQueryCount }) }}
       </p>
-      <div v-if="queryTags.length > 0" class="sl-inline" style="flex-wrap: wrap">
+      <div v-if="queryTags.length > 0" class="sl-toolbar">
         <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
       </div>
-      <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(initialQuerySet) }}</pre>
+      <pre class="sl-textarea">{{ prettyJson(initialQuerySet) }}</pre>
     </section>
 
     <section class="sl-card sl-stack">
@@ -600,7 +607,7 @@ onMounted(layersState.run);
                 :data-test="`experiment-variant-ruleset-${index}`"
               />
             </label>
-            <label class="sl-inline" style="align-items: center; gap: 8px">
+            <label class="sl-inline">
               <input
                 type="radio"
                 name="experiment-control-variant"
@@ -638,5 +645,50 @@ onMounted(layersState.run);
         </AppButton>
       </div>
     </section>
+      </div>
+
+      <aside class="sl-workspace__rail">
+        <section class="sl-card sl-stack" data-test="experiment-summary-rail">
+          <div class="sl-section-head">
+            <h2 class="sl-section-head__title">{{ t("loop.experimentSummary.title") }}</h2>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.nameLabel") }}</span>
+            <span>{{ name.trim() || t("loop.experimentSummary.unnamed") }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.layerLabel") }}</span>
+            <span>{{ selectedLayerName }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.rangeLabel") }}</span>
+            <span>{{ rangeStart }} - {{ rangeEnd }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.guardrailLabel") }}</span>
+            <span>{{ guardrailZeroResultMax.trim() || t("loop.experimentSummary.unset") }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("loop.experimentSummary.variantsLabel") }}</span>
+            <span>{{ variants.length }}</span>
+          </div>
+          <p
+            v-if="!liveValidation.ok"
+            class="sl-form-error"
+            data-test="experiment-summary-validation"
+          >
+            {{ liveValidation.message }}
+          </p>
+          <AppButton
+            variant="primary"
+            :loading="creating"
+            test-id="experiment-summary-create-button"
+            @click="createExperiment"
+          >
+            {{ creating ? t("experiments.new.creating") : t("experiments.new.createAction") }}
+          </AppButton>
+        </section>
+      </aside>
+    </div>
   </div>
 </template>

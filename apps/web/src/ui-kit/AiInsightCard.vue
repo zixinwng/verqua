@@ -42,7 +42,7 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
     <template v-else>
       <p class="ai-insight-card__summary">{{ props.summary }}</p>
       <div v-if="props.degradationPatterns.length > 0" class="ai-insight-card__block">
-        <h4 class="ai-insight-card__subtitle">Degradation patterns</h4>
+        <h4 class="ai-insight-card__subtitle">退化信号</h4>
         <ul class="ai-insight-card__list">
           <li v-for="(pattern, index) in props.degradationPatterns" :key="`p-${index}`">
             {{ pattern }}
@@ -50,7 +50,7 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
         </ul>
       </div>
       <div v-if="props.recommendedActions.length > 0" class="ai-insight-card__block">
-        <h4 class="ai-insight-card__subtitle">Recommended actions</h4>
+        <h4 class="ai-insight-card__subtitle">建议动作</h4>
         <ul class="ai-insight-card__list">
           <li v-for="(action, index) in props.recommendedActions" :key="`a-${index}`">
             {{ action }}
@@ -67,6 +67,7 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  border-left: 3px solid var(--accent-line);
 }
 
 .ai-insight-card__head {
@@ -79,25 +80,27 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  color: var(--accent-on-tint);
+  background: var(--highlight-soft);
+  color: var(--text);
 }
 
 .ai-insight-card__title {
   margin: 0;
   flex: 1;
-  font-size: 14px;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
   color: var(--text);
 }
 
 .ai-insight-card__summary {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 13.5px;
+  line-height: 1.65;
   color: var(--text-muted);
 }
 
@@ -109,10 +112,10 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
 
 .ai-insight-card__subtitle {
   margin: 0;
-  font-size: 11.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
   color: var(--text-faint);
 }
 
@@ -122,7 +125,8 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--text-muted);
 }
 

@@ -21,6 +21,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import WorkflowGuide, { type WorkflowStageItem } from "../../ui-kit/WorkflowGuide.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
 
@@ -272,6 +273,17 @@ async function recluster() {
   }
 }
 
+const clusterStages = computed<WorkflowStageItem[]>(() => {
+  const status = cluster.value?.status ?? "open";
+  const handedOff = status === "fixing" || status === "verified" || status === "closed";
+  return [
+    { key: "eval", label: t("loop.stages.eval"), status: "done" },
+    { key: "cases", label: t("loop.stages.caseAttribution"), status: handedOff ? "done" : "current" },
+    { key: "rules", label: t("loop.stages.rules"), status: handedOff ? "current" : "upcoming" },
+    { key: "experiments", label: t("loop.stages.experiments"), status: status === "verified" || status === "closed" ? "done" : "upcoming" },
+  ];
+});
+
 onMounted(loadAll);
 </script>
 
@@ -292,7 +304,7 @@ onMounted(loadAll);
         </div>
       </template>
       <template #actions>
-        <div class="sl-inline" style="flex-wrap: wrap">
+        <div class="sl-toolbar">
           <RouterLink
             class="sl-button sl-button--ghost sl-button--sm"
             to="/cases/clusters"
@@ -344,6 +356,11 @@ onMounted(loadAll);
       <p v-if="actionError" class="sl-form-error" role="alert" data-test="cluster-action-error">
         {{ actionError }}
       </p>
+
+      <WorkflowGuide
+        :stages="clusterStages"
+        :hint="t('loop.clusterGuideHint')"
+      />
 
       <div class="sl-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
         <MetricTile
