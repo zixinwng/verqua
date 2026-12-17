@@ -41,6 +41,8 @@ import AdminLlmPage from "./pages/admin/AdminLlmPage.vue";
 import AdminTokensPage from "./pages/admin/AdminTokensPage.vue";
 import AdminWebhooksPage from "./pages/admin/AdminWebhooksPage.vue";
 import AdminAuditPage from "./pages/admin/AdminAuditPage.vue";
+import AdminMembersPage from "./pages/admin/AdminMembersPage.vue";
+import AdminGatewaysPage from "./pages/admin/AdminGatewaysPage.vue";
 import ModuleDisabledPage from "./pages/ModuleDisabledPage.vue";
 import NotFoundPage from "./pages/NotFoundPage.vue";
 
@@ -194,9 +196,21 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { admin: true },
         },
         {
+          path: "admin/members",
+          name: "admin-members",
+          component: AdminMembersPage,
+          meta: { admin: true },
+        },
+        {
           path: "admin/connectors",
           name: "admin-connectors",
           component: AdminConnectorsPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/gateways",
+          name: "admin-gateways",
+          component: AdminGatewaysPage,
           meta: { admin: true },
         },
         {

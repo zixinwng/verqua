@@ -13,6 +13,11 @@ import {
 } from "@verqua/runtime";
 import type { GatewayConfig } from "./config.js";
 
+export interface GatewayMetricsSnapshot {
+  total_requests: number;
+  fail_open_count: number;
+}
+
 export interface GatewayAppDependencies {
   config: GatewayConfig;
   runtime: SearchLabRuntime;
@@ -22,6 +27,7 @@ export interface GatewayAppDependencies {
   waitUntil?: (task: Promise<unknown>) => void;
   logger?: RuntimeLogger;
   now?: () => number;
+  metrics?: GatewayMetricsSnapshot;
 }
 
 export type GatewaySearchMeta = SearchMeta & { took_ms: number };
@@ -255,6 +261,7 @@ export function createApp(deps: GatewayAppDependencies): Hono {
   }
 
   async function handleSearch(context: Context, projectSlug?: string) {
+    if (deps.metrics) deps.metrics.total_requests += 1;
     const target = resolveProjectTarget(projectSlug);
     if (!target) {
       return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
@@ -292,6 +299,18 @@ export function createApp(deps: GatewayAppDependencies): Hono {
       }
       if (targetRuntime.caseloop && targetRuntime.caseloop.getPendingCount() > 0) {
         schedule(context, targetRuntime.caseloop.flush());
+      }
+      if (deps.metrics) {
+        const warnings = response.meta.warnings ?? [];
+        const rulesetFailOpen = warnings.some(
+          (warning) =>
+            warning.code === "RULESET_UNAVAILABLE" || warning.code === "RULESET_INVALID",
+        );
+        const rulepilotConfigured = Boolean(
+          (projectSlug && config.projects?.[projectSlug]?.rulepilot) || config.rulepilot,
+        );
+        const missingRuleset = rulepilotConfigured && response.meta.ruleset_version === null;
+        if (rulesetFailOpen || missingRuleset) deps.metrics.fail_open_count += 1;
       }
       const payload: GatewaySearchResponse = {
         ...response,

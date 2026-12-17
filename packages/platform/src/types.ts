@@ -1,19 +1,22 @@
 import type { EnabledModule } from "@verqua/shared";
 
-export type Role = "owner" | "admin" | "editor" | "viewer";
+export type Role = "owner" | "admin" | "editor" | "annotator" | "viewer";
 
 export type MembershipRole = Role;
 export type ConnectorType = "demo" | "rest_json" | "elasticsearch" | "opensearch";
 export type ProjectStatus = "active" | "archived";
 
-export const ROLES: readonly Role[] = ["owner", "admin", "editor", "viewer"] as const;
+export const ROLES: readonly Role[] = ["owner", "admin", "editor", "annotator", "viewer"] as const;
 
 export const ROLE_LEVEL: Record<Role, number> = {
   owner: 4,
   admin: 3,
   editor: 2,
+  annotator: 1,
   viewer: 1,
 };
+
+export type ProjectRole = "project_admin" | "editor" | "annotator" | "viewer";
 
 export interface AuthActor {
   type: "user" | "token";
@@ -180,6 +183,31 @@ export interface QuerySetItemRow {
   category: string | null;
   daily_pv: number | null;
   tags_json: string;
+  created_at: string;
+}
+
+export interface ProjectMembershipRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  user_id: string;
+  role: ProjectRole;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GatewayNodeRow {
+  id: string;
+  tenant_id: string;
+  node_id: string;
+  host: string;
+  admin_url: string | null;
+  project_slugs_json: string;
+  active_versions_json: string;
+  blocklist_version: string | null;
+  fail_open_count: number;
+  total_requests: number;
+  last_heartbeat_at: string;
   created_at: string;
 }
 

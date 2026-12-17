@@ -14,6 +14,8 @@ import { signSessionToken, SESSION_TTL_SECONDS } from "./session.js";
 import { generateApiToken, parseTokenScopes } from "./tokens.js";
 import { serializeProject } from "./projects.js";
 import { mountQuerySetRoutes } from "./query-sets.js";
+import { mountRbacRoutes } from "./rbac.js";
+import { mountGatewayRoutes } from "./gateways.js";
 import {
   parseEnabledModules,
   safeJsonParse,
@@ -38,6 +40,7 @@ export interface PlatformRoutesDeps {
   fetchImpl?: typeof fetch;
   sessionTtlSeconds?: number;
   connectorTestTimeoutMs?: number;
+  gatewayInternalToken?: string;
 }
 
 const CONNECTOR_TYPES = ["demo", "rest_json", "elasticsearch", "opensearch"] as const;
@@ -1360,6 +1363,30 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
   /* ---------------------------------------------------------------- */
 
   mountQuerySetRoutes(app, { db, now, audit }, auth);
+
+  /* ---------------------------------------------------------------- */
+  /* Members & project-level RBAC                                     */
+  /* ---------------------------------------------------------------- */
+
+  mountRbacRoutes(app, { db, now, audit }, auth, requireRole("admin"));
+
+  /* ---------------------------------------------------------------- */
+  /* Gateway control plane                                            */
+  /* ---------------------------------------------------------------- */
+
+  mountGatewayRoutes(
+    app,
+    {
+      db,
+      now,
+      ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+      ...(deps.gatewayInternalToken
+        ? { gatewayInternalToken: deps.gatewayInternalToken }
+        : {}),
+      audit,
+    },
+    auth,
+  );
 
   return app;
 }

@@ -12,7 +12,8 @@ export const ALL_MODULES: readonly EnabledModule[] = [
   "experiments",
 ];
 
-export type UserRole = "owner" | "admin" | "editor" | "viewer";
+export type UserRole = "owner" | "admin" | "editor" | "annotator" | "viewer";
+export type ProjectRole = "project_admin" | "editor" | "annotator" | "viewer";
 
 /* ------------------------------------------------------------------ */
 /* Platform                                                            */
@@ -1078,4 +1079,46 @@ export interface WorkbenchDiagnosis {
     queries: Array<Record<string, unknown>>;
     judgments: WorkbenchEvalJudgment[];
   };
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Members & Gateway Control Plane                                     */
+/* ------------------------------------------------------------------ */
+
+export interface TenantMember {
+  id: string;
+  user_id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  created_at: string;
+}
+
+export interface ProjectMember {
+  id: string;
+  project_id: string;
+  user_id: string;
+  email: string;
+  name: string;
+  role: ProjectRole;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GatewayNode {
+  id: string;
+  tenant_id?: string;
+  node_id: string;
+  host: string;
+  admin_url: string | null;
+  project_slugs: string[];
+  active_versions: Record<string, unknown>;
+  blocklist_version: string | null;
+  fail_open_count: number;
+  total_requests: number;
+  fail_open_rate: number;
+  last_heartbeat_at: string;
+  created_at: string;
+  status: "online" | "stale";
 }

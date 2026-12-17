@@ -11,10 +11,11 @@ import {
   type SearchAdapter,
   type SearchLabRuntime,
 } from "@verqua/runtime";
-import { createApp, type GatewayAppDependencies } from "./app.js";
+import { createApp, type GatewayAppDependencies, type GatewayMetricsSnapshot } from "./app.js";
 import type {
   GatewayAdapterConfig,
   GatewayConfig,
+  GatewayHeartbeatConfig,
   GatewayProjectConfig,
 } from "./config.js";
 
@@ -42,6 +43,69 @@ export interface Gateway {
   runtime: SearchLabRuntime;
   projects: Record<string, GatewayProjectRuntime>;
   app: ReturnType<typeof createApp>;
+  metrics: GatewayMetricsSnapshot;
+  reportHeartbeat(): Promise<boolean>;
+  stopHeartbeat(): void;
+}
+
+export interface GatewayHeartbeatReportInput {
+  heartbeat?: GatewayHeartbeatConfig;
+  config?: GatewayConfig;
+  node_id?: string;
+  host?: string;
+  admin_url?: string | null;
+  project_slugs?: string[];
+  active_versions?: Record<string, unknown>;
+  blocklist_version?: string | null;
+  fail_open_count?: number;
+  total_requests?: number;
+  fetch?: FetchLike;
+  now?: () => number;
+}
+
+/**
+ * Posts one heartbeat payload to the configured platform control plane.
+ * Returns `true` when the endpoint answered 2xx, `false` otherwise.
+ */
+export async function reportGatewayHeartbeat(
+  input: GatewayHeartbeatReportInput,
+): Promise<boolean> {
+  const heartbeat = input.heartbeat ?? input.config?.heartbeat;
+  if (!heartbeat) return false;
+  const fetchImpl = input.fetch ?? fetch;
+  const nodeId =
+    input.node_id ??
+    heartbeat.nodeId ??
+    `${input.config?.server.host ?? "gateway"}:${input.config?.server.port ?? 0}`;
+  const host = input.host ?? input.config?.server.host ?? "127.0.0.1";
+  const adminUrl =
+    input.admin_url !== undefined
+      ? input.admin_url
+      : heartbeat.adminUrl ??
+        `http://${host}:${input.config?.server.port ?? 8787}`;
+  const payload = {
+    node_id: nodeId,
+    host,
+    admin_url: adminUrl,
+    project_slugs: input.project_slugs ?? [],
+    active_versions: input.active_versions ?? {},
+    blocklist_version: input.blocklist_version ?? null,
+    fail_open_count: input.fail_open_count ?? 0,
+    total_requests: input.total_requests ?? 0,
+  };
+  try {
+    const response = await fetchImpl(heartbeat.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${heartbeat.token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 export function createAdapterFromConfig(
@@ -162,17 +226,66 @@ export function createGateway(
   }
 
   const primary = projects[defaultSlug]!;
+  const metrics: GatewayMetricsSnapshot = {
+    total_requests: 0,
+    fail_open_count: 0,
+  };
   const appDependencies: GatewayAppDependencies = {
     config,
     runtime: primary.runtime,
     adapter: primary.adapter,
     projects,
     defaultProject: defaultSlug,
+    metrics,
     ...(options.logger ? { logger: options.logger } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
   };
   const app = createApp(appDependencies);
 
-  return { config, adapter: primary.adapter, runtime: primary.runtime, projects, app };
+  const primaryRuntime = primary.runtime;
+  const reportHeartbeat = async (): Promise<boolean> => {
+    const blocklistVersion =
+      primaryRuntime.rulepilot?.getCachedBlocklist()?.blocklist_version ?? null;
+    const rulesetVersion =
+      primaryRuntime.rulepilot?.getCachedActiveRulesetVersion() ?? null;
+    return reportGatewayHeartbeat({
+      config,
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+      project_slugs: Object.keys(projects),
+      active_versions: {
+        ruleset_version: rulesetVersion,
+        blocklist_version: blocklistVersion,
+      },
+      blocklist_version: blocklistVersion,
+      fail_open_count: metrics.fail_open_count,
+      total_requests: metrics.total_requests,
+    });
+  };
+
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  if (config.heartbeat && (options.startPolling ?? true)) {
+    const intervalMs = config.heartbeat.intervalMs ?? 30_000;
+    heartbeatTimer = setInterval(() => {
+      void reportHeartbeat();
+    }, intervalMs);
+    (heartbeatTimer as unknown as { unref?: () => void }).unref?.();
+  }
+  const stopHeartbeat = (): void => {
+    if (heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
+
+  return {
+    config,
+    adapter: primary.adapter,
+    runtime: primary.runtime,
+    projects,
+    app,
+    metrics,
+    reportHeartbeat,
+    stopHeartbeat,
+  };
 }

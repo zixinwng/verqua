@@ -46,6 +46,11 @@ import type {
   RuleSuggestion,
   SandboxPreviewResult,
   Tenant,
+  UserRole,
+  TenantMember,
+  ProjectMember,
+  ProjectRole,
+  GatewayNode,
   QuerySet,
   QuerySetDetailResponse,
   QuerySetExportResponse,
@@ -401,6 +406,67 @@ export const platformApi = {
     );
   },
 
+  async listMembers() {
+    return unwrapItems<TenantMember>(
+      await apiRequest<ListResponse<TenantMember>>("/api/platform/members"),
+    );
+  },
+  createMember(body: {
+    email: string;
+    name?: string;
+    role: UserRole;
+    password?: string;
+  }) {
+    return apiRequest<{ item: TenantMember }>("/api/platform/members", {
+      method: "POST",
+      body,
+    });
+  },
+  updateMemberRole(userId: string, role: UserRole) {
+    return apiRequest<{ item: TenantMember }>(
+      `/api/platform/members/${seg(userId)}`,
+      { method: "PATCH", body: { role } },
+    );
+  },
+  deleteMember(userId: string) {
+    return apiRequest<{ id: string; deleted: boolean }>(
+      `/api/platform/members/${seg(userId)}`,
+      { method: "DELETE" },
+    );
+  },
+  async listProjectMembers(projectId: string) {
+    return unwrapItems<ProjectMember>(
+      await apiRequest<ListResponse<ProjectMember>>(
+        `/api/platform/projects/${seg(projectId)}/members`,
+      ),
+    );
+  },
+  upsertProjectMember(
+    projectId: string,
+    body: { user_id: string; role: ProjectRole },
+  ) {
+    return apiRequest<{ item: ProjectMember }>(
+      `/api/platform/projects/${seg(projectId)}/members`,
+      { method: "POST", body },
+    );
+  },
+  removeProjectMember(projectId: string, userId: string) {
+    return apiRequest<{ id: string; deleted: boolean }>(
+      `/api/platform/projects/${seg(projectId)}/members/${seg(userId)}`,
+      { method: "DELETE" },
+    );
+  },
+  async listGateways() {
+    return unwrapItems<GatewayNode>(
+      await apiRequest<ListResponse<GatewayNode>>("/api/platform/gateways"),
+    );
+  },
+  invalidateGateway(id: string, body: { internal_token?: string } = {}) {
+    return apiRequest<{ invalidated: boolean; gateway_id: string; node_id: string }>(
+      `/api/platform/gateways/${seg(id)}/invalidate`,
+      { method: "POST", body },
+    );
+  },
   async listQuerySets(
     query: { project_id?: string; kind?: QuerySetKind } = {},
   ) {

@@ -177,6 +177,39 @@ CREATE TABLE IF NOT EXISTS "query_set_items" (
 CREATE UNIQUE INDEX IF NOT EXISTS "query_set_items_query_set_hash_unique" ON "query_set_items" ("query_set_id", "query_hash");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "query_set_items_query_set_id_idx" ON "query_set_items" ("query_set_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "project_memberships" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+  "role" text NOT NULL,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "project_memberships_project_user_unique" ON "project_memberships" ("project_id", "user_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "project_memberships_user_id_idx" ON "project_memberships" ("user_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "gateway_nodes" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "node_id" text NOT NULL,
+  "host" text NOT NULL,
+  "admin_url" text,
+  "project_slugs_json" text NOT NULL DEFAULT '[]',
+  "active_versions_json" text NOT NULL DEFAULT '{}',
+  "blocklist_version" text,
+  "fail_open_count" integer NOT NULL DEFAULT 0,
+  "total_requests" integer NOT NULL DEFAULT 0,
+  "last_heartbeat_at" text NOT NULL,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "gateway_nodes_tenant_node_unique" ON "gateway_nodes" ("tenant_id", "node_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "gateway_nodes_tenant_id_idx" ON "gateway_nodes" ("tenant_id");
 `;
 
 /** PostgreSQL baseline migration. Mirrors `packages/platform/drizzle-pg/0001_init.sql`. */
@@ -350,6 +383,39 @@ CREATE TABLE IF NOT EXISTS "query_set_items" (
 CREATE UNIQUE INDEX IF NOT EXISTS "query_set_items_query_set_hash_unique" ON "query_set_items" ("query_set_id", "query_hash");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "query_set_items_query_set_id_idx" ON "query_set_items" ("query_set_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "project_memberships" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+  "role" text NOT NULL,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "project_memberships_project_user_unique" ON "project_memberships" ("project_id", "user_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "project_memberships_user_id_idx" ON "project_memberships" ("user_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "gateway_nodes" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "node_id" text NOT NULL,
+  "host" text NOT NULL,
+  "admin_url" text,
+  "project_slugs_json" text NOT NULL DEFAULT '[]',
+  "active_versions_json" text NOT NULL DEFAULT '{}',
+  "blocklist_version" text,
+  "fail_open_count" integer NOT NULL DEFAULT 0,
+  "total_requests" integer NOT NULL DEFAULT 0,
+  "last_heartbeat_at" text NOT NULL,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "gateway_nodes_tenant_node_unique" ON "gateway_nodes" ("tenant_id", "node_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "gateway_nodes_tenant_id_idx" ON "gateway_nodes" ("tenant_id");
 `;
 
 export const BASELINE_SQL: Record<Dialect, string> = {

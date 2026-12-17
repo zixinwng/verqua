@@ -267,6 +267,54 @@ export const querySetItems = sqliteTable(
   ],
 );
 
+export const projectMemberships = sqliteTable(
+  "project_memberships",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("project_memberships_project_user_unique").on(
+      t.projectId,
+      t.userId,
+    ),
+    index("project_memberships_user_id_idx").on(t.userId),
+  ],
+);
+
+export const gatewayNodes = sqliteTable(
+  "gateway_nodes",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    host: text("host").notNull(),
+    adminUrl: text("admin_url"),
+    projectSlugsJson: text("project_slugs_json").notNull().default("[]"),
+    activeVersionsJson: text("active_versions_json")
+      .notNull()
+      .default("{}"),
+    blocklistVersion: text("blocklist_version"),
+    failOpenCount: integer("fail_open_count").notNull().default(0),
+    totalRequests: integer("total_requests").notNull().default(0),
+    lastHeartbeatAt: text("last_heartbeat_at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("gateway_nodes_tenant_node_unique").on(t.tenantId, t.nodeId),
+    index("gateway_nodes_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
 export type QuerySetRow = typeof querySets.$inferSelect;
 export type QuerySetItemRow = typeof querySetItems.$inferSelect;
 export type TenantRow = typeof tenants.$inferSelect;

@@ -14,7 +14,7 @@ export interface ConfigIssue {
 }
 
 export type ConfigSource = "default" | "yaml" | "env";
-export type ConfigSources = Partial<Record<"adapter" | "trafficlab" | "rulepilot" | "caseloop" | "server", ConfigSource>>;
+export type ConfigSources = Partial<Record<"adapter" | "trafficlab" | "rulepilot" | "caseloop" | "heartbeat" | "server", ConfigSource>>;
 
 export type GatewayAdapterConfig =
   | ({ type: "demo" } & Omit<DemoAdapterConfig, "fetch">)
@@ -61,6 +61,14 @@ export interface CaseLoopConfig {
   ingestTimeoutMs?: number;
 }
 
+export interface GatewayHeartbeatConfig {
+  url: string;
+  token: string;
+  nodeId?: string;
+  adminUrl?: string;
+  intervalMs?: number;
+}
+
 export interface GatewayServerConfig {
   port: number;
   host: string;
@@ -84,6 +92,7 @@ export interface GatewayConfig {
   trafficlab?: TrafficLabConfig;
   rulepilot?: RulePilotConfig;
   caseloop?: CaseLoopConfig;
+  heartbeat?: GatewayHeartbeatConfig;
   server: GatewayServerConfig;
 }
 
@@ -261,12 +270,35 @@ function applyClientEnv(
   sources[key] = "env";
 }
 
+function applyHeartbeatEnv(
+  raw: Record<string, unknown>,
+  env: EnvMap,
+  sources: ConfigSources,
+): void {
+  const url = env.GATEWAY_HEARTBEAT_URL;
+  const token = env.GATEWAY_HEARTBEAT_TOKEN;
+  const nodeId = env.GATEWAY_NODE_ID;
+  const adminUrl = env.GATEWAY_ADMIN_URL;
+  const intervalRaw = env.GATEWAY_HEARTBEAT_INTERVAL_MS;
+  if (!url && !token && !nodeId && !adminUrl && !intervalRaw) return;
+  const block = ensureRecord(raw, "heartbeat", []);
+  if (!block) return;
+  if (url) block.url = url;
+  if (token) block.token = token;
+  if (nodeId) block.nodeId = nodeId;
+  if (adminUrl) block.adminUrl = adminUrl;
+  const intervalMs = readNumber(intervalRaw);
+  if (intervalMs !== undefined) block.intervalMs = intervalMs;
+  sources.heartbeat = "env";
+}
+
 function applyEnvOverrides(raw: Record<string, unknown>, env: EnvMap, sources: ConfigSources): void {
   applyAdapterEnv(raw, env, sources);
   applyServerEnv(raw, env, sources);
   applyClientEnv(raw, "trafficlab", env, sources);
   applyClientEnv(raw, "rulepilot", env, sources);
   applyClientEnv(raw, "caseloop", env, sources);
+  applyHeartbeatEnv(raw, env, sources);
 }
 
 function requireString(
@@ -414,6 +446,34 @@ function normalizeCaseLoop(raw: unknown, issues: ConfigIssue[]): CaseLoopConfig 
   return { ...raw, baseUrl: baseUrl ?? "", ingestToken: ingestToken ?? "" } as CaseLoopConfig;
 }
 
+function normalizeHeartbeat(raw: unknown, issues: ConfigIssue[]): GatewayHeartbeatConfig | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) {
+    issues.push({ path: "heartbeat", message: "heartbeat must be an object" });
+    return undefined;
+  }
+  const url = requireString(raw, "url", "heartbeat.url", issues);
+  const token = requireString(raw, "token", "heartbeat.token", issues);
+  if (raw.nodeId !== undefined && (typeof raw.nodeId !== "string" || raw.nodeId.trim() === "")) {
+    issues.push({ path: "heartbeat.nodeId", message: "heartbeat.nodeId must be a non-empty string" });
+  }
+  if (raw.adminUrl !== undefined && (typeof raw.adminUrl !== "string" || raw.adminUrl.trim() === "")) {
+    issues.push({ path: "heartbeat.adminUrl", message: "heartbeat.adminUrl must be a non-empty string" });
+  }
+  optionalNumber(raw, "intervalMs", "heartbeat.intervalMs", issues, { min: 1 });
+  return {
+    url: url ?? "",
+    token: token ?? "",
+    ...(typeof raw.nodeId === "string" && raw.nodeId.trim() !== ""
+      ? { nodeId: raw.nodeId.trim() }
+      : {}),
+    ...(typeof raw.adminUrl === "string" && raw.adminUrl.trim() !== ""
+      ? { adminUrl: raw.adminUrl.trim() }
+      : {}),
+    ...(raw.intervalMs !== undefined ? { intervalMs: raw.intervalMs as number } : {}),
+  };
+}
+
 function normalizeServer(raw: unknown, issues: ConfigIssue[]): GatewayServerConfig {
   const record = isRecord(raw) ? raw : {};
   const portValue = record.port ?? DEFAULT_PORT;
@@ -450,7 +510,7 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
   }
   const raw = expandEnvPlaceholders(clone(input), env) as Record<string, unknown>;
   const sources: ConfigSources = {};
-  for (const key of ["adapter", "trafficlab", "rulepilot", "caseloop", "server"] as const) {
+  for (const key of ["adapter", "trafficlab", "rulepilot", "caseloop", "heartbeat", "server"] as const) {
     if (raw[key] !== undefined) sources[key] = "yaml";
   }
 
@@ -523,6 +583,7 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
   const caseloop = raw.caseloop !== undefined || !defaultEntry
     ? normalizeCaseLoop(raw.caseloop, issues)
     : defaultEntry.caseloop;
+  const heartbeat = normalizeHeartbeat(raw.heartbeat, issues);
 
   if (raw.adapter === undefined && sources.adapter === undefined) sources.adapter = "default";
   if (raw.server === undefined && sources.server === undefined) sources.server = "default";
@@ -537,6 +598,7 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
       ...(trafficlab ? { trafficlab } : {}),
       ...(rulepilot ? { rulepilot } : {}),
       ...(caseloop ? { caseloop } : {}),
+      ...(heartbeat ? { heartbeat } : {}),
       server,
     },
     sources,
