@@ -46,6 +46,12 @@ import type {
   RuleSuggestion,
   SandboxPreviewResult,
   Tenant,
+  QuerySet,
+  QuerySetDetailResponse,
+  QuerySetExportResponse,
+  QuerySetItem,
+  QuerySetKind,
+  WorkbenchDiagnosis,
 } from "./types";
 
 export * from "./types";
@@ -395,6 +401,90 @@ export const platformApi = {
     );
   },
 
+  async listQuerySets(
+    query: { project_id?: string; kind?: QuerySetKind } = {},
+  ) {
+    return unwrapItems<QuerySet>(
+      await apiRequest<ListResponse<QuerySet>>("/api/platform/query-sets", { query }),
+    );
+  },
+  async getQuerySet(id: string) {
+    return apiRequest<QuerySetDetailResponse>(
+      `/api/platform/query-sets/${seg(id)}`,
+    );
+  },
+  createQuerySet(body: {
+    project_id?: string;
+    name: string;
+    slug?: string;
+    kind: QuerySetKind;
+    description?: string | null;
+    queries?: Array<string | Record<string, unknown>>;
+  }) {
+    return apiRequest<QuerySetDetailResponse>("/api/platform/query-sets", {
+      method: "POST",
+      body,
+    });
+  },
+  updateQuerySet(
+    id: string,
+    body: { name?: string; slug?: string; kind?: QuerySetKind; description?: string | null },
+  ) {
+    return apiRequest<QuerySetDetailResponse>(
+      `/api/platform/query-sets/${seg(id)}`,
+      { method: "PATCH", body },
+    );
+  },
+  deleteQuerySet(id: string) {
+    return apiRequest<{ id: string; deleted: boolean }>(
+      `/api/platform/query-sets/${seg(id)}`,
+      { method: "DELETE" },
+    );
+  },
+  addQuerySetItems(
+    id: string,
+    body: { queries?: Array<string | Record<string, unknown>>; items?: Array<string | Record<string, unknown>> },
+  ) {
+    return apiRequest<
+      QuerySetDetailResponse & { added: number; updated: number; version: number }
+    >(`/api/platform/query-sets/${seg(id)}/items`, { method: "POST", body });
+  },
+  importQuerySetItems(
+    id: string,
+    queries: Array<string | Record<string, unknown>>,
+  ) {
+    return platformApi.addQuerySetItems(id, { queries });
+  },
+  deleteQuerySetItem(id: string, itemId: string) {
+    return apiRequest<{ id: string; deleted: boolean; version: number }>(
+      `/api/platform/query-sets/${seg(id)}/items/${seg(itemId)}`,
+      { method: "DELETE" },
+    );
+  },
+  exportQuerySet(id: string) {
+    return apiRequest<QuerySetExportResponse>(
+      `/api/platform/query-sets/${seg(id)}/export`,
+    );
+  },
+  workbenchQuery(
+    query: string,
+    options: { project_id?: string; env?: "primary" | "staging" } = {},
+  ) {
+    return apiRequest<WorkbenchDiagnosis>("/api/platform/workbench/query", {
+      query: {
+        query,
+        project_id: options.project_id,
+        env: options.env,
+      },
+    });
+  },
+  diagnoseQuery(
+    query: string,
+    options: { project_id?: string; env?: "primary" | "staging" } = {},
+  ) {
+    return platformApi.workbenchQuery(query, options);
+  },
+
   async listAuditLogs(
     query: { action?: string; resource_type?: string; resource_id?: string; limit?: number; offset?: number } = {},
   ) {
@@ -622,6 +712,57 @@ export const evalApi = {
   },
   getGate(gateRunId: string) {
     return apiRequest<EvalGateRun>(`/api/eval/gates/${seg(gateRunId)}`);
+  },
+  listGoldLabels(projectId: string) {
+    return apiRequest<{ items: Array<Record<string, unknown>> }>(
+      `/api/eval/projects/${seg(projectId)}/gold-labels`,
+    );
+  },
+  upsertGoldLabels(projectId: string, body: Record<string, unknown>) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/eval/projects/${seg(projectId)}/gold-labels`,
+      { method: "POST", body },
+    );
+  },
+  deleteGoldLabel(projectId: string, labelId: string) {
+    return apiRequest<{ deleted: boolean }>(
+      `/api/eval/projects/${seg(projectId)}/gold-labels/${seg(labelId)}`,
+      { method: "DELETE" },
+    );
+  },
+  listCalibrations(projectId: string) {
+    return apiRequest<{ items: Array<Record<string, unknown>> }>(
+      `/api/eval/projects/${seg(projectId)}/calibrations`,
+    );
+  },
+  runCalibration(projectId: string, body: Record<string, unknown> = {}) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/eval/projects/${seg(projectId)}/calibrations`,
+      { method: "POST", body },
+    );
+  },
+  getBlindPairs(roundId: string, baselineRoundId?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/eval/rounds/${seg(roundId)}/blind-pairs`,
+      { query: baselineRoundId ? { baseline_round_id: baselineRoundId } : undefined },
+    );
+  },
+  submitBlindVote(roundId: string, body: Record<string, unknown>) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/eval/rounds/${seg(roundId)}/blind-votes`,
+      { method: "POST", body },
+    );
+  },
+  getQcSummary(roundId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/eval/rounds/${seg(roundId)}/qc-summary`,
+    );
+  },
+  arbitrate(roundId: string, body: Record<string, unknown>) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/eval/rounds/${seg(roundId)}/arbitrate`,
+      { method: "POST", body },
+    );
   },
 };
 

@@ -14,4 +14,5 @@ export * from "./audit.js";
 export * from "./auth.js";
 export * from "./ai/index.js";
 export * from "./events/index.js";
+export * from "./query-sets.js";
 export * from "./routes.js";

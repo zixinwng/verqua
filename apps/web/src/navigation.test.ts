@@ -29,7 +29,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     ]);
 
     const sidebar = wrapper.findAll(".sl-nav__link").map((link) => link.text());
-    expect(sidebar).toEqual(["健康度总览", "AI 自动修复驾驶舱"]);
+    expect(sidebar).toEqual(["健康度总览", "Query 诊断工作台", "AI 自动修复驾驶舱"]);
   });
 
   it("switches sidebar items when navigating between top-level modules", async () => {
@@ -38,7 +38,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const wrapper = await mountAt(ctx, "/overview");
 
     const expectations: Array<[string, string[]]> = [
-      ["/eval/projects", ["评测项目", "标注与仲裁", "回归门禁"]],
+      ["/eval/projects", ["评测项目", "标注与仲裁", "基准词集", "回归门禁"]],
       ["/cases/clusters", ["AI 问题簇", "明细 Badcase", "多源导入"]],
       ["/rules/rulesets", ["规则集管理", "沙箱预览", "全局黑名单", "发布与审批"]],
       ["/experiments/list", ["实验列表", "AI 建实验向导", "护栏与结题"]],

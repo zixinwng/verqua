@@ -915,3 +915,167 @@ export interface ExperimentTelemetryIngestResult {
   invalid_samples: Array<{ index: number; reason: string }>;
   alerts: ExperimentAlert[];
 }
+
+
+/* ------------------------------------------------------------------ */
+/* Query Sets & Diagnostic Workbench                                   */
+/* ------------------------------------------------------------------ */
+
+export type QuerySetKind =
+  | "head"
+  | "torso"
+  | "tail"
+  | "zero_result"
+  | "regression"
+  | "custom";
+
+export interface QuerySet {
+  id: string;
+  tenant_id?: string;
+  project_id: string;
+  name: string;
+  slug: string;
+  kind: QuerySetKind;
+  version: number;
+  description: string | null;
+  created_by?: string | null;
+  item_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuerySetItem {
+  id: string;
+  query_set_id: string;
+  query: string;
+  query_hash: string;
+  category: string | null;
+  daily_pv: number | null;
+  tags: string[];
+  created_at: string;
+}
+
+export interface QuerySetDetailResponse {
+  item: QuerySet;
+  items: QuerySetItem[];
+}
+
+export interface QuerySetExportResponse extends QuerySetDetailResponse {
+  queries: string[];
+}
+
+export interface WorkbenchEngineItem {
+  item_id: string;
+  title: string;
+  score: number;
+  rank: number;
+  category?: string;
+  price?: number | null;
+}
+
+export interface WorkbenchMatchedRule {
+  id: string;
+  type: string;
+  match_mode: string;
+  match_pattern: string;
+  priority: number;
+}
+
+export interface WorkbenchEngine {
+  error?: string;
+  message?: string;
+  connector: { id: string; name: string; type: string } | null;
+  ruleset_version: string | null;
+  blocklist_version?: string | null;
+  matched_rules: WorkbenchMatchedRule[];
+  blocklist_blocked: boolean;
+  blocked_item_ids?: string[];
+  before_items: WorkbenchEngineItem[];
+  after_items: WorkbenchEngineItem[];
+  effective_query: string;
+  expanded_queries: string[];
+  warnings?: Array<Record<string, unknown>>;
+}
+
+export interface WorkbenchExperimentVariant {
+  id?: string;
+  variant_key: string;
+  name?: string;
+  sub_start?: number;
+  sub_end?: number;
+  is_control?: boolean;
+  ruleset_version?: string | null;
+  payload?: unknown;
+}
+
+export interface WorkbenchExperiment {
+  id: string;
+  project_id?: string;
+  layer_id?: string;
+  name: string;
+  description?: string | null;
+  status: string;
+  range_start?: number;
+  range_end?: number;
+  assignment_unit?: string;
+  targeting?: unknown;
+  trigger?: unknown;
+  query_set?: unknown;
+  config_version?: number;
+  variants?: WorkbenchExperimentVariant[];
+}
+
+export interface WorkbenchCase {
+  id: string;
+  project_id?: string;
+  query: string;
+  query_hash?: string;
+  title?: string | null;
+  description?: string | null;
+  source?: string;
+  status?: string;
+  severity?: string;
+  signal_type?: string;
+  affected_pv?: number;
+  symptom_tags?: string[];
+  reasons?: string[];
+  cluster_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface WorkbenchEvalJudgment {
+  id: string;
+  round_id: string;
+  query_id: string;
+  query_text?: string;
+  item_row_id: string;
+  source: string;
+  grade: number;
+  reason?: string | null;
+  confidence?: number | null;
+  symptom_tags?: string[];
+  created_at?: string;
+}
+
+export interface WorkbenchDiagnosis {
+  project_id: string;
+  query: string;
+  query_hash: string;
+  env: "primary" | "staging";
+  engine: WorkbenchEngine;
+  cases: {
+    enabled: boolean;
+    items: WorkbenchCase[];
+    clusters: CaseCluster[];
+  };
+  experiments: {
+    enabled: boolean;
+    items: WorkbenchExperiment[];
+  };
+  eval: {
+    enabled: boolean;
+    queries: Array<Record<string, unknown>>;
+    judgments: WorkbenchEvalJudgment[];
+  };
+}

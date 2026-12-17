@@ -1,6 +1,7 @@
 import {
   boolean,
   index,
+  integer,
   pgTable,
   text,
   uniqueIndex,
@@ -172,6 +173,57 @@ export const outboundWebhooks = pgTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("outbound_webhooks_tenant_id_idx").on(t.tenantId)],
+);
+
+export const querySets = pgTable(
+  "query_sets",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    kind: text("kind").notNull(),
+    version: integer("version").notNull().default(1),
+    description: text("description"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("query_sets_tenant_project_slug_unique").on(
+      t.tenantId,
+      t.projectId,
+      t.slug,
+    ),
+    index("query_sets_project_id_idx").on(t.projectId),
+  ],
+);
+
+export const querySetItems = pgTable(
+  "query_set_items",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    querySetId: text("query_set_id")
+      .notNull()
+      .references(() => querySets.id, { onDelete: "cascade" }),
+    query: text("query").notNull(),
+    queryHash: text("query_hash").notNull(),
+    category: text("category"),
+    dailyPv: integer("daily_pv"),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("query_set_items_query_set_hash_unique").on(
+      t.querySetId,
+      t.queryHash,
+    ),
+    index("query_set_items_query_set_id_idx").on(t.querySetId),
+  ],
 );
 
 export const webhookDeliveries = pgTable(

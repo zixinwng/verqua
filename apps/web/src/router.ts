@@ -15,11 +15,13 @@ import AppLayout from "./layout/AppLayout.vue";
 import LandingPage from "./pages/LandingPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import OverviewPage from "./pages/OverviewPage.vue";
+import OverviewWorkbenchPage from "./pages/OverviewWorkbenchPage.vue";
 import AutopilotPage from "./pages/AutopilotPage.vue";
 import EvalProjectsPage from "./pages/eval/EvalProjectsPage.vue";
 import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
 import EvalRoundDetailPage from "./pages/eval/EvalRoundDetailPage.vue";
 import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
+import EvalQuerySetsPage from "./pages/eval/EvalQuerySetsPage.vue";
 import CasesClustersPage from "./pages/cases/CasesClustersPage.vue";
 import CasesClusterDetailPage from "./pages/cases/CasesClusterDetailPage.vue";
 import CasesItemsPage from "./pages/cases/CasesItemsPage.vue";
@@ -61,6 +63,11 @@ export function buildRoutes(): RouteRecordRaw[] {
       children: [
         { path: "overview", name: "overview", component: OverviewPage },
         {
+          path: "overview/workbench",
+          name: "overview-workbench",
+          component: OverviewWorkbenchPage,
+        },
+        {
           path: "overview/autopilot",
           name: "overview-autopilot",
           component: AutopilotPage,
@@ -88,6 +95,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "eval/rounds/:id",
           name: "eval-round-detail",
           component: EvalRoundDetailPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/query-sets",
+          name: "eval-query-sets",
+          component: EvalQuerySetsPage,
           meta: { module: "eval" },
         },
         {

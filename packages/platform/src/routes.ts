@@ -13,6 +13,7 @@ import { verifyPassword } from "./password.js";
 import { signSessionToken, SESSION_TTL_SECONDS } from "./session.js";
 import { generateApiToken, parseTokenScopes } from "./tokens.js";
 import { serializeProject } from "./projects.js";
+import { mountQuerySetRoutes } from "./query-sets.js";
 import {
   parseEnabledModules,
   safeJsonParse,
@@ -1353,6 +1354,12 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       offset,
     });
   });
+
+  /* ---------------------------------------------------------------- */
+  /* Benchmark Query Sets                                             */
+  /* ---------------------------------------------------------------- */
+
+  mountQuerySetRoutes(app, { db, now, audit }, auth);
 
   return app;
 }

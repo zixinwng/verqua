@@ -9,6 +9,7 @@ import {
   platformApi,
   type EvalProject,
   type LlmProvider,
+  type QuerySet,
 } from "../../api/client";
 import { parseQueryBatch } from "../../utils/evalMetrics";
 
@@ -58,6 +59,9 @@ const topK = ref(10);
 const providers = ref<LlmProvider[]>([]);
 const submitting = ref(false);
 const error = ref("");
+const querySets = ref<QuerySet[]>([]);
+const selectedQuerySetId = ref("");
+const querySetLoading = ref(false);
 
 const parseResult = computed<{ queries: ReturnType<typeof parseQueryBatch>; error: boolean }>(() => {
   try {
@@ -92,6 +96,39 @@ async function loadProviders() {
   }
 }
 
+async function loadQuerySets() {
+  try {
+    querySets.value = await platformApi.listQuerySets(
+      projectId.value ? { project_id: projectId.value } : {},
+    );
+  } catch {
+    querySets.value = [];
+  }
+}
+
+async function applyQuerySet() {
+  const id = selectedQuerySetId.value;
+  if (!id) return;
+  querySetLoading.value = true;
+  try {
+    const detail = await platformApi.getQuerySet(id);
+    rawQueries.value = JSON.stringify(
+      detail.items.map((item) => ({
+        query: item.query,
+        ...(item.category ? { category: item.category } : {}),
+        ...(item.daily_pv !== null ? { daily_pv: item.daily_pv } : {}),
+      })),
+      null,
+      2,
+    );
+    if (!name.value.trim()) name.value = detail.item.name;
+  } catch {
+    error.value = t("eval.roundWizard.parseError");
+  } finally {
+    querySetLoading.value = false;
+  }
+}
+
 async function loadClusterQueries() {
   if (!props.clusterId) return;
   try {
@@ -122,6 +159,8 @@ function resetForm() {
   mode.value = "llm_cascade";
   llmProviderId.value = "";
   preannotate.value = false;
+  selectedQuerySetId.value = "";
+  querySets.value = [];
   error.value = "";
 }
 
@@ -136,10 +175,15 @@ watch(
         void loadClusterQueries();
       }
       void loadProviders();
+      void loadQuerySets();
     }
   },
   { immediate: true },
 );
+
+watch(projectId, () => {
+  if (props.modelValue) void loadQuerySets();
+});
 
 function validateStepOne(): boolean {
   if (!projectId.value) {
@@ -275,10 +319,26 @@ async function submit() {
           <template #prepend>{{ t("eval.roundWizard.name") }}</template>
         </ElInput>
 
-        <div class="sl-inline">
-          <ElButton size="small" data-test="wizard-preset-sample" @click="applySample">
-            {{ t("eval.roundWizard.presetSample") }}
-          </ElButton>
+        <div class="sl-form-grid">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("roundWizardExtra.querySetLabel") }}</span>
+            <select
+              v-model="selectedQuerySetId"
+              class="sl-select"
+              data-test="wizard-query-set"
+              @change="applyQuerySet"
+            >
+              <option value="">{{ t("roundWizardExtra.querySetPlaceholder") }}</option>
+              <option v-for="set in querySets" :key="set.id" :value="set.id">
+                {{ set.name }} · v{{ set.version }} ({{ set.kind }})
+              </option>
+            </select>
+          </label>
+          <div class="sl-inline" style="align-items: flex-end">
+            <ElButton size="small" data-test="wizard-preset-sample" @click="applySample">
+              {{ t("eval.roundWizard.presetSample") }}
+            </ElButton>
+          </div>
         </div>
 
         <ElInput

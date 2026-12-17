@@ -157,6 +157,32 @@ export interface OutboundWebhookRow {
   created_at: string;
 }
 
+export interface QuerySetRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  slug: string;
+  kind: string;
+  version: number;
+  description: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuerySetItemRow {
+  id: string;
+  tenant_id: string;
+  query_set_id: string;
+  query: string;
+  query_hash: string;
+  category: string | null;
+  daily_pv: number | null;
+  tags_json: string;
+  created_at: string;
+}
+
 export interface WebhookDeliveryRow {
   id: string;
   tenant_id: string;

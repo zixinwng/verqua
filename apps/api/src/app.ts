@@ -12,6 +12,7 @@ import {
   type PlatformEnv,
 } from "@verqua/platform";
 import { RulesService, createRulesRoutes } from "@verqua/rules";
+import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
   type ApiBootstrapOptions,
@@ -166,6 +167,14 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     rules: rulesRoutes,
     experiments: experimentRoutes,
   };
+
+  registerWorkbenchRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    ...(deps.now ? { now: deps.now } : {}),
+    adapterResolver,
+    rulesService,
+  });
 
   for (const prefix of ["/v1", "/api"] as const) {
     for (const moduleName of MOUNTED_MODULES) {

@@ -134,4 +134,37 @@ CREATE TABLE IF NOT EXISTS "webhook_deliveries" (
   "expires_at" text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "webhook_deliveries_tenant_source_delivery_unique" ON "webhook_deliveries" ("tenant_id", "source", "delivery_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "webhook_deliveries_tenant_source_delivery_unique" ON "webhook_deliveries" ("tenant_id", "source", "delivery_id");--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "query_sets" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "name" text NOT NULL,
+  "slug" text NOT NULL,
+  "kind" text NOT NULL,
+  "version" integer NOT NULL DEFAULT 1,
+  "description" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "query_sets_tenant_project_slug_unique" ON "query_sets" ("tenant_id", "project_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "query_sets_project_id_idx" ON "query_sets" ("project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "query_set_items" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "query_set_id" text NOT NULL REFERENCES "query_sets"("id") ON DELETE CASCADE,
+  "query" text NOT NULL,
+  "query_hash" text NOT NULL,
+  "category" text,
+  "daily_pv" integer,
+  "tags_json" text NOT NULL DEFAULT '[]',
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "query_set_items_query_set_hash_unique" ON "query_set_items" ("query_set_id", "query_hash");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "query_set_items_query_set_id_idx" ON "query_set_items" ("query_set_id");

@@ -52,6 +52,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         icon: "Odometer",
       },
       {
+        id: "overview-workbench",
+        to: "/overview/workbench",
+        labelKey: "nav.sidebar.overview.workbench",
+        icon: "Search",
+      },
+      {
         id: "overview-autopilot",
         to: "/overview/autopilot",
         labelKey: "nav.sidebar.overview.autopilot",
@@ -73,6 +79,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         to: "/eval/rounds",
         labelKey: "nav.sidebar.eval.rounds",
         icon: "EditPen",
+      },
+      {
+        id: "eval-query-sets",
+        to: "/eval/query-sets",
+        labelKey: "nav.sidebar.eval.querySets",
+        icon: "Collection",
       },
       {
         id: "eval-gates",

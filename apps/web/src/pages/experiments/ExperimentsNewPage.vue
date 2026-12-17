@@ -5,8 +5,10 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import {
   experimentsApi,
+  platformApi,
   type ExperimentLayer,
   type ExperimentPlanResult,
+  type QuerySet,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AppButton from "../../ui-kit/AppButton.vue";
@@ -94,6 +96,9 @@ const variants = ref<VariantDraft[]>([
 ]);
 const creating = ref(false);
 const createError = ref("");
+const querySets = ref<QuerySet[]>([]);
+const selectedQuerySetId = ref("");
+const querySetImporting = ref(false);
 
 const parsedQuerySet = computed<{ ok: boolean; value: unknown }>(() => {
   const raw = querySetText.value.trim();
@@ -330,12 +335,46 @@ async function createExperiment() {
   }
 }
 
+async function loadQuerySets() {
+  try {
+    querySets.value = await platformApi.listQuerySets();
+  } catch {
+    querySets.value = [];
+  }
+}
+
+async function importQuerySet() {
+  const id = selectedQuerySetId.value;
+  if (!id) return;
+  querySetImporting.value = true;
+  try {
+    const detail = await platformApi.getQuerySet(id);
+    querySetText.value = prettyJson({
+      query_set_id: detail.item.id,
+      name: detail.item.name,
+      version: detail.item.version,
+      queries: detail.items.map((item) => ({
+        query: item.query,
+        ...(item.category ? { category: item.category } : {}),
+        ...(item.daily_pv !== null ? { daily_pv: item.daily_pv } : {}),
+      })),
+    });
+  } catch {
+    createError.value = t("experiments.new.createFailed");
+  } finally {
+    querySetImporting.value = false;
+  }
+}
+
 const liveValidation = computed(() => validateForm());
 const selectedLayerName = computed(
   () => layersState.data.value.find((layer) => layer.id === layerId.value)?.name ?? t("loop.experimentSummary.unselected"),
 );
 
-onMounted(layersState.run);
+onMounted(() => {
+  void layersState.run();
+  void loadQuerySets();
+});
 </script>
 
 <template>
@@ -539,6 +578,21 @@ onMounted(layersState.run);
         />
       </div>
 
+      <label class="sl-field">
+        <span class="sl-field__label">{{ t("experimentsNewExtra.querySetImportLabel") }}</span>
+        <select
+          v-model="selectedQuerySetId"
+          class="sl-select"
+          :disabled="querySetImporting"
+          data-test="experiment-query-set-import"
+          @change="importQuerySet"
+        >
+          <option value="">{{ t("experimentsNewExtra.querySetImportPlaceholder") }}</option>
+          <option v-for="set in querySets" :key="set.id" :value="set.id">
+            {{ set.name }} · v{{ set.version }} ({{ set.kind }})
+          </option>
+        </select>
+      </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("experiments.new.querySetLabel") }}</span>
         <textarea
