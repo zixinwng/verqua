@@ -10,6 +10,7 @@ export * from "./rules/conflicts.js";
 export * from "./rules/blocklist.js";
 export * from "./rulesets.js";
 export * from "./releases.js";
+export * from "./governance.js";
 export * from "./sandbox.js";
 export * from "./delivery.js";
 export * from "./ai/suggest.js";

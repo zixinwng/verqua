@@ -44,6 +44,13 @@ import {
 } from "./delivery.js";
 import { previewRuleset, type SandboxPreviewInput } from "./sandbox.js";
 import {
+  diagnoseRuleset,
+  estimateBlocklistImpact,
+  type BlocklistImpactInput,
+  type RulesetDiagnostics,
+  type BlocklistImpactResult,
+} from "./governance.js";
+import {
   advanceAutopilotRun,
   cancelAutopilotRun,
   getAutopilotRun,
@@ -177,6 +184,17 @@ export class RulesService {
 
   preview(input: SandboxPreviewInput) {
     return previewRuleset(this.runtime, input);
+  }
+
+  diagnoseRuleset(tenantId: string, rulesetId: string): Promise<RulesetDiagnostics> {
+    return diagnoseRuleset(this.runtime, tenantId, rulesetId);
+  }
+
+  estimateBlocklistImpact(
+    tenantId: string,
+    input: BlocklistImpactInput,
+  ): Promise<BlocklistImpactResult> {
+    return estimateBlocklistImpact(this.runtime, tenantId, input);
   }
 
   generateSuggestion(tenantId: string, input: GenerateSuggestionInput) {

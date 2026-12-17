@@ -15,7 +15,7 @@ export { default as FilterBar } from "./FilterBar.vue";
 export { default as MetricTile } from "./MetricTile.vue";
 export { default as PageHeader } from "./PageHeader.vue";
 export { default as StatusBadge } from "./StatusBadge.vue";
-export { default as WorkflowGuide, type WorkflowStageItem } from "./WorkflowGuide.vue";
+export { default as WorkflowGuide } from "./WorkflowGuide.vue";
 
 export { COMMON_UI_COPY, DEMO_NOTICE_COPY } from "./copy";
 export type {
@@ -27,4 +27,5 @@ export type {
   NavItem,
   NavSection,
   StatusTone,
+  WorkflowStageItem,
 } from "./types";

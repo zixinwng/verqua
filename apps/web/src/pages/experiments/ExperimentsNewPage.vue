@@ -24,6 +24,7 @@ interface VariantDraft {
   weight: string;
   is_control: boolean;
   ruleset_version: string;
+  algorithmParams: string;
 }
 
 const { t } = useI18n();
@@ -85,6 +86,7 @@ const variants = ref<VariantDraft[]>([
     weight: "50",
     is_control: true,
     ruleset_version: "",
+    algorithmParams: "",
   },
   {
     variant_key: "treatment",
@@ -92,6 +94,7 @@ const variants = ref<VariantDraft[]>([
     weight: "50",
     is_control: false,
     ruleset_version: "",
+    algorithmParams: "",
   },
 ]);
 const creating = ref(false);
@@ -208,6 +211,7 @@ function applyPlan() {
     weight: String(variant.share),
     is_control: variant.is_control,
     ruleset_version: variant.ruleset_version ?? "",
+    algorithmParams: "",
   }));
   if (!layerId.value && layersState.data.value.length > 0) {
     layerId.value = layersState.data.value[0]!.id;
@@ -227,6 +231,7 @@ function addVariant() {
     weight: "0",
     is_control: false,
     ruleset_version: "",
+    algorithmParams: "",
   });
 }
 
@@ -282,6 +287,17 @@ function validateForm(): { ok: true } | { ok: false; message: string } {
     }
     keys.add(key);
   }
+  for (const variant of variants.value) {
+    if (!variant.algorithmParams.trim()) continue;
+    try {
+      const parsed = JSON.parse(variant.algorithmParams) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, message: t("p2.experimentNew.algorithmParamsInvalid") };
+      }
+    } catch {
+      return { ok: false, message: t("p2.experimentNew.algorithmParamsInvalid") };
+    }
+  }
   const controls = variants.value.filter((variant) => variant.is_control).length;
   if (controls !== 1) {
     return { ok: false, message: t("experiments.new.validation.variantControlRequired") };
@@ -323,6 +339,9 @@ async function createExperiment() {
         weight: Number(variant.weight),
         is_control: Boolean(variant.is_control),
         ruleset_version: variant.ruleset_version.trim() || null,
+        ...(variant.algorithmParams.trim()
+          ? { algorithm_params: JSON.parse(variant.algorithmParams) as unknown }
+          : {}),
       })),
     };
     if (rulesetVersion.value.trim()) payload.ruleset_version = rulesetVersion.value.trim();
@@ -672,6 +691,16 @@ onMounted(() => {
               <span>{{ t("experiments.new.variantControlLabel") }}</span>
             </label>
           </div>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("p2.experimentNew.algorithmParamsLabel") }}</span>
+            <textarea
+              v-model="variant.algorithmParams"
+              class="sl-textarea"
+              rows="2"
+              :placeholder="t('p2.experimentNew.algorithmParamsPlaceholder')"
+              :data-test="`experiment-variant-algorithm-params-${index}`"
+            />
+          </label>
           <div class="sl-inline">
             <AppButton
               variant="danger"

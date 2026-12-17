@@ -128,6 +128,12 @@ export type RulePayload =
   | PinPayload
   | BlockPayload;
 
+export interface RuleConditions {
+  device?: string[];
+  category_l1?: string[];
+  user_segment?: string[];
+}
+
 export interface CompiledRule {
   rule_id: string;
   type: RuleType;
@@ -136,6 +142,7 @@ export interface CompiledRule {
   starts_at: string | null;
   expires_at: string | null;
   payload: RulePayload;
+  conditions?: RuleConditions;
 }
 
 export interface CompiledRulesetEnvelope {

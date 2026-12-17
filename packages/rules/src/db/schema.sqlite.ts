@@ -44,6 +44,8 @@ export const ruleItems = sqliteTable(
     matchPattern: text("match_pattern").notNull().default(""),
     priority: integer("priority").notNull().default(0),
     payloadJson: text("payload_json").notNull().default("{}"),
+    groupName: text("group_name"),
+    conditionsJson: text("conditions_json").notNull().default("{}"),
     startsAt: text("starts_at"),
     expiresAt: text("expires_at"),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),

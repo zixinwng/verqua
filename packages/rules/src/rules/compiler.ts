@@ -2,6 +2,7 @@ import type {
   CompiledRule,
   CompiledRulesetEnvelope,
   MatchMode,
+  RuleConditions,
   RulePayload,
   RuleType,
 } from "@verqua/shared";
@@ -26,6 +27,7 @@ export interface RuleSource {
   starts_at: string | null;
   expires_at: string | null;
   enabled: boolean;
+  conditions?: RuleConditions | null;
 }
 
 function unique(values: readonly string[] | undefined): string[] {
@@ -202,6 +204,9 @@ export function compileRule(source: RuleSource): CompiledRule {
     starts_at: source.starts_at,
     expires_at: source.expires_at,
     payload: compilePayload(source.type, source.payload) as RulePayload,
+    ...(source.conditions && Object.keys(source.conditions).length > 0
+      ? { conditions: source.conditions }
+      : {}),
   };
 }
 

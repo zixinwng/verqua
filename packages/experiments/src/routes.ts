@@ -90,6 +90,11 @@ function mapVariantInput(value: unknown): ExperimentVariantInput {
         ? { rulesetVersion: null }
         : {}),
     ...(value.payload !== undefined ? { payload: value.payload } : {}),
+    ...(value.algorithm_params !== undefined
+      ? { algorithm_params: value.algorithm_params }
+      : value.algorithmParams !== undefined
+        ? { algorithmParams: value.algorithmParams }
+        : {}),
   };
 }
 

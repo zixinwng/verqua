@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS "rule_items" (
   "match_pattern" text NOT NULL DEFAULT '',
   "priority" integer NOT NULL DEFAULT 0,
   "payload_json" text NOT NULL DEFAULT '{}',
+  "group_name" text,
+  "conditions_json" text NOT NULL DEFAULT '{}',
   "starts_at" text,
   "expires_at" text,
   "enabled" boolean NOT NULL DEFAULT true,

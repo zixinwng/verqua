@@ -508,6 +508,8 @@ export interface RuleItem {
   match: { mode: string; pattern: string };
   priority: number;
   payload: Record<string, unknown>;
+  group_name?: string | null;
+  conditions?: Record<string, string[]>;
   starts_at: string | null;
   expires_at: string | null;
   enabled: boolean;
@@ -665,6 +667,7 @@ export interface ExperimentVariant {
   is_control: boolean;
   ruleset_version: string | null;
   payload: unknown;
+  algorithm_params?: unknown;
   created_at: string;
 }
 
@@ -727,6 +730,7 @@ export interface AssignmentConfigVariant {
   is_control: boolean;
   ruleset_version: string | null;
   payload: unknown;
+  algorithm_params?: unknown;
 }
 
 export interface AssignmentConfigExperiment {
@@ -764,6 +768,7 @@ export interface ResolvedAssignment {
   bucket: number;
   ruleset_version: string | null;
   payload: Record<string, unknown> | null;
+  algorithm_params?: unknown;
   requires_server_resolve: boolean;
   source: "local" | "server";
 }
@@ -819,6 +824,30 @@ export type ExperimentConclusionDecision =
   | "investigate"
   | "investigate_relevance";
 
+export interface ExperimentSegmentMetrics {
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  ctr: number;
+  first_click_mrr: number;
+  rewrite_rate: number;
+  p95_latency_ms: number | null;
+}
+
+export interface ExperimentSegmentBreakdownRow extends ExperimentSegmentMetrics {
+  variant_key: string;
+  query_bucket: "head" | "torso" | "tail";
+}
+
+export interface ExperimentSrmReport {
+  chi2: number;
+  p_value: number;
+  breached: boolean;
+  df?: number;
+  total_exposures?: number;
+  expected?: Record<string, number>;
+}
+
 export interface ExperimentReport {
   experiment_id: string;
   name: string;
@@ -828,10 +857,19 @@ export interface ExperimentReport {
     variant_key: string;
     is_control: boolean;
     ruleset_version: string | null;
+    algorithm_params?: unknown;
+    exposures?: number;
+    first_click_mrr?: number;
+    rewrite_rate?: number;
+    p95_latency_ms?: number | null;
+    segments?: Record<"head" | "torso" | "tail", ExperimentSegmentMetrics>;
   }>;
   ctr: ExperimentMetricReport;
   conversion_rate: ExperimentMetricReport;
   guardrail_zero_result: ExperimentZeroResultGuardrail | null;
+  segment_breakdown?: ExperimentSegmentBreakdownRow[];
+  segments?: ExperimentSegmentBreakdownRow[];
+  srm?: ExperimentSrmReport;
   alerts: ExperimentAlert[];
   suggested_conclusion: {
     type: ExperimentConclusionDecision;
@@ -1212,4 +1250,42 @@ export interface QcSummary {
   agreed_count: number;
   agreement_rate: number;
   disagreements: QcDisagreement[];
+}
+
+
+export interface RuleDiagnosticItem {
+  id: string;
+  rule_id: string;
+  type: string;
+  match_mode: string;
+  match_pattern: string;
+  priority: number;
+  group_name: string | null;
+  expires_at?: string | null;
+  reason?: string;
+  shadowed_by?: string;
+}
+
+export interface RuleDiagnostics {
+  ruleset_id: string;
+  expired_rules: RuleDiagnosticItem[];
+  shadowed_rules: RuleDiagnosticItem[];
+  disabled_rules: RuleDiagnosticItem[];
+  summary: {
+    total_rules: number;
+    expired_count: number;
+    shadowed_count: number;
+    disabled_count: number;
+    healthy: boolean;
+  };
+}
+
+export interface BlocklistImpactResult {
+  project_id: string | null;
+  dimension: string;
+  value: string;
+  match_mode: "exact" | "contains";
+  matched_queries: number;
+  estimated_daily_pv: number;
+  sample_queries: string[];
 }

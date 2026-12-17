@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS "exp_variants" (
   "is_control" boolean NOT NULL DEFAULT false,
   "ruleset_version" text,
   "payload" text NOT NULL DEFAULT '{}',
+  "algorithm_params_json" text NOT NULL DEFAULT '{}',
   "created_at" text NOT NULL
 );
 --> statement-breakpoint
@@ -75,6 +76,10 @@ CREATE TABLE IF NOT EXISTS "exp_events" (
   "item_id" text,
   "result_count" integer,
   "took_ms" integer,
+  "first_click_rank" integer,
+  "latency_ms" real,
+  "rewritten" integer,
+  "query_bucket" text,
   "props" text NOT NULL DEFAULT '{}',
   "context" text NOT NULL DEFAULT '{}',
   "occurred_at" text NOT NULL,

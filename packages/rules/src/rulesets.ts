@@ -101,9 +101,9 @@ export async function addRule(
   await runtime.db.run(
     `INSERT INTO rule_items (
        id, tenant_id, ruleset_id, type, match_mode, match_pattern, priority,
-       payload_json, starts_at, expires_at, enabled, source_cluster_id, source_case_id,
-       created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       payload_json, group_name, conditions_json, starts_at, expires_at, enabled,
+       source_cluster_id, source_case_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       tenantId,
@@ -113,6 +113,8 @@ export async function addRule(
       input.match.pattern,
       input.priority,
       JSON.stringify(input.payload),
+      input.group_name,
+      JSON.stringify(input.conditions ?? {}),
       input.starts_at,
       input.expires_at,
       input.enabled,

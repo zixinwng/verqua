@@ -33,6 +33,7 @@ export interface ExperimentVariantRow {
   is_control: boolean;
   ruleset_version: string | null;
   payload: string;
+  algorithm_params_json?: string;
   created_at: string;
 }
 
@@ -71,6 +72,7 @@ export interface ExperimentVariant {
   is_control: boolean;
   ruleset_version: string | null;
   payload: unknown;
+  algorithm_params: unknown;
   created_at: string;
 }
 
@@ -105,6 +107,7 @@ function serializeVariant(row: RawVariantRow): ExperimentVariant {
     is_control: Boolean(row.is_control),
     ruleset_version: row.ruleset_version,
     payload: safeParse(row.payload, {}),
+    algorithm_params: safeParse(row.algorithm_params_json ?? "{}", {}),
     created_at: row.created_at,
   };
 }
@@ -194,7 +197,7 @@ async function loadVariants(
   experimentId: string,
 ): Promise<ExperimentVariant[]> {
   const rows = await db.all<RawVariantRow>(
-    `SELECT id, experiment_id, variant_key, name, sub_start, sub_end, is_control, ruleset_version, payload, created_at
+    `SELECT id, experiment_id, variant_key, name, sub_start, sub_end, is_control, ruleset_version, payload, algorithm_params_json, created_at
      FROM exp_variants WHERE experiment_id = ? ORDER BY sub_start ASC, id ASC`,
     [experimentId],
   );
@@ -271,6 +274,8 @@ export interface ExperimentVariantInput {
   rulesetVersion?: string | null;
   ruleset_version?: string | null;
   payload?: unknown;
+  algorithmParams?: unknown;
+  algorithm_params?: unknown;
 }
 
 export interface CreateExperimentInput {
@@ -420,6 +425,7 @@ export async function createExperiment(
       isControl: Boolean(variant.isControl ?? variant.is_control),
       rulesetVersion: variant.rulesetVersion ?? variant.ruleset_version ?? null,
       payload: variant.payload ?? {},
+      algorithmParams: variant.algorithmParams ?? variant.algorithm_params ?? {},
     };
   });
   const keys = new Set(normalizedVariants.map((variant) => variant.variantKey));
@@ -547,12 +553,13 @@ export async function createExperiment(
       is_control: variant.isControl,
       ruleset_version: variant.rulesetVersion,
       payload: JSON.stringify(variant.payload ?? {}),
+      algorithm_params_json: JSON.stringify(variant.algorithmParams ?? {}),
       created_at: now,
     };
     await db.run(
       `INSERT INTO exp_variants
-        (id, experiment_id, variant_key, name, sub_start, sub_end, is_control, ruleset_version, payload, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, experiment_id, variant_key, name, sub_start, sub_end, is_control, ruleset_version, payload, algorithm_params_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         variantRow.id,
         variantRow.experiment_id,
@@ -563,6 +570,7 @@ export async function createExperiment(
         variantRow.is_control,
         variantRow.ruleset_version,
         variantRow.payload,
+        variantRow.algorithm_params_json ?? "{}",
         variantRow.created_at,
       ],
     );
@@ -603,6 +611,7 @@ export interface AssignmentConfigVariant {
   is_control: boolean;
   ruleset_version: string | null;
   payload: unknown;
+  algorithm_params: unknown;
 }
 
 export interface AssignmentConfigExperiment {
@@ -699,6 +708,7 @@ export async function compileAssignmentConfig(
         is_control: variant.is_control,
         ruleset_version: variant.ruleset_version,
         payload: variant.payload,
+        algorithm_params: variant.algorithm_params ?? {},
       })),
     });
   }
@@ -739,6 +749,7 @@ export interface LocalAssignment {
   bucket: number;
   ruleset_version: string | null;
   payload: unknown | null;
+  algorithm_params: unknown | null;
   requires_server_resolve: boolean;
   source: "local" | "server";
 }
@@ -837,6 +848,7 @@ export function resolveAssignment(
       bucket,
       ruleset_version: variant.ruleset_version ?? null,
       payload: variant.payload ?? null,
+      algorithm_params: variant.algorithm_params ?? null,
       requires_server_resolve: Boolean(experiment.requires_server_resolve),
       source: "local",
     };
@@ -955,6 +967,7 @@ export function resolveServerAssignment(
       bucket,
       ruleset_version: variant.ruleset_version ?? null,
       payload: variant.payload ?? null,
+      algorithm_params: variant.algorithm_params ?? null,
       requires_server_resolve: Boolean(experiment.requires_server_resolve),
       source: "server",
     };

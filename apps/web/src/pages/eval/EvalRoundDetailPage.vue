@@ -34,8 +34,8 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
-import WorkflowGuide, { type WorkflowStageItem } from "../../ui-kit/WorkflowGuide.vue";
-import type { CascadeStage, StatusTone } from "../../ui-kit/types";
+import WorkflowGuide from "../../ui-kit/WorkflowGuide.vue";
+import type { CascadeStage, StatusTone, WorkflowStageItem } from "../../ui-kit/types";
 import {
   JUDGMENT_SOURCES,
   computeRoundMetrics,

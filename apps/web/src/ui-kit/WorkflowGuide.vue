@@ -1,9 +1,5 @@
 <script setup lang="ts">
-export interface WorkflowStageItem {
-  key: string;
-  label: string;
-  status: "done" | "current" | "upcoming";
-}
+import type { WorkflowStageItem } from "./types";
 
 defineProps<{
   stages: WorkflowStageItem[];

@@ -81,6 +81,10 @@ interface NormalizedEvent {
   itemId: string | null;
   resultCount: number | null;
   tookMs: number | null;
+  firstClickRank: number | null;
+  latencyMs: number | null;
+  rewritten: number | null;
+  queryBucket: string | null;
   props: Record<string, unknown>;
   context: Record<string, unknown>;
   occurredAt: string;
@@ -115,7 +119,17 @@ function validateEvent(raw: unknown, nowIso: string): EventValidation {
   const context: Record<string, unknown> = isRecord(raw.context)
     ? { ...raw.context }
     : {};
-  for (const key of ["result_count", "took_ms", "rank", "item_id", "policy_blocked"]) {
+  for (const key of [
+    "result_count",
+    "took_ms",
+    "rank",
+    "item_id",
+    "policy_blocked",
+    "first_click_rank",
+    "latency_ms",
+    "rewritten",
+    "query_bucket",
+  ]) {
     if (raw[key] !== undefined && props[key] === undefined) props[key] = raw[key];
   }
   for (const key of ["query_hash", "trace_id"]) {
@@ -187,6 +201,40 @@ function validateEvent(raw: unknown, nowIso: string): EventValidation {
   ) {
     return { ok: false, reason: "invalid_zero_result_props" };
   }
+  const firstClickRankRaw = props.first_click_rank;
+  if (firstClickRankRaw !== undefined && firstClickRankRaw !== null) {
+    if (
+      typeof firstClickRankRaw !== "number" ||
+      !Number.isSafeInteger(firstClickRankRaw) ||
+      firstClickRankRaw < 0
+    ) {
+      return { ok: false, reason: "invalid_first_click_rank" };
+    }
+  }
+  const latencyMsRaw = props.latency_ms;
+  if (latencyMsRaw !== undefined && latencyMsRaw !== null) {
+    if (typeof latencyMsRaw !== "number" || !Number.isFinite(latencyMsRaw) || latencyMsRaw < 0) {
+      return { ok: false, reason: "invalid_latency_ms" };
+    }
+  }
+  const rewrittenRaw = props.rewritten;
+  let rewritten: number | null = null;
+  if (rewrittenRaw !== undefined && rewrittenRaw !== null) {
+    if (typeof rewrittenRaw === "boolean") rewritten = rewrittenRaw ? 1 : 0;
+    else if (rewrittenRaw === 0 || rewrittenRaw === 1) rewritten = rewrittenRaw;
+    else return { ok: false, reason: "invalid_rewritten" };
+  }
+  const queryBucketRaw = props.query_bucket;
+  let queryBucket: string | null = null;
+  if (queryBucketRaw !== undefined && queryBucketRaw !== null) {
+    if (
+      typeof queryBucketRaw !== "string" ||
+      !["head", "torso", "tail"].includes(queryBucketRaw)
+    ) {
+      return { ok: false, reason: "invalid_query_bucket" };
+    }
+    queryBucket = queryBucketRaw;
+  }
   const itemId = nonEmptyString(props.item_id) ?? null;
   if (eventName === "click" || eventName === "conversion") {
     const hasTrace = traceId !== null;
@@ -225,6 +273,16 @@ function validateEvent(raw: unknown, nowIso: string): EventValidation {
       itemId,
       resultCount: optionalInteger(props.result_count) ?? null,
       tookMs: typeof props.took_ms === "number" ? props.took_ms : null,
+      firstClickRank:
+        typeof firstClickRankRaw === "number" && firstClickRankRaw >= 1
+          ? firstClickRankRaw
+          : null,
+      latencyMs:
+        typeof latencyMsRaw === "number" && Number.isFinite(latencyMsRaw)
+          ? latencyMsRaw
+          : null,
+      rewritten,
+      queryBucket,
       props,
       context,
       occurredAt,
@@ -429,8 +487,8 @@ export async function ingestEvents(
     try {
       await db.run(
         `INSERT INTO exp_events
-          (id, tenant_id, project_id, experiment_id, variant_key, event_name, unit_id, event_id, config_version, ruleset_version, query_hash, trace_id, rank, item_id, result_count, took_ms, props, context, occurred_at, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, tenant_id, project_id, experiment_id, variant_key, event_name, unit_id, event_id, config_version, ruleset_version, query_hash, trace_id, rank, item_id, result_count, took_ms, first_click_rank, latency_ms, rewritten, query_bucket, props, context, occurred_at, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           randomId("expev"),
           tenantId,
@@ -448,6 +506,10 @@ export async function ingestEvents(
           event.itemId,
           event.resultCount,
           event.tookMs,
+          event.firstClickRank,
+          event.latencyMs,
+          event.rewritten,
+          event.queryBucket,
           JSON.stringify(event.props),
           JSON.stringify(event.context),
           event.occurredAt,

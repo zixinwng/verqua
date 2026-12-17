@@ -44,6 +44,8 @@ export interface RuleItemRow {
   match_pattern: string;
   priority: number;
   payload_json: string;
+  group_name?: string | null;
+  conditions_json?: string;
   starts_at: string | null;
   expires_at: string | null;
   enabled: number | boolean;
@@ -162,6 +164,7 @@ export function safeJson<T>(raw: string | null | undefined, fallback: T): T {
 
 export function rowToRuleSource(row: RuleItemRow): RuleSource {
   const payload = safeJson<AuthoringPayload>(row.payload_json, {} as AuthoringPayload);
+  const conditions = safeJson<Record<string, string[]>>(row.conditions_json, {});
   return {
     id: row.id,
     type: row.type,
@@ -172,6 +175,7 @@ export function rowToRuleSource(row: RuleItemRow): RuleSource {
     starts_at: row.starts_at,
     expires_at: row.expires_at,
     enabled: Boolean(row.enabled),
+    ...(conditions && Object.keys(conditions).length > 0 ? { conditions } : {}),
   };
 }
 
@@ -190,6 +194,7 @@ export function rowToConflictRule(row: RuleItemRow) {
 }
 
 export function serializeRuleItem(row: RuleItemRow) {
+  const conditions = safeJson<Record<string, string[]>>(row.conditions_json, {});
   return {
     id: row.id,
     ruleset_id: row.ruleset_id,
@@ -197,6 +202,8 @@ export function serializeRuleItem(row: RuleItemRow) {
     match: { mode: row.match_mode, pattern: row.match_pattern },
     priority: Number(row.priority ?? 0),
     payload: safeJson<AuthoringPayload>(row.payload_json, {} as AuthoringPayload),
+    group_name: row.group_name ?? null,
+    conditions: conditions && typeof conditions === "object" ? conditions : {},
     starts_at: row.starts_at,
     expires_at: row.expires_at,
     enabled: Boolean(row.enabled),
@@ -350,5 +357,7 @@ export function toRuleInputFromStored(
     enabled: true,
     source_cluster_id: sourceClusterId ?? null,
     source_case_id: rule.source_case_id,
+    group_name: null,
+    conditions: {},
   };
 }

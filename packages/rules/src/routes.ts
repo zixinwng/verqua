@@ -109,6 +109,11 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     return c.json(created, 201);
   });
 
+  app.get("/rulesets/:id/diagnostics", async (c) => {
+    const result = await service.diagnoseRuleset(tenantIdOf(c), c.req.param("id"));
+    return c.json(result);
+  });
+
   app.get("/rulesets/:id/rules", async (c) => {
     const items = await service.listRules(tenantIdOf(c), c.req.param("id"));
     return c.json({ items });
@@ -256,6 +261,26 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     return c.json(envelope);
   });
 
+  app.post("/blocklist/impact", async (c) => {
+    const body = await readJson(c);
+    if (typeof body.dimension !== "string" || typeof body.value !== "string") {
+      throw new RulesError(422, "invalid_params", "dimension and value are required");
+    }
+    const result = await service.estimateBlocklistImpact(tenantIdOf(c), {
+      ...(body.project_id === null
+        ? { project_id: null }
+        : typeof body.project_id === "string"
+          ? { project_id: body.project_id }
+          : {}),
+      dimension: body.dimension,
+      value: body.value,
+      ...(body.match_mode === "exact" || body.match_mode === "contains"
+        ? { match_mode: body.match_mode }
+        : {}),
+    });
+    return c.json(result);
+  });
+
   app.post("/blocklist/entries", async (c) => {
     const body = await readJson(c);
     const scope = body.scope === "org" ? "org" : body.scope === "project" ? "project" : undefined;
@@ -303,6 +328,9 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
             starts_at: parsed.starts_at,
             expires_at: parsed.expires_at,
             enabled: parsed.enabled,
+            ...(Object.keys(parsed.conditions ?? {}).length > 0
+              ? { conditions: parsed.conditions }
+              : {}),
           } satisfies RuleSourceType;
         }
         return entry as unknown as RuleSourceType;

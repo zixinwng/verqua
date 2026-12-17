@@ -1,4 +1,4 @@
-import type { MatchMode, RuleType } from "@verqua/shared";
+import type { MatchMode, RuleConditions, RuleType } from "@verqua/shared";
 import { inspectRegex } from "@verqua/runtime";
 import { RulesError } from "../errors.js";
 
@@ -89,6 +89,8 @@ export interface RuleInput {
   enabled: boolean;
   source_cluster_id: string | null;
   source_case_id: string | null;
+  group_name: string | null;
+  conditions: RuleConditions;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -437,6 +439,34 @@ export function parseRuleInput(raw: unknown): RuleInput {
       ? raw.source_case_id.trim()
       : null;
   const payload = parseAuthoringPayload(type, raw.payload);
+  const groupName =
+    typeof raw.group_name === "string" && raw.group_name.trim() !== ""
+      ? raw.group_name.trim().slice(0, 120)
+      : null;
+  let rawConditions: unknown = raw.conditions ?? raw.conditions_json;
+  if (typeof rawConditions === "string") {
+    try {
+      rawConditions = JSON.parse(rawConditions) as unknown;
+    } catch {
+      throw invalid("conditions must be a JSON object");
+    }
+  }
+  const conditions: RuleConditions = {};
+  if (rawConditions !== undefined && rawConditions !== null) {
+    if (!isRecord(rawConditions)) throw invalid("conditions must be an object");
+    for (const field of ["device", "category_l1", "user_segment"] as const) {
+      const value = rawConditions[field];
+      if (value === undefined || value === null) continue;
+      if (
+        !Array.isArray(value) ||
+        value.some((entry) => typeof entry !== "string" || entry.trim() === "")
+      ) {
+        throw invalid(`conditions.${field} must be an array of non-empty strings`);
+      }
+      const normalized = value.map((entry) => (entry as string).trim());
+      if (normalized.length > 0) conditions[field] = normalized;
+    }
+  }
   return {
     type,
     match: { mode: mode as MatchMode, pattern },
@@ -447,6 +477,8 @@ export function parseRuleInput(raw: unknown): RuleInput {
     enabled: raw.enabled === undefined ? true : (raw.enabled as boolean),
     source_cluster_id: sourceClusterId,
     source_case_id: sourceCaseId,
+    group_name: groupName,
+    conditions,
   };
 }
 

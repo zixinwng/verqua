@@ -83,6 +83,7 @@ export const expVariants = sqliteTable(
     isControl: integer("is_control", { mode: "boolean" }).notNull().default(false),
     rulesetVersion: text("ruleset_version"),
     payload: text("payload").notNull().default("{}"),
+    algorithmParamsJson: text("algorithm_params_json").notNull().default("{}"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
@@ -113,6 +114,10 @@ export const expEvents = sqliteTable(
     itemId: text("item_id"),
     resultCount: integer("result_count"),
     tookMs: integer("took_ms"),
+    firstClickRank: integer("first_click_rank"),
+    latencyMs: real("latency_ms"),
+    rewritten: integer("rewritten"),
+    queryBucket: text("query_bucket"),
     props: text("props").notNull().default("{}"),
     context: text("context").notNull().default("{}"),
     occurredAt: text("occurred_at").notNull(),

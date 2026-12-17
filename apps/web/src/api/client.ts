@@ -40,6 +40,8 @@ import type {
   MeResponse,
   OutboundWebhook,
   RuleBlocklistEnvelope,
+  RuleDiagnostics,
+  BlocklistImpactResult,
   RuleItem,
   RuleRelease,
   RuleSet,
@@ -961,6 +963,8 @@ export interface RuleInputBody {
   match: { mode: string; pattern: string };
   priority?: number;
   payload: Record<string, unknown>;
+  group_name?: string | null;
+  conditions?: Record<string, string[]>;
   starts_at?: string | null;
   expires_at?: string | null;
   enabled?: boolean;
@@ -980,6 +984,25 @@ export const rulesApi = {
   },
   addRule(rulesetId: string, body: RuleInputBody) {
     return apiRequest<RuleItem>(`/api/rules/rulesets/${seg(rulesetId)}/rules`, {
+      method: "POST",
+      body,
+    });
+  },
+  getRulesetDiagnostics(rulesetId: string) {
+    return apiRequest<RuleDiagnostics>(
+      `/api/rules/rulesets/${seg(rulesetId)}/diagnostics`,
+    );
+  },
+  diagnoseRuleset(rulesetId: string) {
+    return rulesApi.getRulesetDiagnostics(rulesetId);
+  },
+  estimateBlocklistImpact(body: {
+    project_id?: string | null;
+    dimension: string;
+    value: string;
+    match_mode?: "exact" | "contains";
+  }) {
+    return apiRequest<BlocklistImpactResult>("/api/rules/blocklist/impact", {
       method: "POST",
       body,
     });

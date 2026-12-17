@@ -21,8 +21,8 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
-import WorkflowGuide, { type WorkflowStageItem } from "../../ui-kit/WorkflowGuide.vue";
-import type { StatusTone } from "../../ui-kit/types";
+import WorkflowGuide from "../../ui-kit/WorkflowGuide.vue";
+import type { StatusTone, WorkflowStageItem } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();

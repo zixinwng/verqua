@@ -46,6 +46,12 @@ export interface DemoNoticeCopy {
   exitLabel: string;
 }
 
+export interface WorkflowStageItem {
+  key: string;
+  label: string;
+  status: "done" | "current" | "upcoming";
+}
+
 export interface CascadeStage {
   key?: string;
   label: string;

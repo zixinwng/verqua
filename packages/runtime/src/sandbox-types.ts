@@ -1,4 +1,4 @@
-import type { MatchMode, RuleType } from "@verqua/shared";
+import type { MatchMode, RuleConditions, RuleType } from "@verqua/shared";
 
 export interface SandboxSearchRequest {
   query: string;
@@ -45,6 +45,7 @@ export interface SandboxCompiledRule {
   starts_at: string | null;
   expires_at: string | null;
   payload: Record<string, unknown>;
+  conditions?: RuleConditions;
 }
 
 export interface SandboxCompiledRulesetEnvelope {
