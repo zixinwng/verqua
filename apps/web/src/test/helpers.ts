@@ -110,5 +110,27 @@ export const defaultMockHandler = (url: string): MockRoute => {
       body: { id: "tenant-1", slug: "demo", name: "演示租户", enabled_modules: [...ALL_MODULES] },
     };
   }
+  if (url.includes("/api/platform/projects")) {
+    return {
+      body: {
+        items: [
+          {
+            id: "proj_demo_main",
+            tenant_id: "tenant-1",
+            slug: "main-search",
+            name: "主搜",
+            description: "默认搜索项目",
+            primary_connector_id: "con_demo_main",
+            staging_connector_id: null,
+            field_mapping: {},
+            status: "active",
+            is_default: true,
+            created_at: "2026-12-16T00:00:00.000Z",
+            updated_at: "2026-12-16T00:00:00.000Z",
+          },
+        ],
+      },
+    };
+  }
   return { body: { items: [] } };
 };

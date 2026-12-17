@@ -13,6 +13,9 @@ import type {
   Connector,
   ConnectorTestResult,
   CreateApiTokenResponse,
+  CreateSearchProjectBody,
+  SearchProject,
+  UpdateSearchProjectBody,
   DeliveryRulesetSummary,
   EvalAiInsights,
   EvalGateRun,
@@ -213,6 +216,38 @@ export const platformApi = {
     });
   },
 
+  async listProjects(query: { status?: "active" | "archived" } = {}) {
+    return unwrapItems<SearchProject>(
+      await apiRequest<ListResponse<SearchProject>>("/api/platform/projects", { query }),
+    );
+  },
+  async getProject(id: string) {
+    return unwrapItem<SearchProject>(
+      await apiRequest<{ item: SearchProject }>(`/api/platform/projects/${seg(id)}`),
+    );
+  },
+  async createProject(body: CreateSearchProjectBody) {
+    return unwrapItem<SearchProject>(
+      await apiRequest<{ item: SearchProject }>("/api/platform/projects", {
+        method: "POST",
+        body,
+      }),
+    );
+  },
+  async updateProject(id: string, body: UpdateSearchProjectBody) {
+    return unwrapItem<SearchProject>(
+      await apiRequest<{ item: SearchProject }>(`/api/platform/projects/${seg(id)}`, {
+        method: "PATCH",
+        body,
+      }),
+    );
+  },
+  deleteProject(id: string) {
+    return apiRequest<{ id: string; deleted: boolean }>(`/api/platform/projects/${seg(id)}`, {
+      method: "DELETE",
+    });
+  },
+
   async listConnectors() {
     return unwrapItems<Connector>(await apiRequest<ListResponse<Connector>>("/api/platform/connectors"));
   },
@@ -384,22 +419,29 @@ export interface CreateEvalProjectBody {
 export interface CreateEvalRoundBody {
   name: string;
   mode?: string;
+  source_mode?: "connector" | "manual";
+  env?: "primary" | "staging";
+  connector_id?: string | null;
+  top_k?: number;
   config?: Record<string, unknown>;
   status?: EvalRound["status"];
-  queries: Array<{
-    query: string;
-    category?: string | null;
-    daily_pv?: number | null;
-    items?: Array<{
-      item_id: string;
-      title: string;
-      category?: string | null;
-      image_url?: string | null;
-      price?: string | number | null;
-      attrs?: unknown;
-      rank: number;
-    }>;
-  }>;
+  queries: Array<
+    | string
+    | {
+        query: string;
+        category?: string | null;
+        daily_pv?: number | null;
+        items?: Array<{
+          item_id: string;
+          title: string;
+          category?: string | null;
+          image_url?: string | null;
+          price?: string | number | null;
+          attrs?: unknown;
+          rank: number;
+        }>;
+      }
+  >;
 }
 
 export const evalApi = {
@@ -599,6 +641,7 @@ export const casesApi = {
   },
   async listClusters(
     query: {
+      project_id?: string;
       status?: string;
       attention?: string | number | boolean;
       queue?: string;
@@ -704,10 +747,10 @@ export interface RuleInputBody {
 }
 
 export const rulesApi = {
-  async listRulesets() {
-    return unwrapItems<RuleSet>(await apiRequest("/api/rules/rulesets"));
+  async listRulesets(query: { project_id?: string } = {}) {
+    return unwrapItems<RuleSet>(await apiRequest("/api/rules/rulesets", { query }));
   },
-  createRuleset(body: { name: string; slug?: string }) {
+  createRuleset(body: { project_id?: string; name: string; slug?: string }) {
     return apiRequest<RuleSet>("/api/rules/rulesets", { method: "POST", body });
   },
   async listRules(rulesetId: string) {
@@ -775,20 +818,31 @@ export const rulesApi = {
       { method: "POST", body: { reason } },
     );
   },
-  getActiveBlocklist() {
-    return apiRequest<RuleBlocklistEnvelope>("/api/rules/blocklist/active");
+  getActiveBlocklist(query: { project_id?: string | null } = {}) {
+    return apiRequest<RuleBlocklistEnvelope>("/api/rules/blocklist/active", {
+      query: query.project_id ? { project_id: query.project_id } : undefined,
+    });
   },
-  addBlocklistEntries(entries: unknown[]) {
+  addBlocklistEntries(
+    entries: unknown[],
+    options: { project_id?: string | null } = {},
+  ) {
     return apiRequest<{
       blocklist_version: string;
       envelope: RuleBlocklistEnvelope;
       entry_ids: string[];
     }>("/api/rules/blocklist/entries", {
       method: "POST",
-      body: { entries },
+      body: {
+        ...(options.project_id !== undefined ? { project_id: options.project_id } : {}),
+        entries,
+      },
     });
   },
   previewSandbox(body: {
+    project_id?: string;
+    env?: "primary" | "staging";
+    connector_id?: string;
     query: string;
     rules?: RuleInputBody[];
     ruleset_id?: string;
@@ -900,13 +954,13 @@ export const rulesApi = {
 /* ------------------------------------------------------------------ */
 
 export const experimentsApi = {
-  async listLayers() {
-    return unwrapItems<ExperimentLayer>(await apiRequest("/api/experiments/layers"));
+  async listLayers(query: { project_id?: string } = {}) {
+    return unwrapItems<ExperimentLayer>(await apiRequest("/api/experiments/layers", { query }));
   },
-  createLayer(body: { name: string; description?: string; salt?: string }) {
+  createLayer(body: { project_id?: string; name: string; description?: string; salt?: string }) {
     return apiRequest<ExperimentLayer>("/api/experiments/layers", { method: "POST", body });
   },
-  async listExperiments(query: { layer_id?: string } = {}) {
+  async listExperiments(query: { project_id?: string; layer_id?: string } = {}) {
     return unwrapItems<Experiment>(await apiRequest("/api/experiments/experiments", { query }));
   },
   createExperiment(body: Record<string, unknown>) {

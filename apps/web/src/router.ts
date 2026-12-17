@@ -33,6 +33,7 @@ import ExperimentsNewPage from "./pages/experiments/ExperimentsNewPage.vue";
 import ExperimentsDetailPage from "./pages/experiments/ExperimentsDetailPage.vue";
 import ExperimentsGuardrailsPage from "./pages/experiments/ExperimentsGuardrailsPage.vue";
 import AdminModulesPage from "./pages/admin/AdminModulesPage.vue";
+import AdminProjectsPage from "./pages/admin/AdminProjectsPage.vue";
 import AdminConnectorsPage from "./pages/admin/AdminConnectorsPage.vue";
 import AdminLlmPage from "./pages/admin/AdminLlmPage.vue";
 import AdminTokensPage from "./pages/admin/AdminTokensPage.vue";
@@ -68,6 +69,12 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "eval/projects",
           name: "eval-projects",
+          component: EvalProjectsPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/settings",
+          name: "eval-settings",
           component: EvalProjectsPage,
           meta: { module: "eval" },
         },
@@ -165,6 +172,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "admin/modules",
           name: "admin-modules",
           component: AdminModulesPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/projects",
+          name: "admin-projects",
+          component: AdminProjectsPage,
           meta: { admin: true },
         },
         {

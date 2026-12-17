@@ -8,10 +8,11 @@ import {
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { casesApi, type CaseCluster } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -23,6 +24,7 @@ import { formatTime } from "../../utils/format";
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const projectStore = useProjectStore();
 
 const QUEUES = [
   "all",
@@ -48,6 +50,7 @@ const tableRef = ref<{ clearSelection: () => void } | null>(null);
 const state = useAsyncData(
   () =>
     casesApi.listClusters({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
       ...(filters.queue && filters.queue !== "all" ? { queue: filters.queue } : {}),
       ...(filters.status ? { status: filters.status } : {}),
       sort: filters.sort,
@@ -55,6 +58,14 @@ const state = useAsyncData(
       offset: (page.value - 1) * pageSize,
     }),
   [] as CaseCluster[],
+);
+
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    page.value = 1;
+    void state.run();
+  },
 );
 
 const total = computed(() => {

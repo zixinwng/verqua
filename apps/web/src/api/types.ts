@@ -101,6 +101,42 @@ export interface ConnectorTestResult {
   error?: string;
 }
 
+export interface SearchProject {
+  id: string;
+  tenant_id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  primary_connector_id: string | null;
+  staging_connector_id: string | null;
+  field_mapping: Record<string, unknown>;
+  status: "active" | "archived";
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateSearchProjectBody {
+  slug: string;
+  name: string;
+  description?: string | null;
+  primary_connector_id?: string | null;
+  staging_connector_id?: string | null;
+  field_mapping?: Record<string, unknown>;
+  status?: "active" | "archived";
+  is_default?: boolean;
+}
+
+export interface UpdateSearchProjectBody {
+  name?: string;
+  description?: string | null;
+  primary_connector_id?: string | null;
+  staging_connector_id?: string | null;
+  field_mapping?: Record<string, unknown>;
+  status?: "active" | "archived";
+  is_default?: boolean;
+}
+
 export interface LlmProvider {
   id: string;
   name: string;
@@ -550,6 +586,7 @@ export interface SandboxPreviewResult {
   blocklist: RuleBlocklistEnvelope;
   conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
   result: Record<string, unknown>;
+  connector?: { id: string; name: string; type: string };
 }
 
 export interface RuleSuggestion {

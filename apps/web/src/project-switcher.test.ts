@@ -1,0 +1,188 @@
+import { flushPromises } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useProjectStore } from "./stores/project";
+import {
+  createTestApp,
+  defaultMockHandler,
+  installFetchMock,
+  mountAt,
+} from "./test/helpers";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const PROJECTS_FIXTURE = [
+  {
+    id: "proj_main",
+    tenant_id: "tenant-1",
+    slug: "main-search",
+    name: "主搜",
+    description: null,
+    primary_connector_id: "con_1",
+    staging_connector_id: "con_2",
+    field_mapping: {},
+    status: "active",
+    is_default: true,
+    created_at: "2026-12-16T00:00:00.000Z",
+    updated_at: "2026-12-16T00:00:00.000Z",
+  },
+  {
+    id: "proj_shop",
+    tenant_id: "tenant-1",
+    slug: "shop-search",
+    name: "商家搜索",
+    description: null,
+    primary_connector_id: "con_1",
+    staging_connector_id: null,
+    field_mapping: {},
+    status: "active",
+    is_default: false,
+    created_at: "2026-12-16T00:00:00.000Z",
+    updated_at: "2026-12-16T00:00:00.000Z",
+  },
+];
+
+describe("Global Project Switcher & Project-Scoped Pages", () => {
+  it("renders top-bar project switcher, switches activeProjectId, and shows org badge on admin", async () => {
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/projects")) {
+        return { body: { items: PROJECTS_FIXTURE } };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview");
+    await flushPromises();
+
+    const store = useProjectStore(ctx.pinia);
+    expect(store.activeProjectId).toBe("proj_main");
+
+    const switcher = wrapper.find('[data-test="project-switcher"]');
+    expect(switcher.exists()).toBe(true);
+    await switcher.setValue("proj_shop");
+    await flushPromises();
+    expect(store.activeProjectId).toBe("proj_shop");
+    expect(wrapper.find('[data-test="admin-org-badge"]').exists()).toBe(false);
+
+    await ctx.router.push("/admin/projects");
+    await flushPromises();
+    expect(wrapper.find('[data-test="admin-org-badge"]').exists()).toBe(true);
+  });
+
+  it("creates a project in /admin/projects", async () => {
+    let createdPayload: Record<string, unknown> | null = null;
+    installFetchMock((url, init) => {
+      if (url.startsWith("/api/platform/projects") && init.method === "POST") {
+        createdPayload = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return {
+          status: 201,
+          body: {
+            item: {
+              ...PROJECTS_FIXTURE[0],
+              id: "proj_new",
+              slug: String(createdPayload.slug),
+              name: String(createdPayload.name),
+              is_default: false,
+            },
+          },
+        };
+      }
+      if (url.startsWith("/api/platform/projects")) {
+        return { body: { items: PROJECTS_FIXTURE } };
+      }
+      if (url.startsWith("/api/platform/connectors")) {
+        return {
+          body: {
+            items: [{ id: "con_1", name: "Main Demo", type: "demo", config: {}, is_default: true, has_secret: false, created_at: "", updated_at: "" }],
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/admin/projects");
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="admin-projects-page"]').exists()).toBe(true);
+    await wrapper.find('[data-test="admin-project-create-open"]').trigger("click");
+    await flushPromises();
+    await wrapper.find('[data-test="admin-project-name"]').setValue("商品搜索");
+    await wrapper.find('[data-test="admin-project-slug"]').setValue("item-search");
+    await wrapper.find('[data-test="admin-project-save"]').trigger("click");
+    await flushPromises();
+
+    expect(createdPayload).toMatchObject({ name: "商品搜索", slug: "item-search" });
+  });
+
+  it("passes project_id and env in RulesSandboxPage and renders connector badge", async () => {
+    let previewBody: Record<string, unknown> | null = null;
+    installFetchMock((url, init) => {
+      if (url.startsWith("/api/platform/projects")) {
+        return { body: { items: PROJECTS_FIXTURE } };
+      }
+      if (url.startsWith("/api/rules/rulesets")) {
+        return { body: { items: [{ id: "rs_1", slug: "main", name: "主搜规则集" }] } };
+      }
+      if (url === "/api/rules/sandbox/preview" && init.method === "POST") {
+        previewBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return {
+          body: {
+            ruleset: {},
+            blocklist: { blocklist_version: "gb-v0", blocked_queries: [], blocked_items: [], blocked_categories: [], blocked_shops: [] },
+            conflicts: { blocking: [], warnings: [], conflicts: [] },
+            result: { items: [] },
+            connector: { id: "con_2", name: "Staging Engine", type: "rest_json" },
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/rules/sandbox");
+    await flushPromises();
+
+    await wrapper.find('[data-test="sandbox-env-select"]').setValue("staging");
+    await wrapper.find('[data-test="sandbox-ruleset"]').setValue("rs_1");
+    await wrapper.find('[data-test="sandbox-query"]').setValue("耳机");
+    await wrapper.find('[data-test="sandbox-run"]').trigger("click");
+    await flushPromises();
+
+    expect(previewBody).toMatchObject({ project_id: "proj_main", env: "staging", query: "耳机" });
+    expect(wrapper.find('[data-test="sandbox-connector-badge"]').text()).toContain("Staging Engine");
+  });
+
+  it("switches blocklist scope between project and org in RulesBlocklistPage", async () => {
+    let addBody: Record<string, unknown> | null = null;
+    installFetchMock((url, init) => {
+      if (url.startsWith("/api/platform/projects")) {
+        return { body: { items: PROJECTS_FIXTURE } };
+      }
+      if (url === "/api/rules/blocklist/entries" && init.method === "POST") {
+        addBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return {
+          status: 201,
+          body: { blocklist_version: "gb-v1", envelope: {}, entry_ids: ["bl_1"] },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/rules/blocklist");
+    await flushPromises();
+
+    await wrapper.find('[data-test="blocklist-scope-toggle"]').setValue("org");
+    await flushPromises();
+    await wrapper.find('[data-test="blocklist-add"]').trigger("click");
+    await flushPromises();
+    await wrapper.find('[data-test="blocklist-form-value"]').setValue("违禁词");
+    await wrapper.find('[data-test="blocklist-form-submit"]').trigger("click");
+    await flushPromises();
+
+    expect(addBody).toMatchObject({ project_id: null });
+  });
+});

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowRight } from "@element-plus/icons-vue";
 import { ElIcon } from "element-plus";
-import { computed, onMounted } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   casesApi,
@@ -12,6 +12,7 @@ import {
   type EnabledModule,
   type EvalGateRun,
 } from "../api/client";
+import { useProjectStore } from "../stores/project";
 import { useTenantStore } from "../stores/tenant";
 import AppSkeleton from "../ui-kit/AppSkeleton.vue";
 import ErrorState from "../ui-kit/ErrorState.vue";
@@ -58,6 +59,8 @@ const MODULE_ROUTES: Record<EnabledModule, string> = {
 
 const { t } = useI18n();
 const tenant = useTenantStore();
+const projectStore = useProjectStore();
+const overviewScope = ref<"project" | "all">("project");
 
 function latestGate(gates: EvalGateRun[]): EvalGateRun | null {
   if (gates.length === 0) return null;
@@ -75,6 +78,11 @@ const loader = async (): Promise<OverviewData> => {
   const canRules = enabled.includes("rules");
   const canExperiments = enabled.includes("experiments");
 
+  const scopedProjectId =
+    overviewScope.value === "project" && projectStore.activeProjectId
+      ? projectStore.activeProjectId
+      : undefined;
+
   const [
     gates,
     openCaseItems,
@@ -87,12 +95,12 @@ const loader = async (): Promise<OverviewData> => {
   ] = await Promise.all([
     canEval ? evalApi.listGates() : Promise.resolve([] as EvalGateRun[]),
     canCases ? casesApi.listCases({ status: "open", limit: 500 }) : Promise.resolve([]),
-    canRules ? rulesApi.listRulesets() : Promise.resolve([]),
+    canRules ? rulesApi.listRulesets(scopedProjectId ? { project_id: scopedProjectId } : {}) : Promise.resolve([]),
     canRules ? rulesApi.listAiSuggestions() : Promise.resolve([]),
     canRules ? rulesApi.listAutopilotRuns() : Promise.resolve([]),
-    canExperiments ? experimentsApi.listExperiments() : Promise.resolve([]),
+    canExperiments ? experimentsApi.listExperiments(scopedProjectId ? { project_id: scopedProjectId } : {}) : Promise.resolve([]),
     canExperiments ? experimentsApi.listAlerts() : Promise.resolve([]),
-    canCases ? casesApi.listClusters() : Promise.resolve([]),
+    canCases ? casesApi.listClusters(scopedProjectId ? { project_id: scopedProjectId } : {}) : Promise.resolve([]),
   ]);
 
   const gate = latestGate(gates);
@@ -161,6 +169,9 @@ const nextAction = computed(() =>
 );
 
 onMounted(run);
+watch([() => projectStore.activeProjectId, overviewScope], () => {
+  void run();
+});
 </script>
 
 <template>
@@ -171,10 +182,20 @@ onMounted(run);
       :subtitle="t('overview.health.subtitle')"
     >
       <template #actions>
-        <router-link class="sl-button sl-button--secondary sl-button--md" to="/overview/autopilot">
-          {{ t("nav.sidebar.overview.autopilot") }}
-          <ElIcon :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
-        </router-link>
+        <div class="sl-toolbar">
+          <select
+            v-model="overviewScope"
+            class="sl-select"
+            data-test="overview-scope-toggle"
+          >
+            <option value="project">{{ t("projectScope.currentProject") }}</option>
+            <option value="all">{{ t("projectScope.allProjects") }}</option>
+          </select>
+          <router-link class="sl-button sl-button--secondary sl-button--md" to="/overview/autopilot">
+            {{ t("nav.sidebar.overview.autopilot") }}
+            <ElIcon :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
+          </router-link>
+        </div>
       </template>
     </PageHeader>
 

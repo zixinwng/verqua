@@ -52,6 +52,9 @@ const rawQueries = ref("");
 const mode = ref<(typeof MODES)[number]>("llm_cascade");
 const llmProviderId = ref("");
 const preannotate = ref(false);
+const sourceMode = ref<"manual" | "connector">("manual");
+const env = ref<"primary" | "staging">("primary");
+const topK = ref(10);
 const providers = ref<LlmProvider[]>([]);
 const submitting = ref(false);
 const error = ref("");
@@ -182,13 +185,18 @@ async function submit() {
     const detail = await evalApi.createRound(projectId.value, {
       name: name.value.trim(),
       mode: mode.value,
+      source_mode: sourceMode.value,
+      ...(sourceMode.value === "connector" ? { env: env.value, top_k: topK.value } : {}),
       config,
-      queries: parseResult.value.queries.map((entry) => ({
-        query: entry.query,
-        ...(entry.category !== undefined ? { category: entry.category } : {}),
-        ...(entry.daily_pv !== undefined ? { daily_pv: entry.daily_pv } : {}),
-        items: [],
-      })),
+      queries:
+        sourceMode.value === "connector"
+          ? parseResult.value.queries.map((entry) => entry.query)
+          : parseResult.value.queries.map((entry) => ({
+              query: entry.query,
+              ...(entry.category !== undefined ? { category: entry.category } : {}),
+              ...(entry.daily_pv !== undefined ? { daily_pv: entry.daily_pv } : {}),
+              items: [],
+            })),
     });
     const roundId = detail.round.id;
     if (preannotate.value) {
@@ -226,15 +234,38 @@ async function submit() {
       </ElSteps>
 
       <template v-if="step === 0">
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("eval.roundWizard.project") }}</span>
-          <select v-model="projectId" class="sl-select" data-test="wizard-project">
-            <option value="">{{ t("eval.roundWizard.projectPlaceholder") }}</option>
-            <option v-for="project in props.projects" :key="project.id" :value="project.id">
-              {{ project.name }}
-            </option>
-          </select>
-        </label>
+        <div class="sl-form-grid">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("eval.roundWizard.project") }}</span>
+            <select v-model="projectId" class="sl-select" data-test="wizard-project">
+              <option value="">{{ t("eval.roundWizard.projectPlaceholder") }}</option>
+              <option v-for="project in props.projects" :key="project.id" :value="project.id">
+                {{ project.name }}
+              </option>
+            </select>
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("projectScope.sourceModeConnector") }} / {{ t("projectScope.sourceModeManual") }}</span>
+            <select v-model="sourceMode" class="sl-select" data-test="wizard-source-mode">
+              <option value="manual">{{ t("projectScope.sourceModeManual") }}</option>
+              <option value="connector">{{ t("projectScope.sourceModeConnector") }}</option>
+            </select>
+          </label>
+        </div>
+
+        <div v-if="sourceMode === 'connector'" class="sl-form-grid" data-test="wizard-connector-options">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("projectScope.envPrimary") }}</span>
+            <select v-model="env" class="sl-select" data-test="wizard-connector-env">
+              <option value="primary">{{ t("projectScope.envPrimary") }}</option>
+              <option value="staging">{{ t("projectScope.envStaging") }}</option>
+            </select>
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">Top-K</span>
+            <input v-model.number="topK" type="number" min="1" max="50" class="sl-input" data-test="wizard-connector-topk" />
+          </label>
+        </div>
 
         <ElInput
           v-model="name"

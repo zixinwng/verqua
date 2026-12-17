@@ -9,9 +9,10 @@ import {
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { rulesApi, type RuleBlocklistEnvelope } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -19,6 +20,8 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
+const blocklistScope = ref<"project" | "org">("project");
 
 const DIMENSIONS = [
   "blocked_query",
@@ -29,7 +32,10 @@ const DIMENSIONS = [
 type Dimension = (typeof DIMENSIONS)[number];
 
 const state = useAsyncData(
-  () => rulesApi.getActiveBlocklist(),
+  () =>
+    rulesApi.getActiveBlocklist({
+      project_id: blocklistScope.value === "project" ? projectStore.activeProjectId || null : null,
+    }),
   {} as RuleBlocklistEnvelope,
 );
 
@@ -129,14 +135,20 @@ async function submitEntry() {
   }
   submitting.value = true;
   try {
-    await rulesApi.addBlocklistEntries([
+    await rulesApi.addBlocklistEntries(
+      [
+        {
+          dimension: form.dimension,
+          value: form.value.trim(),
+          match_mode: form.match_mode,
+          reason: form.reason.trim() || undefined,
+        },
+      ],
       {
-        dimension: form.dimension,
-        value: form.value.trim(),
-        match_mode: form.match_mode,
-        reason: form.reason.trim() || undefined,
+        project_id:
+          blocklistScope.value === "org" ? null : projectStore.activeProjectId || undefined,
       },
-    ]);
+    );
     ElMessage.success(t("rules.blocklist.added"));
     addVisible.value = false;
     activeTab.value = form.dimension;
@@ -149,6 +161,9 @@ async function submitEntry() {
 }
 
 onMounted(state.run);
+watch([() => projectStore.activeProjectId, blocklistScope], () => {
+  void state.run();
+});
 </script>
 
 <template>
@@ -159,9 +174,19 @@ onMounted(state.run);
       :subtitle="t('rules.blocklist.subtitle')"
     >
       <template #actions>
-        <ElButton type="primary" data-test="blocklist-add" @click="openAdd">
-          {{ t("rules.blocklist.addAction") }}
-        </ElButton>
+        <div class="sl-toolbar">
+          <select
+            v-model="blocklistScope"
+            class="sl-select"
+            data-test="blocklist-scope-toggle"
+          >
+            <option value="project">{{ t("projectScope.blocklistProject") }}</option>
+            <option value="org">{{ t("projectScope.blocklistOrg") }}</option>
+          </select>
+          <ElButton type="primary" data-test="blocklist-add" @click="openAdd">
+            {{ t("rules.blocklist.addAction") }}
+          </ElButton>
+        </div>
       </template>
     </PageHeader>
 

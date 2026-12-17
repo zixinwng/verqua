@@ -11,6 +11,7 @@ import {
   type RuleSuggestion,
   type SandboxPreviewResult,
 } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import DiffPanel from "../../ui-kit/DiffPanel.vue";
@@ -21,6 +22,8 @@ import { prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
 const route = useRoute();
+const projectStore = useProjectStore();
+const sandboxEnv = ref<"primary" | "staging">("primary");
 
 const rulesetsState = useAsyncData(() => rulesApi.listRulesets(), [] as RuleSet[]);
 const clustersState = useAsyncData(
@@ -282,11 +285,15 @@ async function runPreview() {
   previewing.value = true;
   try {
     const body: {
+      project_id?: string;
+      env?: "primary" | "staging";
       query: string;
       rules?: Record<string, unknown>[];
       ruleset_id?: string;
       top_k: number;
     } = {
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      env: sandboxEnv.value,
       query: liveQuery.value.trim(),
       top_k: effectiveTopK,
     };
@@ -639,9 +646,23 @@ onMounted(loadBase);
     </section>
 
     <section class="sl-card sl-stack" data-test="sandbox-live-section">
-      <div class="sl-stack">
-        <h2 class="sl-card__title">{{ t("rules.sandbox.liveTitle") }}</h2>
-        <p class="sl-card__description">{{ t("rules.sandbox.liveSubtitle") }}</p>
+      <div class="sl-section-head">
+        <div>
+          <h2 class="sl-card__title">{{ t("rules.sandbox.liveTitle") }}</h2>
+          <p class="sl-card__description">{{ t("rules.sandbox.liveSubtitle") }}</p>
+        </div>
+        <div class="sl-toolbar">
+          <select v-model="sandboxEnv" class="sl-select" data-test="sandbox-env-select">
+            <option value="primary">{{ t("projectScope.envPrimary") }}</option>
+            <option value="staging">{{ t("projectScope.envStaging") }}</option>
+          </select>
+          <StatusBadge
+            v-if="(previewResult?.connector as { name?: string } | undefined)?.name"
+            :label="(previewResult!.connector as { name: string }).name"
+            tone="info"
+            data-test="sandbox-connector-badge"
+          />
+        </div>
       </div>
       <div class="sl-form-grid">
         <label class="sl-field">

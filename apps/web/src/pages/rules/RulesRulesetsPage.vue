@@ -8,7 +8,7 @@ import {
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   rulesApi,
@@ -16,6 +16,7 @@ import {
   type RuleItem,
   type RuleSet,
 } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -24,8 +25,22 @@ import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
 
-const state = useAsyncData(() => rulesApi.listRulesets(), [] as RuleSet[]);
+const state = useAsyncData(
+  () =>
+    rulesApi.listRulesets(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  [] as RuleSet[],
+);
+
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    void state.run();
+  },
+);
 
 const CREATE_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const RULE_TYPES = [

@@ -167,6 +167,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         icon: "Operation",
       },
       {
+        id: "admin-projects",
+        to: "/admin/projects",
+        labelKey: "nav.sidebar.admin.projects",
+        icon: "FolderOpened",
+      },
+      {
         id: "admin-connectors",
         to: "/admin/connectors",
         labelKey: "nav.sidebar.admin.connectors",

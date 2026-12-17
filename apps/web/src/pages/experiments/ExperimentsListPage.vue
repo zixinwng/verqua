@@ -4,6 +4,7 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import { experimentsApi, type Experiment, type ExperimentLayer } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AppButton from "../../ui-kit/AppButton.vue";
 import DataTable from "../../ui-kit/DataTable.vue";
@@ -14,15 +15,31 @@ import type { DataTableColumn, DataTableRow, StatusTone } from "../../ui-kit/typ
 import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
 
 const selectedLayer = ref("");
-const layersState = useAsyncData(() => experimentsApi.listLayers(), [] as ExperimentLayer[]);
+const layersState = useAsyncData(
+  () =>
+    experimentsApi.listLayers(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  [] as ExperimentLayer[],
+);
 const state = useAsyncData(
   () =>
-    experimentsApi.listExperiments(
-      selectedLayer.value ? { layer_id: selectedLayer.value } : {},
-    ),
+    experimentsApi.listExperiments({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      ...(selectedLayer.value ? { layer_id: selectedLayer.value } : {}),
+    }),
   [] as Experiment[],
+);
+
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    selectedLayer.value = "";
+    void Promise.all([layersState.run(), state.run()]);
+  },
 );
 
 const layerDrawerVisible = ref(false);

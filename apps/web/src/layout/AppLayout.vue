@@ -16,6 +16,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import AppShell from "../ui-kit/AppShell.vue";
 import { useAuthStore } from "../stores/auth";
+import { useProjectStore } from "../stores/project";
 import { useTenantStore } from "../stores/tenant";
 import {
   TOP_NAV,
@@ -40,6 +41,7 @@ const router = useRouter();
 const { t } = useI18n();
 const auth = useAuthStore();
 const tenant = useTenantStore();
+const projectStore = useProjectStore();
 const themeDark = ref(false);
 
 const visibleTopNav = computed(() =>
@@ -77,6 +79,7 @@ function navigate(to: string) {
 function handleLogout() {
   auth.logout();
   tenant.reset();
+  projectStore.reset();
   void router.push({ name: "login" });
 }
 
@@ -100,6 +103,9 @@ onMounted(() => {
   if (auth.hasToken && !tenant.loaded) {
     void tenant.load();
   }
+  if (auth.hasToken && !projectStore.loaded) {
+    void projectStore.load();
+  }
 });
 </script>
 
@@ -115,10 +121,31 @@ onMounted(() => {
     @navigate="navigate"
   >
     <template #brand>
-      <a class="sl-brand" href="/overview" data-test="brand-link" @click.prevent="navigate('/overview')">
-        <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
-        <span>{{ t("layout.brand") }}</span>
-      </a>
+      <div class="sl-inline">
+        <a class="sl-brand" href="/overview" data-test="brand-link" @click.prevent="navigate('/overview')">
+          <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
+          <span>{{ t("layout.brand") }}</span>
+        </a>
+        <select
+          v-if="projectStore.projects.length > 0"
+          :value="projectStore.activeProjectId"
+          class="sl-select"
+          :aria-label="t('projectSwitcher.label')"
+          data-test="project-switcher"
+          @change="projectStore.setActiveProject(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="proj in projectStore.projects" :key="proj.id" :value="proj.id">
+            {{ proj.name }} ({{ proj.slug }})
+          </option>
+        </select>
+        <span
+          v-if="activeArea === 'admin'"
+          class="sl-chip"
+          data-test="admin-org-badge"
+        >
+          {{ t("projectSwitcher.orgMode") }}
+        </span>
+      </div>
     </template>
 
     <template #header-center>

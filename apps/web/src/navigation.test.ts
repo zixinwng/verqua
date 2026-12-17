@@ -42,7 +42,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
       ["/cases/clusters", ["AI 问题簇", "明细 Badcase", "多源导入"]],
       ["/rules/rulesets", ["规则集管理", "沙箱预览", "全局黑名单", "发布与审批"]],
       ["/experiments/list", ["实验列表", "AI 建实验向导", "护栏与结题"]],
-      ["/admin/modules", ["模块开关", "连接器", "LLM 提供方", "API Token", "外部 Webhook", "审计日志"]],
+      ["/admin/modules", ["模块开关", "搜索项目", "连接器", "LLM 提供方", "API Token", "外部 Webhook", "审计日志"]],
     ];
 
     for (const [path, expected] of expectations) {
