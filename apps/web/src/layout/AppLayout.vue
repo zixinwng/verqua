@@ -121,7 +121,7 @@ onMounted(() => {
     @navigate="navigate"
   >
     <template #brand>
-      <div class="sl-inline">
+      <div class="sl-header__brand">
         <a class="sl-brand" href="/overview" data-test="brand-link" @click.prevent="navigate('/overview')">
           <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
           <span>{{ t("layout.brand") }}</span>
@@ -129,7 +129,7 @@ onMounted(() => {
         <select
           v-if="projectStore.projects.length > 0"
           :value="projectStore.activeProjectId"
-          class="sl-select"
+          class="sl-select sl-project-switcher"
           :aria-label="t('projectSwitcher.label')"
           data-test="project-switcher"
           @change="projectStore.setActiveProject(($event.target as HTMLSelectElement).value)"
