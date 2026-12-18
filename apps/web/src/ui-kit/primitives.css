@@ -549,6 +549,30 @@ a:hover {
   box-shadow: var(--focus-ring);
 }
 
+/* Header project switcher: never inherit the form-control full width. */
+.sl-select.sl-project-switcher {
+  width: auto;
+  max-width: 220px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+@media (max-width: 1240px) {
+  .sl-select.sl-project-switcher {
+    max-width: 180px;
+  }
+}
+
+@media (max-width: 639px) {
+  .sl-select.sl-project-switcher {
+    max-width: 140px;
+  }
+}
+
 .sl-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
