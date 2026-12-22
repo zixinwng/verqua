@@ -38,6 +38,88 @@ keeping their domain boundaries explicit.
 - No legacy data migration. The baseline schema starts fresh at migration `0001_init`;
   demo data is planned separately.
 
+### Data-plane pluggable stage pipeline (Wave 6F)
+
+- `@verqua/runtime` executes online search and sandbox preview through one pipeline
+  engine (`packages/runtime/src/pipeline/{types,definition,candidate,hooks,engine,providers}.ts`),
+  replacing the duplicated `runtime.ts` / `sandbox-engine.ts` flows. `executeRuleset`
+  is a thin wrapper preserving `RuntimeResult` (including `simulated_mode`) and maps
+  canonical warnings to legacy sandbox codes where required.
+- Pipeline definitions (`schema_version: "1.0"`) are ordered stages with kind
+  `recall | rank | rerank | ad_mix | rule_hook`, unique `stage_id`, provider or hook
+  binding, optional `max_candidates`, `timeout_ms`, `failure_policy`
+  (`required` default for recall/rule_hook; `fail_open` default for
+  rank/rerank/ad_mix), `tunables` and static `config`. `DEFAULT_PIPELINE`
+  (`pipeline_id: "default"`, `pipeline_version: "pl-default-v1"`) reproduces the
+  legacy flow: pre_recall rules → adapter recall → post_recall rules → score_adjust
+  rules → baseline rank → finalize rules. Engine finalization truncates to `top_k`,
+  rounds scores to 6 decimals and assigns continuous ranks `1..N`.
+- Rules stay the deterministic override layer: `rewrite`/`synonym` at `pre_recall`;
+  `block`/`fallback` at `post_recall`; `boost`/`bury` at `score_adjust`; `pin` at
+  `finalize` (priority desc, `rule_id` asc). `conditions` (`device`, `category_l1`,
+  `user_segment`) are evaluated identically online and in sandbox; omitted hooks skip
+  only bound rules with `RULE_HOOK_OMITTED`. The global blocklist is enforced
+  regardless of profile and wins over fallback, pin and ad candidates.
+- Recall expansion uses adapter capability `capabilities.synonym_expansion`: true
+  passes `extra.expanded_queries` in one upstream call; false/absent performs
+  deterministic fan-out (max 3 expansions) and merge. Provider contracts
+  (`RecallProvider`, `RankProvider`, `RerankProvider`, `AdMixProvider`) are pure-TS
+  in runtime; HTTP implementations live in `@verqua/adapters` (`providers.ts`) and
+  are wired only by `apps/gateway` (runtime core has no Node/adapters dependency).
+- `ad_mix` is a deterministic placement stage (slots / `max_ads` / dedup / global
+  blocklist, additive optional `source: "ad"` on ad items, fail-open organic-only);
+  auction and pacing stay in the ad provider. Stage failures follow policy with
+  `STAGE_FAILED_OPEN` warnings and compact per-stage `stage_traces`.
+- Gateway supports optional top-level or per-project `pipeline` config with named
+  profiles and provider bindings (`recall`, `rank`, `rerank`, `ad_mix`), validates
+  provider bindings at load time, resolves `${ENV}` placeholders and redacts tokens
+  via `redactConfig`. Response `meta` adds `pipeline_id`, `pipeline_version` and
+  `stage_traces` without changing existing `SearchResultItem` fields (except the
+  optional ad `source`). Example:
+
+  ```yaml
+  pipeline:
+    default: default
+    providers:
+      recall:
+        primary:
+          type: adapter
+      rank:
+        ltr:
+          type: rest_json
+          endpoint: https://rank.example.test/rank
+          token: ${RANK_TOKEN}
+      rerank:
+        ce:
+          type: rest_json
+          endpoint: https://rerank.example.test/rerank
+          timeoutMs: 120
+      ad_mix:
+        ads:
+          type: rest_json
+          endpoint: https://ads.example.test/ads
+          token: ${ADS_TOKEN}
+    profiles:
+      default:
+        schema_version: "1.0"
+        pipeline_id: default
+        pipeline_version: pl-default-v1
+        stages:
+          - { stage_id: q, kind: rule_hook, hook: pre_recall }
+          - { stage_id: recall, kind: recall, provider: primary }
+          - { stage_id: rank, kind: rank, provider: ltr, tunables: { top_n: { type: number, default: 20, min: 1, max: 100 } } }
+          - { stage_id: finalize, kind: rule_hook, hook: finalize }
+  ```
+- Experiment variants bind pipelines through existing `algorithm_params.pipeline =
+  { profile, tunables }` (no schema change): unknown profiles warn
+  `PIPELINE_PROFILE_UNKNOWN` and fall back to the default profile; invalid or
+  non-allowlisted tunables warn `PIPELINE_TUNABLE_INVALID`; applied overrides derive
+  the effective version `${base}@${sha256(canonical config)[0..8]}`.
+- Golden vectors: `contracts/vectors/stage-pipeline.json` covers multi-recall merge,
+  rerank fail-open, ad-mix slots, condition targeting, omitted hooks and required
+  recall failures; existing vector files stay unchanged. Sandbox preview accepts
+  optional `pipeline` / `providers` input.
+
 ## 2. Database Dialects and Table Namespaces
 
 Both SQLite / Cloudflare D1 and PostgreSQL are first-class dialects, inheriting

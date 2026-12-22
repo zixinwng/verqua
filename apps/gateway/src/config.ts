@@ -5,6 +5,11 @@ import {
   type RestJsonAdapterConfig,
   type SearchEngineAdapterConfig,
 } from "@verqua/adapters";
+import {
+  PipelineDefinitionError,
+  validatePipelineDefinition,
+  type PipelineDefinition,
+} from "@verqua/runtime";
 
 export type EnvMap = Record<string, string | undefined>;
 
@@ -14,7 +19,12 @@ export interface ConfigIssue {
 }
 
 export type ConfigSource = "default" | "yaml" | "env";
-export type ConfigSources = Partial<Record<"adapter" | "trafficlab" | "rulepilot" | "caseloop" | "heartbeat" | "server", ConfigSource>>;
+export type ConfigSources = Partial<
+  Record<
+    "adapter" | "trafficlab" | "rulepilot" | "caseloop" | "heartbeat" | "server" | "pipeline",
+    ConfigSource
+  >
+>;
 
 export type GatewayAdapterConfig =
   | ({ type: "demo" } & Omit<DemoAdapterConfig, "fetch">)
@@ -61,6 +71,27 @@ export interface CaseLoopConfig {
   ingestTimeoutMs?: number;
 }
 
+export interface GatewayRemoteProviderConfig {
+  type: "rest_json";
+  endpoint: string;
+  token?: string;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
+}
+
+export interface GatewayPipelineProvidersConfig {
+  recall?: Record<string, { type: "adapter" }>;
+  rank?: Record<string, { type: "baseline" } | GatewayRemoteProviderConfig>;
+  rerank?: Record<string, GatewayRemoteProviderConfig>;
+  ad_mix?: Record<string, GatewayRemoteProviderConfig>;
+}
+
+export interface GatewayPipelineConfig {
+  default: string;
+  providers?: GatewayPipelineProvidersConfig;
+  profiles: Record<string, PipelineDefinition>;
+}
+
 export interface GatewayHeartbeatConfig {
   url: string;
   token: string;
@@ -83,6 +114,7 @@ export interface GatewayProjectConfig {
   trafficlab?: TrafficLabConfig;
   rulepilot?: RulePilotConfig;
   caseloop?: CaseLoopConfig;
+  pipeline?: GatewayPipelineConfig;
 }
 
 export interface GatewayConfig {
@@ -92,6 +124,7 @@ export interface GatewayConfig {
   trafficlab?: TrafficLabConfig;
   rulepilot?: RulePilotConfig;
   caseloop?: CaseLoopConfig;
+  pipeline?: GatewayPipelineConfig;
   heartbeat?: GatewayHeartbeatConfig;
   server: GatewayServerConfig;
 }
@@ -504,13 +537,180 @@ function normalizeServer(raw: unknown, issues: ConfigIssue[]): GatewayServerConf
   };
 }
 
+function normalizeRemoteProvider(
+  raw: unknown,
+  path: string,
+  issues: ConfigIssue[],
+): GatewayRemoteProviderConfig | undefined {
+  if (!isRecord(raw)) {
+    issues.push({ path, message: `${path} must be an object` });
+    return undefined;
+  }
+  const start = issues.length;
+  if (raw.type !== "rest_json") {
+    issues.push({ path: `${path}.type`, message: `${path}.type must be "rest_json"` });
+  }
+  const endpoint = requireString(raw, "endpoint", `${path}.endpoint`, issues);
+  if (raw.token !== undefined && (typeof raw.token !== "string" || raw.token.trim() === "")) {
+    issues.push({ path: `${path}.token`, message: `${path}.token must be a non-empty string` });
+  }
+  optionalNumber(raw, "timeoutMs", `${path}.timeoutMs`, issues, { min: 1 });
+  let headers: Record<string, string> | undefined;
+  if (raw.headers !== undefined) {
+    if (
+      !isRecord(raw.headers) ||
+      Object.values(raw.headers).some((value) => typeof value !== "string")
+    ) {
+      issues.push({ path: `${path}.headers`, message: `${path}.headers must map strings to strings` });
+    } else {
+      headers = { ...(raw.headers as Record<string, string>) };
+    }
+  }
+  if (issues.length > start) return undefined;
+  return {
+    type: "rest_json",
+    endpoint: endpoint as string,
+    ...(typeof raw.token === "string" ? { token: raw.token } : {}),
+    ...(typeof raw.timeoutMs === "number" ? { timeoutMs: raw.timeoutMs } : {}),
+    ...(headers ? { headers } : {}),
+  };
+}
+
+function normalizePipelineProviders(
+  raw: unknown,
+  issues: ConfigIssue[],
+): GatewayPipelineProvidersConfig | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) {
+    issues.push({ path: "pipeline.providers", message: "pipeline.providers must be an object" });
+    return undefined;
+  }
+  const providers: GatewayPipelineProvidersConfig = {};
+  for (const kind of ["recall", "rank", "rerank", "ad_mix"] as const) {
+    const block = raw[kind];
+    if (block === undefined) continue;
+    if (!isRecord(block)) {
+      issues.push({ path: `pipeline.providers.${kind}`, message: `pipeline.providers.${kind} must be an object` });
+      continue;
+    }
+    if (kind === "recall") {
+      const recall: Record<string, { type: "adapter" }> = {};
+      for (const [name, entry] of Object.entries(block)) {
+        if (!isRecord(entry) || entry.type !== "adapter") {
+          issues.push({
+            path: `pipeline.providers.recall.${name}`,
+            message: 'recall providers must have type "adapter"',
+          });
+          continue;
+        }
+        recall[name] = { type: "adapter" };
+      }
+      providers.recall = recall;
+    } else if (kind === "rank") {
+      const rank: NonNullable<GatewayPipelineProvidersConfig["rank"]> = {};
+      for (const [name, entry] of Object.entries(block)) {
+        if (isRecord(entry) && entry.type === "baseline") {
+          rank[name] = { type: "baseline" };
+        } else if (isRecord(entry) && entry.type === "rest_json") {
+          const parsed = normalizeRemoteProvider(entry, `pipeline.providers.rank.${name}`, issues);
+          if (parsed) rank[name] = parsed;
+        } else {
+          issues.push({
+            path: `pipeline.providers.rank.${name}`,
+            message: 'rank providers must have type "baseline" or "rest_json"',
+          });
+        }
+      }
+      providers.rank = rank;
+    } else {
+      const parsedBlock: Record<string, GatewayRemoteProviderConfig> = {};
+      for (const [name, entry] of Object.entries(block)) {
+        const parsed = normalizeRemoteProvider(entry, `pipeline.providers.${kind}.${name}`, issues);
+        if (parsed) parsedBlock[name] = parsed;
+      }
+      if (kind === "rerank") providers.rerank = parsedBlock;
+      else providers.ad_mix = parsedBlock;
+    }
+  }
+  return providers;
+}
+
+function normalizePipeline(raw: unknown, issues: ConfigIssue[]): GatewayPipelineConfig | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) {
+    issues.push({ path: "pipeline", message: "pipeline must be an object" });
+    return undefined;
+  }
+  const start = issues.length;
+  const providers = normalizePipelineProviders(raw.providers, issues);
+  const defaultProfile = requireString(raw, "default", "pipeline.default", issues);
+  const profiles: Record<string, PipelineDefinition> = {};
+  if (raw.profiles === undefined || !isRecord(raw.profiles) || Object.keys(raw.profiles).length === 0) {
+    issues.push({ path: "pipeline.profiles", message: "pipeline.profiles must be a non-empty object" });
+    return undefined;
+  }
+  for (const [key, rawDefinition] of Object.entries(raw.profiles)) {
+    let definition: PipelineDefinition;
+    try {
+      definition = validatePipelineDefinition(rawDefinition);
+    } catch (error) {
+      if (error instanceof PipelineDefinitionError) {
+        for (const issue of error.issues) {
+          issues.push({ path: `pipeline.profiles.${key}`, message: issue });
+        }
+      } else {
+        issues.push({
+          path: `pipeline.profiles.${key}`,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      continue;
+    }
+    for (const stage of definition.stages) {
+      if (stage.kind === "rule_hook") continue;
+      const provider = stage.provider ?? "";
+      let known = false;
+      if (stage.kind === "recall") {
+        known = provider === "adapter" || Boolean(providers?.recall?.[provider]);
+      } else if (stage.kind === "rank") {
+        known = provider === "baseline" || Boolean(providers?.rank?.[provider]);
+      } else if (stage.kind === "rerank") {
+        known = Boolean(providers?.rerank?.[provider]);
+      } else if (stage.kind === "ad_mix") {
+        known = Boolean(providers?.ad_mix?.[provider]);
+      }
+      if (!known) {
+        issues.push({
+          path: `pipeline.profiles.${key}.stages.${stage.stage_id}`,
+          message: `provider '${provider}' is not configured for ${stage.kind}`,
+        });
+      }
+    }
+    profiles[key] = definition;
+  }
+  if (defaultProfile && !profiles[defaultProfile]) {
+    issues.push({
+      path: "pipeline.default",
+      message: `unknown pipeline profile '${defaultProfile}'`,
+    });
+  }
+  if (issues.length > start) {
+    // Still return whatever parsed so callers can inspect, loader will throw on issues.
+  }
+  return {
+    default: defaultProfile ?? "",
+    ...(providers ? { providers } : {}),
+    profiles,
+  };
+}
+
 export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedConfig {
   if (!isRecord(input)) {
     throw new ConfigError([{ path: "config", message: "configuration root must be an object" }]);
   }
   const raw = expandEnvPlaceholders(clone(input), env) as Record<string, unknown>;
   const sources: ConfigSources = {};
-  for (const key of ["adapter", "trafficlab", "rulepilot", "caseloop", "heartbeat", "server"] as const) {
+  for (const key of ["adapter", "trafficlab", "rulepilot", "caseloop", "heartbeat", "server", "pipeline"] as const) {
     if (raw[key] !== undefined) sources[key] = "yaml";
   }
 
@@ -535,6 +735,8 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
         const projTraffic = normalizeTrafficLab(entry.trafficlab, issues);
         const projRulepilot = normalizeRulePilot(entry.rulepilot, issues);
         const projCaseloop = normalizeCaseLoop(entry.caseloop, issues);
+        const projPipeline = normalizePipeline(entry.pipeline, issues);
+        if (projPipeline && sources.pipeline === undefined) sources.pipeline = "yaml";
         if (entry.projectId !== undefined && (typeof entry.projectId !== "string" || entry.projectId.trim() === "")) {
           issues.push({ path: `projects.${slug}.projectId`, message: "projectId must be a non-empty string" });
         }
@@ -547,6 +749,7 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
             ...(projTraffic ? { trafficlab: projTraffic } : {}),
             ...(projRulepilot ? { rulepilot: projRulepilot } : {}),
             ...(projCaseloop ? { caseloop: projCaseloop } : {}),
+            ...(projPipeline ? { pipeline: projPipeline } : {}),
           };
         }
       }
@@ -583,6 +786,9 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
   const caseloop = raw.caseloop !== undefined || !defaultEntry
     ? normalizeCaseLoop(raw.caseloop, issues)
     : defaultEntry.caseloop;
+  const pipeline = raw.pipeline !== undefined
+    ? normalizePipeline(raw.pipeline, issues)
+    : defaultEntry?.pipeline;
   const heartbeat = normalizeHeartbeat(raw.heartbeat, issues);
 
   if (raw.adapter === undefined && sources.adapter === undefined) sources.adapter = "default";
@@ -598,6 +804,7 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
       ...(trafficlab ? { trafficlab } : {}),
       ...(rulepilot ? { rulepilot } : {}),
       ...(caseloop ? { caseloop } : {}),
+      ...(pipeline ? { pipeline } : {}),
       ...(heartbeat ? { heartbeat } : {}),
       server,
     },

@@ -1,5 +1,10 @@
-import type { CompiledGlobalBlocklistEnvelope } from "@verqua/shared";
-import { normalizeQuery } from "@verqua/shared";
+import type { CompiledGlobalBlocklistEnvelope, CompiledRulesetEnvelope } from "@verqua/shared";
+import { normalizeQuery, queryHash } from "@verqua/shared";
+import { DEFAULT_PIPELINE, validatePipelineDefinition } from "./pipeline/definition.js";
+import { executePipeline } from "./pipeline/engine.js";
+import { isBlockedQuery } from "./pipeline/hooks.js";
+import { createDefaultProviders, mergeProviderRegistries } from "./pipeline/providers.js";
+import type { PipelineDefinition, ProviderRegistry } from "./pipeline/types.js";
 import type {
   SandboxCompiledRule,
   SandboxCompiledRulesetEnvelope,
@@ -7,7 +12,7 @@ import type {
   SandboxSearchItem,
   SandboxSearchRequest,
 } from "./sandbox-types.js";
-import { inspectRegex } from "./regex-safety.js";
+import type { SearchAdapter, SearchAdapterItem, SearchItem, SearchWarning } from "./types.js";
 
 export interface RuntimeWarning {
   code: string;
@@ -25,7 +30,7 @@ export interface RuntimeResult {
   effective_query: string;
   expanded_queries: string[];
   warnings: RuntimeWarning[];
-  simulated_mode: 'connector_query' | 'local_rerank';
+  simulated_mode: "connector_query" | "local_rerank";
   blocked_item_ids: string[];
 }
 
@@ -40,140 +45,99 @@ export interface ExecuteRulesetInput {
   blocklist: CompiledGlobalBlocklistEnvelope;
   adapter: SandboxSearchAdapter;
   now: Date;
+  pipeline?: PipelineDefinition;
+  providers?: ProviderRegistry;
 }
 
-function asStrings(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === 'string')
-    : [];
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function round6(value: number): number {
-  return Math.round(value * 1_000_000) / 1_000_000;
-}
-
-function isActive(rule: SandboxCompiledRule, nowMs: number): boolean {
-  if (rule.starts_at) {
-    const start = Date.parse(rule.starts_at);
-    if (Number.isFinite(start) && start > nowMs) return false;
-  }
-  if (rule.expires_at) {
-    const expiry = Date.parse(rule.expires_at);
-    if (Number.isFinite(expiry) && expiry <= nowMs) return false;
-  }
-  return true;
-}
-
-function matchesRule(
-  rule: SandboxCompiledRule,
-  normalizedQuery: string,
-  warnings: RuntimeWarning[],
-): boolean {
-  switch (rule.match.mode) {
-    case 'any':
-      return true;
-    case 'exact':
-      return normalizeQuery(rule.match.pattern) === normalizedQuery;
-    case 'contains':
-      return normalizedQuery.includes(normalizeQuery(rule.match.pattern));
-    case 'regex': {
-      const inspection = inspectRegex(rule.match.pattern);
-      if (!inspection.safe) {
-        warnings.push({
-          code: inspection.code,
-          rule_id: rule.rule_id,
-          detail: { reason: inspection.reason },
-        });
-        return false;
-      }
-      try {
-        return new RegExp(rule.match.pattern).test(normalizedQuery);
-      } catch {
-        return false;
-      }
-    }
+function mapSandboxWarningCode(code: string): string | null {
+  switch (code) {
+    case "GLOBAL_BLOCKLIST_OVERRIDES_PIN":
+      return "pin_globally_blocked";
+    case "PIN_ITEM_NOT_FOUND":
+      return "pin_missing";
+    case "PIN_POSITION_CLAMPED":
+    case "FETCH_BY_IDS_UNSUPPORTED":
+    case "FETCH_BY_IDS_FAILED":
+      return null;
     default:
-      return false;
+      return code;
   }
 }
 
-function ruleConditionsMatch(
-  conditions: Record<string, unknown> | undefined,
-  request: ExecuteRulesetInput["request"],
-): boolean {
-  if (!conditions) return true;
-  for (const field of ["device", "category_l1", "user_segment"] as const) {
-    const expectedRaw = conditions[field];
-    const expected = asStrings(expectedRaw);
-    if (expected.length === 0) continue;
-    const actual = new Set<string>();
-    const fromFilters = request.filters?.[field];
-    if (Array.isArray(fromFilters)) {
-      for (const value of fromFilters) if (typeof value === "string") actual.add(value);
-    }
-    const fromContext = request.user_context?.[field];
-    if (typeof fromContext === "string") actual.add(fromContext);
-    else if (Array.isArray(fromContext)) {
-      for (const value of fromContext) if (typeof value === "string") actual.add(value);
-    }
-    if (!expected.some((value) => actual.has(value))) return false;
-  }
-  return true;
-}
-
-function itemMatches(
-  item: SandboxSearchItem,
-  payload: Record<string, unknown>,
-  includeShops: boolean,
-): boolean {
-  const itemIds = asStrings(payload.item_ids);
-  if (itemIds.length > 0 && itemIds.includes(item.item_id)) return true;
-  const categories = asStrings(payload.categories);
-  if (categories.length > 0 && categories.includes(item.category)) return true;
-  const brands = asStrings(payload.brands);
-  if (brands.length > 0 && brands.includes(item.brand)) return true;
-  if (includeShops) {
-    const shops = asStrings(payload.shops);
-    if (shops.length > 0 && shops.includes(item.shop_id)) return true;
-  }
-  const attrMatch = asRecord(payload.attr_match);
-  for (const key of Object.keys(attrMatch)) {
-    const expected = attrMatch[key];
-    const actual = item.attributes[key];
-    const expectedValues = Array.isArray(expected) ? expected.map(String) : [String(expected)];
-    if (expectedValues.includes(String(actual))) return true;
-  }
-  return false;
-}
-
-function isGloballyBlocked(item: SandboxSearchItem, blocklist: CompiledGlobalBlocklistEnvelope): boolean {
-  return (
-    blocklist.blocked_items.includes(item.item_id) ||
-    blocklist.blocked_categories.includes(item.category) ||
-    blocklist.blocked_shops.includes(item.shop_id)
-  );
-}
-
-function cloneItem(item: SandboxSearchItem): SandboxSearchItem {
-  return { ...item, attributes: { ...item.attributes }, raw: { ...item.raw } };
-}
-
-function adapterRequest(query: string, topK: number): SandboxSearchRequest {
+function toRuntimeWarning(warning: SearchWarning): RuntimeWarning | null {
+  const code = mapSandboxWarningCode(warning.code);
+  if (!code) return null;
   return {
-    query,
-    top_k: topK,
-    offset: 0,
-    filters: {},
-    boost_clauses: [],
-    exclude_item_ids: [],
-    user_context: {},
-    extra: {},
+    code,
+    ...(warning.rule_id ? { rule_id: warning.rule_id } : {}),
+    ...(warning.item_id ? { item_id: warning.item_id } : {}),
+  };
+}
+
+function sandboxItemToAdapterItem(
+  item: SandboxSearchItem,
+): SearchAdapterItem {
+  return {
+    item_id: item.item_id,
+    title: item.title,
+    score: item.score,
+    rank: item.rank,
+    category: item.category,
+    brand: item.brand,
+    shop_id: item.shop_id,
+    price: item.price,
+    image_url: item.image_url,
+    attributes: item.attributes ? { ...item.attributes } : {},
+    raw: item.raw ? { ...item.raw } : {},
+  };
+}
+
+function adapterItemToSandboxItem(
+  item: SearchItem | SearchAdapterItem,
+  index: number,
+): SandboxSearchItem {
+  const raw = item as Partial<SearchItem>;
+  return {
+    item_id: raw.item_id as string,
+    title: raw.title ?? (raw.item_id as string),
+    score: typeof raw.score === "number" ? raw.score : 0,
+    rank: typeof raw.rank === "number" ? raw.rank : index + 1,
+    category: raw.category ?? "",
+    brand: raw.brand ?? "",
+    shop_id: raw.shop_id ?? "",
+    price: typeof raw.price === "number" ? raw.price : 0,
+    image_url: raw.image_url ?? "",
+    attributes: raw.attributes ? { ...raw.attributes } : {},
+    raw: raw.raw ? { ...raw.raw } : {},
+    ...(raw.source === "ad" ? { source: "ad" as const } : {}),
+  };
+}
+
+export function sandboxAdapterToSearchAdapter(adapter: SandboxSearchAdapter): SearchAdapter {
+  return {
+    capabilities: adapter.capabilities,
+    async search(request) {
+      const response = await adapter.search({
+        query: request.query,
+        top_k: request.top_k ?? 10,
+        offset: request.offset ?? 0,
+        filters: (request.filters ?? {}) as Record<string, string[]>,
+        boost_clauses: request.boost_clauses ?? [],
+        exclude_item_ids: request.exclude_item_ids ?? [],
+        user_context: (request.user_context ?? {}) as Record<string, unknown>,
+        extra: request.extra ?? {},
+      });
+      return {
+        total: response.total,
+        took_ms: response.took_ms,
+        items: response.items.map((item) => sandboxItemToAdapterItem(item)),
+      };
+    },
+    async fetchByIds(ids) {
+      if (!adapter.resolveItemIds) return [];
+      const resolved = await adapter.resolveItemIds(ids);
+      return resolved.map((item) => sandboxItemToAdapterItem(item));
+    },
   };
 }
 
@@ -181,15 +145,9 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
   const { request, ruleset, blocklist, adapter, now } = input;
   const topK = Math.max(1, Math.trunc(request.top_k));
   const normalized = normalizeQuery(request.query);
-  const warnings: RuntimeWarning[] = [];
-  const blockedItemIds = new Set<string>();
+  const warnings: SearchWarning[] = [];
 
-  const blockedQuery = blocklist.blocked_queries.some((entry) =>
-    entry.mode === 'exact'
-      ? normalizeQuery(entry.pattern) === normalized
-      : normalized.includes(normalizeQuery(entry.pattern)),
-  );
-  if (blockedQuery) {
+  if (isBlockedQuery(blocklist, normalized)) {
     return {
       items: [],
       total: 0,
@@ -198,273 +156,74 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
       ruleset_version: ruleset.ruleset_version,
       effective_query: request.query,
       expanded_queries: [],
-      warnings,
-      simulated_mode: 'local_rerank',
+      warnings: [],
+      simulated_mode: "local_rerank",
       blocked_item_ids: [],
     };
   }
 
-  const nowMs = now.getTime();
-  const matching = ruleset.rules
-    .filter(
-      (rule) =>
-        isActive(rule, nowMs) &&
-        ruleConditionsMatch(
-          rule.conditions as Record<string, unknown> | undefined,
-          request,
-        ) &&
-        matchesRule(rule, normalized, warnings),
-    )
-    .sort(
-      (left, right) => right.priority - left.priority || left.rule_id.localeCompare(right.rule_id),
-    );
-
-  const rewrite = matching.find((rule) => rule.type === 'rewrite');
-  const effectiveQuery =
-    rewrite && typeof rewrite.payload.target_query === 'string'
-      ? rewrite.payload.target_query
-      : request.query;
-  const effectiveNormalized = normalizeQuery(effectiveQuery);
-
-  const expandedQueries: string[] = [];
-  const seenExpansion = new Set<string>();
-  for (const rule of matching) {
-    if (rule.type !== 'synonym') continue;
-    const direction = rule.payload.direction === 'one_way' ? 'one_way' : 'two_way';
-    const terms = asStrings(rule.payload.terms);
-    if (terms.length < 2) continue;
-    const normalizedTerms = terms.map((term) => normalizeQuery(term));
-    const source = normalizedTerms[0]!;
-    const triggered =
-      direction === 'one_way'
-        ? effectiveNormalized.includes(source)
-        : normalizedTerms.some((term) => effectiveNormalized.includes(term));
-    if (!triggered) continue;
-    terms.forEach((term, index) => {
-      if (direction === 'one_way' && index === 0) return;
-      if (direction === 'two_way' && normalizedTerms[index] === effectiveNormalized) return;
-      const key = normalizeQuery(term);
-      if (key === effectiveNormalized || seenExpansion.has(key)) return;
-      seenExpansion.add(key);
-      expandedQueries.push(term);
-    });
-  }
-
-  const upstreamLimit = Math.min(topK * 2, 100);
-  const order = new Map<string, number>();
-  let candidates: SandboxSearchItem[] = [];
-
-  const merge = (items: SandboxSearchItem[]) => {
-    for (const raw of items) {
-      const existing = candidates.find((item) => item.item_id === raw.item_id);
-      if (existing) {
-        if (raw.score > existing.score) existing.score = raw.score;
-        continue;
-      }
-      const item = cloneItem(raw);
-      order.set(item.item_id, order.size);
-      candidates.push(item);
-    }
-  };
-
-  const primary = await adapter.search(adapterRequest(effectiveQuery, upstreamLimit));
-  merge(primary.items);
-  for (const expansion of expandedQueries.slice(0, 3)) {
-    const response = await adapter.search(adapterRequest(expansion, upstreamLimit));
-    merge(response.items);
-  }
-
-  candidates = candidates.filter((item) => {
-    if (isGloballyBlocked(item, blocklist)) {
-      blockedItemIds.add(item.item_id);
-      return false;
-    }
-    return true;
+  const definition = input.pipeline
+    ? validatePipelineDefinition(input.pipeline)
+    : DEFAULT_PIPELINE;
+  const searchAdapter = sandboxAdapterToSearchAdapter(adapter);
+  const providers = mergeProviderRegistries(
+    createDefaultProviders(searchAdapter),
+    input.providers,
+  );
+  const applied = new Set<string>();
+  const result = await executePipeline({
+    definition,
+    request: {
+      query: request.query,
+      ...(request.filters ? { filters: request.filters } : {}),
+      ...(request.user_context ? { user_context: request.user_context as never } : {}),
+    },
+    providers,
+    adapter: searchAdapter,
+    top_k: topK,
+    normalized_query: normalized,
+    trace_id: "sandbox",
+    query_hash: queryHash(request.query),
+    assignment: null,
+    ruleset: ruleset as unknown as CompiledRulesetEnvelope,
+    blocklist,
+    warnings,
+    applied,
+    candidate_multiplier: 2,
+    candidate_cap: 100,
+    upstream_timeout_ms: 800,
+    now: () => now.getTime(),
   });
-  const pool = new Map(candidates.map((item) => [item.item_id, item]));
-  const globallyBlocked = new Set(blockedItemIds);
 
-  for (const rule of matching) {
-    if (rule.type !== 'block') continue;
-    candidates = candidates.filter((item) => {
-      if (!itemMatches(item, rule.payload, true)) return true;
-      blockedItemIds.add(item.item_id);
-      return false;
-    });
-  }
-
-  const resolveMissing = async (ids: string[]): Promise<Map<string, SandboxSearchItem>> => {
-    const resolved = new Map<string, SandboxSearchItem>();
-    if (ids.length === 0 || !adapter.resolveItemIds) return resolved;
-    const items = await adapter.resolveItemIds(ids);
-    for (const item of items) resolved.set(item.item_id, item);
-    return resolved;
-  };
-
-  for (const rule of matching) {
-    if (rule.type !== 'fallback') continue;
-    const minResults = typeof rule.payload.min_results === 'number' ? rule.payload.min_results : 1;
-    if (candidates.length >= minResults) continue;
+  const runtimeWarnings = warnings
+    .map(toRuntimeWarning)
+    .filter((warning): warning is RuntimeWarning => warning !== null);
+  for (const rule of ruleset.rules) {
     if (
-      rule.payload.strategy === 'fallback_query' &&
-      typeof rule.payload.fallback_query === 'string'
+      rule.type === "fallback" &&
+      (rule.payload as { strategy?: unknown }).strategy === "fallback_query" &&
+      applied.has(rule.rule_id)
     ) {
-      const response = await adapter.search(
-        adapterRequest(rule.payload.fallback_query, upstreamLimit),
-      );
-      let added = false;
-      for (const raw of response.items) {
-        if (candidates.some((item) => item.item_id === raw.item_id)) continue;
-        if (isGloballyBlocked(raw, blocklist)) {
-          blockedItemIds.add(raw.item_id);
-          continue;
-        }
-        const item = cloneItem(raw);
-        order.set(item.item_id, order.size);
-        candidates.push(item);
-        pool.set(item.item_id, item);
-        added = true;
-      }
-      if (added) {
-        warnings.push({ code: 'fallback_secondary_recall', rule_id: rule.rule_id });
-      }
-      continue;
-    }
-    const fallbackIds = asStrings(rule.payload.fallback_item_ids);
-    const missing = fallbackIds.filter(
-      (id) => !pool.has(id) && !candidates.some((item) => item.item_id === id),
-    );
-    const resolved = await resolveMissing(missing);
-    for (const id of fallbackIds) {
-      if (globallyBlocked.has(id)) continue;
-      const existing = candidates.find((item) => item.item_id === id);
-      if (existing) continue;
-      const item = pool.get(id) ?? resolved.get(id);
-      if (!item) {
-        warnings.push({ code: 'fallback_item_missing', rule_id: rule.rule_id, item_id: id });
-        continue;
-      }
-      if (isGloballyBlocked(item, blocklist)) {
-        blockedItemIds.add(id);
-        globallyBlocked.add(id);
-        continue;
-      }
-      const injected = cloneItem(item);
-      order.set(injected.item_id, order.size);
-      candidates.push(injected);
-      pool.set(injected.item_id, injected);
+      runtimeWarnings.push({ code: "fallback_secondary_recall", rule_id: rule.rule_id });
     }
   }
-
-  const demoted = new Set<string>();
-  for (const rule of matching) {
-    if (rule.type !== 'boost' && rule.type !== 'bury') continue;
-    for (const item of candidates) {
-      if (!itemMatches(item, rule.payload, false)) continue;
-      if (rule.type === 'boost') {
-        if (rule.payload.mode === 'multiply' && typeof rule.payload.multiplier === 'number') {
-          item.score *= rule.payload.multiplier;
-        } else if (rule.payload.mode === 'add' && typeof rule.payload.add === 'number') {
-          item.score += rule.payload.add;
-        }
-      } else if (rule.payload.mode === 'multiply' && typeof rule.payload.multiplier === 'number') {
-        item.score *= rule.payload.multiplier;
-      } else if (rule.payload.mode === 'demote_to_bottom') {
-        demoted.add(item.item_id);
-      }
-    }
-  }
-
-  for (const item of candidates) item.score = round6(item.score);
-  candidates.sort((left, right) => {
-    const leftDemoted = demoted.has(left.item_id) ? 1 : 0;
-    const rightDemoted = demoted.has(right.item_id) ? 1 : 0;
-    if (leftDemoted !== rightDemoted) return leftDemoted - rightDemoted;
-    if (right.score !== left.score) return right.score - left.score;
-    return (order.get(left.item_id) ?? 0) - (order.get(right.item_id) ?? 0);
-  });
-
-  const pinPositions = new Map<string, number>();
-  for (const rule of matching) {
-    if (rule.type !== 'pin') continue;
-    const pins = Array.isArray(rule.payload.pins) ? rule.payload.pins : [];
-    for (const pinned of pins) {
-      if (!pinned || typeof pinned !== 'object') continue;
-      const itemId = (pinned as { item_id?: unknown }).item_id;
-      const position = (pinned as { position?: unknown }).position;
-      if (typeof itemId !== 'string' || typeof position !== 'number') continue;
-      const current = pinPositions.get(itemId);
-      if (current === undefined || position < current) pinPositions.set(itemId, position);
-    }
-  }
-  if (pinPositions.size > 0) {
-    const pins = [...pinPositions.entries()]
-      .map(([itemId, position]) => ({ itemId, position }))
-      .sort(
-        (left, right) => left.position - right.position || left.itemId.localeCompare(right.itemId),
-      );
-    const missing = pins
-      .filter(
-        (pin) => !candidates.some((item) => item.item_id === pin.itemId) && !pool.has(pin.itemId),
-      )
-      .map((pin) => pin.itemId);
-    const resolved = await resolveMissing(missing);
-    for (const pin of pins) {
-      if (globallyBlocked.has(pin.itemId)) {
-        warnings.push({
-          code: 'pin_globally_blocked',
-          item_id: pin.itemId,
-          detail: { position: pin.position },
-        });
-        continue;
-      }
-      const item =
-        candidates.find((entry) => entry.item_id === pin.itemId) ??
-        pool.get(pin.itemId) ??
-        resolved.get(pin.itemId);
-      if (!item) {
-        warnings.push({
-          code: 'pin_missing',
-          item_id: pin.itemId,
-          detail: { position: pin.position },
-        });
-        continue;
-      }
-      if (isGloballyBlocked(item, blocklist)) {
-        blockedItemIds.add(item.item_id);
-        warnings.push({
-          code: 'pin_globally_blocked',
-          item_id: pin.itemId,
-          detail: { position: pin.position },
-        });
-        candidates = candidates.filter((entry) => entry.item_id !== pin.itemId);
-        continue;
-      }
-      const pinned = cloneItem(item);
-      pinned.score = round6(pinned.score);
-      candidates = candidates.filter((entry) => entry.item_id !== pin.itemId);
-      const index = Math.min(Math.max(pin.position - 1, 0), candidates.length);
-      candidates.splice(index, 0, pinned);
-    }
-  }
-
-  const total = candidates.length;
-  const items = candidates
-    .slice(0, topK)
-    .map((item, index) => ({ ...cloneItem(item), rank: index + 1 }));
+  const items = result.items.map((item, index) => adapterItemToSandboxItem(item, index));
+  const changedQuery = result.effective_query !== request.query;
   return {
     items,
-    total,
+    total: result.total_candidates,
     policy_blocked: false,
     blocklist_version: blocklist.blocklist_version,
     ruleset_version: ruleset.ruleset_version,
-    effective_query: effectiveQuery,
-    expanded_queries: expandedQueries,
-    warnings,
+    effective_query: result.effective_query,
+    expanded_queries: result.expanded_queries,
+    warnings: runtimeWarnings,
     simulated_mode:
-      effectiveQuery !== request.query || expandedQueries.length > 0
-        ? 'connector_query'
-        : 'local_rerank',
-    blocked_item_ids: [...blockedItemIds],
+      changedQuery || result.expanded_queries.length > 0
+        ? "connector_query"
+        : "local_rerank",
+    blocked_item_ids: result.blocked_item_ids,
   };
 }
+
+export type { SandboxCompiledRule };

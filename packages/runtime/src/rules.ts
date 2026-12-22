@@ -15,6 +15,7 @@ import type {
   RuleType,
   SynonymPayload,
 } from "./types.js";
+import type { RuleConditions } from "@verqua/shared";
 
 const RULE_TYPES: readonly RuleType[] = [
   "rewrite",
@@ -263,6 +264,23 @@ function isRuleActive(rule: CompiledRule, nowMs: number): boolean {
   return true;
 }
 
+function parseRuleConditions(raw: unknown, ruleId: string): RuleConditions | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) {
+    throw invalidRule(`rule ${ruleId}.conditions must be an object`);
+  }
+  const conditions: RuleConditions = {};
+  for (const field of ["device", "category_l1", "user_segment"] as const) {
+    const value = raw[field];
+    if (value === undefined) continue;
+    if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+      throw invalidRule(`rule ${ruleId}.conditions.${field} must be an array of strings`);
+    }
+    conditions[field] = [...value];
+  }
+  return Object.keys(conditions).length > 0 ? conditions : undefined;
+}
+
 /**
  * Validates a compiled RulePilot envelope and drops inactive (expired or not
  * yet started) rules. Throws `SearchError` with `blocking: true` for contract
@@ -308,6 +326,7 @@ export function validateRuleset(
         throw invalidRule(`rule ${entry.rule_id}.${field} must be null or an ISO string`);
       }
     }
+    const parsedConditions = parseRuleConditions(entry.conditions, entry.rule_id);
     const rule: CompiledRule = {
       rule_id: entry.rule_id,
       type: type as RuleType,
@@ -316,6 +335,7 @@ export function validateRuleset(
       starts_at: (entry.starts_at as string | null | undefined) ?? null,
       expires_at: (entry.expires_at as string | null | undefined) ?? null,
       payload: validatePayload(type as RuleType, entry.payload),
+      ...(parsedConditions ? { conditions: parsedConditions } : {}),
     };
     if (isRuleActive(rule, nowMs)) {
       rules.push(rule);

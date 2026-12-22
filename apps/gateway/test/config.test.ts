@@ -284,4 +284,115 @@ server:
     expect(config.rulepilot).toBeUndefined();
     expect(config.caseloop).toBeUndefined();
   });
+
+  it("parses gateway pipeline profiles/providers and resolves env placeholders", () => {
+    const loaded = loadConfig({
+      yaml: `
+adapter:
+  type: demo
+server:
+  internalToken: internal-secret
+pipeline:
+  default: default
+  providers:
+    rank:
+      ltr:
+        type: rest_json
+        endpoint: https://rank.example.test/rank
+        token: \${RANK_TOKEN}
+    rerank:
+      ce:
+        type: rest_json
+        endpoint: https://rerank.example.test/rerank
+        timeoutMs: 120
+    ad_mix:
+      ads:
+        type: rest_json
+        endpoint: https://ads.example.test/ads
+        token: \${ADS_TOKEN}
+  profiles:
+    default:
+      schema_version: "1.0"
+      pipeline_id: default
+      pipeline_version: pl-default-v1
+      stages:
+        - { stage_id: q, kind: rule_hook, hook: pre_recall }
+        - { stage_id: recall, kind: recall, provider: adapter }
+        - { stage_id: rank, kind: rank, provider: ltr }
+        - { stage_id: finalize, kind: rule_hook, hook: finalize }
+`,
+      env: { RANK_TOKEN: "rank-secret-token", ADS_TOKEN: "ads-secret-token" },
+    });
+
+    expect(loaded.sources.pipeline).toBe("yaml");
+    expect(loaded.config.pipeline?.default).toBe("default");
+    expect(loaded.config.pipeline?.providers?.rank?.ltr).toMatchObject({
+      type: "rest_json",
+      endpoint: "https://rank.example.test/rank",
+      token: "rank-secret-token",
+    });
+    const masked = JSON.stringify(redactConfig(loaded.config));
+    expect(masked).not.toContain("rank-secret-token");
+    expect(masked).not.toContain("ads-secret-token");
+    expect(masked).toContain("[redacted]");
+  });
+
+  it("rejects unknown pipeline providers, invalid definitions and unknown default profiles", () => {
+    try {
+      loadConfig({
+        yaml: `
+adapter:
+  type: demo
+server:
+  internalToken: internal-secret
+pipeline:
+  default: nope
+  profiles:
+    default:
+      schema_version: "1.0"
+      pipeline_id: default
+      pipeline_version: pl-default-v1
+      stages:
+        - stage_id: recall
+          kind: recall
+          provider: missing_recall
+`,
+        env: {},
+      });
+      throw new Error("expected config error");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      const issues = (error as ConfigError).issues.map((issue) => issue.path);
+      expect(issues).toEqual(
+        expect.arrayContaining(["pipeline.profiles.default.stages.recall", "pipeline.default"]),
+      );
+    }
+
+    try {
+      loadConfig({
+        yaml: `
+adapter:
+  type: demo
+server:
+  internalToken: internal-secret
+pipeline:
+  default: default
+  profiles:
+    default:
+      schema_version: "1.0"
+      pipeline_id: default
+      pipeline_version: bad-version
+      stages:
+        - stage_id: recall
+          kind: recall
+          provider: adapter
+`,
+        env: {},
+      });
+      throw new Error("expected config error");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      expect((error as ConfigError).issues.some((issue) => issue.path === "pipeline.profiles.default")).toBe(true);
+    }
+  });
 });

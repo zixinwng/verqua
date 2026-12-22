@@ -39,6 +39,7 @@ export function createFixtureAdapter(options: FixtureAdapterOptions): FixtureAda
   const adapter: FixtureAdapter = {
     searchCalls,
     fetchCalls,
+    capabilities: { synonym_expansion: true },
     async search(request: SearchRequest) {
       searchCalls.push(request);
       if (options.failWith) throw options.failWith;

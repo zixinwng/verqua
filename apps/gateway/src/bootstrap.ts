@@ -1,13 +1,20 @@
 import {
   createDemoAdapter,
   createElasticsearchAdapter,
+  createHttpAdMixProvider,
+  createHttpRankProvider,
+  createHttpRerankProvider,
   createOpenSearchAdapter,
   createRestJsonAdapter,
 } from "@verqua/adapters";
 import {
+  BASELINE_RANK_PROVIDER,
+  createAdapterRecallProvider,
   createSearchLabRuntime,
   type FetchLike,
+  type ProviderRegistry,
   type RuntimeLogger,
+  type RuntimePipelineConfig,
   type SearchAdapter,
   type SearchLabRuntime,
 } from "@verqua/runtime";
@@ -16,6 +23,7 @@ import type {
   GatewayAdapterConfig,
   GatewayConfig,
   GatewayHeartbeatConfig,
+  GatewayPipelineConfig,
   GatewayProjectConfig,
 } from "./config.js";
 
@@ -132,16 +140,74 @@ export function createAdapterFromConfig(
   }
 }
 
+function buildRuntimePipeline(
+  pipeline: GatewayPipelineConfig | undefined,
+  adapter: SearchAdapter,
+  server: GatewayConfig["server"],
+  options: GatewayBootstrapOptions,
+): RuntimePipelineConfig | undefined {
+  if (!pipeline) return undefined;
+  const timeoutMs = server.upstreamTimeoutMs ?? 800;
+  const providers: ProviderRegistry = { recall: {}, rank: {}, rerank: {}, ad_mix: {} };
+  for (const [name] of Object.entries(pipeline.providers?.recall ?? {})) {
+    providers.recall![name] = createAdapterRecallProvider(adapter, timeoutMs);
+  }
+  for (const [name, config] of Object.entries(pipeline.providers?.rank ?? {})) {
+    if (config.type === "baseline") {
+      providers.rank![name] = BASELINE_RANK_PROVIDER;
+    } else {
+      providers.rank![name] = createHttpRankProvider({
+        endpoint: config.endpoint,
+        ...(config.token ? { token: config.token } : {}),
+        ...(config.timeoutMs !== undefined ? { timeoutMs: config.timeoutMs } : {}),
+        ...(config.headers ? { headers: config.headers } : {}),
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+      });
+    }
+  }
+  for (const [name, config] of Object.entries(pipeline.providers?.rerank ?? {})) {
+    providers.rerank![name] = createHttpRerankProvider({
+      endpoint: config.endpoint,
+      ...(config.token ? { token: config.token } : {}),
+      ...(config.timeoutMs !== undefined ? { timeoutMs: config.timeoutMs } : {}),
+      ...(config.headers ? { headers: config.headers } : {}),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    });
+  }
+  for (const [name, config] of Object.entries(pipeline.providers?.ad_mix ?? {})) {
+    providers.ad_mix![name] = createHttpAdMixProvider({
+      endpoint: config.endpoint,
+      ...(config.token ? { token: config.token } : {}),
+      ...(config.timeoutMs !== undefined ? { timeoutMs: config.timeoutMs } : {}),
+      ...(config.headers ? { headers: config.headers } : {}),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    });
+  }
+  return {
+    profiles: pipeline.profiles,
+    defaultProfile: pipeline.default,
+    providers,
+  };
+}
+
 function buildRuntimeForProject(
   proj: GatewayProjectConfig,
   server: GatewayConfig["server"],
   options: GatewayBootstrapOptions,
   overrideAdapter?: SearchAdapter,
+  pipelineOverride?: GatewayPipelineConfig,
 ): { adapter: SearchAdapter; runtime: SearchLabRuntime } {
   const adapter = overrideAdapter ?? createAdapterFromConfig(proj.adapter, options);
   const startPolling = options.startPolling ?? true;
+  const pipeline = buildRuntimePipeline(
+    pipelineOverride ?? proj.pipeline,
+    adapter,
+    server,
+    options,
+  );
   const runtime = createSearchLabRuntime({
     adapter,
+    ...(pipeline ? { pipeline } : {}),
     ...(proj.trafficlab
       ? {
           trafficlab: {
@@ -198,6 +264,7 @@ export function createGateway(
         config.server,
         options,
         slug === defaultSlug ? options.adapter : undefined,
+        projConfig.pipeline ?? (slug === defaultSlug ? config.pipeline : undefined),
       );
       projects[slug] = {
         slug,
@@ -213,6 +280,7 @@ export function createGateway(
         ...(config.trafficlab ? { trafficlab: config.trafficlab } : {}),
         ...(config.rulepilot ? { rulepilot: config.rulepilot } : {}),
         ...(config.caseloop ? { caseloop: config.caseloop } : {}),
+        ...(config.pipeline ? { pipeline: config.pipeline } : {}),
       },
       config.server,
       options,

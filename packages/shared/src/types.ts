@@ -46,6 +46,8 @@ export interface SearchResultItem {
   image_url: string | null;
   attributes: Record<string, unknown>;
   raw: Record<string, unknown>;
+  /** Present only on ad-mixed items; organic items omit this field. */
+  source?: "ad";
 }
 
 export interface SearchResponse {

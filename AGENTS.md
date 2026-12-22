@@ -4,7 +4,7 @@
 
 Verqua 将 SearchLab 的 5 个独立项目（`QueryJudge`、`CaseLoop`、`RulePilot`、`TrafficLab`、`SearchGateway`）整合为单一搜索质量平台，覆盖「离线评估 → Badcase 治理 → 规则生成与沙箱回放 → 线上实验分流 → 线上搜索接管」闭环。
 
-- **数据面（平台基础设施，不受租户模块开关控制）**：`packages/shared`（契约/类型/哈希/签名）、`packages/runtime`（8 步在线管线 + `executeRuleset` 沙箱内核）、`packages/adapters`（ES/OpenSearch/REST/Demo 适配器）、`packages/demo-search`（`demo-v1` 214 条目录与 HTTP 演示引擎）、`apps/gateway`（Node/Workers 网关，YAML+env 配置）。
+- **数据面（平台基础设施，不受租户模块开关控制）**：`packages/shared`（契约/类型/哈希/签名）、`packages/runtime`（可插拔阶段管线引擎：`recall`/`rank`/`rerank`/`ad_mix`/`rule_hook`，在线与 `executeRuleset` 沙箱共用，内置 8 步兼容 `default` pipeline）、`packages/adapters`（ES/OpenSearch/REST/Demo 适配器与 rank/rerank/ad-mix HTTP providers）、`packages/demo-search`（`demo-v1` 214 条目录与 HTTP 演示引擎）、`apps/gateway`（Node/Workers 网关，YAML+env 配置，支持 per-project `pipeline` profiles/providers、实验 `algorithm_params.pipeline` 覆盖与 `meta.stage_traces`）。
   - 核心内核必须保持纯 TS、零 Node 专属依赖以兼容 Node 22 / Cloudflare Workers / 浏览器；Node 入口隔离在 `cli.ts`、`./server` 子路径、`node.ts` 等文件中。
 - **平台底座**：`packages/platform` —— 租户/用户/会话、搜索项目 `projects`、租户模块开关、API Token、连接器、LLM 抽象、`DomainEventBus` + Outbound Webhook、双数据库客户端与迁移。
 - **业务模块**：`packages/eval`（`eval`，`eval_project_configs`）、`packages/cases`（`cases`）、`packages/rules`（`rules`，两级黑名单 `project_id IS NULL` 组织合规 + 项目级合并，版本 `rp-<project_slug>-<ruleset_slug>-v<n>`）、`packages/experiments`（`experiments`）。模块间不直接导入彼此内部实现，通过 `@verqua/shared` 契约或内部事件协作；可使用 `runtime`/`adapters` 基础内核。
@@ -22,7 +22,7 @@ Verqua 将 SearchLab 的 5 个独立项目（`QueryJudge`、`CaseLoop`、`RulePi
 - **内部事件总线**：事件类型 `<module>.<aggregate>.<action>`；业务模块事件（`eval.*`/`cases.*`/`rules.*`/`experiments.*`）发布时必须带非空 `projectId`，`platform.*` 可选；消费者订阅时声明所属模块。合成门禁轮次不得自动发布 `eval.round.completed`。事件投递至少一次，消费者需幂等。
 - **API 宿主与 Demo Seed**：Node 启动时先执行 5 包迁移，再幂等 seed `demo` 租户；设置 `VERQUA_AUTO_SEED=false` 可禁用，`DEMO_SEARCH_URL` 覆盖 demo 连接器地址。默认端口 `8790`（`VERQUA_PORT`/`PORT`），默认 SQLite 内存库，可用 `VERQUA_SQLITE_PATH`、`VERQUA_DATABASE_URL` 或 `VERQUA_PG_URL` 切换。Demo 账号：`admin@verqua.dev / verqua123`、`reviewer@verqua.dev / verqua123`。
 - **Web 控制台**：双层 UI —— `src/ui-kit/`（Field Instrument tokens/组件，纯 props/slots/emits）+ Element Plus；样式变量统一从 `tokens.css` 与 `ui-kit/el-overrides.css` 桥接，避免页面级内联布局样式。后端 DTO/客户端是手写的，改接口时同步 `src/api/types.ts`、`src/api/client.ts` 及测试。重构页面时保留既有 `data-test` 选择器与流程测试依赖的 DOM/行为。
-- **Golden Vectors**：`contracts/vectors/` 是 shared/runtime/gateway 的契约基线。修改哈希或分桶逻辑后运行 `node scripts/generate-vectors.mjs`（只重新生成 `query-hash.json`/`bucketing.json` 并规范化其余文件；`pipeline.json`/`fail-open.json` 为人工维护）。
+- **Golden Vectors**：`contracts/vectors/` 是 shared/runtime/gateway 的契约基线。修改哈希或分桶逻辑后运行 `node scripts/generate-vectors.mjs`（只重新生成 `query-hash.json`/`bucketing.json` 并规范化其余文件；`pipeline.json`/`fail-open.json`/`stage-pipeline.json` 为人工维护）。可插拔管线新增语义覆盖在 `stage-pipeline.json`，旧向量期望不变。
 
 ## 常用命令
 

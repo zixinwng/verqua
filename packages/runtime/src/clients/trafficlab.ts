@@ -272,6 +272,11 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
       ...(isControl === undefined ? {} : { is_control: isControl }),
       ruleset_version: firstString(variant, ["ruleset_version", "rulesetVersion"]) ?? null,
       payload: isRecord(variant.payload) ? variant.payload : null,
+      algorithm_params: isRecord(variant.algorithm_params)
+        ? variant.algorithm_params
+        : isRecord(variant.algorithmParams)
+          ? variant.algorithmParams
+          : null,
     };
   }
 
@@ -485,6 +490,7 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
         bucket,
         ruleset_version: variant.ruleset_version ?? null,
         payload: variant.payload ?? null,
+        algorithm_params: variant.algorithm_params ?? null,
         requiresServerResolve: Boolean(experiment.requiresServerResolve),
         source: "local",
       };
@@ -493,7 +499,13 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
   }
 
   function controlFallback(local: LocalAssignment): LocalAssignment {
-    return { ...local, variant_key: "control", ruleset_version: null, source: "fallback" };
+    return {
+      ...local,
+      variant_key: "control",
+      ruleset_version: null,
+      algorithm_params: null,
+      source: "fallback",
+    };
   }
 
   async function resolveOnServer(local: LocalAssignment, input: AssignInput): Promise<LocalAssignment> {
@@ -551,6 +563,11 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
             ? assignment.ruleset_version
             : local.ruleset_version,
         payload: isRecord(assignment.payload) ? assignment.payload : local.payload,
+        algorithm_params: isRecord(assignment.algorithm_params)
+          ? assignment.algorithm_params
+          : isRecord(assignment.algorithmParams)
+            ? assignment.algorithmParams
+            : local.algorithm_params ?? null,
         source: "server",
       };
     } catch (error) {

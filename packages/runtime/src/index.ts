@@ -38,10 +38,78 @@ export {
 } from "./clients/caseloop.js";
 export {
   executeRuleset,
+  sandboxAdapterToSearchAdapter,
   type ExecuteRulesetInput,
   type RuntimeResult,
   type RuntimeWarning,
 } from "./sandbox-engine.js";
+export {
+  DEFAULT_PIPELINE,
+  DEFAULT_PIPELINE_ID,
+  DEFAULT_PIPELINE_VERSION,
+  PIPELINE_ID_PATTERN,
+  PIPELINE_VERSION_PATTERN,
+  PipelineDefinitionError,
+  RULE_HOOK_NAMES,
+  STAGE_KINDS,
+  clonePipelineDefinition,
+  normalizePipelineDefinition,
+  resolvePipelineForAssignment,
+  stageParams,
+  validatePipelineDefinition,
+  type PipelineResolution,
+  type PipelineResolutionWarning,
+} from "./pipeline/definition.js";
+export {
+  RULE_HOOK_FOR_TYPE,
+  isBlockedQuery,
+  isGloballyBlocked,
+  type HookState,
+} from "./pipeline/hooks.js";
+export { executePipeline } from "./pipeline/engine.js";
+export {
+  BASELINE_RANK_PROVIDER,
+  DEFAULT_UPSTREAM_TIMEOUT_MS,
+  createAdapterRecallProvider,
+  createDefaultProviders,
+  mergeProviderRegistries,
+} from "./pipeline/providers.js";
+export {
+  candidateFromItem,
+  candidatesFromAdapterItems,
+  cloneSearchItem,
+  finalizeCandidates,
+  mergeCandidateBatch,
+  normalizeAdapterItem,
+  round6,
+  toCandidateView,
+} from "./pipeline/candidate.js";
+export type {
+  AdMixProvider,
+  AdMixProviderInput,
+  Candidate,
+  CandidateView,
+  FailurePolicy,
+  PipelineBudget,
+  PipelineDefinition,
+  PipelineRunInput,
+  PipelineRunResult,
+  PipelineStageDefinition,
+  PipelineStageKind,
+  PipelineTunableSpec,
+  ProviderRegistry,
+  RankOrderEntry,
+  RankOutput,
+  RankProvider,
+  RankProviderInput,
+  RecallProvider,
+  RecallProviderInput,
+  RecallProviderResult,
+  RerankProvider,
+  RuleHookName,
+  RuntimePipelineConfig,
+  StageTrace,
+} from "./pipeline/types.js";
 export type {
   SandboxCompiledRule,
   SandboxCompiledRulesetEnvelope,

@@ -99,6 +99,9 @@ export interface SearchMeta {
   applied_rules_count: number;
   warnings: SearchWarning[];
   expanded_queries: string[];
+  pipeline_id: string;
+  pipeline_version: string;
+  stage_traces: import("./pipeline/types.js").StageTrace[];
 }
 
 export interface SearchResponse extends SharedSearchResponse {
@@ -144,6 +147,7 @@ export interface VariantConfig {
   is_control?: boolean;
   ruleset_version?: string | null;
   payload?: Record<string, unknown> | null;
+  algorithm_params?: Record<string, unknown> | null;
 }
 
 export interface ExperimentConfig {
@@ -179,6 +183,7 @@ export interface LocalAssignment {
   bucket: number;
   ruleset_version: string | null;
   payload: Record<string, unknown> | null;
+  algorithm_params?: Record<string, unknown> | null;
   requiresServerResolve: boolean;
   source: "local" | "server" | "fallback";
 }

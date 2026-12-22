@@ -25,6 +25,7 @@
 | `query-hash.json` | 11 | 大小写、前后空白、内部连续空白、NFKC 全角、NBSP / 表意空格、空字符串、纯空白、组合音标、CJK 混合、Turkish dotted I |
 | `bucketing.json` | 6 | `user / session / query / request` 四类分桶、固定 `unit_id/layer_id/salt`、`query_hash` 单位回退、`session_id` 回退 |
 | `pipeline.json` | 8 | 8 步顺序全链路、敏感词短路、`rewrite` → `synonym`（含 `two_way`）、全局黑名单、`block`、`fallback`（inject / query）、`boost` / `bury`（multiply / demote）、`pin`（fetchByIds / 越界截断 / 黑名单压过 pin） |
+| `stage-pipeline.json` | 6 | 可插拔阶段管线：多路召回合并去重、`rerank` 超时 fail-open、`ad_mix` 槽位与去重、规则 `conditions` 条件命中、缺失 hook 告警（`RULE_HOOK_OMITTED`）、`required` 召回失败的结构化错误 |
 | `fail-open.json` | 8 | RulePilot 不可达 / 非法 JSON / 超时 / 缓存回退；TrafficLab 非法 JSON / 不可达 / 缓存回退；CaseLoop 不可达且失败静默 |
 
 ## 维护命令

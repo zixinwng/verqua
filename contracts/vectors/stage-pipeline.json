@@ -1,0 +1,572 @@
+{
+  "vector_version": 1,
+  "contract_version": "2.0.1",
+  "cases": [
+    {
+      "id": "sp-01-multi-recall-merge",
+      "description": "two recall providers merge deterministically with dedupe and highest score",
+      "input": {
+        "request": {
+          "query": "phone",
+          "top_k": 5
+        },
+        "pipeline": {
+          "schema_version": "1.0",
+          "pipeline_id": "multi-recall",
+          "pipeline_version": "pl-multi-recall-v1",
+          "stages": [
+            {
+              "stage_id": "r1",
+              "kind": "recall",
+              "provider": "p1"
+            },
+            {
+              "stage_id": "r2",
+              "kind": "recall",
+              "provider": "p2",
+              "max_candidates": 3
+            },
+            {
+              "stage_id": "rank",
+              "kind": "rank",
+              "provider": "baseline"
+            }
+          ]
+        },
+        "fakes": {
+          "recall": {
+            "p1": [
+              {
+                "item_id": "a",
+                "score": 2
+              },
+              {
+                "item_id": "b",
+                "score": 1
+              }
+            ],
+            "p2": [
+              {
+                "item_id": "a",
+                "score": 5
+              },
+              {
+                "item_id": "c",
+                "score": 3
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "items": [
+          {
+            "item_id": "a",
+            "score": 5,
+            "source": null
+          },
+          {
+            "item_id": "c",
+            "score": 3,
+            "source": null
+          },
+          {
+            "item_id": "b",
+            "score": 1,
+            "source": null
+          }
+        ],
+        "warnings": [],
+        "applied_rules_count": 0,
+        "total_candidates": 3,
+        "trace_statuses": [
+          [
+            "r1",
+            "ok"
+          ],
+          [
+            "r2",
+            "ok"
+          ],
+          [
+            "rank",
+            "ok"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "sp-02-rerank-fail-open",
+      "description": "hanging rerank provider fails open and keeps organic order",
+      "input": {
+        "request": {
+          "query": "phone",
+          "top_k": 5
+        },
+        "adapter_candidates": [
+          {
+            "item_id": "a",
+            "score": 5
+          },
+          {
+            "item_id": "b",
+            "score": 4
+          }
+        ],
+        "blocklist": {
+          "schema_version": "2.0",
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "blocked_queries": [],
+          "blocked_items": [],
+          "blocked_categories": [],
+          "blocked_shops": []
+        },
+        "pipeline": {
+          "schema_version": "1.0",
+          "pipeline_id": "rerank",
+          "pipeline_version": "pl-rerank-v1",
+          "stages": [
+            {
+              "stage_id": "recall",
+              "kind": "recall",
+              "provider": "adapter"
+            },
+            {
+              "stage_id": "rerank",
+              "kind": "rerank",
+              "provider": "slow",
+              "timeout_ms": 5,
+              "failure_policy": "fail_open"
+            }
+          ]
+        },
+        "fakes": {
+          "rerank": {
+            "slow": {
+              "mode": "hang"
+            }
+          }
+        }
+      },
+      "expected": {
+        "items": [
+          {
+            "item_id": "a",
+            "score": 5,
+            "source": null
+          },
+          {
+            "item_id": "b",
+            "score": 4,
+            "source": null
+          }
+        ],
+        "warnings": [
+          "STAGE_FAILED_OPEN"
+        ],
+        "applied_rules_count": 0,
+        "total_candidates": 2,
+        "trace_statuses": [
+          [
+            "recall",
+            "ok"
+          ],
+          [
+            "rerank",
+            "failed_open"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "sp-03-ad-mix-slots",
+      "description": "ad mix places unique ads at slots without duplicating organic items",
+      "input": {
+        "request": {
+          "query": "phone",
+          "top_k": 5
+        },
+        "adapter_candidates": [
+          {
+            "item_id": "a",
+            "score": 5
+          },
+          {
+            "item_id": "b",
+            "score": 4
+          },
+          {
+            "item_id": "c",
+            "score": 3
+          },
+          {
+            "item_id": "d",
+            "score": 2
+          }
+        ],
+        "blocklist": {
+          "schema_version": "2.0",
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "blocked_queries": [],
+          "blocked_items": [],
+          "blocked_categories": [],
+          "blocked_shops": []
+        },
+        "pipeline": {
+          "schema_version": "1.0",
+          "pipeline_id": "ads",
+          "pipeline_version": "pl-ads-v1",
+          "stages": [
+            {
+              "stage_id": "recall",
+              "kind": "recall",
+              "provider": "adapter"
+            },
+            {
+              "stage_id": "ads",
+              "kind": "ad_mix",
+              "provider": "ads1",
+              "config": {
+                "slots": [
+                  2,
+                  4
+                ],
+                "max_ads": 2
+              }
+            }
+          ]
+        },
+        "fakes": {
+          "ad_mix": {
+            "ads1": {
+              "items": [
+                {
+                  "item_id": "x",
+                  "score": 1
+                },
+                {
+                  "item_id": "b",
+                  "score": 1
+                },
+                {
+                  "item_id": "y",
+                  "score": 1
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "items": [
+          {
+            "item_id": "a",
+            "score": 5,
+            "source": null
+          },
+          {
+            "item_id": "x",
+            "score": 1,
+            "source": "ad"
+          },
+          {
+            "item_id": "b",
+            "score": 4,
+            "source": null
+          },
+          {
+            "item_id": "y",
+            "score": 1,
+            "source": "ad"
+          },
+          {
+            "item_id": "c",
+            "score": 3,
+            "source": null
+          }
+        ],
+        "warnings": [],
+        "applied_rules_count": 0,
+        "total_candidates": 6,
+        "trace_statuses": [
+          [
+            "recall",
+            "ok"
+          ],
+          [
+            "ads",
+            "ok"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "sp-04-condition-targeting",
+      "description": "conditional boost rule is skipped for non-matching device",
+      "input": {
+        "request": {
+          "query": "phone",
+          "top_k": 5,
+          "user_context": {
+            "device": "android"
+          }
+        },
+        "adapter_candidates": [
+          {
+            "item_id": "a",
+            "score": 1
+          }
+        ],
+        "blocklist": {
+          "schema_version": "2.0",
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "blocked_queries": [],
+          "blocked_items": [],
+          "blocked_categories": [],
+          "blocked_shops": []
+        },
+        "ruleset": {
+          "schema_version": "2.0",
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "status": "active",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "rule_id": "rul_ios",
+              "type": "boost",
+              "match": {
+                "mode": "any"
+              },
+              "priority": 100,
+              "starts_at": null,
+              "expires_at": null,
+              "payload": {
+                "item_ids": [
+                  "a"
+                ],
+                "categories": [],
+                "brands": [],
+                "attr_match": {},
+                "mode": "add",
+                "add": 10
+              },
+              "conditions": {
+                "device": [
+                  "ios"
+                ]
+              }
+            }
+          ]
+        },
+        "pipeline": {
+          "schema_version": "1.0",
+          "pipeline_id": "conditions",
+          "pipeline_version": "pl-conditions-v1",
+          "stages": [
+            {
+              "stage_id": "q",
+              "kind": "rule_hook",
+              "hook": "pre_recall"
+            },
+            {
+              "stage_id": "recall",
+              "kind": "recall",
+              "provider": "adapter"
+            },
+            {
+              "stage_id": "score",
+              "kind": "rule_hook",
+              "hook": "score_adjust"
+            },
+            {
+              "stage_id": "rank",
+              "kind": "rank",
+              "provider": "baseline"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "items": [
+          {
+            "item_id": "a",
+            "score": 1,
+            "source": null
+          }
+        ],
+        "warnings": [],
+        "applied_rules_count": 0,
+        "total_candidates": 1,
+        "trace_statuses": [
+          [
+            "q",
+            "ok"
+          ],
+          [
+            "recall",
+            "ok"
+          ],
+          [
+            "score",
+            "ok"
+          ],
+          [
+            "rank",
+            "ok"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "sp-05-omitted-hook",
+      "description": "omitting finalize hook skips pin rules and reports a warning",
+      "input": {
+        "request": {
+          "query": "phone",
+          "top_k": 5
+        },
+        "adapter_candidates": [
+          {
+            "item_id": "a",
+            "score": 1
+          },
+          {
+            "item_id": "b",
+            "score": 2
+          }
+        ],
+        "blocklist": {
+          "schema_version": "2.0",
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "blocked_queries": [],
+          "blocked_items": [],
+          "blocked_categories": [],
+          "blocked_shops": []
+        },
+        "ruleset": {
+          "schema_version": "2.0",
+          "ruleset_id": "rs_main",
+          "ruleset_slug": "main",
+          "ruleset_version": "rp-main-v1",
+          "status": "active",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "rules": [
+            {
+              "rule_id": "rul_pin",
+              "type": "pin",
+              "match": {
+                "mode": "any"
+              },
+              "priority": 100,
+              "starts_at": null,
+              "expires_at": null,
+              "payload": {
+                "pins": [
+                  {
+                    "item_id": "a",
+                    "position": 1
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "pipeline": {
+          "schema_version": "1.0",
+          "pipeline_id": "no-finalize",
+          "pipeline_version": "pl-no-finalize-v1",
+          "stages": [
+            {
+              "stage_id": "recall",
+              "kind": "recall",
+              "provider": "adapter"
+            },
+            {
+              "stage_id": "rank",
+              "kind": "rank",
+              "provider": "baseline"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "items": [
+          {
+            "item_id": "b",
+            "score": 2,
+            "source": null
+          },
+          {
+            "item_id": "a",
+            "score": 1,
+            "source": null
+          }
+        ],
+        "warnings": [
+          "RULE_HOOK_OMITTED"
+        ],
+        "applied_rules_count": 0,
+        "total_candidates": 2,
+        "trace_statuses": [
+          [
+            "recall",
+            "ok"
+          ],
+          [
+            "rank",
+            "ok"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "sp-06-required-recall-error",
+      "description": "required recall provider failure surfaces structured SearchError",
+      "input": {
+        "request": {
+          "query": "phone",
+          "top_k": 5
+        },
+        "blocklist": {
+          "schema_version": "2.0",
+          "blocklist_version": "gb-v1",
+          "compiled_at": "2026-12-13T06:00:00Z",
+          "blocked_queries": [],
+          "blocked_items": [],
+          "blocked_categories": [],
+          "blocked_shops": []
+        },
+        "pipeline": {
+          "schema_version": "1.0",
+          "pipeline_id": "required",
+          "pipeline_version": "pl-required-v1",
+          "stages": [
+            {
+              "stage_id": "recall",
+              "kind": "recall",
+              "provider": "failing",
+              "failure_policy": "required"
+            }
+          ]
+        },
+        "fakes": {
+          "recall": {
+            "failing": {
+              "mode": "error",
+              "code": "UPSTREAM_FAILED"
+            }
+          }
+        }
+      },
+      "expected": {
+        "error_code": "UPSTREAM_FAILED"
+      }
+    }
+  ]
+}

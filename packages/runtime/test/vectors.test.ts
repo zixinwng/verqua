@@ -1,14 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
+  SearchError,
   bucketFor,
+  createDefaultProviders,
   createSearchLabRuntime,
+  executePipeline,
+  mergeProviderRegistries,
+  normalizeQuery,
   queryHash,
   resolveUnitId,
+  validatePipelineDefinition,
+  type AdMixProvider,
   type AssignmentConfig,
   type CompiledBlocklist,
   type CompiledRuleset,
+  type PipelineDefinition,
+  type ProviderRegistry,
+  type RecallProvider,
+  type RerankProvider,
   type RuntimeSearchRequest,
   type SearchAdapterItem,
+  type SearchWarning,
 } from "../src/index.js";
 import {
   compiledBlocklistOf,
@@ -95,7 +107,13 @@ interface FailOpenCase {
   };
 }
 
-const VECTOR_FILES = ["query-hash.json", "bucketing.json", "pipeline.json", "fail-open.json"];
+const VECTOR_FILES = [
+  "query-hash.json",
+  "bucketing.json",
+  "pipeline.json",
+  "fail-open.json",
+  "stage-pipeline.json",
+];
 
 describe("golden vector metadata", () => {
   for (const file of VECTOR_FILES) {
@@ -287,6 +305,126 @@ describe("fail-open golden vectors", () => {
       expect(response.meta.variant_key).toBe(testCase.expected.variant_key);
       if (testCase.expected.caseloop_attempts !== undefined) {
         expect(caseloopAttempts).toBe(testCase.expected.caseloop_attempts);
+      }
+    });
+  }
+});
+
+interface StagePipelineCase {
+  id: string;
+  description: string;
+  input: {
+    request: RuntimeSearchRequest & { user_context?: Record<string, string> };
+    adapter_candidates?: SearchAdapterItem[];
+    ruleset?: CompiledRuleset;
+    blocklist?: CompiledBlocklist;
+    pipeline: PipelineDefinition;
+    fakes?: {
+      recall?: Record<string, SearchAdapterItem[] | { mode: "error"; code?: string }>;
+      rerank?: Record<string, { mode: "hang" }>;
+      ad_mix?: Record<string, { items: SearchAdapterItem[] }>;
+    };
+  };
+  expected: {
+    items?: Array<{ item_id: string; score: number; source: string | null }>;
+    warnings?: string[];
+    applied_rules_count?: number;
+    total_candidates?: number;
+    trace_statuses?: Array<[string, string]>;
+    error_code?: string;
+  };
+}
+
+describe("stage pipeline golden vectors", () => {
+  const vector = loadVector<StagePipelineCase>("stage-pipeline.json");
+  for (const testCase of vector.cases) {
+    it(`${testCase.id}: ${testCase.description}`, async () => {
+      const { input, expected } = testCase;
+      const adapter = createFixtureAdapter({
+        candidates: input.adapter_candidates ?? [],
+      });
+      const custom: ProviderRegistry = {};
+      if (input.fakes?.recall) {
+        const recall: Record<string, RecallProvider> = {};
+        for (const [name, spec] of Object.entries(input.fakes.recall)) {
+          recall[name] = Array.isArray(spec)
+            ? { async search() { return { items: spec }; } }
+            : {
+                async search() {
+                  throw new SearchError(spec.code ?? "UPSTREAM_FAILED", "injected recall failure");
+                },
+              };
+        }
+        custom.recall = recall;
+      }
+      if (input.fakes?.rerank) {
+        const rerank: Record<string, RerankProvider> = {};
+        for (const [name, spec] of Object.entries(input.fakes.rerank)) {
+          rerank[name] = {
+            rerank() {
+              if (spec.mode === "hang") return new Promise(() => {});
+              return Promise.resolve({ order: [] });
+            },
+          };
+        }
+        custom.rerank = rerank;
+      }
+      if (input.fakes?.ad_mix) {
+        const adMix: Record<string, AdMixProvider> = {};
+        for (const [name, spec] of Object.entries(input.fakes.ad_mix)) {
+          adMix[name] = { async fetchAds() { return { items: spec.items }; } };
+        }
+        custom.ad_mix = adMix;
+      }
+
+      const warnings: SearchWarning[] = [];
+      const applied = new Set<string>();
+      const run = () =>
+        executePipeline({
+          definition: validatePipelineDefinition(input.pipeline),
+          request: input.request,
+          providers: mergeProviderRegistries(createDefaultProviders(adapter), custom),
+          adapter,
+          top_k: input.request.top_k ?? 10,
+          normalized_query: normalizeQuery(input.request.query),
+          trace_id: "vector",
+          query_hash: queryHash(input.request.query),
+          assignment: null,
+          ruleset: input.ruleset ?? null,
+          blocklist: input.blocklist ?? compiledBlocklistOf(),
+          warnings,
+          applied,
+          now: () => Date.parse("2026-12-13T00:00:00Z"),
+        });
+
+      if (expected.error_code) {
+        await expect(run()).rejects.toMatchObject({
+          name: "SearchError",
+          code: expected.error_code,
+        });
+        return;
+      }
+      const result = await run();
+      expect(
+        result.items.map((item) => ({
+          item_id: item.item_id,
+          score: item.score,
+          source: item.source ?? null,
+        })),
+      ).toEqual(expected.items);
+      if (expected.warnings) {
+        expect(warnings.map((warning) => warning.code)).toEqual(expected.warnings);
+      }
+      if (expected.applied_rules_count !== undefined) {
+        expect(applied.size).toBe(expected.applied_rules_count);
+      }
+      if (expected.total_candidates !== undefined) {
+        expect(result.total_candidates).toBe(expected.total_candidates);
+      }
+      if (expected.trace_statuses) {
+        expect(result.stage_traces.map((trace) => [trace.stage_id, trace.status])).toEqual(
+          expected.trace_statuses,
+        );
       }
     });
   }

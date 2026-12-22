@@ -23,6 +23,7 @@ export interface SandboxSearchItem {
   image_url: string;
   attributes: Record<string, unknown>;
   raw: Record<string, unknown>;
+  source?: "ad";
 }
 
 export interface SandboxSearchResponse {
@@ -35,6 +36,10 @@ export interface SandboxSearchAdapter {
   search(request: SandboxSearchRequest): Promise<SandboxSearchResponse>;
   /** Optional local metadata lookup used by sandbox pin/fallback resolution. */
   resolveItemIds?(itemIds: string[]): Promise<SandboxSearchItem[]>;
+  capabilities?: {
+    synonym_expansion?: boolean;
+    [capability: string]: unknown;
+  };
 }
 
 export interface SandboxCompiledRule {

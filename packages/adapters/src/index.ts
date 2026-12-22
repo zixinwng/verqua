@@ -26,3 +26,9 @@ export {
   type SearchEngineFlavor,
 } from "./search-engine.js";
 export { createDemoAdapter, type DemoAdapterConfig } from "./demo.js";
+export {
+  createHttpAdMixProvider,
+  createHttpRankProvider,
+  createHttpRerankProvider,
+  type HttpProviderConfig,
+} from "./providers.js";

@@ -2,6 +2,8 @@ import { ProjectAdapterError } from "@verqua/platform";
 import { createDemoAdapter } from "@verqua/adapters";
 import {
   executeRuleset,
+  type PipelineDefinition,
+  type ProviderRegistry,
   type RuntimeResult,
   type SandboxCompiledRulesetEnvelope,
   type SandboxSearchAdapter,
@@ -39,6 +41,7 @@ function toSandboxItem(item: SearchAdapterItem, index: number): SandboxSearchIte
 
 export function toSandboxAdapter(adapter: SearchAdapter): SandboxSearchAdapter {
   return {
+    ...(adapter.capabilities ? { capabilities: adapter.capabilities } : {}),
     async search(request) {
       const response = await adapter.search({
         query: request.query,
@@ -78,6 +81,8 @@ export interface SandboxPreviewInput {
   status?: string;
   adapter?: SearchAdapter;
   blocklist?: CompiledGlobalBlocklistEnvelope;
+  pipeline?: PipelineDefinition;
+  providers?: ProviderRegistry;
   now?: Date;
 }
 
@@ -171,6 +176,8 @@ export async function previewRuleset(
     blocklist,
     adapter: toSandboxAdapter(adapter),
     now,
+    ...(input.pipeline ? { pipeline: input.pipeline } : {}),
+    ...(input.providers ? { providers: input.providers } : {}),
   });
   return { ruleset, blocklist, conflicts, result, ...(connector ? { connector } : {}) };
 }
