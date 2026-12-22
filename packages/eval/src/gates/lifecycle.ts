@@ -1,10 +1,12 @@
 import {
   randomId,
   type DomainEventBus,
+  type EncryptionKeyInput,
   type LlmClient,
   type PlatformDatabase,
+  type ProjectAdapterResolver,
 } from "@verqua/platform";
-import { cascadeAnnotateItem, findCalibratedLlm } from "../llm.js";
+import { cascadeAnnotateItem, findCalibratedLlm, resolveEvalLlmClient } from "../llm.js";
 import { getProject } from "../projects.js";
 import {
   createRound,
@@ -18,7 +20,9 @@ import { maybeCompleteGateForRound } from "./completion.js";
 import { validateGateRequest } from "./request.js";
 import type {
   GateCreateInput,
+  GateItem,
   GateQueryMeta,
+  GateReplayResolver,
   GateStatus,
   GateVerdict,
 } from "./types.js";
@@ -26,6 +30,9 @@ import type {
 export interface GateDeps {
   llmClient?: LlmClient | null;
   cascadeSecondaryClient?: LlmClient | null;
+  encryptionKey?: EncryptionKeyInput;
+  adapterResolver?: ProjectAdapterResolver;
+  gateReplayResolver?: GateReplayResolver;
   calibrationKappaThreshold?: number;
   confidenceThreshold?: number;
   bus?: DomainEventBus;
@@ -377,9 +384,98 @@ export async function createGateRun(
     if (!calibrated) {
       return { ok: false, status: 422, error: "llm_calibration_required" };
     }
-    if (!deps.llmClient) {
+    if (!deps.llmClient && !deps.encryptionKey) {
       return { ok: false, status: 422, error: "llm_not_configured" };
     }
+  }
+
+  // Resolve query_set_id when queries were omitted
+  let resolvedQueries = input.queries.map((q) => ({ ...q }));
+  if (resolvedQueries.length === 0 && input.query_set_id) {
+    const qset = await db.get<{ id: string; project_id: string }>(
+      "SELECT id, project_id FROM query_sets WHERE id = ? AND tenant_id = ?",
+      [input.query_set_id, scope.tenantId],
+    );
+    if (!qset) return { ok: false, status: 404, error: "query_set_not_found" };
+    if (qset.project_id !== projectId) {
+      return { ok: false, status: 400, error: "cross_project_operation_forbidden" };
+    }
+    const qsItems = await db.all<{ query: string }>(
+      `SELECT query FROM query_set_items WHERE tenant_id = ? AND query_set_id = ? ORDER BY created_at ASC, id ASC`,
+      [scope.tenantId, qset.id],
+    );
+    if (qsItems.length === 0) {
+      return { ok: false, status: 400, error: "invalid_request", detail: "query set is empty" };
+    }
+    resolvedQueries = qsItems.map((row) => ({
+      query: row.query,
+      role: "target" as const,
+      baseline_items: [],
+      candidate_items: [],
+    }));
+  }
+
+  // Auto-replay live SERP when baseline_items or candidate_items are empty
+  const needsReplay = resolvedQueries.some(
+    (q) => q.baseline_items.length === 0 || q.candidate_items.length === 0,
+  );
+  if (needsReplay && (deps.gateReplayResolver || deps.adapterResolver)) {
+    try {
+      if (deps.gateReplayResolver) {
+        const replayed = await deps.gateReplayResolver({
+          tenantId: scope.tenantId,
+          projectId,
+          env: input.env ?? "primary",
+          topK: input.top_k ?? 10,
+          rulesetId: input.source_ref.ruleset_id,
+          rulesetVersion: input.source_ref.ruleset_version,
+          queries: resolvedQueries.map((q) => ({ query: q.query, role: q.role })),
+        });
+        const byQuery = new Map(replayed.map((r) => [r.query, r]));
+        resolvedQueries = resolvedQueries.map((q) => {
+          const hit = byQuery.get(q.query);
+          if (!hit) return q;
+          return {
+            ...q,
+            baseline_items: q.baseline_items.length > 0 ? q.baseline_items : hit.baseline_items,
+            candidate_items: q.candidate_items.length > 0 ? q.candidate_items : hit.candidate_items,
+          };
+        });
+      } else if (deps.adapterResolver) {
+        const resolved = await deps.adapterResolver.resolve({
+          tenantId: scope.tenantId,
+          projectId,
+          env: input.env ?? "primary",
+        });
+        const topK = input.top_k ?? 10;
+        for (const q of resolvedQueries) {
+          if (q.baseline_items.length === 0 || q.candidate_items.length === 0) {
+            const res = await resolved.adapter.search({ query: q.query, top_k: topK });
+            const mapped: GateItem[] = res.items.map((item, idx) => ({
+              rank: typeof item.rank === "number" && item.rank >= 1 ? item.rank : idx + 1,
+              product_id: item.item_id,
+              title: item.title || item.item_id,
+              category: item.category ?? null,
+              image_url: item.image_url ?? null,
+              price: item.price !== undefined && item.price !== null ? String(item.price) : null,
+              attrs: item.attributes ? JSON.stringify(item.attributes) : null,
+            }));
+            if (q.baseline_items.length === 0) q.baseline_items = mapped;
+            if (q.candidate_items.length === 0) q.candidate_items = mapped;
+          }
+        }
+      }
+    } catch {
+      // Keep original empty items if replay fails so caller gets deterministic verdict/error
+    }
+  }
+
+  let resolvedGateDeps: GateDeps = deps;
+  if (input.mode === "fast_llm" && !deps.llmClient && deps.encryptionKey) {
+    const resolved = await resolveEvalLlmClient(db, scope.tenantId, {
+      encryptionKey: deps.encryptionKey,
+    });
+    resolvedGateDeps = { ...deps, llmClient: resolved.client };
   }
 
   const now = deps.now ? deps.now() : new Date();
@@ -415,7 +511,7 @@ export async function createGateRun(
     );
 
     const queryIds: string[] = [];
-    for (const query of input.queries) {
+    for (const query of resolvedQueries) {
       const row = await ensureQuery(db, {
         tenantId: scope.tenantId,
         projectId,
@@ -424,7 +520,7 @@ export async function createGateRun(
       });
       queryIds.push(row.id);
     }
-    const gateQueries: GateQueryMeta[] = input.queries.map((query, index) => ({
+    const gateQueries: GateQueryMeta[] = resolvedQueries.map((query, index) => ({
       query_id: queryIds[index]!,
       query: query.query,
       role: query.role,
@@ -440,7 +536,7 @@ export async function createGateRun(
           status: "done",
           mode: "llm_cascade",
           gateQueries,
-          queries: input.queries,
+          queries: resolvedQueries,
           side: "baseline_items",
         });
         baselineRoundId = baselineDetail.round.id;
@@ -453,7 +549,7 @@ export async function createGateRun(
         status: "done",
         mode: "llm_cascade",
         gateQueries,
-        queries: input.queries,
+        queries: resolvedQueries,
         side: "candidate_items",
       });
       const candidateRoundId = candidateDetail.round.id;
@@ -469,22 +565,22 @@ export async function createGateRun(
         scope.tenantId,
         baselineRoundId,
       );
-      await gradeFastRound(db, deps, {
+      await gradeFastRound(db, resolvedGateDeps, {
         tenantId: scope.tenantId,
         projectId,
         projectLevels: project.grading_levels,
         symptomConfig,
         round: baselineForGrade,
-        gateQueries: input.queries,
+        gateQueries: resolvedQueries,
         now,
       });
-      await gradeFastRound(db, deps, {
+      await gradeFastRound(db, resolvedGateDeps, {
         tenantId: scope.tenantId,
         projectId,
         projectLevels: project.grading_levels,
         symptomConfig,
         round: candidateDetail,
-        gateQueries: input.queries,
+        gateQueries: resolvedQueries,
         now,
       });
       await maybeCompleteGateForRound(db, candidateRoundId, {
@@ -504,7 +600,7 @@ export async function createGateRun(
         status: "rating",
         mode: "human",
         gateQueries,
-        queries: input.queries,
+        queries: resolvedQueries,
         side: "baseline_items",
       });
       baselineRoundId = baselineDetail.round.id;
@@ -517,7 +613,7 @@ export async function createGateRun(
       status: "rating",
       mode: "human",
       gateQueries,
-      queries: input.queries,
+      queries: resolvedQueries,
       side: "candidate_items",
     });
     const candidateRoundId = candidateDetail.round.id;

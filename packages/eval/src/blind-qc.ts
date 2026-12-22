@@ -258,9 +258,15 @@ export async function recordBlindVote(
   return { recorded: true, vote: publicVote };
 }
 
+import { getProjectQcHealth } from "./exam.js";
+import { findProjectDisagreements } from "./workbench.js";
+
 export interface QcDisagreement {
   item_row_id: string;
   query_id: string;
+  query_text?: string;
+  item_title?: string;
+  disagreement_type?: "human_human" | "human_llm" | "llm_llm" | "resample_overturn";
   human_grade: number;
   qc_grade: number;
   human_reason: string | null;
@@ -275,6 +281,9 @@ export interface QcSummary {
   agreed_count: number;
   agreement_rate: number;
   disagreements: QcDisagreement[];
+  all_disagreements?: QcDisagreement[];
+  golden_stats?: { served: number; correct: number; accuracy: number | null };
+  suspended_raters?: Array<{ user_id: string; suspend_reason: string | null; suspended_at: string | null }>;
 }
 
 export async function getQcSummary(
@@ -285,6 +294,14 @@ export async function getQcSummary(
   const round = await getRoundRow(db, tenantId, roundId);
   if (!round) throw new EvalError(404, "not_found");
   const judgments = await listRoundJudgments(db, tenantId, roundId);
+  const itemRows = await db.all<{ id: string; title: string; query_text: string }>(
+    `SELECT i.id, i.title, q.text AS query_text
+     FROM eval_items i LEFT JOIN eval_queries q ON q.id = i.query_id
+     WHERE i.round_id = ?`,
+    [roundId],
+  );
+  const itemMeta = new Map(itemRows.map((r) => [r.id, r]));
+
   const humans = new Map<string, EvalJudgment>();
   const qcs = new Map<string, EvalJudgment>();
   for (const judgment of judgments) {
@@ -299,9 +316,13 @@ export async function getQcSummary(
     if (human.grade === qc.grade) {
       agreed += 1;
     } else {
+      const meta = itemMeta.get(itemRowId);
       disagreements.push({
         item_row_id: itemRowId,
         query_id: qc.query_id,
+        query_text: meta?.query_text,
+        item_title: meta?.title,
+        disagreement_type: "resample_overturn",
         human_grade: human.grade,
         qc_grade: qc.grade,
         human_reason: human.reason,
@@ -311,6 +332,21 @@ export async function getQcSummary(
       });
     }
   }
+  const detected = await findProjectDisagreements(db, tenantId, round.project_id, roundId);
+  const all_disagreements: QcDisagreement[] = detected.map((d) => ({
+    item_row_id: d.item_row_id,
+    query_id: d.query_id,
+    query_text: d.query_text,
+    item_title: d.item.title,
+    disagreement_type: d.disagreement_type,
+    human_grade: d.ballotA.grade,
+    qc_grade: d.ballotB.grade,
+    human_reason: d.ballotA.reason,
+    qc_reason: d.ballotB.reason,
+    human_annotator_id: d.ballotA.annotator_id,
+    qc_annotator_id: d.ballotB.annotator_id,
+  }));
+  const health = await getProjectQcHealth(db, tenantId, round.project_id).catch(() => null);
   const totalQc = agreed + disagreements.length;
   return {
     round_id: roundId,
@@ -318,6 +354,17 @@ export async function getQcSummary(
     agreed_count: agreed,
     agreement_rate: totalQc > 0 ? agreed / totalQc : 0,
     disagreements,
+    all_disagreements,
+    ...(health
+      ? {
+          golden_stats: health.golden_stats,
+          suspended_raters: health.suspended_raters.map((r) => ({
+            user_id: r.user_id,
+            suspend_reason: r.suspend_reason,
+            suspended_at: r.suspended_at,
+          })),
+        }
+      : {}),
   };
 }
 
@@ -329,6 +376,7 @@ export async function arbitrateRoundItem(
     itemRowId: string;
     grade: number;
     reason?: string | null;
+    symptomTags?: unknown;
     annotatorId?: string | null;
     now?: Date;
   },
@@ -339,6 +387,7 @@ export async function arbitrateRoundItem(
     itemRowId: input.itemRowId,
     grade: input.grade,
     reason: input.reason ?? null,
+    symptomTags: input.symptomTags,
     source: "arbitration",
     annotatorId: input.annotatorId ?? null,
     ...(input.now ? { now: input.now } : {}),

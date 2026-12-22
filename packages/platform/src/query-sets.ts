@@ -25,6 +25,8 @@ export interface QuerySetItemInput {
   query: string;
   category?: string | null;
   daily_pv?: number | null;
+  stratum?: string | null;
+  inclusion_prob?: number | null;
   tags?: unknown;
 }
 
@@ -37,6 +39,8 @@ export function serializeQuerySet(row: QuerySetRow, extra: { item_count?: number
     slug: row.slug,
     kind: row.kind,
     version: Number(row.version ?? 1),
+    method: row.method ?? "manual",
+    spec: row.spec_json ? safeJsonParse<Record<string, unknown> | null>(row.spec_json, null) : null,
     description: row.description ?? null,
     created_by: row.created_by ?? null,
     ...(extra.item_count === undefined ? {} : { item_count: extra.item_count }),
@@ -54,6 +58,11 @@ export function serializeQuerySetItem(row: QuerySetItemRow) {
     query_hash: row.query_hash,
     category: row.category ?? null,
     daily_pv: row.daily_pv === null ? null : Number(row.daily_pv),
+    stratum: row.stratum ?? null,
+    inclusion_prob:
+      row.inclusion_prob === null || row.inclusion_prob === undefined
+        ? null
+        : Number(row.inclusion_prob),
     tags: Array.isArray(parsed)
       ? parsed.filter((item): item is string => typeof item === "string")
       : [],
@@ -122,7 +131,7 @@ async function loadItems(
   querySetId: string,
 ): Promise<QuerySetItemRow[]> {
   return db.all<QuerySetItemRow>(
-    `SELECT id, tenant_id, query_set_id, query, query_hash, category, daily_pv, tags_json, created_at
+    `SELECT id, tenant_id, query_set_id, query, query_hash, category, daily_pv, stratum, inclusion_prob, tags_json, created_at
      FROM query_set_items WHERE tenant_id = ? AND query_set_id = ?
      ORDER BY created_at ASC, id ASC`,
     [tenantId, querySetId],
@@ -141,7 +150,7 @@ async function insertItems(
   for (const item of items) {
     const hash = queryHash(item.query);
     const existing = await db.get<QuerySetItemRow>(
-      `SELECT id, tenant_id, query_set_id, query, query_hash, category, daily_pv, tags_json, created_at
+      `SELECT id, tenant_id, query_set_id, query, query_hash, category, daily_pv, stratum, inclusion_prob, tags_json, created_at
        FROM query_set_items WHERE query_set_id = ? AND query_hash = ?`,
       [querySetId, hash],
     );
@@ -155,6 +164,14 @@ async function insertItems(
       if (item.daily_pv !== undefined) {
         sets.push("daily_pv = ?");
         params.push(item.daily_pv);
+      }
+      if (item.stratum !== undefined) {
+        sets.push("stratum = ?");
+        params.push(item.stratum);
+      }
+      if (item.inclusion_prob !== undefined) {
+        sets.push("inclusion_prob = ?");
+        params.push(item.inclusion_prob);
       }
       if (item.tags !== undefined) {
         sets.push("tags_json = ?");
@@ -172,8 +189,8 @@ async function insertItems(
     }
     await db.run(
       `INSERT INTO query_set_items
-        (id, tenant_id, query_set_id, query, query_hash, category, daily_pv, tags_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, tenant_id, query_set_id, query, query_hash, category, daily_pv, stratum, inclusion_prob, tags_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         randomId("qsi"),
         tenantId,
@@ -182,6 +199,8 @@ async function insertItems(
         hash,
         item.category ?? null,
         item.daily_pv ?? null,
+        item.stratum ?? null,
+        item.inclusion_prob ?? null,
         JSON.stringify(item.tags ?? []),
         at,
       ],
@@ -198,11 +217,71 @@ async function getQuerySetRow(
 ): Promise<QuerySetRow | null> {
   return (
     (await db.get<QuerySetRow>(
-      `SELECT id, tenant_id, project_id, name, slug, kind, version, description, created_by, created_at, updated_at
+      `SELECT id, tenant_id, project_id, name, slug, kind, version, method, spec_json, description, created_by, created_at, updated_at
        FROM query_sets WHERE id = ? AND tenant_id = ?`,
       [id, tenantId],
     )) ?? null
   );
+}
+
+export interface CreateSampledQuerySetInput {
+  tenantId: string;
+  projectId: string;
+  name: string;
+  slug?: string;
+  kind?: QuerySetKind;
+  method: string;
+  spec: Record<string, unknown>;
+  description?: string | null;
+  createdBy?: string | null;
+  items: QuerySetItemInput[];
+  now?: Date;
+}
+
+export async function createSampledQuerySet(
+  db: PlatformDatabase,
+  input: CreateSampledQuerySetInput,
+): Promise<{
+  item: ReturnType<typeof serializeQuerySet>;
+  items: Array<ReturnType<typeof serializeQuerySetItem>>;
+}> {
+  const kind: QuerySetKind = input.kind ?? "custom";
+  let slug = isNonEmptyString(input.slug) ? slugify(input.slug) : slugify(input.name);
+  const existing = await db.get<{ id: string }>(
+    "SELECT id FROM query_sets WHERE tenant_id = ? AND project_id = ? AND slug = ?",
+    [input.tenantId, input.projectId, slug],
+  );
+  if (existing) {
+    slug = `${slug}-${Date.now().toString(36).slice(-4)}`;
+  }
+  const id = randomId("qset");
+  const at = (input.now ?? new Date()).toISOString();
+  await db.run(
+    `INSERT INTO query_sets
+      (id, tenant_id, project_id, name, slug, kind, version, method, spec_json, description, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.tenantId,
+      input.projectId,
+      input.name.trim(),
+      slug,
+      kind,
+      input.method,
+      JSON.stringify(input.spec),
+      input.description?.trim() ? input.description.trim() : null,
+      input.createdBy ?? null,
+      at,
+      at,
+    ],
+  );
+  await insertItems(db, input.tenantId, id, input.items, at);
+  const row = (await getQuerySetRow(db, input.tenantId, id))!;
+  const items = await loadItems(db, input.tenantId, id);
+  return {
+    item: serializeQuerySet(row, { item_count: items.length }),
+    items: items.map(serializeQuerySetItem),
+  };
 }
 
 async function bumpVersion(
@@ -256,7 +335,7 @@ export function mountQuerySetRoutes(
       params.push(kind);
     }
     const rows = await db.all<QuerySetRow>(
-      `SELECT id, tenant_id, project_id, name, slug, kind, version, description, created_by, created_at, updated_at
+      `SELECT id, tenant_id, project_id, name, slug, kind, version, method, spec_json, description, created_by, created_at, updated_at
        FROM query_sets WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC`,
       params,
     );
@@ -309,8 +388,8 @@ export function mountQuerySetRoutes(
     const at = now().toISOString();
     await db.run(
       `INSERT INTO query_sets
-        (id, tenant_id, project_id, name, slug, kind, version, description, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+        (id, tenant_id, project_id, name, slug, kind, version, method, spec_json, description, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, 'manual', NULL, ?, ?, ?, ?)`,
       [
         id,
         tenant.id,

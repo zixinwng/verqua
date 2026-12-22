@@ -4,10 +4,13 @@ import {
   ElDialog,
   ElDrawer,
   ElMessage,
+  ElOption,
+  ElSelect,
   ElTable,
   ElTableColumn,
   ElTabPane,
   ElTabs,
+  ElTag,
 } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -91,7 +94,12 @@ const qcLoading = ref(false);
 const qcError = ref("");
 const qcGrades = reactive<Record<string, string>>({});
 const qcReasons = reactive<Record<string, string>>({});
+const qcSymptomTags = reactive<Record<string, string[]>>({});
 const qcSubmitting = ref<string | null>(null);
+const startingRound = ref(false);
+const resampling = ref(false);
+const unsuspendingUser = ref<string | null>(null);
+const promotingItem = ref<string | null>(null);
 
 const serpModalVisible = ref(false);
 const serpQuery = ref<QueryWithItems | null>(null);
@@ -100,6 +108,7 @@ const drawerVisible = ref(false);
 const drilldownQueryId = ref<string | null>(null);
 const manualGrades = reactive<Record<string, string>>({});
 const manualReasons = reactive<Record<string, string>>({});
+const manualSymptomTags = reactive<Record<string, string[]>>({});
 const manualSubmitting = ref<string | null>(null);
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -387,6 +396,70 @@ async function runPreannotate() {
   }
 }
 
+async function startRatingRound() {
+  startingRound.value = true;
+  try {
+    await evalApi.startRound(roundId.value);
+    ElMessage.success(t("eval.roundDetail.completeDone"));
+    await loadDetail();
+  } catch {
+    ElMessage.error(t("eval.roundDetail.completeFailed"));
+  } finally {
+    startingRound.value = false;
+  }
+}
+
+async function triggerResample() {
+  resampling.value = true;
+  try {
+    const res = await evalApi.resampleRound(roundId.value);
+    ElMessage.success(t("eval.roundsExt.resampleDone", { count: res.created }));
+    await loadQcSummary();
+  } catch {
+    ElMessage.error(t("eval.roundDetail.qc.loadFailed"));
+  } finally {
+    resampling.value = false;
+  }
+}
+
+async function unsuspend(userId: string) {
+  const projectId = detail.value?.round.project_id;
+  if (!projectId) return;
+  unsuspendingUser.value = userId;
+  try {
+    await evalApi.unsuspendRater(projectId, userId);
+    ElMessage.success(t("eval.roundsExt.unsuspended"));
+    await loadQcSummary();
+  } catch {
+    ElMessage.error(t("eval.roundDetail.qc.loadFailed"));
+  } finally {
+    unsuspendingUser.value = null;
+  }
+}
+
+async function promoteItemToStandard(item: EvalItem) {
+  const projectId = detail.value?.round.project_id;
+  if (!projectId) return;
+  const resolved = itemResolved(item);
+  const grade = Number(manualGrades[item.id] ?? resolved.grade ?? 3);
+  promotingItem.value = item.id;
+  try {
+    await evalApi.addStandardFromRoundItem(projectId, {
+      from_item_row_id: item.id,
+      grade,
+      rationale: (manualReasons[item.id] ?? resolved.reason ?? "").trim() || null,
+      symptom_tags: manualSymptomTags[item.id] ?? resolved.symptomTags ?? [],
+    });
+    ElMessage.success(t("eval.standardBank.promoted"));
+  } catch {
+    ElMessage.error(t("eval.roundDetail.drilldown.manualFailed"));
+  } finally {
+    promotingItem.value = null;
+  }
+}
+
+const availableSymptomTags = computed(() => project.value?.symptom_tags_config?.tags ?? []);
+
 async function completeRound() {
   completing.value = true;
   try {
@@ -551,6 +624,7 @@ async function submitArbitration(itemRowId: string) {
       item_row_id: itemRowId,
       grade,
       reason: (qcReasons[itemRowId] ?? "").trim() || null,
+      symptom_tags: qcSymptomTags[itemRowId] ?? [],
     });
     ElMessage.success(t("eval.roundDetail.qc.arbitrateSucceeded"));
     await Promise.all([loadDetail(), loadQcSummary()]);
@@ -649,6 +723,7 @@ function openDrilldown(row: unknown) {
       const resolved = resolveItemJudgment(item.id, judgments.value);
       manualGrades[item.id] = String(resolved.grade ?? 1);
       manualReasons[item.id] = resolved.reason ?? "";
+      manualSymptomTags[item.id] = [...(resolved.symptomTags ?? [])];
     }
   }
   drawerVisible.value = true;
@@ -676,6 +751,7 @@ async function submitManualJudgment(item: EvalItem) {
       item_row_id: item.id,
       grade,
       reason: reason || null,
+      symptom_tags: manualSymptomTags[item.id] ?? [],
       source: "human",
     });
     ElMessage.success(t("eval.roundDetail.drilldown.manualDone"));
@@ -730,10 +806,42 @@ onBeforeUnmount(stopPolling);
         </div>
       </template>
       <template #actions>
-        <div class="sl-inline">
+        <div class="sl-inline" style="flex-wrap: wrap">
           <RouterLink class="sl-button sl-button--ghost sl-button--sm" to="/eval/rounds">
             {{ t("eval.roundDetail.backList") }}
           </RouterLink>
+          <ElButton
+            v-if="detail?.round.status === 'draft'"
+            :loading="startingRound"
+            data-test="round-start-rating"
+            @click="startRatingRound"
+          >
+            {{ t("eval.roundsExt.startRating") }}
+          </ElButton>
+          <RouterLink
+            v-if="detail && detail.round.status !== 'done'"
+            class="sl-button sl-button--secondary sl-button--sm"
+            :to="`/eval/tasks?round_id=${roundId}`"
+            data-test="round-go-tasks"
+          >
+            {{ t("eval.roundsExt.goTasks") }}
+          </RouterLink>
+          <RouterLink
+            v-if="detail"
+            class="sl-button sl-button--secondary sl-button--sm"
+            :to="`/eval/arbitration?round_id=${roundId}`"
+            data-test="round-go-arbitration"
+          >
+            {{ t("eval.roundsExt.goArbitration") }}
+          </RouterLink>
+          <ElButton
+            v-if="detail"
+            :loading="resampling"
+            data-test="round-resample"
+            @click="triggerResample"
+          >
+            {{ t("eval.roundsExt.resampleBtn") }}
+          </ElButton>
           <ElButton
             :loading="preannotating"
             data-test="round-preannotate"
@@ -795,6 +903,24 @@ onBeforeUnmount(stopPolling);
                 :value="lowScoreCount"
                 tone="warning"
                 data-test="kpi-low-score"
+              />
+            </div>
+
+            <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+              <MetricTile
+                label="NDCG@10"
+                :value="formatMetric(currentMetrics.ndcg)"
+                tone="accent"
+              />
+              <MetricTile
+                label="Precision@10"
+                :value="formatMetric(currentMetrics.precision)"
+                tone="info"
+              />
+              <MetricTile
+                label="MRR@10"
+                :value="formatMetric(currentMetrics.mrr)"
+                tone="success"
               />
             </div>
 
@@ -873,7 +999,25 @@ onBeforeUnmount(stopPolling);
                 </label>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("eval.roundDetail.lowScore.symptomTag") }}</span>
+                  <ElSelect
+                    v-if="availableSymptomTags.length > 0"
+                    v-model="symptomTagInput"
+                    clearable
+                    filterable
+                    allow-create
+                    :placeholder="t('eval.roundDetail.lowScore.symptomTagPlaceholder')"
+                    style="width: 200px"
+                    data-test="low-score-symptom-tag"
+                  >
+                    <ElOption
+                      v-for="tag in availableSymptomTags"
+                      :key="tag.key"
+                      :value="tag.key"
+                      :label="tag.label"
+                    />
+                  </ElSelect>
                   <input
+                    v-else
                     v-model="symptomTagInput"
                     class="sl-input"
                     :placeholder="t('eval.roundDetail.lowScore.symptomTagPlaceholder')"
@@ -1228,6 +1372,39 @@ onBeforeUnmount(stopPolling);
               </div>
             </section>
 
+            <section v-if="qcSummary?.golden_stats" class="sl-card sl-stack" data-test="qc-golden-panel">
+              <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
+                <h3 class="sl-card__title">{{ t("eval.roundsExt.goldenAccuracy") }}</h3>
+                <ElTag :type="(qcSummary.golden_stats.accuracy ?? 1) >= 0.7 ? 'success' : 'danger'">
+                  {{
+                    qcSummary.golden_stats.accuracy !== null
+                      ? `${(qcSummary.golden_stats.accuracy * 100).toFixed(1)}% (${qcSummary.golden_stats.correct}/${qcSummary.golden_stats.total})`
+                      : "—"
+                  }}
+                </ElTag>
+              </div>
+              <div v-if="qcSummary.suspended_raters && qcSummary.suspended_raters.length > 0" class="sl-stack">
+                <span class="sl-field__label">{{ t("eval.roundsExt.suspendedRatersTitle") }}</span>
+                <div
+                  v-for="rater in qcSummary.suspended_raters"
+                  :key="rater.user_id"
+                  class="sl-inline"
+                  style="justify-content: space-between"
+                >
+                  <span>{{ rater.user_id }} · {{ rater.suspend_reason || "—" }}</span>
+                  <ElButton
+                    size="small"
+                    type="primary"
+                    :loading="unsuspendingUser === rater.user_id"
+                    :data-test="`unsuspend-rater-${rater.user_id}`"
+                    @click="unsuspend(rater.user_id)"
+                  >
+                    {{ t("eval.roundsExt.unsuspendBtn") }}
+                  </ElButton>
+                </div>
+              </div>
+            </section>
+
             <section class="sl-card sl-stack" data-test="qc-disagreements">
               <h3 class="sl-card__title">{{ t("eval.roundDetail.qc.disagreementsTitle") }}</h3>
               <span
@@ -1241,15 +1418,20 @@ onBeforeUnmount(stopPolling);
                 :data="qcSummary.disagreements"
                 style="width: 100%"
               >
-                <ElTableColumn :label="t('eval.roundDetail.qc.colItem')" prop="item_row_id" min-width="140" />
-                <ElTableColumn :label="t('eval.roundDetail.qc.colHuman')" prop="human_grade" width="100" />
-                <ElTableColumn :label="t('eval.roundDetail.qc.colQc')" prop="qc_grade" width="100" />
-                <ElTableColumn :label="t('eval.roundDetail.qc.colReasons')" min-width="200">
+                <ElTableColumn :label="t('eval.roundDetail.qc.colItem')" min-width="180">
+                  <template #default="{ row }">
+                    <div>{{ row.query_text || row.query_id }}</div>
+                    <div class="sl-field__hint">{{ row.item_title || row.item_row_id }}</div>
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn :label="t('eval.roundDetail.qc.colHuman')" prop="human_grade" width="80" />
+                <ElTableColumn :label="t('eval.roundDetail.qc.colQc')" prop="qc_grade" width="80" />
+                <ElTableColumn :label="t('eval.roundDetail.qc.colReasons')" min-width="180">
                   <template #default="{ row }">
                     {{ row.human_reason ?? "—" }} / {{ row.qc_reason ?? "—" }}
                   </template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('eval.roundDetail.qc.colArbitration')" min-width="320">
+                <ElTableColumn :label="t('eval.roundDetail.qc.colArbitration')" min-width="340">
                   <template #default="{ row }">
                     <div class="sl-stack" style="gap: 6px">
                       <div class="sl-inline" style="flex-wrap: wrap">
@@ -1268,6 +1450,22 @@ onBeforeUnmount(stopPolling);
                           :placeholder="t('eval.roundDetail.qc.arbitrateReasonPlaceholder')"
                           :data-test="`qc-arbitrate-reason-${row.item_row_id}`"
                         />
+                        <ElSelect
+                          v-if="availableSymptomTags.length > 0"
+                          v-model="qcSymptomTags[row.item_row_id]"
+                          multiple
+                          collapse-tags
+                          size="small"
+                          style="width: 170px"
+                          :placeholder="t('eval.workbench.symptomTitle')"
+                        >
+                          <ElOption
+                            v-for="tag in availableSymptomTags"
+                            :key="tag.key"
+                            :value="tag.key"
+                            :label="tag.label"
+                          />
+                        </ElSelect>
                         <ElButton
                           type="primary"
                           size="small"
@@ -1393,7 +1591,24 @@ onBeforeUnmount(stopPolling);
                 />
               </label>
             </div>
-            <div class="sl-inline">
+            <div v-if="availableSymptomTags.length > 0" class="sl-field">
+              <span class="sl-field__label">{{ t("eval.workbench.symptomTitle") }}</span>
+              <ElSelect
+                v-model="manualSymptomTags[item.id]"
+                multiple
+                collapse-tags
+                style="width: 100%"
+                :placeholder="t('eval.workbench.symptomTitle')"
+              >
+                <ElOption
+                  v-for="tag in availableSymptomTags"
+                  :key="tag.key"
+                  :value="tag.key"
+                  :label="tag.label"
+                />
+              </ElSelect>
+            </div>
+            <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
               <ElButton
                 size="small"
                 type="primary"
@@ -1406,6 +1621,14 @@ onBeforeUnmount(stopPolling);
                     ? t("eval.roundDetail.drilldown.submitting")
                     : t("eval.roundDetail.drilldown.manualSubmit")
                 }}
+              </ElButton>
+              <ElButton
+                size="small"
+                :loading="promotingItem === item.id"
+                :data-test="`promote-item-standard-${item.id}`"
+                @click="promoteItemToStandard(item)"
+              >
+                {{ t("eval.roundsExt.promoteStandard") }}
               </ElButton>
             </div>
           </div>

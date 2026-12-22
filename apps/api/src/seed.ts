@@ -49,6 +49,8 @@ const DEMO_MAIN_CONNECTOR_ID = "con_demo_main";
 const DEMO_STAGING_CONNECTOR_ID = "con_demo_staging";
 const DEMO_BASELINE_ROUND_ID = "evr_demo_baseline";
 const DEMO_CANDIDATE_ROUND_ID = "evr_demo_candidate";
+const DEMO_ACTIVE_ROUND_ID = "evr_demo_active";
+const DEMO_QUERY_SET_ID = "qs_demo_main";
 const DEMO_GATE_ID = "gate_demo_wave6b";
 
 const DEMO_RULESET_ID = "rs_demo_main";
@@ -437,9 +439,112 @@ const DEMO_TELEMETRY_EVENTS: DemoTelemetrySeed[] = [
   { variantKey: "v2", eventName: "zero_result", unitId: "demo-user-8", rulesetVersion: DEMO_RELEASE_V2, resultCount: 0 },
 ];
 
+const DEMO_EXTRA_EVAL_QUERIES: Array<{
+  id: string;
+  text: string;
+  category: string;
+  queryType: string;
+  dailyPv: number;
+}> = [
+  { id: "evq_demo_006", text: "蓝牙音箱", category: "数码/音频", queryType: "head", dailyPv: 4100 },
+  { id: "evq_demo_007", text: "运动跑鞋男", category: "服饰/鞋靴", queryType: "head", dailyPv: 3800 },
+  { id: "evq_demo_008", text: "便携烧水壶", category: "家电/厨房", queryType: "mid", dailyPv: 1450 },
+  { id: "evq_demo_009", text: "人体工学椅", category: "家居/办公", queryType: "head", dailyPv: 2900 },
+  { id: "evq_demo_010", text: "索尼微单相机", category: "数码/摄影", queryType: "brand", dailyPv: 2150 },
+  { id: "evq_demo_011", text: "德龙意式咖啡机", category: "家电/厨房", queryType: "brand", dailyPv: 1120 },
+  { id: "evq_demo_012", text: "静音加湿器卧室", category: "家电/生活", queryType: "mid", dailyPv: 860 },
+  { id: "evq_demo_013", text: "冲锋衣三合一", category: "户外/服饰", queryType: "category", dailyPv: 1950 },
+  { id: "evq_demo_014", text: "颈椎按摩仪", category: "家电/个护", queryType: "mid", dailyPv: 1300 },
+  { id: "evq_demo_015", text: "旅行双肩包防盗", category: "箱包/旅行", queryType: "tail", dailyPv: 340 },
+  { id: "evq_demo_016", text: "不粘锅电磁炉通用", category: "家居/厨具", queryType: "tail", dailyPv: 280 },
+  { id: "evq_demo_017", text: "儿童平衡车三岁", category: "母婴/玩具", queryType: "tail", dailyPv: 190 },
+  { id: "evq_demo_018", text: "折叠瑜伽垫加厚", category: "运动/健身", queryType: "tail", dailyPv: 240 },
+];
+
+const DEMO_STANDARD_BANK: Array<{
+  id: string;
+  queryId: string;
+  itemId: string;
+  title: string;
+  category: string;
+  price: string;
+  grade: number;
+  symptomTags: string[];
+  rationale: string;
+}> = [
+  {
+    id: "evg_std_001",
+    queryId: "evq_demo_001",
+    itemId: "sku_std_anc_001",
+    title: "旗舰无线主动降噪头戴耳机 40dB",
+    category: "数码/耳机",
+    price: "699",
+    grade: 3,
+    symptomTags: [],
+    rationale: "核心词、无线与主动降噪属性全部命中，类目完全匹配。",
+  },
+  {
+    id: "evg_std_002",
+    queryId: "evq_demo_002",
+    itemId: "sku_std_sun_001",
+    title: "儿童轻薄透气防晒皮肤衣 UPF50+",
+    category: "服饰/童装",
+    price: "99",
+    grade: 2,
+    symptomTags: [],
+    rationale: "商品主体与人群相符，但尺码和颜色说明略简略。",
+  },
+  {
+    id: "evg_std_003",
+    queryId: "evq_demo_003",
+    itemId: "sku_std_camp_001",
+    title: "户外防水露营帐篷支架配件",
+    category: "户外/配件",
+    price: "39",
+    grade: 1,
+    symptomTags: ["intent_mismatch"],
+    rationale: "属于露营相关配件而非露营灯主体，仅边缘相关。",
+  },
+  {
+    id: "evg_std_004",
+    queryId: "evq_demo_004",
+    itemId: "sku_std_kb_001",
+    title: "电脑键盘清洁软胶刷套装",
+    category: "数码/清洁",
+    price: "19",
+    grade: 0,
+    symptomTags: ["intent_mismatch", "category_mismatch"],
+    rationale: "清洁配件与搜索机械键盘的购买意图完全不符。",
+  },
+  {
+    id: "evg_std_005",
+    queryId: "evq_demo_005",
+    itemId: "sku_std_coffee_001",
+    title: "全自动家用研磨意式浓缩咖啡机",
+    category: "家电/厨房",
+    price: "1899",
+    grade: 3,
+    symptomTags: [],
+    rationale: "核心品类、使用场景与关键卖点均高度一致。",
+  },
+];
+
+const DEMO_QC_CONFIG = {
+  kappa_threshold: 0.6,
+  require_exam: true,
+  exam_size: 5,
+  exam_pass_score: 0.8,
+  golden_mix_ratio: 0.1,
+  breaker_consecutive_wrong: 2,
+  breaker_window_size: 20,
+  breaker_min_accuracy: 0.7,
+  breaker_action: "suspend",
+};
+
 async function insertEvalDemoData(
   tx: PlatformDatabase,
   tenantId: string,
+  adminId: string,
   at: string,
 ): Promise<void> {
   const existing = await tx.get<{ id: string }>(
@@ -450,8 +555,8 @@ async function insertEvalDemoData(
 
   await tx.run(
     `INSERT INTO eval_project_configs
-      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, qc_config, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       "evc_demo_main",
       tenantId,
@@ -464,14 +569,15 @@ async function insertEvalDemoData(
         require_below_grade: 2,
         tags: ECOMMERCE_SYMPTOM_TAGS,
       }),
+      JSON.stringify(DEMO_QC_CONFIG),
       at,
       at,
     ],
   );
   await tx.run(
     `INSERT INTO eval_project_configs
-      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, qc_config, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       "evc_demo_shop",
       tenantId,
@@ -484,6 +590,7 @@ async function insertEvalDemoData(
         require_below_grade: 2,
         tags: ECOMMERCE_SYMPTOM_TAGS,
       }),
+      JSON.stringify(DEMO_QC_CONFIG),
       at,
       at,
     ],
@@ -492,8 +599,8 @@ async function insertEvalDemoData(
   for (const query of DEMO_EVAL_QUERIES) {
     await tx.run(
       `INSERT INTO eval_queries
-        (id, tenant_id, project_id, text, query_hash, category, daily_pv, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, tenant_id, project_id, text, query_hash, category, query_type, daily_pv, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         query.id,
         tenantId,
@@ -501,7 +608,68 @@ async function insertEvalDemoData(
         query.text,
         queryHash(query.text),
         query.category,
+        query.dailyPv >= 2000 ? "head" : "mid",
         query.dailyPv,
+        at,
+      ],
+    );
+  }
+  for (const query of DEMO_EXTRA_EVAL_QUERIES) {
+    await tx.run(
+      `INSERT INTO eval_queries
+        (id, tenant_id, project_id, text, query_hash, category, query_type, daily_pv, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        query.id,
+        tenantId,
+        DEMO_PROJECT_ID,
+        query.text,
+        queryHash(query.text),
+        query.category,
+        query.queryType,
+        query.dailyPv,
+        at,
+      ],
+    );
+  }
+
+  await tx.run(
+    `INSERT INTO query_sets
+      (id, tenant_id, project_id, name, slug, kind, version, method, spec_json, description, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      DEMO_QUERY_SET_ID,
+      tenantId,
+      DEMO_PROJECT_ID,
+      "主搜核心回归词集",
+      "main-core-regression",
+      "eval",
+      1,
+      "manual",
+      null,
+      "覆盖主搜核心高频查询，用于回归评测与门禁验证。",
+      adminId,
+      at,
+      at,
+    ],
+  );
+  for (let i = 0; i < DEMO_EVAL_QUERIES.length; i += 1) {
+    const query = DEMO_EVAL_QUERIES[i]!;
+    await tx.run(
+      `INSERT INTO query_set_items
+        (id, tenant_id, query_set_id, query, query_hash, category, daily_pv, stratum, inclusion_prob, tags_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        `qsi_demo_${String(i + 1).padStart(3, "0")}`,
+        tenantId,
+        DEMO_QUERY_SET_ID,
+        query.text,
+        queryHash(query.text),
+        query.category,
+        query.dailyPv,
+        query.dailyPv >= 2000 ? "head" : "mid",
+        null,
+        "[]",
         at,
       ],
     );
@@ -632,8 +800,8 @@ async function insertEvalDemoData(
       });
       await tx.run(
         `INSERT INTO eval_gold_labels
-          (id, tenant_id, project_id, query_id, item_id, grade, fingerprint, symptom_tags, source, version, active, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, tenant_id, project_id, query_id, item_id, grade, fingerprint, symptom_tags, source, is_standard, title, category, price, version, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           `evg_demo_${String(goldSeq).padStart(3, "0")}`,
           tenantId,
@@ -644,6 +812,10 @@ async function insertEvalDemoData(
           fingerprint,
           "[]",
           "reconciled",
+          false,
+          item.title,
+          item.category,
+          item.price,
           1,
           true,
           at,
@@ -652,6 +824,197 @@ async function insertEvalDemoData(
       );
     }
   }
+
+  // Curated standard bank entries for LLM calibration, qualification exams, and in-task QC.
+  for (const std of DEMO_STANDARD_BANK) {
+    const fingerprint = productFingerprint(DEMO_FINGERPRINT_FIELDS, {
+      title: std.title,
+      category: std.category,
+      image_url: null,
+      price: std.price,
+      attrs: null,
+      item_id: std.itemId,
+    });
+    await tx.run(
+      `INSERT INTO eval_gold_labels
+        (id, tenant_id, project_id, query_id, item_id, grade, fingerprint, symptom_tags, source, is_standard, title, category, price, rationale, use_count, version, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        std.id,
+        tenantId,
+        DEMO_PROJECT_ID,
+        std.queryId,
+        std.itemId,
+        std.grade,
+        fingerprint,
+        JSON.stringify(std.symptomTags),
+        "standard_bank",
+        true,
+        std.title,
+        std.category,
+        std.price,
+        std.rationale,
+        0,
+        1,
+        true,
+        at,
+        at,
+      ],
+    );
+  }
+
+  // Pre-qualify demo admin so the rating workbench is ready; leave reviewer unqualified to showcase exam gate.
+  await tx.run(
+    `INSERT INTO eval_rater_qualifications
+      (id, tenant_id, project_id, user_id, status, exam_score, exam_total, exam_correct, qualified_at, suspended_at, suspend_reason, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      "evrq_demo_admin",
+      tenantId,
+      DEMO_PROJECT_ID,
+      adminId,
+      "qualified",
+      1,
+      5,
+      5,
+      at,
+      null,
+      null,
+      at,
+    ],
+  );
+
+  // Active rating round with 3 unjudged items and 1 disagreement item for live workbench & arbitration demos.
+  await tx.run(
+    `INSERT INTO eval_rounds
+      (id, tenant_id, project_id, name, status, mode, config, created_at, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      DEMO_ACTIVE_ROUND_ID,
+      tenantId,
+      DEMO_PROJECT_ID,
+      "v3-日常巡检待标",
+      "rating",
+      "human",
+      JSON.stringify({
+        query_ids: ["evq_demo_001", "evq_demo_003"],
+        query_set_id: DEMO_QUERY_SET_ID,
+        demo_seed: true,
+      }),
+      at,
+      null,
+    ],
+  );
+
+  const activeItems = [
+    {
+      id: "evi_demo_act_001",
+      queryId: "evq_demo_001",
+      itemId: "sku_anc_001",
+      title: "主动降噪蓝牙耳机 Pro",
+      category: "数码/耳机",
+      price: "299",
+      rank: 1,
+    },
+    {
+      id: "evi_demo_act_002",
+      queryId: "evq_demo_001",
+      itemId: "sku_anc_002",
+      title: "头戴式无线降噪耳机",
+      category: "数码/耳机",
+      price: "499",
+      rank: 2,
+    },
+    {
+      id: "evi_demo_act_003",
+      queryId: "evq_demo_003",
+      itemId: "sku_camp_001",
+      title: "充电式露营氛围灯",
+      category: "户外/照明",
+      price: "59",
+      rank: 1,
+    },
+    {
+      id: "evi_demo_act_004",
+      queryId: "evq_demo_003",
+      itemId: "sku_camp_002",
+      title: "便携折叠露营灯",
+      category: "户外/照明",
+      price: "79",
+      rank: 2,
+    },
+  ];
+  for (const item of activeItems) {
+    const fingerprint = productFingerprint(DEMO_FINGERPRINT_FIELDS, {
+      title: item.title,
+      category: item.category,
+      image_url: null,
+      price: item.price,
+      attrs: null,
+      item_id: item.itemId,
+    });
+    await tx.run(
+      `INSERT INTO eval_items
+        (id, tenant_id, round_id, query_id, item_id, title, category, image_url, price, attrs, rank, fingerprint, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        item.id,
+        tenantId,
+        DEMO_ACTIVE_ROUND_ID,
+        item.queryId,
+        item.itemId,
+        item.title,
+        item.category,
+        null,
+        item.price,
+        null,
+        item.rank,
+        fingerprint,
+        at,
+      ],
+    );
+  }
+  // Create a live 2-point disagreement on evi_demo_act_004 for the arbitration workbench.
+  await tx.run(
+    `INSERT INTO eval_judgments
+      (id, tenant_id, round_id, query_id, item_row_id, source, grade, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      "evj_demo_act_dis_a",
+      tenantId,
+      DEMO_ACTIVE_ROUND_ID,
+      "evq_demo_003",
+      "evi_demo_act_004",
+      "human",
+      3,
+      "核心功能与便携场景高度一致",
+      null,
+      "[]",
+      adminId,
+      null,
+      at,
+    ],
+  );
+  await tx.run(
+    `INSERT INTO eval_judgments
+      (id, tenant_id, round_id, query_id, item_row_id, source, grade, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      "evj_demo_act_dis_b",
+      tenantId,
+      DEMO_ACTIVE_ROUND_ID,
+      "evq_demo_003",
+      "evi_demo_act_004",
+      "human",
+      1,
+      "标题未标注亮度与续航参数，疑似弱相关配件",
+      null,
+      JSON.stringify(["intent_mismatch"]),
+      "rater_demo_b",
+      null,
+      at,
+    ],
+  );
 
   const gateMetrics = {
     k: 10,
@@ -1617,7 +1980,7 @@ export async function seedDemoData(
     const adminId = adminRow?.id ?? "system";
     const reviewerId = reviewerRow?.id ?? "system";
 
-    await insertEvalDemoData(tx, tenantId, at);
+    await insertEvalDemoData(tx, tenantId, adminId, at);
     await insertCasesDemoData(tx, tenantId, adminId, at);
     await insertRulesDemoData(tx, tenantId, adminId, reviewerId, at);
     await insertExperimentsDemoData(tx, tenantId, adminId, at);

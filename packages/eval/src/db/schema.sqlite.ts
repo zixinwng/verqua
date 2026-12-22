@@ -18,6 +18,7 @@ export const evalProjectConfigs = sqliteTable(
       .notNull()
       .default('["title","category","image_url","price"]'),
     qcRatio: real("qc_ratio").notNull().default(0.1),
+    qcConfig: text("qc_config").notNull().default("{}"),
     symptomTagsConfig: text("symptom_tags_config")
       .notNull()
       .default('{"enabled":false,"require_below_grade":null,"tags":[]}'),
@@ -63,6 +64,7 @@ export const evalQueries = sqliteTable(
     text: text("text").notNull(),
     queryHash: text("query_hash").notNull(),
     category: text("category"),
+    queryType: text("query_type"),
     dailyPv: integer("daily_pv"),
     createdAt: text("created_at").notNull(),
   },
@@ -137,6 +139,14 @@ export const evalGoldLabels = sqliteTable(
     fingerprint: text("fingerprint"),
     symptomTags: text("symptom_tags").notNull().default("[]"),
     source: text("source").notNull(),
+    isStandard: integer("is_standard", { mode: "boolean" }).notNull().default(false),
+    title: text("title"),
+    category: text("category"),
+    imageUrl: text("image_url"),
+    price: text("price"),
+    attrs: text("attrs"),
+    rationale: text("rationale"),
+    useCount: integer("use_count").notNull().default(0),
     version: integer("version").notNull().default(1),
     active: integer("active", { mode: "boolean" }).notNull().default(true),
     createdAt: text("created_at").notNull(),
@@ -212,5 +222,128 @@ export const evalGateRuns = sqliteTable(
       t.projectId,
       t.createdAt,
     ),
+  ],
+);
+
+export const evalRaterQualifications = sqliteTable(
+  "eval_rater_qualifications",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    userId: text("user_id").notNull(),
+    status: text("status").notNull(),
+    examScore: real("exam_score"),
+    examTotal: integer("exam_total"),
+    examCorrect: integer("exam_correct"),
+    qualifiedAt: text("qualified_at"),
+    suspendedAt: text("suspended_at"),
+    suspendReason: text("suspend_reason"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("eval_rater_qualifications_project_user_unique").on(
+      t.projectId,
+      t.userId,
+    ),
+    index("eval_rater_qualifications_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
+export const evalExamAttempts = sqliteTable(
+  "eval_exam_attempts",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    userId: text("user_id").notNull(),
+    batchId: text("batch_id").notNull(),
+    goldLabelId: text("gold_label_id").notNull(),
+    seq: integer("seq").notNull(),
+    submittedGrade: integer("submitted_grade"),
+    submittedReason: text("submitted_reason"),
+    isCorrect: integer("is_correct", { mode: "boolean" }),
+    createdAt: text("created_at").notNull(),
+    submittedAt: text("submitted_at"),
+  },
+  (t) => [
+    index("eval_exam_attempts_project_user_batch_idx").on(
+      t.projectId,
+      t.userId,
+      t.batchId,
+    ),
+    index("eval_exam_attempts_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
+export const evalGoldenAssignments = sqliteTable(
+  "eval_golden_assignments",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    roundId: text("round_id"),
+    userId: text("user_id").notNull(),
+    goldLabelId: text("gold_label_id").notNull(),
+    status: text("status").notNull().default("assigned"),
+    createdAt: text("created_at").notNull(),
+    submittedAt: text("submitted_at"),
+  },
+  (t) => [
+    index("eval_golden_assignments_project_user_status_idx").on(
+      t.projectId,
+      t.userId,
+      t.status,
+    ),
+    index("eval_golden_assignments_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
+export const evalGoldenResults = sqliteTable(
+  "eval_golden_results",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    roundId: text("round_id"),
+    userId: text("user_id").notNull(),
+    goldLabelId: text("gold_label_id").notNull(),
+    context: text("context").notNull(),
+    expectedGrade: integer("expected_grade").notNull(),
+    submittedGrade: integer("submitted_grade").notNull(),
+    isCorrect: integer("is_correct", { mode: "boolean" }).notNull(),
+    reason: text("reason"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("eval_golden_results_project_user_created_idx").on(
+      t.projectId,
+      t.userId,
+      t.createdAt,
+    ),
+    index("eval_golden_results_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
+export const evalResampleTasks = sqliteTable(
+  "eval_resample_tasks",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    roundId: text("round_id").notNull(),
+    itemRowId: text("item_row_id").notNull(),
+    queryId: text("query_id").notNull(),
+    originalGrade: integer("original_grade").notNull(),
+    status: text("status").notNull().default("pending"),
+    assignedUserId: text("assigned_user_id"),
+    regrade: integer("regrade"),
+    overturned: integer("overturned", { mode: "boolean" }),
+    createdAt: text("created_at").notNull(),
+    submittedAt: text("submitted_at"),
+  },
+  (t) => [
+    index("eval_resample_tasks_round_status_idx").on(t.roundId, t.status),
+    index("eval_resample_tasks_tenant_id_idx").on(t.tenantId),
   ],
 );

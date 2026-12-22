@@ -153,7 +153,7 @@ describe("core pages render", () => {
   });
 
   it.each([
-    ["/eval/rounds", "标注与仲裁", "搜索相关性主评测"],
+    ["/eval/rounds", "评测轮次", "搜索相关性主评测"],
     ["/eval/settings", "评测设置", "主搜"],
     ["/cases/clusters", "AI 问题簇", "品牌词召回不足"],
     ["/cases/items", "明细 Badcase", "蓝牙耳机"],

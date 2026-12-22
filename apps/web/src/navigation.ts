@@ -72,7 +72,19 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         id: "eval-rounds",
         to: "/eval/rounds",
         labelKey: "nav.sidebar.eval.rounds",
+        icon: "List",
+      },
+      {
+        id: "eval-tasks",
+        to: "/eval/tasks",
+        labelKey: "nav.sidebar.eval.tasks",
         icon: "EditPen",
+      },
+      {
+        id: "eval-arbitration",
+        to: "/eval/arbitration",
+        labelKey: "nav.sidebar.eval.arbitration",
+        icon: "ScaleToOriginal",
       },
       {
         id: "eval-query-sets",

@@ -15,6 +15,7 @@ Verqua 将 SearchLab 的 5 个独立项目（`QueryJudge`、`CaseLoop`、`RulePi
   - `p0-2-connector-and-gateway`：已完成（`createProjectAdapterResolver`、`rules` 沙箱真实引擎+两级黑名单、`eval` `source_mode: "connector"` 自动拉取 SERP、`gateway` `projects` 多项目配置与 `/v1/projects/:projectSlug/*` 路由）。
   - `p0-3-web-project-switcher`：已完成（`useProjectStore`、顶栏 Project Switcher、`/admin/projects`、`/eval/settings`、Eval 连接器拉数向导、沙箱连接器标识、双层黑名单范围切换与全模块 `activeProjectId` 联动）。
   - `redesign-frontend-closed-loop-ux`：已完成（闭环导航引导 `WorkflowGuide` + 侧栏下一步出口、`OverviewPage` 优先级下一步建议、`ExperimentsNewPage` 摘要侧栏、`ExperimentsDetailPage` 任务标签页、`RulesSandboxPage` 并排工作台、`utils/labels.ts` 中文标签映射）。
+  - `optimize-offline-eval`：已完成（查询集抽样建集与项目查询库子 tab、`eval_gold_labels.is_standard` 标准题库与复用标签分离、标注员准入考试/任务内标准题混检/熔断、`GateReplayResolver` 回归门禁自动 SERP 回放、独立 `/eval/tasks` 标注台、`/eval/arbitration` 仲裁台、`/eval/exam` 准入考试及结构化评测设置/轮次向导/门禁页）。
 
 ## 关键约束与易踩点
 

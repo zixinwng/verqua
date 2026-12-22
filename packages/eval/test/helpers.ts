@@ -95,6 +95,20 @@ export async function seedEvalPlatformProject(
   return { id, slug, name };
 }
 
+export async function createEvalTestEnv() {
+  const db = await createEvalTestDb();
+  const { tenantId, ownerId, token } = await seedEvalTenant(db);
+  const project = await seedEvalPlatformProject(db, { projectId: "proj_eval_test", slug: "eval-test", name: "Eval Test" });
+  return {
+    db,
+    tenantId,
+    ownerId,
+    token,
+    projectId: project.id,
+    close: () => db.close(),
+  };
+}
+
 export function makeFakeLlmClient(
   responder: (system: string, user: string) => unknown,
   calls: Array<{ system: string; user: string }> = [],

@@ -45,7 +45,7 @@ QueryJudge's `drizzle/` + `drizzle-pg/` layout and `pnpm build:pg` validation ga
 
 | Namespace | Owner | Examples |
 | --- | --- | --- |
-| `eval_*` | `eval` module | `eval_project_configs`, `eval_queries`, `eval_rounds`, `eval_gate_runs` |
+| `eval_*` | `eval` module | `eval_project_configs`, `eval_queries`, `eval_rounds`, `eval_gate_runs`, `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, `eval_resample_tasks` |
 | `case_*` | `cases` module | `case_clusters`, `case_items`, `case_attributions`, `case_history_events` |
 | `rule_*` | `rules` module | `rule_sets`, `rule_items`, `rule_releases`, `rule_approvals`, `rule_blocklist_entries`, `rule_autopilot_runs` |
 | `exp_*` | `experiments` module | `exp_layers`, `exp_experiments`, `exp_variants`, `exp_events`, `exp_alerts`, `exp_conclusions` |
@@ -60,7 +60,8 @@ Conventions:
   validation are enforced by `pnpm build:pg`.
 - Baseline migration is `0001_init`; no historical data backfill is required.
 - **System-level Search Projects (`projects`)**: `projects` is platform-owned (unique `(tenant_id, slug)`, single atomic `is_default` per tenant, `primary_connector_id` / `staging_connector_id` referencing tenant `connectors`, `DELETE /connectors/:id` guarded by `409 connector_in_use`). Every business module scopes its aggregates by `project_id`:
-  - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings; `eval_rounds` carries `source_mode` and `connector_id`.
+  - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings including `qc_config` (exam/golden-mix/circuit-breaker policy); `eval_queries` serves as the project query library (`query_type`, `daily_pv`, `category`); `eval_rounds` carries `source_mode`, `connector_id`, and optional `query_set_id` / `reuse_gold_labels`; `eval_gold_labels` separates curated standard-bank entries (`is_standard = true`, used for LLM calibration, qualification exams, and in-task opaque QC mixing) from round-completed reuse labels (`is_standard = false`); `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, and `eval_resample_tasks` back qualification exams, in-task golden mixing, circuit-breaker suspension, and resample QC. Regression gates (`eval_gate_runs`) support `query_set_id` auto-SERP replay via injected `GateReplayResolver` wired in `apps/api`.
+  - `platform` query sets: `query_sets` carries `method` (`manual | random | stratified | pps`) and `spec_json`; `query_set_items` carries `stratum` and `inclusion_prob`.
   - `cases`: `case_clusters`, `case_items`, `case_attributions`, `case_history_events` all carry `project_id NOT NULL`; cross-project cluster merge/split returns `400 cross_project_operation_forbidden`.
   - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery.
   - `experiments`: `exp_layers` (`UNIQUE(tenant_id, project_id, name)`), `exp_experiments`, `exp_events`, `exp_alerts`, `exp_conclusions` carry `project_id NOT NULL`; cross-project `layer_id` or `ruleset_version` references return `400 cross_project_operation_forbidden`.

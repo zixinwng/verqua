@@ -410,4 +410,49 @@ describe("offline regression gates", () => {
       },
     });
   });
+
+  it("auto-replays baseline/candidate items via gateReplayResolver when omitted or query_set_id is given", async () => {
+    const client = makeFakeLlmClient(gradeOf, calls);
+    await db.run(
+      `INSERT INTO query_sets (id, tenant_id, project_id, name, slug, kind, version, method, spec_json, description, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, 'manual', NULL, NULL, NULL, '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z')`,
+      ["qset_gate", TENANT_ID, projectId, "Gate Set", "gate-set", "regression"],
+    );
+    await db.run(
+      `INSERT INTO query_set_items (id, tenant_id, query_set_id, query, query_hash, category, daily_pv, stratum, inclusion_prob, tags_json, created_at)
+       VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, '[]', '2026-12-15T00:00:00.000Z')`,
+      ["qsi_gate_1", TENANT_ID, "qset_gate", "iphone16pro", "h_iphone"],
+    );
+    const created = await createGateRun(
+      db,
+      {
+        llmClient: client,
+        calibrationKappaThreshold: 0.6,
+        gateReplayResolver: async (input) =>
+          input.queries.map((q) => ({
+            query: q.query,
+            baseline_items: [
+              { rank: 1, product_id: "sku_case", title: "Base Case", category: "配件", image_url: null, price: "29", attrs: null },
+              { rank: 2, product_id: "sku_phone_old", title: "Base Phone", category: "手机", image_url: null, price: "6999", attrs: null },
+            ],
+            candidate_items: [
+              { rank: 1, product_id: "sku_phone_new", title: "Better Phone", category: "手机", image_url: null, price: "7999", attrs: null },
+              { rank: 2, product_id: "sku_case", title: "Base Case", category: "配件", image_url: null, price: "29", attrs: null },
+            ],
+          })),
+      },
+      { tenantId: TENANT_ID, projectId },
+      {
+        idempotency_key: "gate-replay-qset-1",
+        mode: "fast_llm",
+        query_set_id: "qset_gate",
+        source_ref: { system: "verqua-web", ruleset_id: "rs_main", ruleset_version: "rp-main-v13" },
+        thresholds: GATE_REQUEST.thresholds,
+      },
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.status).toBe("completed");
+    expect(created.verdict).toBe("pass");
+  });
 });

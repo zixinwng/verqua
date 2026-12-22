@@ -89,19 +89,40 @@ describe("Wave 6B rich idempotent demo business seed", () => {
         "SELECT name, status, completed_at FROM eval_rounds WHERE tenant_id = ? ORDER BY name ASC",
         [tenantId],
       );
-      expect(rounds.map((row) => row.name)).toEqual(["v1-基线评测", "v2-规则优化评测"]);
-      expect(rounds.every((row) => row.status === "done" && row.completed_at)).toBe(true);
+      expect(rounds.map((row) => row.name)).toEqual([
+        "v1-基线评测",
+        "v2-规则优化评测",
+        "v3-日常巡检待标",
+      ]);
+      expect(rounds.filter((row) => row.status === "done" && row.completed_at)).toHaveLength(2);
+      expect(rounds.find((row) => row.name === "v3-日常巡检待标")?.status).toBe("rating");
 
       const queries = await api.db.all<{ text: string }>(
         "SELECT text FROM eval_queries WHERE tenant_id = ? ORDER BY text ASC",
         [tenantId],
       );
-      expect(queries.map((row) => row.text)).toEqual(
-        ["咖啡机", "儿童防晒衣", "户外露营灯", "机械键盘", "无线降噪耳机"].sort(),
+      expect(queries).toHaveLength(18);
+      for (const coreText of ["咖啡机", "儿童防晒衣", "户外露营灯", "机械键盘", "无线降噪耳机"]) {
+        expect(queries.map((row) => row.text)).toContain(coreText);
+      }
+      expect(await count(api.db, "eval_items", tenantId)).toBeGreaterThanOrEqual(24);
+      expect(await count(api.db, "eval_judgments", tenantId)).toBeGreaterThanOrEqual(22);
+      expect(await count(api.db, "eval_gold_labels", tenantId)).toBe(15);
+      const standardLabels = await api.db.get<{ total: number | string }>(
+        "SELECT COUNT(*) AS total FROM eval_gold_labels WHERE tenant_id = ? AND is_standard = ?",
+        [tenantId, 1],
       );
-      expect(await count(api.db, "eval_items", tenantId)).toBeGreaterThanOrEqual(20);
-      expect(await count(api.db, "eval_judgments", tenantId)).toBeGreaterThanOrEqual(20);
-      expect(await count(api.db, "eval_gold_labels", tenantId)).toBe(10);
+      expect(Number(standardLabels?.total ?? 0)).toBe(5);
+      const demoQuerySet = await api.db.get<{ id: string }>(
+        "SELECT id FROM query_sets WHERE tenant_id = ? AND id = 'qs_demo_main'",
+        [tenantId],
+      );
+      expect(demoQuerySet?.id).toBe("qs_demo_main");
+      const qualified = await api.db.get<{ status: string }>(
+        "SELECT status FROM eval_rater_qualifications WHERE tenant_id = ? AND project_id = 'proj_demo_main' LIMIT 1",
+        [tenantId],
+      );
+      expect(qualified?.status).toBe("qualified");
       const llmJudgment = await api.db.get<{
         source: string;
         reason: string | null;

@@ -1,19 +1,29 @@
 <script setup lang="ts">
 import {
+  ElAlert,
   ElButton,
   ElDialog,
   ElDrawer,
+  ElInputNumber,
   ElMessage,
+  ElOption,
+  ElSelect,
   ElTable,
   ElTableColumn,
   ElTag,
 } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { RouterLink } from "vue-router";
 import {
   evalApi,
+  platformApi,
+  rulesApi,
   type EvalGateRun,
   type EvalRound,
+  type QuerySet,
+  type RuleRelease,
+  type RuleSet,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
@@ -36,16 +46,29 @@ const gatesState = useAsyncData(
   [] as EvalGateRun[],
 );
 
+const explainerOpen = ref(true);
+const rawJsonOpen = ref(false);
 const dialogVisible = ref(false);
 const saving = ref(false);
 const formError = ref("");
 const baselineRounds = ref<EvalRound[]>([]);
+const rulesets = ref<RuleSet[]>([]);
+const releases = ref<RuleRelease[]>([]);
+const querySets = ref<QuerySet[]>([]);
+const hasPassedCalibration = ref<boolean | null>(null);
+
 const form = reactive({
   mode: "fast_llm" as "fast_llm" | "hybrid_async",
   baselineRoundId: "",
   rulesetId: "",
   rulesetVersion: "",
-  queriesText: "",
+  querySetId: "",
+  env: "primary" as "primary" | "staging",
+  topK: 10,
+  maxNdcgDrop: 0.02,
+  maxSingleQueryDrop: 0.1,
+  maxZeroResultIncrease: 0.05,
+  minImprovedRatio: 0.6,
 });
 
 const drawerVisible = ref(false);
@@ -57,6 +80,45 @@ const activeGateId = computed(() => activeGate.value?.gate_run_id ?? activeGate.
 const activeGatePolling = computed(() => {
   const status = activeGate.value?.status ?? "";
   return ["rating", "pending", "queued", "running"].includes(status);
+});
+
+const filteredReleases = computed(() => {
+  if (!form.rulesetId) return releases.value;
+  return releases.value.filter((rel) => rel.ruleset_id === form.rulesetId);
+});
+
+const thresholdCheckRows = computed(() => {
+  const g = activeGate.value;
+  if (!g) return [];
+  const m = g.metrics;
+  const th = (g.thresholds ?? {}) as Record<string, number>;
+  const failed = new Set((g.failed_checks ?? []).map((x) => String(x)));
+  return [
+    {
+      name: t("eval.gates.checkNames.ndcg_drop"),
+      actual: typeof m?.ndcg_delta === "number" ? m.ndcg_delta.toFixed(3) : "—",
+      threshold: `>= -${(th.max_ndcg_drop ?? 0.02).toFixed(2)}`,
+      passed: !failed.has("ndcg_drop") && !failed.has("max_ndcg_drop"),
+    },
+    {
+      name: t("eval.gates.checkNames.single_query_drop"),
+      actual: String(m?.regressed_query_count ?? 0),
+      threshold: `<= ${(th.max_single_query_drop ?? 0.1).toFixed(2)}`,
+      passed: !failed.has("single_query_drop") && !failed.has("max_single_query_drop"),
+    },
+    {
+      name: t("eval.gates.checkNames.zero_result_rate"),
+      actual: typeof m?.zero_result_rate_delta === "number" ? m.zero_result_rate_delta.toFixed(3) : "—",
+      threshold: `<= ${(th.max_zero_result_rate_increase ?? 0.05).toFixed(2)}`,
+      passed: !failed.has("zero_result_rate_increase") && !failed.has("max_zero_result_rate_increase"),
+    },
+    {
+      name: t("eval.gates.checkNames.target_improved_ratio"),
+      actual: typeof m?.target_improved_ratio === "number" ? `${(m.target_improved_ratio * 100).toFixed(1)}%` : "—",
+      threshold: `>= ${((th.min_improved_target_queries_ratio ?? 0.6) * 100).toFixed(0)}%`,
+      passed: !failed.has("min_improved_target_queries_ratio") && !failed.has("target_improved_ratio"),
+    },
+  ];
 });
 
 watch(
@@ -119,18 +181,10 @@ function sourceSummary(sourceRef: Record<string, unknown> | null | undefined): s
 function metricsSummary(metrics: EvalGateRun["metrics"]): string {
   if (!metrics) return "—";
   const parts: string[] = [];
-  if (typeof metrics.candidate_ndcg === "number") {
-    parts.push(`NDCG ${metrics.candidate_ndcg.toFixed(3)}`);
-  }
-  if (typeof metrics.baseline_ndcg === "number") {
-    parts.push(`vs ${metrics.baseline_ndcg.toFixed(3)}`);
-  }
-  if (typeof metrics.ndcg_delta === "number") {
-    parts.push(`Δ ${metrics.ndcg_delta.toFixed(3)}`);
-  }
-  if (typeof metrics.regressed_query_count === "number") {
-    parts.push(`regressed=${metrics.regressed_query_count}`);
-  }
+  if (typeof metrics.candidate_ndcg === "number") parts.push(`NDCG ${metrics.candidate_ndcg.toFixed(3)}`);
+  if (typeof metrics.baseline_ndcg === "number") parts.push(`vs ${metrics.baseline_ndcg.toFixed(3)}`);
+  if (typeof metrics.ndcg_delta === "number") parts.push(`Δ ${metrics.ndcg_delta.toFixed(3)}`);
+  if (typeof metrics.regressed_query_count === "number") parts.push(`regressed=${metrics.regressed_query_count}`);
   return parts.length > 0 ? parts.join(" ") : "—";
 }
 
@@ -139,87 +193,38 @@ async function loadAll() {
   await gatesState.run();
 }
 
-function openCreate() {
+async function openCreate() {
   form.mode = "fast_llm";
   form.baselineRoundId = "";
   form.rulesetId = "";
   form.rulesetVersion = "";
-  form.queriesText = "";
+  form.querySetId = "";
+  form.env = "primary";
+  form.topK = 10;
   formError.value = "";
-  baselineRounds.value = [];
   dialogVisible.value = true;
-  if (projectStore.activeProjectId) void loadProjectRounds(projectStore.activeProjectId);
-}
-
-async function loadProjectRounds(projectId: string) {
-  if (!projectId) {
-    baselineRounds.value = [];
-    return;
-  }
+  const pid = projectStore.activeProjectId;
+  if (!pid) return;
   try {
-    baselineRounds.value = await evalApi.listProjectRounds(projectId);
+    const [rList, rsList, relList, qsList, calList] = await Promise.all([
+      evalApi.listProjectRounds(pid).catch(() => [] as EvalRound[]),
+      rulesApi.listRulesets({ project_id: pid }).catch(() => [] as RuleSet[]),
+      rulesApi.listReleases({ project_id: pid }).catch(() => [] as RuleRelease[]),
+      platformApi.listQuerySets({ project_id: pid }).catch(() => [] as QuerySet[]),
+      evalApi.listCalibrations(pid).catch(() => []),
+    ]);
+    baselineRounds.value = rList;
+    rulesets.value = rsList;
+    releases.value = relList;
+    querySets.value = qsList;
+    hasPassedCalibration.value = calList.some((c) => c.passed);
+    if (rsList[0]) form.rulesetId = rsList[0].id;
+    const firstRel = relList.find((r) => r.ruleset_id === form.rulesetId) ?? relList[0];
+    if (firstRel) form.rulesetVersion = firstRel.ruleset_version;
+    if (qsList[0]) form.querySetId = qsList[0].id;
   } catch {
-    baselineRounds.value = [];
+    // Keep dialog usable
   }
-}
-
-interface ParsedGateQuery {
-  query: string;
-  role: "target" | "guardrail";
-  baseline_items: unknown[];
-  candidate_items: unknown[];
-}
-
-function parseGateQueries(raw: string): ParsedGateQuery[] {
-  const text = raw.trim();
-  if (!text) return [];
-  if (text.startsWith("[") || text.startsWith("{")) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return [];
-    }
-    const rows = Array.isArray(parsed)
-      ? parsed
-      : parsed &&
-          typeof parsed === "object" &&
-          Array.isArray((parsed as { queries?: unknown }).queries)
-        ? (parsed as { queries: unknown[] }).queries
-        : [];
-    const result: ParsedGateQuery[] = [];
-    for (const row of rows) {
-      if (typeof row === "string" && row.trim() !== "") {
-        result.push({
-          query: row.trim(),
-          role: "target",
-          baseline_items: [],
-          candidate_items: [],
-        });
-        continue;
-      }
-      if (!row || typeof row !== "object") continue;
-      const record = row as Record<string, unknown>;
-      if (typeof record.query !== "string" || record.query.trim() === "") continue;
-      result.push({
-        query: record.query.trim(),
-        role: record.role === "guardrail" ? "guardrail" : "target",
-        baseline_items: Array.isArray(record.baseline_items) ? record.baseline_items : [],
-        candidate_items: Array.isArray(record.candidate_items) ? record.candidate_items : [],
-      });
-    }
-    return result;
-  }
-  return text
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((query) => ({
-      query,
-      role: "target" as const,
-      baseline_items: [],
-      candidate_items: [],
-    }));
 }
 
 async function submitGate() {
@@ -237,8 +242,7 @@ async function submitGate() {
     formError.value = t("eval.gates.versionRequired");
     return;
   }
-  const queries = parseGateQueries(form.queriesText);
-  if (queries.length === 0) {
+  if (!form.querySetId) {
     formError.value = t("eval.gates.queriesRequired");
     return;
   }
@@ -248,22 +252,28 @@ async function submitGate() {
       project_id: activeProjectId,
       idempotency_key: `web-gate-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       mode: form.mode,
-      ruleset_id: form.rulesetId.trim(),
-      ruleset_version: form.rulesetVersion.trim(),
+      query_set_id: form.querySetId,
+      env: form.env,
+      top_k: form.topK,
+      thresholds: {
+        max_ndcg_drop: form.maxNdcgDrop,
+        max_single_query_drop: form.maxSingleQueryDrop,
+        max_zero_result_rate_increase: form.maxZeroResultIncrease,
+        min_improved_target_queries_ratio: form.minImprovedRatio,
+      },
       source_ref: {
-        system: "verqua-web",
+        system: "rulepilot",
         ruleset_id: form.rulesetId.trim(),
         ruleset_version: form.rulesetVersion.trim(),
       },
-      queries,
     };
     if (form.baselineRoundId) body.baseline_round_id = form.baselineRoundId;
     await evalApi.createGate(activeProjectId, body);
     dialogVisible.value = false;
     ElMessage.success(t("eval.gates.createSucceeded"));
     await gatesState.run();
-  } catch {
-    formError.value = t("eval.gates.createFailed");
+  } catch (err) {
+    formError.value = err instanceof Error ? err.message : t("eval.gates.createFailed");
   } finally {
     saving.value = false;
   }
@@ -298,6 +308,7 @@ async function loadGateDetail(gateRunId: string) {
 async function openGateDetail(row: unknown) {
   const gate = row as EvalGateRun;
   drawerVisible.value = true;
+  rawJsonOpen.value = false;
   activeGate.value = gate;
   detailError.value = "";
   await loadGateDetail(gate.gate_run_id ?? gate.id);
@@ -321,6 +332,19 @@ onBeforeUnmount(stopPolling);
       </template>
     </PageHeader>
 
+    <div class="gates-explainer" data-test="gates-explainer-banner">
+      <div class="gates-explainer-head">
+        <strong>{{ t("eval.gates.explainerTitle") }}</strong>
+        <ElButton link type="primary" @click="explainerOpen = !explainerOpen">
+          {{ explainerOpen ? t("eval.gates.explainerCollapse") : t("eval.gates.explainerExpand") }}
+        </ElButton>
+      </div>
+      <div v-if="explainerOpen" class="gates-explainer-body">
+        <p>{{ t("eval.gates.explainerBody") }}</p>
+        <p class="sl-field__hint">{{ t("eval.gates.explainerTrigger") }}</p>
+      </div>
+    </div>
+
     <ErrorState
       v-if="gatesState.error.value"
       :title="t('common.loadingFailed')"
@@ -341,7 +365,7 @@ onBeforeUnmount(stopPolling);
           <span style="font-family: var(--font-mono)">{{ row.gate_run_id ?? row.id }}</span>
         </template>
       </ElTableColumn>
-      <ElTableColumn :label="t('eval.gates.colMode')" width="120">
+      <ElTableColumn :label="t('eval.gates.colMode')" width="130">
         <template #default="{ row }">{{ row.mode ? modeLabel(row.mode) : "—" }}</template>
       </ElTableColumn>
       <ElTableColumn :label="t('eval.gates.colVerdict')" width="110">
@@ -360,10 +384,10 @@ onBeforeUnmount(stopPolling);
       <ElTableColumn :label="t('eval.gates.colMetrics')" min-width="190">
         <template #default="{ row }">{{ metricsSummary(row.metrics) }}</template>
       </ElTableColumn>
-      <ElTableColumn :label="t('eval.gates.colCreatedAt')" width="170">
+      <ElTableColumn :label="t('eval.gates.colCreatedAt')" width="160">
         <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
       </ElTableColumn>
-      <ElTableColumn :label="t('eval.gates.colActions')" width="120">
+      <ElTableColumn :label="t('eval.gates.colActions')" width="110">
         <template #default="{ row }">
           <ElButton
             size="small"
@@ -382,57 +406,132 @@ onBeforeUnmount(stopPolling);
     <ElDialog
       v-model="dialogVisible"
       :title="t('eval.gates.form.title')"
-      width="640px"
+      width="680px"
       :close-on-click-modal="false"
+      data-test="gate-create-dialog"
     >
       <div class="sl-stack">
+        <ElAlert
+          v-if="form.mode === 'fast_llm' && hasPassedCalibration === false"
+          type="warning"
+          :title="t('eval.gates.calibrationWarning')"
+          show-icon
+          :closable="false"
+        >
+          <RouterLink to="/eval/calibration">{{ t("eval.gates.goCalibrate") }}</RouterLink>
+        </ElAlert>
+        <ElTag v-else-if="form.mode === 'fast_llm' && hasPassedCalibration === true" type="success" style="align-self: flex-start">
+          {{ t("eval.gates.calibratedReady") }}
+        </ElTag>
+
         <div class="sl-form-grid">
-          <label class="sl-field">
+          <div class="sl-field">
             <span class="sl-field__label">{{ t("eval.gates.form.mode") }}</span>
-            <select v-model="form.mode" class="sl-select" data-test="gate-form-mode">
-              <option value="fast_llm">{{ modeLabel("fast_llm") }}</option>
-              <option value="hybrid_async">{{ modeLabel("hybrid_async") }}</option>
-            </select>
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("eval.gates.form.baseline") }}</span>
-            <select v-model="form.baselineRoundId" class="sl-select" data-test="gate-form-baseline">
-              <option value="">{{ t("eval.gates.form.baselineNone") }}</option>
-              <option v-for="round in baselineRounds" :key="round.id" :value="round.id">
-                {{ round.name }}
-              </option>
-            </select>
-          </label>
-        </div>
-        <div class="sl-form-grid">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("eval.gates.form.rulesetId") }}</span>
-            <input
+            <ElSelect v-model="form.mode" style="width: 100%" data-test="gate-form-mode">
+              <ElOption value="fast_llm" :label="modeLabel('fast_llm')" />
+              <ElOption value="hybrid_async" :label="modeLabel('hybrid_async')" />
+            </ElSelect>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.gates.querySetLabel") }}</span>
+            <ElSelect
+              v-model="form.querySetId"
+              filterable
+              :placeholder="t('eval.gates.querySetPlaceholder')"
+              style="width: 100%"
+              data-test="gate-form-query-set"
+            >
+              <ElOption
+                v-for="qs in querySets"
+                :key="qs.id"
+                :value="qs.id"
+                :label="`${qs.name} (${qs.item_count ?? 0})`"
+              />
+            </ElSelect>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.gates.rulesetLabel") }}</span>
+            <ElSelect
               v-model="form.rulesetId"
-              class="sl-input"
-              :placeholder="t('eval.gates.form.rulesetIdPlaceholder')"
+              filterable
+              :placeholder="t('eval.gates.rulesetPlaceholder')"
+              style="width: 100%"
               data-test="gate-form-ruleset-id"
-            />
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("eval.gates.form.rulesetVersion") }}</span>
-            <input
+            >
+              <ElOption
+                v-for="rs in rulesets"
+                :key="rs.id"
+                :value="rs.id"
+                :label="`${rs.name} (${rs.slug})`"
+              />
+            </ElSelect>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.gates.releaseLabel") }}</span>
+            <ElSelect
               v-model="form.rulesetVersion"
-              class="sl-input"
-              :placeholder="t('eval.gates.form.rulesetVersionPlaceholder')"
+              filterable
+              allow-create
+              :placeholder="t('eval.gates.releasePlaceholder')"
+              style="width: 100%"
               data-test="gate-form-ruleset-version"
-            />
-          </label>
+            >
+              <ElOption
+                v-for="rel in filteredReleases"
+                :key="rel.ruleset_version"
+                :value="rel.ruleset_version"
+                :label="`${rel.ruleset_version} (${rel.status})`"
+              />
+            </ElSelect>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.gates.envLabel") }}</span>
+            <ElSelect v-model="form.env" style="width: 100%">
+              <ElOption value="primary" :label="t('eval.gates.envPrimary')" />
+              <ElOption value="staging" :label="t('eval.gates.envStaging')" />
+            </ElSelect>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.gates.topKLabel") }}</span>
+            <ElInputNumber v-model="form.topK" :min="1" :max="50" style="width: 100%" />
+          </div>
+          <div class="sl-field" style="grid-column: span 2">
+            <span class="sl-field__label">{{ t("eval.gates.form.baseline") }}</span>
+            <ElSelect
+              v-model="form.baselineRoundId"
+              clearable
+              filterable
+              :placeholder="t('eval.gates.form.baselineNone')"
+              style="width: 100%"
+              data-test="gate-form-baseline"
+            >
+              <ElOption v-for="round in baselineRounds" :key="round.id" :value="round.id" :label="round.name" />
+            </ElSelect>
+          </div>
         </div>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("eval.gates.form.queries") }}</span>
-          <textarea
-            v-model="form.queriesText"
-            class="sl-textarea"
-            :placeholder="t('eval.gates.form.queriesPlaceholder')"
-            data-test="gate-form-queries"
-          />
-        </label>
+
+        <div class="sl-field">
+          <span class="sl-field__label">{{ t("eval.gates.thresholdsTitle") }}</span>
+          <div class="sl-form-grid">
+            <div class="sl-field">
+              <span class="sl-field__hint">{{ t("eval.gates.thresholdMaxNdcgDrop") }}</span>
+              <ElInputNumber v-model="form.maxNdcgDrop" :min="0" :max="1" :step="0.01" style="width: 100%" />
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__hint">{{ t("eval.gates.thresholdMaxSingleDrop") }}</span>
+              <ElInputNumber v-model="form.maxSingleQueryDrop" :min="0" :max="1" :step="0.05" style="width: 100%" />
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__hint">{{ t("eval.gates.thresholdMaxZeroRate") }}</span>
+              <ElInputNumber v-model="form.maxZeroResultIncrease" :min="0" :max="1" :step="0.01" style="width: 100%" />
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__hint">{{ t("eval.gates.thresholdMinImproved") }}</span>
+              <ElInputNumber v-model="form.minImprovedRatio" :min="0" :max="1" :step="0.05" style="width: 100%" />
+            </div>
+          </div>
+        </div>
+
         <p v-if="formError" class="sl-form-error" role="alert" data-test="gate-form-error">
           {{ formError }}
         </p>
@@ -453,11 +552,11 @@ onBeforeUnmount(stopPolling);
     <ElDrawer
       v-model="drawerVisible"
       :title="t('eval.gates.detailTitle')"
-      size="620px"
+      size="660px"
     >
       <div v-if="detailError" class="sl-form-error" role="alert">{{ detailError }}</div>
       <div v-if="activeGate" class="sl-stack" data-test="gate-detail-drawer">
-        <header class="sl-inline" style="justify-content: space-between">
+        <header class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
           <strong style="font-family: var(--font-mono)">{{ activeGate.gate_run_id }}</strong>
           <div class="sl-inline">
             <StatusBadge :label="verdictLabel(activeGate.verdict)" :tone="verdictTone(activeGate.verdict)" />
@@ -465,60 +564,92 @@ onBeforeUnmount(stopPolling);
           </div>
         </header>
 
+        <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+          <RouterLink
+            v-if="activeGate.baseline_round_id"
+            class="sl-button sl-button--secondary sl-button--sm"
+            :to="`/eval/rounds/${activeGate.baseline_round_id}`"
+          >
+            {{ t("eval.gates.kpis.baselineNdcg") }}
+          </RouterLink>
+          <RouterLink
+            v-if="activeGate.candidate_round_id"
+            class="sl-button sl-button--secondary sl-button--sm"
+            :to="`/eval/rounds/${activeGate.candidate_round_id}`"
+          >
+            {{ t("eval.gates.kpis.candidateNdcg") }}
+          </RouterLink>
+          <RouterLink
+            v-if="activeGate.candidate_round_id && activeGate.status !== 'completed'"
+            class="sl-button sl-button--primary sl-button--sm"
+            :to="`/eval/tasks?round_id=${activeGate.candidate_round_id}`"
+          >
+            {{ t("eval.gates.goToTasks") }}
+          </RouterLink>
+        </div>
+
+        <ElAlert
+          v-if="activeGate.failed_checks.includes('insufficient_data')"
+          type="warning"
+          :title="t('eval.gates.insufficientDataHint')"
+          show-icon
+          :closable="false"
+        />
+
         <div v-if="activeGatePolling" class="sl-banner sl-banner--info">
           {{ t("eval.gates.pollingHint") }}
         </div>
 
-        <section class="sl-card sl-stack">
-          <h3 class="sl-card__title">{{ t("eval.gates.metricsTitle") }}</h3>
-          <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
-            <MetricTile
-              :label="t('eval.gates.metricsBaseline')"
-              :value="
-                activeGate.metrics && typeof activeGate.metrics.baseline_ndcg === 'number'
-                  ? activeGate.metrics.baseline_ndcg.toFixed(3)
-                  : '—'
-              "
-              tone="info"
-              data-test="gate-metric-baseline"
-            />
-            <MetricTile
-              :label="t('eval.gates.metricsCandidate')"
-              :value="
-                activeGate.metrics && typeof activeGate.metrics.candidate_ndcg === 'number'
-                  ? activeGate.metrics.candidate_ndcg.toFixed(3)
-                  : '—'
-              "
-              tone="accent"
-              data-test="gate-metric-candidate"
-            />
-            <MetricTile
-              :label="t('eval.gates.metricsDelta')"
-              :value="
-                activeGate.metrics && typeof activeGate.metrics.ndcg_delta === 'number'
-                  ? activeGate.metrics.ndcg_delta.toFixed(3)
-                  : '—'
-              "
-              tone="success"
-              data-test="gate-metric-delta"
-            />
-          </div>
-          <pre v-if="activeGate.metrics" class="sl-textarea" style="overflow: auto">{{ prettyJson(activeGate.metrics) }}</pre>
-        </section>
+        <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+          <MetricTile
+            :label="t('eval.gates.kpis.baselineNdcg')"
+            :value="typeof activeGate.metrics?.baseline_ndcg === 'number' ? activeGate.metrics.baseline_ndcg.toFixed(3) : '—'"
+            tone="info"
+            data-test="gate-metric-baseline"
+          />
+          <MetricTile
+            :label="t('eval.gates.kpis.candidateNdcg')"
+            :value="typeof activeGate.metrics?.candidate_ndcg === 'number' ? activeGate.metrics.candidate_ndcg.toFixed(3) : '—'"
+            tone="accent"
+            data-test="gate-metric-candidate"
+          />
+          <MetricTile
+            :label="t('eval.gates.kpis.ndcgDelta')"
+            :value="typeof activeGate.metrics?.ndcg_delta === 'number' ? activeGate.metrics.ndcg_delta.toFixed(3) : '—'"
+            tone="success"
+            data-test="gate-metric-delta"
+          />
+          <MetricTile
+            :label="t('eval.gates.kpis.zeroRateDelta')"
+            :value="typeof activeGate.metrics?.zero_result_rate_delta === 'number' ? activeGate.metrics.zero_result_rate_delta.toFixed(3) : '—'"
+            tone="neutral"
+          />
+          <MetricTile
+            :label="t('eval.gates.kpis.improvedRatio')"
+            :value="typeof activeGate.metrics?.target_improved_ratio === 'number' ? `${(activeGate.metrics.target_improved_ratio * 100).toFixed(1)}%` : '—'"
+            tone="accent"
+          />
+          <MetricTile
+            :label="t('eval.gates.kpis.regressedCount')"
+            :value="activeGate.metrics?.regressed_query_count ?? 0"
+            tone="warning"
+          />
+        </div>
 
         <section class="sl-card sl-stack">
-          <h3 class="sl-card__title">{{ t("eval.gates.failedChecksTitle") }}</h3>
-          <div v-if="activeGate.failed_checks.length > 0" class="sl-inline" style="flex-wrap: wrap">
-            <ElTag
-              v-for="check in activeGate.failed_checks"
-              :key="String(check)"
-              type="danger"
-              effect="plain"
-            >
-              {{ check }}
-            </ElTag>
-          </div>
-          <span v-else>{{ t("eval.gates.noFailedChecks") }}</span>
+          <h3 class="sl-card__title">{{ t("eval.gates.checkTableTitle") }}</h3>
+          <ElTable :data="thresholdCheckRows" size="small">
+            <ElTableColumn prop="name" :label="t('eval.gates.checkColName')" min-width="150" />
+            <ElTableColumn prop="actual" :label="t('eval.gates.checkColActual')" width="100" />
+            <ElTableColumn prop="threshold" :label="t('eval.gates.checkColThreshold')" width="110" />
+            <ElTableColumn :label="t('eval.gates.checkColStatus')" width="90">
+              <template #default="{ row }">
+                <ElTag size="small" :type="row.passed ? 'success' : 'danger'">
+                  {{ row.passed ? t("eval.gates.checkPass") : t("eval.gates.checkFail") }}
+                </ElTag>
+              </template>
+            </ElTableColumn>
+          </ElTable>
         </section>
 
         <section class="sl-card sl-stack">
@@ -538,8 +669,13 @@ onBeforeUnmount(stopPolling);
         </section>
 
         <section class="sl-card sl-stack">
-          <h3 class="sl-card__title">{{ t("eval.gates.sourceRefTitle") }}</h3>
-          <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(activeGate.source_ref) }}</pre>
+          <div class="sl-inline" style="justify-content: space-between">
+            <h3 class="sl-card__title">{{ t("eval.gates.sourceRefTitle") }}</h3>
+            <ElButton link type="primary" @click="rawJsonOpen = !rawJsonOpen">
+              {{ t("eval.gates.rawJsonToggle") }}
+            </ElButton>
+          </div>
+          <pre v-if="rawJsonOpen" class="sl-textarea" style="overflow: auto">{{ prettyJson({ source_ref: activeGate.source_ref, metrics: activeGate.metrics }) }}</pre>
         </section>
       </div>
       <template #footer>
@@ -548,3 +684,26 @@ onBeforeUnmount(stopPolling);
     </ElDrawer>
   </div>
 </template>
+
+<style scoped>
+.gates-explainer {
+  border: 1px solid var(--vq-border);
+  background: var(--vq-surface-muted);
+  border-radius: var(--vq-radius-md);
+  padding: 12px 16px;
+}
+.gates-explainer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.gates-explainer-body {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--vq-ink-secondary);
+  line-height: 1.55;
+}
+.gates-explainer-body p {
+  margin: 0 0 4px;
+}
+</style>

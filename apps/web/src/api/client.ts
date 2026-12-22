@@ -18,14 +18,24 @@ import type {
   UpdateSearchProjectBody,
   DeliveryRulesetSummary,
   EvalAiInsights,
+  EvalArbitrationCaseResponse,
+  EvalExamNextResponse,
+  EvalExamStatus,
   EvalGateRun,
+  EvalGoldLabelScope,
   EvalJudgment,
   EvalLowScoreResult,
   EvalPreannotateResult,
   EvalProject,
   EvalPushToCasesResult,
+  EvalQcConfig,
+  EvalQueryLibraryItem,
+  EvalRaterQualification,
+  EvalRatingTaskResponse,
   EvalRound,
   EvalRoundDetail,
+  SamplingPreviewResult,
+  SamplingSpec,
   Experiment,
   ExperimentAlert,
   ExperimentConclusionResponse,
@@ -574,6 +584,7 @@ export interface UpdateEvalProjectConfigBody {
   grading_levels?: number;
   fingerprint_fields?: string[];
   qc_ratio?: number;
+  qc_config?: Partial<EvalQcConfig>;
   symptom_tags_config?: unknown;
 }
 
@@ -584,9 +595,11 @@ export interface CreateEvalRoundBody {
   env?: "primary" | "staging";
   connector_id?: string | null;
   top_k?: number;
+  query_set_id?: string | null;
+  reuse_gold_labels?: boolean;
   config?: Record<string, unknown>;
   status?: EvalRound["status"];
-  queries: Array<
+  queries?: Array<
     | string
     | {
         query: string;
@@ -632,6 +645,17 @@ export const evalApi = {
   },
   getRound(id: string) {
     return apiRequest<EvalRoundDetail>(`/api/eval/rounds/${seg(id)}`);
+  },
+  startRound(id: string) {
+    return apiRequest<{ round: EvalRound }>(`/api/eval/rounds/${seg(id)}/start`, {
+      method: "POST",
+    });
+  },
+  resampleRound(id: string, body: { ratio?: number; sample_size?: number } = {}) {
+    return apiRequest<{ created: number; round_id: string; ratio: number }>(
+      `/api/eval/rounds/${seg(id)}/resample`,
+      { method: "POST", body },
+    );
   },
   async getRoundJudgments(id: string) {
     return unwrapItems<EvalJudgment>(
@@ -755,10 +779,11 @@ export const evalApi = {
   getGate(gateRunId: string) {
     return apiRequest<EvalGateRun>(`/api/eval/gates/${seg(gateRunId)}`);
   },
-  async listGoldLabels(projectId: string) {
+  async listGoldLabels(projectId: string, query: { scope?: EvalGoldLabelScope } = {}) {
     return unwrapItems<EvalGoldLabel>(
       await apiRequest<ListResponse<EvalGoldLabel>>(
         `/api/eval/projects/${seg(projectId)}/gold-labels`,
+        { query },
       ),
     );
   },
@@ -771,10 +796,116 @@ export const evalApi = {
       { method: "POST", body },
     );
   },
+  addStandardFromRoundItem(projectId: string, payload: { from_item_row_id: string; grade: number; rationale?: string | null; symptom_tags?: string[] }) {
+    return apiRequest<{ items: EvalGoldLabel[]; upserted: number }>(
+      `/api/eval/projects/${seg(projectId)}/gold-labels`,
+      { method: "POST", body: { items: [{ ...payload, is_standard: true, source: "standard_bank" }] } },
+    );
+  },
+  updateGoldLabel(projectId: string, labelId: string, body: Record<string, unknown>) {
+    return apiRequest<EvalGoldLabel>(
+      `/api/eval/projects/${seg(projectId)}/gold-labels/${seg(labelId)}`,
+      { method: "PATCH", body },
+    );
+  },
   deleteGoldLabel(projectId: string, labelId: string) {
     return apiRequest<{ id: string; deleted: boolean }>(
       `/api/eval/projects/${seg(projectId)}/gold-labels/${seg(labelId)}`,
       { method: "DELETE" },
+    );
+  },
+  listEvalQueries(
+    projectId: string,
+    query: {
+      q?: string;
+      category?: string;
+      query_type?: string;
+      min_pv?: number;
+      max_pv?: number;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) {
+    return apiRequest<{ items: EvalQueryLibraryItem[]; total: number; categories?: string[]; query_types?: string[] }>(
+      `/api/eval/projects/${seg(projectId)}/queries`,
+      { query },
+    );
+  },
+  importEvalQueries(
+    projectId: string,
+    body: { queries?: Array<Record<string, unknown> | string>; format?: "csv" | "jsonl" | "json"; content?: string },
+  ) {
+    return apiRequest<{ imported: number; duplicates: number; skipped: number; total: number }>(
+      `/api/eval/projects/${seg(projectId)}/queries/import`,
+      { method: "POST", body },
+    );
+  },
+  deleteEvalQuery(projectId: string, queryId: string) {
+    return apiRequest<{ id: string; deleted: boolean }>(
+      `/api/eval/projects/${seg(projectId)}/queries/${seg(queryId)}`,
+      { method: "DELETE" },
+    );
+  },
+  previewQuerySetSampling(projectId: string, spec: SamplingSpec) {
+    return apiRequest<SamplingPreviewResult>(
+      `/api/eval/projects/${seg(projectId)}/query-sets/preview`,
+      { method: "POST", body: { spec } },
+    );
+  },
+  createSampledQuerySet(
+    projectId: string,
+    body: { name: string; slug?: string; kind?: QuerySetKind; description?: string | null; spec: SamplingSpec },
+  ) {
+    return apiRequest<QuerySetDetailResponse & { stats: SamplingPreviewResult["stats"] }>(
+      `/api/eval/projects/${seg(projectId)}/query-sets/sample`,
+      { method: "POST", body },
+    );
+  },
+  getExamStatus(projectId: string) {
+    return apiRequest<EvalExamStatus>(`/api/eval/projects/${seg(projectId)}/exam/status`);
+  },
+  startExam(projectId: string) {
+    return apiRequest<{ exam: { batch_id: string; total: number; answered: number } }>(
+      `/api/eval/projects/${seg(projectId)}/exam/start`,
+      { method: "POST", body: {} },
+    );
+  },
+  getNextExamQuestion(projectId: string) {
+    return apiRequest<EvalExamNextResponse>(`/api/eval/projects/${seg(projectId)}/exam/next`);
+  },
+  submitExamAnswer(assignmentId: string, body: { grade: number; reason?: string | null }) {
+    return apiRequest<{
+      is_correct: boolean;
+      expected_grade: number;
+      rationale: string | null;
+      completed: boolean;
+      result: EvalExamNextResponse["result"];
+    }>(`/api/eval/exam/${seg(assignmentId)}/submit`, { method: "POST", body });
+  },
+  getNextRatingTask(projectId: string, roundId?: string) {
+    return apiRequest<EvalRatingTaskResponse>(`/api/eval/projects/${seg(projectId)}/tasks/next`, {
+      query: roundId ? { round_id: roundId } : undefined,
+    });
+  },
+  submitRatingTask(
+    assignmentId: string,
+    body: { grade: number; reason?: string | null; symptom_tags?: string[] },
+  ) {
+    return apiRequest<{ recorded: boolean; kind?: string; circuit_breaker?: unknown }>(
+      `/api/eval/tasks/${seg(assignmentId)}/submit`,
+      { method: "POST", body },
+    );
+  },
+  getNextArbitrationCase(projectId: string, roundId?: string) {
+    return apiRequest<EvalArbitrationCaseResponse>(
+      `/api/eval/projects/${seg(projectId)}/arbitration/next`,
+      { query: roundId ? { round_id: roundId } : undefined },
+    );
+  },
+  unsuspendRater(projectId: string, userId: string) {
+    return apiRequest<EvalRaterQualification>(
+      `/api/eval/projects/${seg(projectId)}/qc/qualifications/${seg(userId)}/unsuspend`,
+      { method: "POST", body: {} },
     );
   },
   async listCalibrations(projectId: string) {
@@ -810,7 +941,13 @@ export const evalApi = {
   },
   arbitrate(
     roundId: string,
-    body: { item_row_id: string; grade: number; reason?: string | null; annotator_id?: string | null },
+    body: {
+      item_row_id: string;
+      grade: number;
+      reason?: string | null;
+      symptom_tags?: string[];
+      annotator_id?: string | null;
+    },
   ) {
     return apiRequest<EvalJudgment>(`/api/eval/rounds/${seg(roundId)}/arbitrate`, {
       method: "POST",

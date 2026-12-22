@@ -12,8 +12,10 @@ import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import {
   evalApi,
+  platformApi,
   rulesApi,
   type EvalRound,
+  type QuerySet,
   type RuleRelease,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
@@ -44,6 +46,7 @@ const busyVersion = ref("");
 const actionError = ref("");
 
 const baselineRounds = ref<EvalRound[]>([]);
+const gateQuerySets = ref<QuerySet[]>([]);
 const gateVisible = ref(false);
 const gateSubmitting = ref(false);
 const gateError = ref("");
@@ -51,6 +54,7 @@ const gateVersion = ref("");
 const gateProjectId = ref("");
 const gateForm = reactive({
   baselineRoundId: "",
+  querySetId: "",
   mode: "fast_llm" as "fast_llm" | "hybrid_async",
   queriesText: "",
 });
@@ -185,12 +189,19 @@ async function openDetail(row: unknown) {
 async function loadBaselineRounds(projectId: string) {
   if (!projectId) {
     baselineRounds.value = [];
+    gateQuerySets.value = [];
     return;
   }
   try {
-    baselineRounds.value = await evalApi.listProjectRounds(projectId);
+    const [rList, qsList] = await Promise.all([
+      evalApi.listProjectRounds(projectId).catch(() => [] as EvalRound[]),
+      platformApi.listQuerySets({ project_id: projectId }).catch(() => [] as QuerySet[]),
+    ]);
+    baselineRounds.value = rList;
+    gateQuerySets.value = qsList;
   } catch {
     baselineRounds.value = [];
+    gateQuerySets.value = [];
   }
 }
 
@@ -199,10 +210,12 @@ async function openGateDialog(row: unknown) {
   gateVersion.value = release.ruleset_version;
   gateProjectId.value = release.project_id || projectStore.activeProjectId;
   gateForm.baselineRoundId = "";
+  gateForm.querySetId = "";
   gateForm.mode = "fast_llm";
   gateForm.queriesText = extractRulesQueries(release).join("\n");
   gateError.value = "";
   baselineRounds.value = [];
+  gateQuerySets.value = [];
   gateVisible.value = true;
   if (gateProjectId.value) await loadBaselineRounds(gateProjectId.value);
 }
@@ -217,7 +230,7 @@ async function submitGate() {
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter(Boolean);
-  if (queries.length === 0) {
+  if (!gateForm.querySetId && queries.length === 0) {
     gateError.value = t("rules.releases.queriesRequired");
     return;
   }
@@ -230,17 +243,23 @@ async function submitGate() {
     const request: Record<string, unknown> = {
       idempotency_key: `rel-gate-${gateVersion.value}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       mode: gateForm.mode,
+      env: "primary",
+      top_k: 10,
       source_ref: {
         system: "rulepilot",
         ruleset_id: release.ruleset_id,
         ruleset_version: gateVersion.value,
       },
-      queries: queries.map((query) => ({
-        query,
-        role: "target",
-        baseline_items: [],
-        candidate_items: [],
-      })),
+      ...(gateForm.querySetId
+        ? { query_set_id: gateForm.querySetId }
+        : {
+            queries: queries.map((query) => ({
+              query,
+              role: "target",
+              baseline_items: [],
+              candidate_items: [],
+            })),
+          }),
     };
     if (gateForm.baselineRoundId) request.baseline_round_id = gateForm.baselineRoundId;
     await rulesApi.requestGate(gateVersion.value, {
@@ -628,6 +647,19 @@ onMounted(async () => {
           </label>
         </div>
         <label class="sl-field">
+          <span class="sl-field__label">{{ t("eval.gates.querySetLabel") }}</span>
+          <select
+            v-model="gateForm.querySetId"
+            class="sl-select"
+            data-test="release-gate-query-set"
+          >
+            <option value="">{{ t("eval.gates.querySetPlaceholder") }}</option>
+            <option v-for="qs in gateQuerySets" :key="qs.id" :value="qs.id">
+              {{ qs.name }} ({{ qs.item_count ?? 0 }})
+            </option>
+          </select>
+        </label>
+        <label v-if="!gateForm.querySetId" class="sl-field">
           <span class="sl-field__label">{{ t("rules.releases.queriesLabel") }}</span>
           <textarea
             v-model="gateForm.queriesText"

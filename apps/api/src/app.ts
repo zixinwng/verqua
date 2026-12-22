@@ -12,6 +12,7 @@ import {
   type PlatformEnv,
 } from "@verqua/platform";
 import { RulesService, createRulesRoutes } from "@verqua/rules";
+import { createGateReplayResolver } from "./gate-replay.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -89,12 +90,18 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
   });
 
+  const gateReplayResolver = createGateReplayResolver({
+    adapterResolver,
+    rulesService,
+  });
+
   const evalRoutes = createEvalRoutes({
     db: deps.db,
     sessionSecret: deps.sessionSecret,
     bus,
     encryptionKey: deps.encryptionKey,
     adapterResolver,
+    gateReplayResolver,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
     ...(deps.cascadeSecondaryClient !== undefined
