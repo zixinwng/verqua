@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS "eval_project_configs" (
   "grading_levels" integer NOT NULL DEFAULT 4,
   "fingerprint_fields" text NOT NULL DEFAULT '["title","category","image_url","price"]',
   "qc_ratio" real NOT NULL DEFAULT 0.1,
+  "qc_config" text NOT NULL DEFAULT '{}',
   "symptom_tags_config" text NOT NULL DEFAULT '{"enabled":false,"require_below_grade":null,"tags":[]}',
   "created_at" text NOT NULL,
   "updated_at" text NOT NULL
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS "eval_queries" (
   "text" text NOT NULL,
   "query_hash" text NOT NULL,
   "category" text,
+  "query_type" text,
   "daily_pv" integer,
   "created_at" text NOT NULL
 );
@@ -97,6 +99,14 @@ CREATE TABLE IF NOT EXISTS "eval_gold_labels" (
   "fingerprint" text,
   "symptom_tags" text NOT NULL DEFAULT '[]',
   "source" text NOT NULL,
+  "is_standard" integer NOT NULL DEFAULT 0,
+  "title" text,
+  "category" text,
+  "image_url" text,
+  "price" text,
+  "attrs" text,
+  "rationale" text,
+  "use_count" integer NOT NULL DEFAULT 0,
   "version" integer NOT NULL DEFAULT 1,
   "active" integer NOT NULL DEFAULT 1,
   "created_at" text NOT NULL,
@@ -150,3 +160,96 @@ CREATE TABLE IF NOT EXISTS "eval_gate_runs" (
 CREATE UNIQUE INDEX IF NOT EXISTS "eval_gate_runs_project_idempotency_unique" ON "eval_gate_runs" ("project_id", "idempotency_key");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "eval_gate_runs_tenant_project_created_idx" ON "eval_gate_runs" ("tenant_id", "project_id", "created_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "eval_rater_qualifications" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "user_id" text NOT NULL,
+  "status" text NOT NULL,
+  "exam_score" real,
+  "exam_total" integer,
+  "exam_correct" integer,
+  "qualified_at" text,
+  "suspended_at" text,
+  "suspend_reason" text,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "eval_rater_qualifications_project_user_unique" ON "eval_rater_qualifications" ("project_id", "user_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_rater_qualifications_tenant_id_idx" ON "eval_rater_qualifications" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "eval_exam_attempts" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "user_id" text NOT NULL,
+  "batch_id" text NOT NULL,
+  "gold_label_id" text NOT NULL REFERENCES "eval_gold_labels"("id"),
+  "seq" integer NOT NULL,
+  "submitted_grade" integer,
+  "submitted_reason" text,
+  "is_correct" integer,
+  "created_at" text NOT NULL,
+  "submitted_at" text
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_exam_attempts_project_user_batch_idx" ON "eval_exam_attempts" ("project_id", "user_id", "batch_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_exam_attempts_tenant_id_idx" ON "eval_exam_attempts" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "eval_golden_assignments" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "round_id" text,
+  "user_id" text NOT NULL,
+  "gold_label_id" text NOT NULL REFERENCES "eval_gold_labels"("id"),
+  "status" text NOT NULL DEFAULT 'assigned',
+  "created_at" text NOT NULL,
+  "submitted_at" text
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_golden_assignments_project_user_status_idx" ON "eval_golden_assignments" ("project_id", "user_id", "status");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_golden_assignments_tenant_id_idx" ON "eval_golden_assignments" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "eval_golden_results" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "round_id" text,
+  "user_id" text NOT NULL,
+  "gold_label_id" text NOT NULL REFERENCES "eval_gold_labels"("id"),
+  "context" text NOT NULL,
+  "expected_grade" integer NOT NULL,
+  "submitted_grade" integer NOT NULL,
+  "is_correct" integer NOT NULL,
+  "reason" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_golden_results_project_user_created_idx" ON "eval_golden_results" ("project_id", "user_id", "created_at");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_golden_results_tenant_id_idx" ON "eval_golden_results" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "eval_resample_tasks" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "round_id" text NOT NULL REFERENCES "eval_rounds"("id"),
+  "item_row_id" text NOT NULL REFERENCES "eval_items"("id"),
+  "query_id" text NOT NULL REFERENCES "eval_queries"("id"),
+  "original_grade" integer NOT NULL,
+  "status" text NOT NULL DEFAULT 'pending',
+  "assigned_user_id" text,
+  "regrade" integer,
+  "overturned" integer,
+  "created_at" text NOT NULL,
+  "submitted_at" text
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_resample_tasks_round_status_idx" ON "eval_resample_tasks" ("round_id", "status");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_resample_tasks_tenant_id_idx" ON "eval_resample_tasks" ("tenant_id");

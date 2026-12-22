@@ -165,10 +165,21 @@ export function computeRoundMetrics(
   };
 }
 
+export interface ParsedQueryItemInput {
+  item_id: string;
+  title: string;
+  category?: string | null;
+  image_url?: string | null;
+  price?: string | number | null;
+  attrs?: unknown;
+  rank: number;
+}
+
 export interface ParsedQueryInput {
   query: string;
   category?: string | null;
   daily_pv?: number | null;
+  items?: ParsedQueryItemInput[];
 }
 
 function toNullableNumber(value: unknown): number | null {
@@ -180,48 +191,92 @@ function toNullableNumber(value: unknown): number | null {
   return null;
 }
 
+function normalizeParsedItems(raw: unknown): ParsedQueryItemInput[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ParsedQueryItemInput[] = [];
+  for (let idx = 0; idx < raw.length; idx += 1) {
+    const entry = raw[idx];
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const itemId =
+      typeof rec.item_id === "string" && rec.item_id.trim() !== ""
+        ? rec.item_id.trim()
+        : typeof rec.product_id === "string" && rec.product_id.trim() !== ""
+          ? rec.product_id.trim()
+          : "";
+    if (!itemId) continue;
+    const title =
+      typeof rec.title === "string" && rec.title.trim() !== "" ? rec.title.trim() : itemId;
+    const rankNum = toNullableNumber(rec.rank);
+    out.push({
+      item_id: itemId,
+      title,
+      ...(typeof rec.category === "string" ? { category: rec.category } : {}),
+      ...(typeof rec.image_url === "string" ? { image_url: rec.image_url } : {}),
+      ...(rec.price !== undefined && rec.price !== null ? { price: rec.price as string | number } : {}),
+      ...(rec.attrs !== undefined ? { attrs: rec.attrs } : {}),
+      rank: rankNum !== null && Number.isInteger(rankNum) && rankNum >= 1 ? rankNum : idx + 1,
+    });
+  }
+  return out;
+}
+
+function normalizeParsedQueryRow(row: unknown): ParsedQueryInput | null {
+  if (typeof row === "string" && row.trim() !== "") {
+    return { query: row.trim() };
+  }
+  if (!row || typeof row !== "object") return null;
+  const record = row as Record<string, unknown>;
+  const query =
+    typeof record.query === "string"
+      ? record.query
+      : typeof record.text === "string"
+        ? record.text
+        : "";
+  if (!query.trim()) return null;
+  const category =
+    typeof record.category === "string" && record.category.trim() !== ""
+      ? record.category
+      : null;
+  const dailyPv = toNullableNumber(record.daily_pv ?? record.dailyPv);
+  const items = normalizeParsedItems(record.items);
+  return {
+    query: query.trim(),
+    ...(category ? { category } : {}),
+    ...(dailyPv !== null ? { daily_pv: dailyPv } : {}),
+    ...(items ? { items } : {}),
+  };
+}
+
 export function parseQueryBatch(raw: string): ParsedQueryInput[] {
   const text = raw.trim();
   if (!text) return [];
-  if (text.startsWith("[") || text.startsWith("{")) {
-    const parsed = JSON.parse(text) as unknown;
-    const rows = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === "object" && Array.isArray((parsed as { queries?: unknown }).queries)
-        ? ((parsed as { queries: unknown[] }).queries)
-        : [];
-    const result: ParsedQueryInput[] = [];
-    for (const row of rows) {
-      if (typeof row === "string" && row.trim() !== "") {
-        result.push({ query: row.trim() });
-        continue;
-      }
-      if (!row || typeof row !== "object") continue;
-      const record = row as Record<string, unknown>;
-      const query =
-        typeof record.query === "string"
-          ? record.query
-          : typeof record.text === "string"
-            ? record.text
-            : "";
-      if (!query.trim()) continue;
-      const category =
-        typeof record.category === "string" && record.category.trim() !== ""
-          ? record.category
-          : null;
-      const dailyPv = toNullableNumber(record.daily_pv ?? record.dailyPv);
-      result.push({
-        query: query.trim(),
-        ...(category ? { category } : {}),
-        ...(dailyPv !== null ? { daily_pv: dailyPv } : {}),
-      });
+  // Try full JSON document (array or object with queries[])
+  if (text.startsWith("[") || (text.startsWith("{") && !text.includes("\n{"))) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      const rows = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === "object" && Array.isArray((parsed as { queries?: unknown }).queries)
+          ? ((parsed as { queries: unknown[] }).queries)
+          : [parsed];
+      return rows.map(normalizeParsedQueryRow).filter((x): x is ParsedQueryInput => x !== null);
+    } catch {
+      // Fall through to JSONL if it starts with '{' and has multiple lines
     }
-    return result;
+  }
+  const lines = text
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  // JSONL support
+  if (lines.length > 0 && lines.every((line) => line.startsWith("{") && line.endsWith("}"))) {
+    return lines
+      .map((line) => normalizeParsedQueryRow(JSON.parse(line)))
+      .filter((x): x is ParsedQueryInput => x !== null);
   }
   const result: ParsedQueryInput[] = [];
-  for (const line of text.split(/\r?\n/u)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+  for (const trimmed of lines) {
     const parts = trimmed.split(",").map((part) => part.trim());
     const query = parts[0] ?? "";
     if (!query) continue;

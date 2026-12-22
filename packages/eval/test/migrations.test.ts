@@ -19,6 +19,11 @@ const EXPECTED_TABLES = [
   "eval_gold_labels",
   "eval_calibration_runs",
   "eval_gate_runs",
+  "eval_rater_qualifications",
+  "eval_exam_attempts",
+  "eval_golden_assignments",
+  "eval_golden_results",
+  "eval_resample_tasks",
 ];
 
 function parseSql(sql: string) {

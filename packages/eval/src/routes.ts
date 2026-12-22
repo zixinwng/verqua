@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import {
+  createSampledQuerySet,
   requireAuth,
   requireModule,
   resolveTenantProject,
@@ -8,6 +9,7 @@ import {
   type PlatformDatabase,
   type PlatformEnv,
   type ProjectAdapterResolver,
+  type QuerySetKind,
 } from "@verqua/platform";
 import { EvalError } from "./errors.js";
 import { registerEvalEventHandlers } from "./events.js";
@@ -34,17 +36,46 @@ import {
 import {
   completeRound,
   createRound,
+  enrichRoundRows,
   getRound,
   getRoundRow,
   listRoundJudgments,
+  startRound,
   submitJudgment,
   type EvalRoundRow,
 } from "./rounds.js";
 import {
+  addStandardFromRoundItem,
   deleteGoldLabel,
   listGoldLabels,
+  updateGoldLabel,
   upsertGoldLabels,
+  type GoldLabelScope,
 } from "./gold-labels.js";
+import {
+  deleteProjectQuery,
+  importProjectQueries,
+  listProjectQueries,
+} from "./queries.js";
+import {
+  drawQuerySetSample,
+  previewQuerySetSampling,
+  type SamplingSpec,
+} from "./sampling.js";
+import {
+  getExamStatus,
+  getNextExamQuestion,
+  getProjectQcHealth,
+  startExam,
+  submitExamAnswer,
+  unsuspendRater,
+} from "./exam.js";
+import {
+  getNextArbitrationCase,
+  getNextRatingTask,
+  submitRatingTask,
+  triggerRoundResample,
+} from "./workbench.js";
 import {
   listCalibrationRuns,
   runGoldLabelCalibration,
@@ -97,12 +128,14 @@ function projectConfigFromBody(
   gradingLevels?: number;
   fingerprintFields?: string[];
   qcRatio?: number;
+  qcConfig?: Record<string, unknown>;
   symptomTagsConfig?: unknown;
 } {
   const result: {
     gradingLevels?: number;
     fingerprintFields?: string[];
     qcRatio?: number;
+    qcConfig?: Record<string, unknown>;
     symptomTagsConfig?: unknown;
   } = {};
   if (body.grading_levels !== undefined) {
@@ -117,6 +150,8 @@ function projectConfigFromBody(
   }
   if (body.qc_ratio !== undefined) result.qcRatio = body.qc_ratio as number;
   else if (body.qcRatio !== undefined) result.qcRatio = body.qcRatio as number;
+  if (isRecord(body.qc_config)) result.qcConfig = body.qc_config;
+  else if (isRecord(body.qcConfig)) result.qcConfig = body.qcConfig;
   if (body.symptom_tags_config !== undefined) {
     result.symptomTagsConfig = body.symptom_tags_config;
   } else if (body.symptomTagsConfig !== undefined) {
@@ -162,14 +197,14 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
          FROM eval_rounds WHERE tenant_id = ? AND project_id = ? ORDER BY created_at DESC, id DESC`,
         [tenant.id, project.id],
       );
-      return c.json({ items: rows.map(serializeRoundRow) });
+      return c.json({ items: await enrichRoundRows(deps.db, rows) });
     }
     const rows = await deps.db.all<EvalRoundRow>(
       `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
        FROM eval_rounds WHERE tenant_id = ? ORDER BY created_at DESC, id DESC`,
       [tenant.id],
     );
-    return c.json({ items: rows.map(serializeRoundRow) });
+    return c.json({ items: await enrichRoundRows(deps.db, rows) });
   });
 
   app.get("/gates", async (c) => {
@@ -203,6 +238,7 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
         ? { fingerprintFields: input.fingerprintFields }
         : {}),
       ...(input.qcRatio !== undefined ? { qcRatio: input.qcRatio } : {}),
+      ...(input.qcConfig !== undefined ? { qcConfig: input.qcConfig } : {}),
       ...(input.symptomTagsConfig !== undefined
         ? { symptomTagsConfig: input.symptomTagsConfig }
         : {}),
@@ -225,7 +261,7 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
        FROM eval_rounds WHERE project_id = ? AND tenant_id = ? ORDER BY created_at DESC, id DESC`,
       [project.id, tenant.id],
     );
-    return c.json({ items: rows.map(serializeRoundRow) });
+    return c.json({ items: await enrichRoundRows(deps.db, rows) });
   });
 
   app.post("/projects/:id/rounds", async (c) => {
@@ -249,6 +285,10 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
           ...(sourceMode ? { source_mode: sourceMode } : {}),
           ...(env ? { env } : {}),
           ...(typeof body.connector_id === "string" ? { connector_id: body.connector_id } : {}),
+          ...(typeof body.query_set_id === "string" ? { query_set_id: body.query_set_id } : {}),
+          ...(typeof body.reuse_gold_labels === "boolean"
+            ? { reuse_gold_labels: body.reuse_gold_labels }
+            : {}),
           ...(typeof body.top_k === "number" ? { top_k: body.top_k } : {}),
           ...(isRecord(body.config) ? { config: body.config } : {}),
           ...(typeof body.status === "string"
@@ -261,6 +301,31 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
         { adapterResolver: deps.adapterResolver },
       );
       return c.json(detail, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/rounds/:id/start", async (c) => {
+    const tenant = c.get("tenant");
+    try {
+      const round = await startRound(deps.db, tenant.id, c.req.param("id"));
+      return c.json({ round: serializeRoundRow(round) });
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/rounds/:id/resample", async (c) => {
+    const tenant = c.get("tenant");
+    try {
+      const result = await triggerRoundResample(
+        deps.db,
+        tenant.id,
+        c.req.param("id"),
+        deps.now ? deps.now() : new Date(),
+      );
+      return c.json(result);
     } catch (error) {
       return handleEvalError(c, error);
     }
@@ -562,7 +627,12 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     const tenant = c.get("tenant");
     const project = await getProject(deps.db, tenant.id, c.req.param("id"));
     if (!project) return c.json({ error: "project_not_found" }, 404);
-    const items = await listGoldLabels(deps.db, tenant.id, project.id);
+    const scopeParam = c.req.query("scope");
+    const scope: GoldLabelScope =
+      scopeParam === "standard" || scopeParam === "reuse" || scopeParam === "all"
+        ? scopeParam
+        : "all";
+    const items = await listGoldLabels(deps.db, tenant.id, project.id, { scope });
     return c.json({ items, total: items.length });
   });
 
@@ -577,6 +647,15 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
       return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
     }
     try {
+      if (isRecord(body) && typeof body.from_item_row_id === "string" && body.from_item_row_id.trim() !== "") {
+        const result = await addStandardFromRoundItem(deps.db, tenant.id, project.id, {
+          itemRowId: body.from_item_row_id.trim(),
+          ...(typeof body.grade === "number" ? { grade: body.grade } : {}),
+          ...(typeof body.rationale === "string" ? { rationale: body.rationale } : {}),
+          ...(deps.now ? { now: deps.now() } : {}),
+        });
+        return c.json(result, 201);
+      }
       const result = await upsertGoldLabels(
         deps.db,
         tenant.id,
@@ -590,6 +669,29 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     }
   });
 
+  app.patch("/projects/:id/gold-labels/:labelId", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const updated = await updateGoldLabel(deps.db, tenant.id, project.id, c.req.param("labelId"), {
+        ...(typeof body.grade === "number" ? { grade: body.grade } : {}),
+        ...(typeof body.rationale === "string" || body.rationale === null
+          ? { rationale: body.rationale as string | null }
+          : {}),
+        ...(typeof body.is_standard === "boolean" ? { is_standard: body.is_standard } : {}),
+        ...(typeof body.active === "boolean" ? { active: body.active } : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      if (!updated) return c.json({ error: "not_found" }, 404);
+      return c.json({ item: updated });
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
   app.delete("/projects/:id/gold-labels/:labelId", async (c) => {
     const tenant = c.get("tenant");
     const project = await getProject(deps.db, tenant.id, c.req.param("id"));
@@ -598,6 +700,261 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     const deleted = await deleteGoldLabel(deps.db, tenant.id, project.id, labelId);
     if (!deleted) return c.json({ error: "not_found" }, 404);
     return c.json({ id: labelId, deleted: true });
+  });
+
+  /* ------------------- Project Query Library & Sampling --------------- */
+
+  app.get("/projects/:id/queries", async (c) => {
+    const tenant = c.get("tenant");
+    try {
+      const limit = c.req.query("limit") ? Number(c.req.query("limit")) : undefined;
+      const offset = c.req.query("offset") ? Number(c.req.query("offset")) : undefined;
+      const res = await listProjectQueries(deps.db, tenant.id, c.req.param("id"), {
+        ...(c.req.query("q") ? { q: c.req.query("q")! } : {}),
+        ...(c.req.query("category") ? { category: c.req.query("category")! } : {}),
+        ...(c.req.query("query_type") ? { queryType: c.req.query("query_type")! } : {}),
+        ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
+        ...(offset !== undefined && Number.isFinite(offset) ? { offset } : {}),
+      });
+      return c.json(res);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/projects/:id/queries/import", async (c) => {
+    const tenant = c.get("tenant");
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const res = await importProjectQueries(deps.db, tenant.id, c.req.param("id"), {
+        ...(Array.isArray(body.queries)
+          ? { queries: body.queries as Parameters<typeof importProjectQueries>[3]["queries"] }
+          : {}),
+        ...(body.format === "csv" || body.format === "jsonl" || body.format === "json"
+          ? { format: body.format }
+          : {}),
+        ...(typeof body.content === "string" ? { content: body.content } : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json(res, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.delete("/projects/:id/queries/:queryId", async (c) => {
+    const tenant = c.get("tenant");
+    try {
+      const deleted = await deleteProjectQuery(
+        deps.db,
+        tenant.id,
+        c.req.param("id"),
+        c.req.param("queryId"),
+      );
+      if (!deleted) return c.json({ error: "not_found" }, 404);
+      return c.json({ id: c.req.param("queryId"), deleted: true });
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/projects/:id/query-sets/preview", async (c) => {
+    const tenant = c.get("tenant");
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    const spec = (isRecord(body.spec) ? body.spec : body) as unknown as SamplingSpec;
+    try {
+      const res = await previewQuerySetSampling(deps.db, tenant.id, c.req.param("id"), spec);
+      return c.json({
+        stats: res.stats,
+        estimated_size: res.estimated_size,
+        preview_items: res.sampled.slice(0, 10),
+        spec: res.normalized_spec,
+      });
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/projects/:id/query-sets/sample", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name) return c.json({ error: "invalid_request", field: "name" }, 400);
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const spec = (isRecord(body.spec) ? body.spec : {}) as unknown as SamplingSpec;
+    try {
+      const draw = await drawQuerySetSample(deps.db, tenant.id, project.id, spec);
+      const created = await createSampledQuerySet(deps.db, {
+        tenantId: tenant.id,
+        projectId: project.id,
+        name,
+        ...(typeof body.slug === "string" ? { slug: body.slug } : {}),
+        ...(typeof body.kind === "string" ? { kind: body.kind as QuerySetKind } : { kind: "custom" }),
+        method: draw.normalized_spec.method,
+        spec: {
+          ...draw.normalized_spec,
+          library_size: draw.stats.frameSize,
+          excluded_null_frequency: draw.stats.excludedNullFrequency,
+          strata_summary: draw.stats.strata,
+          drawn_at: (deps.now ? deps.now() : new Date()).toISOString(),
+        },
+        description: typeof body.description === "string" ? body.description : null,
+        createdBy: actor.userId ?? actor.id,
+        items: draw.sampled.map((item) => ({
+          query: item.query,
+          category: item.category,
+          daily_pv: item.daily_pv,
+          stratum: item.stratum,
+          inclusion_prob: item.inclusion_prob,
+        })),
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json({ ...created, stats: draw.stats }, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  /* ------------------- Exam, Workbenches & QC Health ------------------ */
+
+  app.get("/projects/:id/exam/status", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    try {
+      return c.json(
+        await getExamStatus(deps.db, tenant.id, c.req.param("id"), actor.userId ?? actor.id),
+      );
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/projects/:id/exam/start", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    try {
+      const exam = await startExam(
+        deps.db,
+        tenant.id,
+        c.req.param("id"),
+        actor.userId ?? actor.id,
+        deps.now ? deps.now() : new Date(),
+      );
+      return c.json({ exam }, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.get("/projects/:id/exam/next", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    try {
+      return c.json(
+        await getNextExamQuestion(deps.db, tenant.id, c.req.param("id"), actor.userId ?? actor.id),
+      );
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/exam/:assignmentId/submit", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    try {
+      return c.json(
+        await submitExamAnswer(deps.db, tenant.id, actor.userId ?? actor.id, c.req.param("assignmentId"), {
+          grade: body.grade as number,
+          reason: typeof body.reason === "string" ? body.reason : null,
+          ...(deps.now ? { now: deps.now() } : {}),
+        }),
+      );
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.get("/projects/:id/tasks/next", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    try {
+      return c.json(
+        await getNextRatingTask(deps.db, tenant.id, c.req.param("id"), actor.userId ?? actor.id, {
+          ...(c.req.query("round_id") ? { roundId: c.req.query("round_id")! } : {}),
+          ...(deps.now ? { now: deps.now() } : {}),
+        }),
+      );
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/tasks/:assignmentId/submit", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    try {
+      return c.json(
+        await submitRatingTask(deps.db, tenant.id, actor.userId ?? actor.id, c.req.param("assignmentId"), {
+          grade: body.grade as number,
+          reason: typeof body.reason === "string" ? body.reason : null,
+          symptomTags: body.symptom_tags ?? body.symptomTags,
+          ...(deps.now ? { now: deps.now() } : {}),
+        }),
+      );
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.get("/projects/:id/arbitration/next", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    const isAdmin = actor.role === "owner" || actor.role === "admin";
+    try {
+      return c.json(
+        await getNextArbitrationCase(deps.db, tenant.id, c.req.param("id"), actor.userId ?? actor.id, {
+          ...(c.req.query("round_id") ? { roundId: c.req.query("round_id")! } : {}),
+          isAdmin,
+        }),
+      );
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.get("/projects/:id/qc/health", async (c) => {
+    const tenant = c.get("tenant");
+    try {
+      return c.json(await getProjectQcHealth(deps.db, tenant.id, c.req.param("id")));
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/projects/:id/qc/qualifications/:userId/unsuspend", async (c) => {
+    const tenant = c.get("tenant");
+    try {
+      const updated = await unsuspendRater(
+        deps.db,
+        tenant.id,
+        c.req.param("id"),
+        c.req.param("userId"),
+        deps.now ? deps.now() : new Date(),
+      );
+      if (!updated) return c.json({ error: "not_found" }, 404);
+      return c.json({ qualification: updated });
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
   });
 
   app.get("/projects/:id/calibrations", async (c) => {
@@ -637,6 +994,9 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
         llmClient: resolved.client,
         llmConfigId: resolved.source === "llm" ? resolved.llmConfigId : null,
         ...(threshold !== undefined ? { kappaThreshold: threshold } : {}),
+        ...(body.scope === "all" || body.scope === "reuse" || body.scope === "standard"
+          ? { scope: body.scope }
+          : {}),
         ...(deps.now ? { now: deps.now() } : {}),
       });
       return c.json(run, 201);
@@ -726,6 +1086,7 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
         itemRowId,
         grade: body.grade as number,
         reason: typeof body.reason === "string" ? body.reason : null,
+        symptomTags: body.symptom_tags ?? body.symptomTags,
         annotatorId:
           typeof body.annotator_id === "string"
             ? body.annotator_id

@@ -1,0 +1,9 @@
+# Spec: Offline Evaluation Optimization
+
+## Requirements
+- **REQ-1 (Connector-first rounds)**: The round creation wizard defaults to fetching live SERP from the active project's primary/staging connector, supports selecting a reusable Query Set directly (storing `query_set_id`), preserves `category`/`daily_pv`, and supports optional gold-label reuse.
+- **REQ-2 (Query Library & Sampling)**: Users can manage a project query library (sub-tab of `/eval/query-sets`), import CSV/JSONL with hash deduplication, and create reproducible sampled query sets (`random`, `stratified` auto quantile or manual boundaries, `pps`) with persisted `method`, `spec`, `stratum`, and `inclusion_prob`.
+- **REQ-3 (Standard Bank & Calibration)**: Curated standard questions (`is_standard = true`) are separated from auto-materialized reuse labels (`is_standard = false`). Full product snapshots are stored and passed to LLM calibration, which supports selecting LLM provider and Kappa threshold and returns per-item results.
+- **REQ-4 (Workbenches & QC)**: Dedicated **标注台** (`/eval/tasks`), **仲裁台** (`/eval/arbitration`), and **准入考试** (`/eval/exam`) workbenches provide keyboard grading, symptom-tag chips, mandatory low-score/arbitration reasons, blind A/B ballot randomization across all 4 disagreement types, opaque in-task standard question mixing, and circuit breaker suspension with re-exam reinstatement.
+- **REQ-5 (Regression Gate Auto-Replay)**: Regression gates explain their relationship to synthetic eval rounds, accept `query_set_id` and empty `baseline_items`/`candidate_items`, auto-replay baseline vs target ruleset via the project connector, and present structured KPIs, threshold checks, and deep links.
+- **REQ-6 (Structured UI)**: Settings, wizards, filters, and dialogs replace raw comma-separated / `key:label` / JSON text inputs with structured Element Plus and ui-kit controls.

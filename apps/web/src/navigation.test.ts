@@ -38,7 +38,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const wrapper = await mountAt(ctx, "/overview");
 
     const expectations: Array<[string, string[]]> = [
-      ["/eval/rounds", ["标注与仲裁", "基准词集", "黄金集与 LLM 校准", "回归门禁", "评测设置"]],
+      ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "查询集", "标准题库与校准", "回归门禁", "评测设置"]],
       ["/cases/clusters", ["AI 问题簇", "明细 Badcase", "多源导入"]],
       ["/rules/rulesets", ["规则集管理", "沙箱预览", "全局黑名单", "发布与审批"]],
       ["/experiments/list", ["实验列表", "AI 建实验向导", "护栏与结题"]],

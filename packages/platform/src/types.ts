@@ -168,6 +168,8 @@ export interface QuerySetRow {
   slug: string;
   kind: string;
   version: number;
+  method: string;
+  spec_json: string | null;
   description: string | null;
   created_by: string | null;
   created_at: string;
@@ -182,6 +184,8 @@ export interface QuerySetItemRow {
   query_hash: string;
   category: string | null;
   daily_pv: number | null;
+  stratum: string | null;
+  inclusion_prob: number | null;
   tags_json: string;
   created_at: string;
 }

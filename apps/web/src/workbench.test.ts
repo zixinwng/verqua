@@ -200,7 +200,7 @@ describe("query sets page", () => {
 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/eval/query-sets");
-    expect(wrapper.find("h1").text()).toBe("基准词集");
+    expect(wrapper.find("h1").text()).toBe("查询集");
 
     await wrapper.find('[data-test="query-set-name"]').setValue("核心回归集");
     await wrapper.find('[data-test="query-set-kind"]').setValue("regression");

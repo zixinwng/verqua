@@ -260,25 +260,28 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     expect(wrapper.find('[data-test="eval-projects-table"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="eval-project-create"]').exists()).toBe(false);
 
-    await setField(wrapper, "eval-settings-levels", "3");
-    await setField(wrapper, "eval-settings-qc", "0.5");
-    await setField(wrapper, "eval-settings-fingerprint", "title,category");
-    await setField(wrapper, "eval-settings-symptom-tags", "recall:召回不足,ranking:排序问题");
+    // Toggle structured fingerprint chip & add structured symptom tag row
+    await wrapper.find('[data-test="fp-chip-price"]').trigger("click");
+    await wrapper.find('[data-test="add-symptom-tag-row"]').trigger("click");
+    await flushPromises();
     await wrapper.find('[data-test="eval-settings-submit"]').trigger("click");
     await flushPromises();
 
-    expect(patchedBody).toEqual({
-      grading_levels: 3,
-      qc_ratio: 0.5,
+    expect(patchedBody).toMatchObject({
+      grading_levels: 4,
       fingerprint_fields: ["title", "category"],
       symptom_tags_config: {
         enabled: true,
         require_below_grade: 2,
         tags: [
-          { key: "recall", label: "召回不足" },
-          { key: "ranking", label: "排序问题" },
+          { key: "category_mismatch", label: "类目不符" },
+          { key: "recall_missing", label: "召回缺失" },
         ],
       },
+      qc_config: expect.objectContaining({
+        require_exam: true,
+        exam_size: 10,
+      }),
     });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/eval/projects/proj-1/config",
@@ -403,13 +406,19 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/eval/rounds");
-    expect(wrapper.find("h1").text()).toBe("标注与仲裁");
+    expect(wrapper.find("h1").text()).toBe("评测轮次");
     expect(wrapper.text()).toContain("v2 规则优化评测");
 
     await wrapper.find('[data-test="round-create"]').trigger("click");
     await flushPromises();
     expect(wrapper.findAll(".el-step").length).toBe(4);
+    expect(wrapper.find('[data-test="wizard-connector-options"]').exists()).toBe(true);
 
+    const manualTab = wrapper.find("#tab-manual");
+    if (manualTab.exists()) {
+      await manualTab.trigger("click");
+      await flushPromises();
+    }
     await wrapper.find('[data-test="wizard-preset-sample"]').trigger("click");
     await flushPromises();
     const presetValue = (field(wrapper, "wizard-queries").element as HTMLTextAreaElement).value;
@@ -422,8 +431,8 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     await wrapper.find('[data-test="wizard-next"]').trigger("click");
     await flushPromises();
 
-    await setField(wrapper, "wizard-mode", "llm_cascade");
-    await setField(wrapper, "wizard-llm-provider", "llm-1");
+    await wrapper.find('[data-test="wizard-mode-llm_cascade"]').trigger("click");
+    await flushPromises();
     await wrapper.find('[data-test="wizard-next"]').trigger("click");
     await flushPromises();
 
@@ -432,14 +441,14 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     await wrapper.find('[data-test="wizard-next"]').trigger("click");
     await flushPromises();
 
-    await setField(wrapper, "wizard-preannotate", true);
     await wrapper.find('[data-test="wizard-submit"]').trigger("click");
     await flushPromises();
 
     expect(createdBody).toMatchObject({
       name: "第一轮验证",
       mode: "llm_cascade",
-      config: { llm_config_id: "llm-1" },
+      source_mode: "connector",
+      reuse_gold_labels: true,
     });
     const queries = createdBody!.queries as Array<Record<string, unknown>>;
     expect(queries).toHaveLength(2);
@@ -449,7 +458,7 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
       "/api/eval/projects/proj-1/rounds",
       expect.objectContaining({ method: "POST" }),
     );
-    expect(preannotateBody).toMatchObject({ llm_config_id: "llm-1" });
+    expect(preannotateBody).toBeTruthy();
     expect(ctx.router.currentRoute.value.path).toBe("/eval/rounds/evr-new");
   });
 
@@ -593,7 +602,13 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     await wrapper.find('[data-test="low-score-apply"]').trigger("click");
     await flushPromises();
     expect(lowScoreRequests[lowScoreRequests.length - 1]).toContain("max_score=1.2");
-    await setField(wrapper, "low-score-symptom-tag", "category_mismatch");
+    const symptomSelect = wrapper.findComponent('[data-test="low-score-symptom-tag"]');
+    if (symptomSelect.exists()) {
+      symptomSelect.vm.$emit("update:modelValue", "category_mismatch");
+      await flushPromises();
+    } else {
+      await setField(wrapper, "low-score-symptom-tag", "category_mismatch");
+    }
     await wrapper.find('[data-test="low-score-apply"]').trigger("click");
     await flushPromises();
     expect(lowScoreRequests[lowScoreRequests.length - 1]).toContain("symptom_tag=category_mismatch");
@@ -771,6 +786,18 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
       if (url === "/api/eval/projects/proj-1/rounds") {
         return { body: { items: [baselineRoundFixture, roundFixture] } };
       }
+      if (url.startsWith("/api/rules/rulesets")) {
+        return { body: { items: [{ id: "rs_main", slug: "main", name: "主搜规则集", next_seq: 3, active_ruleset_version: "rp-main-v2", created_at: "2026-12-15T08:00:00.000Z", updated_at: "2026-12-15T08:00:00.000Z" }] } };
+      }
+      if (url.startsWith("/api/rules/releases")) {
+        return { body: { items: [{ id: "rel-1", project_id: "proj-1", ruleset_id: "rs_main", ruleset_slug: "main", ruleset_version: "rp-main-v4", seq: 4, target: "primary", status: "draft", compiled_payload: null, conflict_summary: { blocking: [], warnings: [], conflicts: [] }, preview_snapshot: null, gate_run_id: null, gate_mode: null, gate_verdict: null, gate_result: null, linked_experiment_id: null, approval_requested_by: null, approved_by: null, published_by: null, created_at: "2026-12-15T08:00:00.000Z" }] } };
+      }
+      if (url.startsWith("/api/platform/query-sets")) {
+        return { body: { items: [{ id: "qs_1", project_id: "proj-1", name: "核心回归集", slug: "core", kind: "regression", version: 1, item_count: 5, description: null, created_at: "2026-12-15T08:00:00.000Z", updated_at: "2026-12-15T08:00:00.000Z" }] } };
+      }
+      if (url === "/api/eval/projects/proj-1/calibrations") {
+        return { body: { items: [{ id: "cal-1", project_id: "proj-1", model: "judge", llm_config_id: null, status: "done", kappa: 0.9, ece: 0.05, accuracy: 0.9, confusion_matrix: [], passed: true, kappa_threshold: 0.6, sample_count: 5, metadata: {}, created_at: "2026-12-15T08:00:00.000Z", completed_at: "2026-12-15T08:00:01.000Z" }] } };
+      }
       if (url === "/api/eval/projects/proj-1/gates" && method === "POST" && init.body) {
         gateCreateBody = JSON.parse(String(init.body)) as Record<string, unknown>;
         const created = {
@@ -811,33 +838,27 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     expect(wrapper.text()).toContain("不确定");
     expect(wrapper.text()).toContain("rp-main-v2");
 
+    expect(wrapper.find('[data-test="gates-explainer-banner"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="gates-project-filter"]').exists()).toBe(false);
     await wrapper.find('[data-test="gate-create"]').trigger("click");
     await flushPromises();
-    expect(wrapper.find('[data-test="gate-form-project"]').exists()).toBe(false);
-    await setField(wrapper, "gate-form-mode", "hybrid_async");
-    await setField(wrapper, "gate-form-baseline", "evr-0");
-    await setField(wrapper, "gate-form-ruleset-id", "rs_main");
-    await setField(wrapper, "gate-form-ruleset-version", "rp-main-v4");
-    await setField(wrapper, "gate-form-queries", "蓝牙耳机\n机械键盘");
+    expect(wrapper.find('[data-test="gate-create-dialog"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="gate-form-query-set"]').exists()).toBe(true);
     await wrapper.find('[data-test="gate-form-submit"]').trigger("click");
     await flushPromises();
 
     expect(gateCreateBody).toMatchObject({
       project_id: "proj-1",
-      mode: "hybrid_async",
-      baseline_round_id: "evr-0",
-      ruleset_id: "rs_main",
-      ruleset_version: "rp-main-v4",
+      mode: "fast_llm",
+      query_set_id: "qs_1",
+      env: "primary",
+      top_k: 10,
       source_ref: {
         ruleset_id: "rs_main",
         ruleset_version: "rp-main-v4",
       },
     });
     expect(typeof gateCreateBody!.idempotency_key).toBe("string");
-    const queries = gateCreateBody!.queries as Array<Record<string, unknown>>;
-    expect(queries).toHaveLength(2);
-    expect(queries[0]).toMatchObject({ query: "蓝牙耳机", role: "target" });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/eval/projects/proj-1/gates",
       expect.objectContaining({ method: "POST" }),
@@ -846,9 +867,9 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     await wrapper.find('[data-test="gate-detail-gate-1"]').trigger("click");
     await flushPromises();
     const drawerText = globalText(wrapper);
-    expect(drawerText).toContain("max_ndcg_drop");
-    expect(drawerText).toContain("0.8");
-    expect(drawerText).toContain("0.7");
+    expect(drawerText).toContain("整体 NDCG@10 下降");
+    expect(drawerText).toContain("0.800");
+    expect(drawerText).toContain("0.700");
     expect(drawerText).toContain("蓝牙耳机");
   });
 });

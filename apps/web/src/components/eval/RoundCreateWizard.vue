@@ -1,5 +1,20 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElInput, ElStep, ElSteps } from "element-plus";
+import {
+  ElButton,
+  ElDialog,
+  ElInput,
+  ElInputNumber,
+  ElOption,
+  ElRadioButton,
+  ElRadioGroup,
+  ElSelect,
+  ElStep,
+  ElSteps,
+  ElSwitch,
+  ElTabPane,
+  ElTabs,
+  ElTag,
+} from "element-plus";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
@@ -9,6 +24,7 @@ import {
   platformApi,
   type LlmProvider,
   type QuerySet,
+  type QuerySetDetailResponse,
 } from "../../api/client";
 import { useProjectStore } from "../../stores/project";
 import { parseQueryBatch } from "../../utils/evalMetrics";
@@ -19,11 +35,13 @@ const props = withDefaults(
     clusterId?: string;
     prefillQueries?: string[];
     defaultName?: string;
+    defaultQuerySetId?: string;
   }>(),
   {
     clusterId: "",
     prefillQueries: () => [],
     defaultName: "",
+    defaultQuerySetId: "",
   },
 );
 
@@ -47,11 +65,13 @@ const visible = computed({
 const step = ref(0);
 const projectId = computed(() => projectStore.activeProjectId);
 const name = ref("");
+const queryInputTab = ref<"query_set" | "manual">("query_set");
 const rawQueries = ref("");
 const mode = ref<(typeof MODES)[number]>("llm_cascade");
 const llmProviderId = ref("");
-const preannotate = ref(false);
-const sourceMode = ref<"manual" | "connector">("manual");
+const preannotate = ref(true);
+const reuseGoldLabels = ref(true);
+const sourceMode = ref<"connector" | "manual">("connector");
 const env = ref<"primary" | "staging">("primary");
 const topK = ref(10);
 const providers = ref<LlmProvider[]>([]);
@@ -59,6 +79,7 @@ const submitting = ref(false);
 const error = ref("");
 const querySets = ref<QuerySet[]>([]);
 const selectedQuerySetId = ref("");
+const selectedQuerySetDetail = ref<QuerySetDetailResponse | null>(null);
 const querySetLoading = ref(false);
 
 const parseResult = computed<{ queries: ReturnType<typeof parseQueryBatch>; error: boolean }>(() => {
@@ -73,6 +94,20 @@ const selectedProject = computed(() => projectStore.activeProject);
 const selectedProvider = computed(
   () => providers.value.find((provider) => provider.id === llmProviderId.value) ?? null,
 );
+
+const effectiveQueryCount = computed(() => {
+  if (queryInputTab.value === "query_set" && selectedQuerySetDetail.value) {
+    return selectedQuerySetDetail.value.items.length;
+  }
+  return parseResult.value.queries.length;
+});
+
+const effectivePreviewQueries = computed(() => {
+  if (queryInputTab.value === "query_set" && selectedQuerySetDetail.value) {
+    return selectedQuerySetDetail.value.items.slice(0, 12).map((item) => item.query);
+  }
+  return parseResult.value.queries.slice(0, 12).map((entry) => entry.query);
+});
 
 function stepTitle(index: number): string {
   return t(`eval.roundWizard.${STEP_KEYS[index]}`);
@@ -97,6 +132,11 @@ async function loadQuerySets() {
     querySets.value = await platformApi.listQuerySets(
       projectId.value ? { project_id: projectId.value } : {},
     );
+    if (props.defaultQuerySetId && querySets.value.some((q) => q.id === props.defaultQuerySetId)) {
+      selectedQuerySetId.value = props.defaultQuerySetId;
+      queryInputTab.value = "query_set";
+      await applyQuerySet();
+    }
   } catch {
     querySets.value = [];
   }
@@ -104,21 +144,17 @@ async function loadQuerySets() {
 
 async function applyQuerySet() {
   const id = selectedQuerySetId.value;
-  if (!id) return;
+  if (!id) {
+    selectedQuerySetDetail.value = null;
+    return;
+  }
   querySetLoading.value = true;
   try {
     const detail = await platformApi.getQuerySet(id);
-    rawQueries.value = JSON.stringify(
-      detail.items.map((item) => ({
-        query: item.query,
-        ...(item.category ? { category: item.category } : {}),
-        ...(item.daily_pv !== null ? { daily_pv: item.daily_pv } : {}),
-      })),
-      null,
-      2,
-    );
+    selectedQuerySetDetail.value = detail;
     if (!name.value.trim()) name.value = detail.item.name;
   } catch {
+    selectedQuerySetDetail.value = null;
     error.value = t("eval.roundWizard.parseError");
   } finally {
     querySetLoading.value = false;
@@ -134,17 +170,31 @@ async function loadClusterQueries() {
       .filter(Boolean);
     if (queries.length > 0 && !rawQueries.value.trim()) {
       rawQueries.value = queries.join("\n");
+      queryInputTab.value = "manual";
     }
     if (!name.value.trim() && cluster.title) {
       name.value = cluster.title;
     }
   } catch {
-    // Cluster prefill is optional; the user can still enter queries manually.
+    // Optional prefill
   }
 }
 
 function applySample() {
   rawQueries.value = t("eval.roundWizard.sampleQueries");
+  queryInputTab.value = "manual";
+}
+
+function onImportFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    rawQueries.value = String(reader.result ?? "");
+    queryInputTab.value = "manual";
+  };
+  reader.readAsText(file);
 }
 
 function resetForm() {
@@ -153,11 +203,21 @@ function resetForm() {
   rawQueries.value = "";
   mode.value = "llm_cascade";
   llmProviderId.value = "";
-  preannotate.value = false;
+  preannotate.value = true;
+  reuseGoldLabels.value = true;
+  sourceMode.value = "connector";
+  env.value = "primary";
+  topK.value = 10;
   selectedQuerySetId.value = "";
+  selectedQuerySetDetail.value = null;
+  queryInputTab.value = props.prefillQueries.length > 0 || props.clusterId ? "manual" : "query_set";
   querySets.value = [];
   error.value = "";
 }
+
+watch(mode, (val) => {
+  preannotate.value = val !== "human";
+});
 
 watch(
   () => props.modelValue,
@@ -166,7 +226,8 @@ watch(
       resetForm();
       if (props.prefillQueries.length > 0) {
         rawQueries.value = props.prefillQueries.join("\n");
-      } else {
+        queryInputTab.value = "manual";
+      } else if (props.clusterId) {
         void loadClusterQueries();
       }
       void loadProviders();
@@ -188,6 +249,17 @@ function validateStepOne(): boolean {
   if (!name.value.trim()) {
     error.value = t("eval.roundWizard.nameRequired");
     return false;
+  }
+  if (queryInputTab.value === "query_set") {
+    if (!selectedQuerySetId.value || !selectedQuerySetDetail.value) {
+      error.value = t("eval.roundWizard.queriesEmpty");
+      return false;
+    }
+    if (selectedQuerySetDetail.value.items.length === 0) {
+      error.value = t("eval.roundWizard.queriesEmpty");
+      return false;
+    }
+    return true;
   }
   if (parseResult.value.error) {
     error.value = t("eval.roundWizard.parseError");
@@ -221,31 +293,39 @@ async function submit() {
   try {
     const config: Record<string, unknown> = {};
     if (llmProviderId.value) config.llm_config_id = llmProviderId.value;
+    const useQuerySet = queryInputTab.value === "query_set" && Boolean(selectedQuerySetId.value);
     const detail = await evalApi.createRound(projectId.value, {
       name: name.value.trim(),
       mode: mode.value,
       source_mode: sourceMode.value,
+      reuse_gold_labels: reuseGoldLabels.value,
       ...(sourceMode.value === "connector" ? { env: env.value, top_k: topK.value } : {}),
+      ...(useQuerySet ? { query_set_id: selectedQuerySetId.value } : {}),
       config,
-      queries:
-        sourceMode.value === "connector"
-          ? parseResult.value.queries.map((entry) => entry.query)
+      queries: useQuerySet
+        ? undefined
+        : sourceMode.value === "connector"
+          ? parseResult.value.queries.map((entry) => ({
+              query: entry.query,
+              ...(entry.category !== undefined ? { category: entry.category } : {}),
+              ...(entry.daily_pv !== undefined ? { daily_pv: entry.daily_pv } : {}),
+            }))
           : parseResult.value.queries.map((entry) => ({
               query: entry.query,
               ...(entry.category !== undefined ? { category: entry.category } : {}),
               ...(entry.daily_pv !== undefined ? { daily_pv: entry.daily_pv } : {}),
-              items: [],
+              items: entry.items ?? [],
             })),
     });
     const roundId = detail.round.id;
-    if (preannotate.value) {
+    if (preannotate.value && mode.value !== "human") {
       try {
         await evalApi.preannotateRound(
           roundId,
           llmProviderId.value ? { llm_config_id: llmProviderId.value } : {},
         );
       } catch {
-        // Round already exists; the detail page can retry pre-annotation.
+        // Round already exists; detail page can retry
       }
     }
     emit("created", roundId);
@@ -263,7 +343,7 @@ async function submit() {
   <ElDialog
     v-model="visible"
     :title="t('eval.roundWizard.title')"
-    width="720px"
+    width="760px"
     :close-on-click-modal="false"
     data-test="round-wizard-dialog"
   >
@@ -273,28 +353,28 @@ async function submit() {
       </ElSteps>
 
       <template v-if="step === 0">
-        <div class="sl-form-grid">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("projectScope.sourceModeConnector") }} / {{ t("projectScope.sourceModeManual") }}</span>
-            <select v-model="sourceMode" class="sl-select" data-test="wizard-source-mode">
-              <option value="manual">{{ t("projectScope.sourceModeManual") }}</option>
-              <option value="connector">{{ t("projectScope.sourceModeConnector") }}</option>
-            </select>
-          </label>
+        <div class="rw-source-bar">
+          <ElRadioGroup v-model="sourceMode" data-test="wizard-source-mode">
+            <ElRadioButton value="connector">{{ t("projectScope.sourceModeConnector") }}</ElRadioButton>
+            <ElRadioButton value="manual">{{ t("projectScope.sourceModeManual") }}</ElRadioButton>
+          </ElRadioGroup>
+          <ElTag v-if="sourceMode === 'connector'" type="success" size="small">
+            {{ t("eval.roundsExt.wizardConnectorBadge") }}
+          </ElTag>
         </div>
 
-        <div v-if="sourceMode === 'connector'" class="sl-form-grid" data-test="wizard-connector-options">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("projectScope.envPrimary") }}</span>
-            <select v-model="env" class="sl-select" data-test="wizard-connector-env">
-              <option value="primary">{{ t("projectScope.envPrimary") }}</option>
-              <option value="staging">{{ t("projectScope.envStaging") }}</option>
-            </select>
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">Top-K</span>
-            <input v-model.number="topK" type="number" min="1" max="50" class="sl-input" data-test="wizard-connector-topk" />
-          </label>
+        <div v-if="sourceMode === 'connector'" class="rw-two-col" data-test="wizard-connector-options">
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.gates.envLabel") }}</span>
+            <ElSelect v-model="env" style="width: 100%" data-test="wizard-connector-env">
+              <ElOption value="primary" :label="t('eval.gates.envPrimary')" />
+              <ElOption value="staging" :label="t('eval.gates.envStaging')" />
+            </ElSelect>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.gates.topKLabel") }}</span>
+            <ElInputNumber v-model="topK" :min="1" :max="50" style="width: 100%" data-test="wizard-connector-topk" />
+          </div>
         </div>
 
         <ElInput
@@ -305,59 +385,120 @@ async function submit() {
           <template #prepend>{{ t("eval.roundWizard.name") }}</template>
         </ElInput>
 
-        <div class="sl-form-grid">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("roundWizardExtra.querySetLabel") }}</span>
-            <select
-              v-model="selectedQuerySetId"
-              class="sl-select"
-              data-test="wizard-query-set"
-              @change="applyQuerySet"
-            >
-              <option value="">{{ t("roundWizardExtra.querySetPlaceholder") }}</option>
-              <option v-for="set in querySets" :key="set.id" :value="set.id">
-                {{ set.name }} · v{{ set.version }} ({{ set.kind }})
-              </option>
-            </select>
-          </label>
-          <div class="sl-inline" style="align-items: flex-end">
-            <ElButton size="small" data-test="wizard-preset-sample" @click="applySample">
-              {{ t("eval.roundWizard.presetSample") }}
-            </ElButton>
-          </div>
-        </div>
+        <ElTabs v-model="queryInputTab">
+          <ElTabPane :label="t('eval.roundsExt.wizardQuerySetTab')" name="query_set">
+            <div class="sl-stack">
+              <ElSelect
+                v-model="selectedQuerySetId"
+                filterable
+                clearable
+                :loading="querySetLoading"
+                :placeholder="t('roundWizardExtra.querySetPlaceholder')"
+                style="width: 100%"
+                data-test="wizard-query-set"
+                @change="applyQuerySet"
+              >
+                <ElOption
+                  v-for="set in querySets"
+                  :key="set.id"
+                  :label="`${set.name} · v${set.version} (${set.item_count ?? 0})`"
+                  :value="set.id"
+                />
+              </ElSelect>
+              <div v-if="selectedQuerySetDetail" class="rw-preview-card" data-test="wizard-qs-preview">
+                <div class="rw-preview-head">
+                  <strong>{{ selectedQuerySetDetail.item.name }}</strong>
+                  <ElTag size="small" type="info">
+                    {{
+                      t("eval.roundsExt.wizardQuerySetPreview", {
+                        count: selectedQuerySetDetail.items.length,
+                        method: t(`eval.querySetsExt.methods.${selectedQuerySetDetail.item.method ?? 'manual'}`),
+                      })
+                    }}
+                  </ElTag>
+                </div>
+                <div class="rw-chip-list">
+                  <ElTag
+                    v-for="item in selectedQuerySetDetail.items.slice(0, 8)"
+                    :key="item.id"
+                    size="small"
+                    type="info"
+                  >
+                    {{ item.query }}
+                  </ElTag>
+                </div>
+              </div>
+            </div>
+          </ElTabPane>
 
-        <ElInput
-          v-model="rawQueries"
-          type="textarea"
-          :rows="6"
-          :placeholder="t('eval.roundWizard.queriesPlaceholder')"
-          data-test="wizard-queries"
-        />
+          <ElTabPane :label="t('eval.roundsExt.wizardManualTab')" name="manual">
+            <div class="sl-stack">
+              <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
+                <label class="sl-button sl-button--secondary sl-button--sm" style="cursor: pointer">
+                  {{ t("eval.roundsExt.wizardImportResults") }}
+                  <input type="file" accept=".csv,.jsonl,.json,.txt" style="display: none" @change="onImportFile" />
+                </label>
+                <ElButton size="small" data-test="wizard-preset-sample" @click="applySample">
+                  {{ t("eval.roundWizard.presetSample") }}
+                </ElButton>
+              </div>
+              <ElInput
+                v-model="rawQueries"
+                type="textarea"
+                :rows="5"
+                :placeholder="t('eval.roundWizard.queriesPlaceholder')"
+                data-test="wizard-queries"
+              />
+            </div>
+          </ElTabPane>
+        </ElTabs>
+
         <span class="sl-field__hint" data-test="wizard-query-count">
-          {{ t("eval.roundWizard.parsedCount", { count: parseResult.queries.length }) }}
+          {{ t("eval.roundWizard.parsedCount", { count: effectiveQueryCount }) }}
         </span>
       </template>
 
       <template v-else-if="step === 1">
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("eval.roundWizard.mode") }}</span>
-          <select v-model="mode" class="sl-select" data-test="wizard-mode">
-            <option v-for="item in MODES" :key="item" :value="item">
-              {{ modeLabel(item) }} ({{ item }})
-            </option>
-          </select>
-        </label>
+        <div class="rw-mode-grid" data-test="wizard-mode-cards">
+          <button
+            v-for="item in MODES"
+            :key="item"
+            type="button"
+            class="rw-mode-card"
+            :class="{ 'is-active': mode === item }"
+            :data-test="`wizard-mode-${item}`"
+            @click="mode = item"
+          >
+            <div class="rw-mode-title">{{ modeLabel(item) }}</div>
+            <div class="rw-mode-code">{{ item }}</div>
+          </button>
+        </div>
 
-        <label class="sl-field">
+        <div class="sl-field">
           <span class="sl-field__label">{{ t("eval.roundWizard.llmProvider") }}</span>
-          <select v-model="llmProviderId" class="sl-select" data-test="wizard-llm-provider">
-            <option value="">{{ t("eval.roundWizard.llmProviderPlaceholder") }}</option>
-            <option v-for="provider in providers" :key="provider.id" :value="provider.id">
-              {{ provider.name }} · {{ provider.model }}
-            </option>
-          </select>
-        </label>
+          <ElSelect
+            v-model="llmProviderId"
+            clearable
+            :placeholder="t('eval.roundWizard.llmProviderPlaceholder')"
+            style="width: 100%"
+            data-test="wizard-llm-provider"
+          >
+            <ElOption
+              v-for="provider in providers"
+              :key="provider.id"
+              :label="`${provider.name} · ${provider.model}`"
+              :value="provider.id"
+            />
+          </ElSelect>
+        </div>
+
+        <div class="rw-switch-row">
+          <div>
+            <div class="rw-switch-label">{{ t("eval.roundsExt.reuseGoldLabel") }}</div>
+            <div class="sl-field__hint">{{ t("eval.roundsExt.reuseGoldHint") }}</div>
+          </div>
+          <ElSwitch v-model="reuseGoldLabels" data-test="wizard-reuse-gold" />
+        </div>
       </template>
 
       <template v-else-if="step === 2">
@@ -366,9 +507,7 @@ async function submit() {
           <div class="sl-stack">
             <span>{{ t("eval.roundWizard.projectLabel") }}: {{ selectedProject?.name ?? "—" }}</span>
             <span>{{ t("eval.roundWizard.nameLabel") }}: {{ name }}</span>
-            <span>
-              {{ t("eval.roundWizard.queryCountLabel") }}: {{ parseResult.queries.length }}
-            </span>
+            <span>{{ t("eval.roundWizard.queryCountLabel") }}: {{ effectiveQueryCount }}</span>
             <span>{{ t("eval.roundWizard.modeLabel") }}: {{ modeLabel(mode) }} ({{ mode }})</span>
             <span>
               {{ t("eval.roundWizard.providerLabel") }}: {{
@@ -376,23 +515,20 @@ async function submit() {
               }}
             </span>
           </div>
-          <div class="sl-stack">
-            <span class="sl-field__label">{{ t("eval.roundWizard.queriesPreview") }}</span>
-            <ul class="sl-stack" style="margin: 0; padding-left: 18px">
-              <li v-for="(entry, index) in parseResult.queries.slice(0, 20)" :key="`${entry.query}-${index}`">
-                {{ entry.query }}
-              </li>
-            </ul>
+          <div class="rw-chip-list">
+            <ElTag v-for="(q, idx) in effectivePreviewQueries" :key="`${q}-${idx}`" size="small">
+              {{ q }}
+            </ElTag>
           </div>
         </section>
       </template>
 
       <template v-else>
         <p class="sl-card__description">{{ t("eval.roundWizard.submitHint") }}</p>
-        <label class="sl-inline" style="gap: 8px">
-          <input v-model="preannotate" type="checkbox" data-test="wizard-preannotate" />
+        <div class="rw-switch-row">
           <span>{{ t("eval.roundWizard.preannotate") }}</span>
-        </label>
+          <ElSwitch v-model="preannotate" :disabled="mode === 'human'" data-test="wizard-preannotate" />
+        </div>
       </template>
 
       <p v-if="error" class="sl-form-error" role="alert" data-test="wizard-error">
@@ -420,3 +556,79 @@ async function submit() {
     </template>
   </ElDialog>
 </template>
+
+<style scoped>
+.rw-source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rw-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.rw-preview-card {
+  border: 1px solid var(--vq-border);
+  background: var(--vq-surface-muted);
+  border-radius: var(--vq-radius-sm);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rw-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.rw-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rw-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.rw-mode-card {
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--vq-radius-sm);
+  border: 1px solid var(--vq-border);
+  background: var(--vq-surface);
+  cursor: pointer;
+}
+.rw-mode-card.is-active {
+  border-color: var(--vq-accent);
+  background: var(--vq-accent-soft);
+}
+.rw-mode-title {
+  font-weight: 600;
+  color: var(--vq-ink);
+}
+.rw-mode-code {
+  font-size: 12px;
+  color: var(--vq-ink-muted);
+  font-family: var(--vq-font-mono);
+  margin-top: 2px;
+}
+.rw-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--vq-border);
+  border-radius: var(--vq-radius-sm);
+}
+.rw-switch-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vq-ink);
+}
+</style>

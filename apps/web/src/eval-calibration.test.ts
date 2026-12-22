@@ -69,7 +69,7 @@ describe("eval calibration page", () => {
           },
         };
       }
-      if (url === "/api/eval/projects/proj-1/gold-labels") {
+      if (url.startsWith("/api/eval/projects/proj-1/gold-labels") && method === "GET") {
         return {
           body: {
             items: [
@@ -127,11 +127,16 @@ describe("eval calibration page", () => {
 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/eval/calibration");
-    expect(wrapper.find("h1").text()).toBe("黄金集与 LLM 校准");
+    expect(wrapper.find("h1").text()).toBe("标准题库与 LLM 校准");
     expect(wrapper.text()).toContain("蓝牙耳机");
 
     await wrapper.find('[data-test="gold-label-create"]').trigger("click");
     await flushPromises();
+    const uploadTab = wrapper.find("#tab-upload");
+    if (uploadTab.exists()) {
+      await uploadTab.trigger("click");
+      await flushPromises();
+    }
     const input = wrapper.find('[data-test="gold-label-input"]');
     const textarea = input.element.tagName === "TEXTAREA" ? input : input.find("textarea");
     await textarea.setValue(

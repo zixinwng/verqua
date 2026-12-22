@@ -44,7 +44,11 @@ describe("terminology guard (zh-CN single source)", () => {
       autopilot: "AI 自动修复驾驶舱",
     });
     expect(zhCN.nav.sidebar.eval).toMatchObject({
-      rounds: "标注与仲裁",
+      rounds: "评测轮次",
+      tasks: "标注台",
+      arbitration: "仲裁台",
+      querySets: "查询集",
+      calibration: "标准题库与校准",
       gates: "回归门禁",
       settings: "评测设置",
     });

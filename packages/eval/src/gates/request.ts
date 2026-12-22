@@ -198,15 +198,26 @@ export function validateGateRequest(raw: unknown): GateValidation {
       detail: "thresholds must be numbers between 0 and 1",
     };
   }
-  if (!Array.isArray(raw.queries) || raw.queries.length === 0) {
+  const querySetId =
+    typeof raw.query_set_id === "string" && raw.query_set_id.trim() !== ""
+      ? raw.query_set_id.trim()
+      : undefined;
+  const env =
+    raw.env === "primary" || raw.env === "staging" ? raw.env : undefined;
+  const topK =
+    typeof raw.top_k === "number" && Number.isInteger(raw.top_k) && raw.top_k >= 1 && raw.top_k <= 50
+      ? raw.top_k
+      : undefined;
+  const rawQueries = Array.isArray(raw.queries) ? raw.queries : [];
+  if (rawQueries.length === 0 && !querySetId) {
     return {
       ok: false,
       error: "invalid_request",
-      detail: "queries must be a non-empty array",
+      detail: "queries must be a non-empty array (or provide query_set_id)",
     };
   }
   const queries: GateQueryInput[] = [];
-  for (const rawQuery of raw.queries) {
+  for (const rawQuery of rawQueries) {
     if (!isRecord(rawQuery)) {
       return {
         ok: false,
@@ -252,6 +263,9 @@ export function validateGateRequest(raw: unknown): GateValidation {
     ...(raw.baseline_round_id === undefined
       ? {}
       : { baseline_round_id: raw.baseline_round_id }),
+    ...(querySetId === undefined ? {} : { query_set_id: querySetId }),
+    ...(env === undefined ? {} : { env }),
+    ...(topK === undefined ? {} : { top_k: topK }),
     thresholds,
     ...(raw.callback_url === undefined ? {} : { callback_url: raw.callback_url }),
     queries,

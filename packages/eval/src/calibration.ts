@@ -1,6 +1,6 @@
 import { randomId, type LlmClient, type PlatformDatabase } from "@verqua/platform";
 import { EvalError } from "./errors.js";
-import { listGoldLabels } from "./gold-labels.js";
+import { listGoldLabels, type GoldLabelScope } from "./gold-labels.js";
 import {
   annotateItem,
   computeEce,
@@ -15,7 +15,20 @@ export interface GoldCalibrationRunInput {
   llmConfigId?: string | null;
   llmClient?: LlmClient | null;
   kappaThreshold?: number;
+  scope?: GoldLabelScope;
   now?: Date;
+}
+
+export interface CalibrationItemResult {
+  label_id: string;
+  query: string;
+  item_id: string;
+  title: string;
+  expected: number;
+  actual: number;
+  correct: boolean;
+  confidence: number | null;
+  reason: string;
 }
 
 export interface CalibrationRunDto {
@@ -29,6 +42,7 @@ export interface CalibrationRunDto {
   ece: number | null;
   accuracy: number | null;
   confusion_matrix: number[][];
+  items?: CalibrationItemResult[];
   passed: boolean;
   kappa_threshold: number;
   sample_count: number;
@@ -87,6 +101,9 @@ function serializeRun(row: CalibrationRow): CalibrationRunDto {
   const confusionMatrix = Array.isArray(metadata.confusion_matrix)
     ? (metadata.confusion_matrix as number[][])
     : [];
+  const items = Array.isArray(metadata.items)
+    ? (metadata.items as CalibrationItemResult[])
+    : undefined;
   return {
     id: row.id,
     tenant_id: row.tenant_id,
@@ -96,9 +113,9 @@ function serializeRun(row: CalibrationRow): CalibrationRunDto {
     status: row.status,
     kappa: row.kappa === null ? null : Number(row.kappa),
     ece: row.ece === null ? null : Number(row.ece),
-    accuracy:
-      typeof metadata.accuracy === "number" ? metadata.accuracy : null,
+    accuracy: typeof metadata.accuracy === "number" ? metadata.accuracy : null,
     confusion_matrix: confusionMatrix,
+    ...(items ? { items } : {}),
     passed:
       typeof metadata.passed === "boolean"
         ? metadata.passed
@@ -127,9 +144,8 @@ export async function listCalibrationRuns(
 }
 
 /**
- * Runs the LLM judge against a project's active gold labels and records a
- * calibration run with Cohen's (weighted) kappa, ECE, accuracy, and confusion
- * matrix.
+ * Runs the LLM judge against a project's curated standard bank (or specified
+ * scope) and records kappa, ECE, accuracy, confusion matrix, and per-item results.
  */
 export async function runGoldLabelCalibration(
   db: PlatformDatabase,
@@ -137,12 +153,13 @@ export async function runGoldLabelCalibration(
 ): Promise<CalibrationRunDto> {
   const project = await getProject(db, input.tenantId, input.projectId);
   if (!project) throw new EvalError(404, "not_found");
-  const labels = await listGoldLabels(db, input.tenantId, project.id);
+  const scope: GoldLabelScope = input.scope ?? "standard";
+  const labels = await listGoldLabels(db, input.tenantId, project.id, { scope });
   if (labels.length === 0) {
     throw new EvalError(422, "gold_labels_empty");
   }
   const client = input.llmClient ?? createDeterministicEvalLlmClient();
-  const threshold = input.kappaThreshold ?? 0.6;
+  const threshold = input.kappaThreshold ?? project.qc_config.kappa_threshold ?? 0.6;
   const now = input.now ?? new Date();
   const startedAt = now.toISOString();
   const id = randomId("evc");
@@ -167,20 +184,37 @@ export async function runGoldLabelCalibration(
   );
   const pairs: Array<{ expected: number; actual: number }> = [];
   const eceItems: Array<{ confidence: number | null; correct: boolean | null }> = [];
+  const itemResults: CalibrationItemResult[] = [];
   for (const label of labels) {
+    const itemTitle = label.title && label.title.trim() !== "" ? label.title.trim() : label.item_id;
     const annotation = await annotateItem(client, {
       query: label.query ?? label.query_id,
       item: {
         item_id: label.item_id,
-        title: label.item_id,
+        title: itemTitle,
+        category: label.category,
+        price: label.price,
+        ...(label.attrs ? { attrs: label.attrs } : {}),
       },
       levels: project.grading_levels,
       symptomTagsConfig: project.symptom_tags_config,
     });
+    const correct = annotation.grade === label.grade;
     pairs.push({ expected: label.grade, actual: annotation.grade });
     eceItems.push({
       confidence: annotation.confidence,
-      correct: annotation.grade === label.grade,
+      correct,
+    });
+    itemResults.push({
+      label_id: label.id,
+      query: label.query ?? label.query_id,
+      item_id: label.item_id,
+      title: itemTitle,
+      expected: label.grade,
+      actual: annotation.grade,
+      correct,
+      confidence: annotation.confidence,
+      reason: annotation.reason,
     });
   }
   const kappa = computeWeightedKappa(pairs, project.grading_levels);
@@ -198,6 +232,8 @@ export async function runGoldLabelCalibration(
     confusion_matrix: confusionMatrix,
     kappa_threshold: threshold,
     levels: project.grading_levels,
+    scope,
+    items: itemResults,
   };
   await db.run(
     `UPDATE eval_calibration_runs
@@ -213,4 +249,3 @@ export async function runGoldLabelCalibration(
   if (!row) throw new EvalError(500, "calibration_run_missing");
   return serializeRun(row);
 }
-

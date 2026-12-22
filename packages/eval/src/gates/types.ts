@@ -41,10 +41,27 @@ export interface GateCreateInput {
   source_ref: GateSourceRef;
   mode: GateMode;
   baseline_round_id?: string;
+  query_set_id?: string;
+  env?: "primary" | "staging";
+  top_k?: number;
   thresholds: GateThresholds;
   callback_url?: string;
   queries: GateQueryInput[];
 }
+
+export interface GateReplayResolverInput {
+  tenantId: string;
+  projectId: string;
+  env?: "primary" | "staging";
+  topK?: number;
+  rulesetId: string;
+  rulesetVersion: string;
+  queries: Array<{ query: string; role: GateQueryRole }>;
+}
+
+export type GateReplayResolver = (
+  input: GateReplayResolverInput,
+) => Promise<Array<{ query: string; baseline_items: GateItem[]; candidate_items: GateItem[] }>>;
 
 export interface GateMetrics {
   k: 10;

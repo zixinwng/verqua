@@ -186,6 +186,18 @@ export interface SymptomTagsConfig {
   tags: SymptomTagDefinition[];
 }
 
+export interface EvalQcConfig {
+  kappa_threshold: number;
+  require_exam: boolean;
+  exam_size: number;
+  exam_pass_score: number;
+  golden_mix_ratio: number;
+  breaker_consecutive_wrong: number;
+  breaker_window_size: number;
+  breaker_min_accuracy: number;
+  breaker_action: "alert" | "suspend";
+}
+
 export interface EvalProject {
   id: string;
   tenant_id: string;
@@ -193,6 +205,7 @@ export interface EvalProject {
   grading_levels: number;
   fingerprint_fields: string[];
   qc_ratio: number;
+  qc_config: EvalQcConfig;
   symptom_tags_config: SymptomTagsConfig;
   created_at: string;
   updated_at: string;
@@ -206,6 +219,12 @@ export interface EvalRound {
   status: "draft" | "rating" | "arbitrating" | "done" | "collecting";
   mode: string;
   config: string;
+  query_count?: number;
+  item_count?: number;
+  judged_count?: number;
+  is_gate_round?: boolean;
+  query_set_id?: string | null;
+  query_set_name?: string | null;
   created_at: string;
   completed_at: string | null;
 }
@@ -217,8 +236,71 @@ export interface EvalQuery {
   text: string;
   query_hash: string;
   category: string | null;
+  query_type?: string | null;
   daily_pv: number | null;
   created_at: string;
+}
+
+export interface EvalQueryLibraryItem {
+  id: string;
+  tenant_id?: string;
+  project_id: string;
+  text: string;
+  query_hash: string;
+  category: string | null;
+  query_type: string | null;
+  daily_pv: number | null;
+  created_at: string;
+}
+
+export type SamplingMethod = "random" | "stratified" | "pps";
+
+export interface SamplingFilters {
+  category?: string;
+  query_type?: string;
+  q?: string;
+  min_pv?: number;
+  max_pv?: number;
+}
+
+export interface ManualStratumBoundary {
+  key: string;
+  min_freq: number;
+}
+
+export interface SamplingSpec {
+  method: SamplingMethod;
+  size?: number;
+  seed?: number;
+  filters?: SamplingFilters;
+  strata?: {
+    mode: "auto_quantile" | "manual";
+    boundaries?: ManualStratumBoundary[];
+    quota?: Record<string, number>;
+  };
+}
+
+export interface SampledQueryItem {
+  query_id: string;
+  query: string;
+  category: string | null;
+  daily_pv: number | null;
+  stratum: string | null;
+  inclusion_prob: number;
+}
+
+export interface SamplingStats {
+  frameSize: number;
+  excludedNullFrequency: number;
+  strata: Array<{ key: string; population: number; quota: number }>;
+  boundaries?: ManualStratumBoundary[];
+}
+
+export interface SamplingPreviewResult {
+  stats: SamplingStats;
+  estimated_size: number;
+  preview_items: SampledQueryItem[];
+  spec: SamplingSpec & { seed: number };
 }
 
 export interface EvalItem {
@@ -977,6 +1059,8 @@ export interface QuerySet {
   slug: string;
   kind: QuerySetKind;
   version: number;
+  method?: "manual" | "random" | "stratified" | "pps";
+  spec?: Record<string, unknown> | null;
   description: string | null;
   created_by?: string | null;
   item_count?: number;
@@ -991,6 +1075,8 @@ export interface QuerySetItem {
   query_hash: string;
   category: string | null;
   daily_pv: number | null;
+  stratum?: string | null;
+  inclusion_prob?: number | null;
   tags: string[];
   created_at: string;
 }
@@ -1167,6 +1253,8 @@ export interface GatewayNode {
 /* Eval Gold Labels, Calibration, Blind Review & QC                    */
 /* ------------------------------------------------------------------ */
 
+export type EvalGoldLabelScope = "standard" | "reuse" | "all";
+
 export interface EvalGoldLabel {
   id: string;
   project_id: string;
@@ -1177,10 +1265,30 @@ export interface EvalGoldLabel {
   fingerprint: string | null;
   symptom_tags: string[];
   source: string;
+  is_standard: boolean;
+  title: string | null;
+  category: string | null;
+  image_url: string | null;
+  price: string | null;
+  attrs: Record<string, unknown> | null;
+  rationale: string | null;
+  use_count: number;
   version: number;
   active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface EvalCalibrationItemResult {
+  label_id: string;
+  query: string;
+  item_id: string;
+  title: string;
+  expected: number;
+  actual: number;
+  correct: boolean;
+  confidence: number | null;
+  reason: string;
 }
 
 export interface EvalCalibrationRun {
@@ -1194,12 +1302,115 @@ export interface EvalCalibrationRun {
   ece: number | null;
   accuracy: number | null;
   confusion_matrix: number[][];
+  items?: EvalCalibrationItemResult[];
   passed: boolean;
   kappa_threshold: number;
   sample_count: number;
   metadata: Record<string, unknown>;
   created_at: string;
   completed_at: string | null;
+}
+
+export interface EvalProductSnapshot {
+  item_id: string;
+  title: string;
+  category: string | null;
+  image_url: string | null;
+  price: string | null;
+  attrs: Record<string, unknown> | null;
+}
+
+export interface EvalRaterQualification {
+  id: string;
+  project_id: string;
+  user_id: string;
+  status: "qualified" | "suspended";
+  exam_score: number | null;
+  exam_total: number | null;
+  exam_correct: number | null;
+  qualified_at: string | null;
+  suspended_at: string | null;
+  suspend_reason: string | null;
+  updated_at: string;
+}
+
+export interface EvalExamStatus {
+  require_exam: boolean;
+  standard_pool_size: number;
+  exam_size: number;
+  exam_pass_score: number;
+  qualification: EvalRaterQualification | null;
+}
+
+export interface EvalExamQuestion {
+  assignment_id: string;
+  seq: number;
+  query: { text: string };
+  product: EvalProductSnapshot;
+  grading: { levels: number };
+}
+
+export interface EvalExamBatchResult {
+  batch_id: string;
+  total: number;
+  correct: number;
+  score: number;
+  passed: boolean;
+  pass_threshold: number;
+  status: "qualified" | "failed";
+}
+
+export interface EvalExamNextResponse {
+  question: EvalExamQuestion | null;
+  progress: { total: number; answered: number } | null;
+  result: EvalExamBatchResult | null;
+}
+
+export interface EvalRatingTask {
+  assignment_id: string;
+  round_id: string | null;
+  round_name: string | null;
+  query: { text: string };
+  product: EvalProductSnapshot;
+  grading: { levels: number };
+}
+
+export interface EvalRatingTaskResponse {
+  task: EvalRatingTask | null;
+  qualification: "qualified" | "required" | "suspended" | "exempt";
+  suspend_reason?: string | null;
+  pending_count: number;
+}
+
+export interface EvalArbitrationCase {
+  item_row_id: string;
+  round_id: string;
+  round_name: string;
+  query_id: string;
+  query: { text: string };
+  product: EvalProductSnapshot;
+  grading: { levels: number };
+  disagreement_type: "human_human" | "human_llm" | "llm_llm" | "resample_overturn";
+  judgments: Array<{
+    label: "A" | "B";
+    grade: number;
+    reason: string | null;
+    symptom_tags: string[];
+  }>;
+}
+
+export interface EvalArbitrationCaseResponse {
+  case: EvalArbitrationCase | null;
+  pending_count: number;
+}
+
+export interface EvalGoldenRaterStat {
+  user_id: string;
+  total: number;
+  correct: number;
+  accuracy: number;
+  status: "qualified" | "suspended" | "unqualified";
+  suspend_reason?: string | null;
 }
 
 export interface BlindPairItem {
@@ -1237,10 +1448,15 @@ export interface BlindPairsResponse {
 export interface QcDisagreement {
   item_row_id: string;
   query_id: string;
+  query_text?: string | null;
+  item_title?: string | null;
+  disagreement_type?: "human_human" | "human_llm" | "llm_llm" | "resample_overturn";
   human_grade: number;
   qc_grade: number;
   human_reason: string | null;
   qc_reason: string | null;
+  human_symptom_tags?: string[];
+  qc_symptom_tags?: string[];
   human_annotator_id: string | null;
   qc_annotator_id: string | null;
 }
@@ -1251,6 +1467,26 @@ export interface QcSummary {
   agreed_count: number;
   agreement_rate: number;
   disagreements: QcDisagreement[];
+  all_disagreements?: Array<{
+    item_row_id: string;
+    query_id: string;
+    query_text?: string | null;
+    item_title?: string | null;
+    disagreement_type: "human_human" | "human_llm" | "llm_llm" | "resample_overturn";
+    ballots: Array<{
+      grade: number;
+      reason: string | null;
+      symptom_tags: string[];
+      annotator_id: string | null;
+    }>;
+  }>;
+  golden_stats?: {
+    total: number;
+    correct: number;
+    accuracy: number | null;
+    by_rater?: EvalGoldenRaterStat[];
+  };
+  suspended_raters?: EvalRaterQualification[];
 }
 
 

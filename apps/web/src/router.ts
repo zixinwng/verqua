@@ -20,6 +20,9 @@ import AutopilotPage from "./pages/AutopilotPage.vue";
 import EvalSettingsPage from "./pages/eval/EvalSettingsPage.vue";
 import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
 import EvalRoundDetailPage from "./pages/eval/EvalRoundDetailPage.vue";
+import EvalTasksPage from "./pages/eval/EvalTasksPage.vue";
+import EvalArbitrationPage from "./pages/eval/EvalArbitrationPage.vue";
+import EvalExamPage from "./pages/eval/EvalExamPage.vue";
 import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
 import EvalQuerySetsPage from "./pages/eval/EvalQuerySetsPage.vue";
 import EvalCalibrationPage from "./pages/eval/EvalCalibrationPage.vue";
@@ -92,6 +95,24 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "eval/rounds/:id",
           name: "eval-round-detail",
           component: EvalRoundDetailPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/tasks",
+          name: "eval-tasks",
+          component: EvalTasksPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/arbitration",
+          name: "eval-arbitration",
+          component: EvalArbitrationPage,
+          meta: { module: "eval" },
+        },
+        {
+          path: "eval/exam",
+          name: "eval-exam",
+          component: EvalExamPage,
           meta: { module: "eval" },
         },
         {

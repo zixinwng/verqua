@@ -479,6 +479,12 @@ export async function preannotateRound(
     });
     judgments.push(judgment);
   }
+  if (round.status === "draft") {
+    await db.run(
+      `UPDATE eval_rounds SET status = ? WHERE id = ? AND tenant_id = ?`,
+      ["rating", input.roundId, input.tenantId],
+    );
+  }
   return { annotated: judgments.length, judgments };
 }
 

@@ -125,11 +125,22 @@ export interface CreateRoundInput {
   mode?: string;
   source_mode?: "connector" | "manual";
   connector_id?: string | null;
+  query_set_id?: string | null;
+  reuse_gold_labels?: boolean;
   env?: "primary" | "staging";
   top_k?: number;
   config?: Record<string, unknown>;
   status?: EvalRoundStatus;
   queries: Array<RoundInputQuery | string>;
+}
+
+export interface EvalRoundSummaryRow extends EvalRoundRow {
+  query_count: number;
+  item_count: number;
+  judged_count: number;
+  is_gate_round: boolean;
+  query_set_id: string | null;
+  query_set_name: string | null;
 }
 
 export interface SubmitJudgmentInput {
@@ -400,7 +411,7 @@ export async function createRound(
   projectId: string,
   input: CreateRoundInput,
   deps: { adapterResolver?: ProjectAdapterResolver } = {},
-): Promise<EvalRoundDetail> {
+): Promise<EvalRoundDetail & { reuse_summary?: { reused: number; fresh: number } }> {
   const projectRow = await getProject(db, tenantId, projectId);
   if (!projectRow) throw new EvalError(404, "not_found");
   if (typeof input.name !== "string" || input.name.trim() === "") {
@@ -410,9 +421,42 @@ export async function createRound(
     throw new EvalError(400, "invalid_request", "queries must be an array");
   }
   const sourceMode = input.source_mode === "connector" ? "connector" : "manual";
-  const normalizedQueries: RoundInputQuery[] = input.queries.map((entry) => {
+  let querySetId: string | null = null;
+  let querySetName: string | null = null;
+  let rawQueries: Array<RoundInputQuery | string> = input.queries;
+
+  if (typeof input.query_set_id === "string" && input.query_set_id.trim() !== "") {
+    const qset = await db.get<{ id: string; project_id: string; name: string }>(
+      "SELECT id, project_id, name FROM query_sets WHERE id = ? AND tenant_id = ?",
+      [input.query_set_id.trim(), tenantId],
+    );
+    if (!qset) throw new EvalError(404, "query_set_not_found");
+    if (qset.project_id !== projectRow.id) {
+      throw new EvalError(
+        400,
+        "cross_project_operation_forbidden",
+        "query set belongs to another project",
+      );
+    }
+    querySetId = qset.id;
+    querySetName = qset.name;
+    if (rawQueries.length === 0) {
+      const qsItems = await db.all<{ query: string; category: string | null; daily_pv: number | null }>(
+        `SELECT query, category, daily_pv FROM query_set_items
+         WHERE tenant_id = ? AND query_set_id = ? ORDER BY created_at ASC, id ASC`,
+        [tenantId, qset.id],
+      );
+      rawQueries = qsItems.map((row) => ({
+        query: row.query,
+        ...(row.category ? { category: row.category } : {}),
+        ...(row.daily_pv !== null ? { daily_pv: Number(row.daily_pv) } : {}),
+      }));
+    }
+  }
+
+  const normalizedQueries: RoundInputQuery[] = rawQueries.map((entry) => {
     if (typeof entry === "string") return { query: entry };
-    return entry;
+    return { ...entry };
   });
   for (const queryInput of normalizedQueries) {
     if (typeof queryInput.query !== "string" || queryInput.query.trim() === "") {
@@ -505,6 +549,11 @@ export async function createRound(
   );
   const project = projectRow;
   const queries: Array<EvalQueryRow & { items: EvalItemRow[] }> = [];
+  const reusedJudgments: EvalJudgment[] = [];
+  let reusedCount = 0;
+  let freshCount = 0;
+  const reuseGold = input.reuse_gold_labels === true;
+
   for (const queryInput of normalizedQueries) {
     const queryRow = await ensureQuery(db, {
       tenantId,
@@ -523,10 +572,41 @@ export async function createRound(
       items: queryInput.items ?? [],
       now,
     });
+    if (reuseGold) {
+      for (const item of items) {
+        const gold = await db.get<{
+          grade: number;
+          symptom_tags: string;
+          version: number;
+        }>(
+          `SELECT grade, symptom_tags, version FROM eval_gold_labels
+           WHERE project_id = ? AND query_id = ? AND item_id = ? AND fingerprint = ? AND active = ?
+           ORDER BY version DESC LIMIT 1`,
+          [projectRow.id, queryRow.id, item.item_id, item.fingerprint, true],
+        );
+        if (gold) {
+          const j = await submitJudgment(db, {
+            tenantId,
+            roundId: round.id,
+            itemRowId: item.id,
+            source: "reused",
+            grade: Number(gold.grade),
+            reason: `复用自第 ${gold.version} 版标签`,
+            symptomTags: parseSymptomTagList(gold.symptom_tags),
+          });
+          reusedJudgments.push(j);
+          reusedCount += 1;
+        } else {
+          freshCount += 1;
+        }
+      }
+    }
     queries.push({ ...queryRow, items });
   }
-  const storedConfig = {
+  const storedConfig: Record<string, unknown> = {
     ...(input.config ?? {}),
+    ...(querySetId ? { query_set_id: querySetId, query_set_name: querySetName } : {}),
+    ...(reuseGold ? { reuse_summary: { reused: reusedCount, fresh: freshCount } } : {}),
     query_ids: queries.map((query) => query.id),
   };
   round.config = JSON.stringify(storedConfig);
@@ -538,7 +618,8 @@ export async function createRound(
   return {
     round,
     queries,
-    judgments: [],
+    judgments: reusedJudgments,
+    ...(reuseGold ? { reuse_summary: { reused: reusedCount, fresh: freshCount } } : {}),
     ...(sourceMode === "connector" ? { failed_queries: failedQueries } : {}),
     ...(resolvedConnector ? { connector: resolvedConnector } : {}),
   };
@@ -716,6 +797,13 @@ export interface UpsertGoldLabelInput {
   fingerprint: string | null;
   symptomTags: string[];
   source: string;
+  isStandard?: boolean;
+  title?: string | null;
+  category?: string | null;
+  imageUrl?: string | null;
+  price?: string | null;
+  attrs?: string | null;
+  rationale?: string | null;
   now?: string;
 }
 
@@ -724,18 +812,46 @@ export async function upsertGoldLabel(
   input: UpsertGoldLabelInput,
 ): Promise<void> {
   const now = input.now ?? new Date().toISOString();
-  const existing = await db.get<{ id: string; version: number; grade: number; symptom_tags: string; fingerprint: string | null }>(
-    `SELECT id, version, grade, symptom_tags, fingerprint
+  const existing = await db.get<{
+    id: string;
+    version: number;
+    grade: number;
+    symptom_tags: string;
+    fingerprint: string | null;
+    is_standard: number | boolean;
+    title: string | null;
+    category: string | null;
+    image_url: string | null;
+    price: string | null;
+    attrs: string | null;
+    rationale: string | null;
+    use_count: number;
+  }>(
+    `SELECT id, version, grade, symptom_tags, fingerprint, is_standard, title, category, image_url, price, attrs, rationale, use_count
      FROM eval_gold_labels
      WHERE project_id = ? AND query_id = ? AND item_id = ? AND active = ?
      ORDER BY version DESC LIMIT 1`,
     [input.projectId, input.queryId, input.itemId, true],
   );
+  // Scheme A: never demote an existing curated standard question when a round completes.
+  const effectiveIsStandard =
+    input.isStandard === true || (existing ? Boolean(existing.is_standard) : false);
+  const title = input.title ?? existing?.title ?? null;
+  const category = input.category ?? existing?.category ?? null;
+  const imageUrl = input.imageUrl ?? existing?.image_url ?? null;
+  const price = input.price ?? existing?.price ?? null;
+  const attrs = input.attrs ?? existing?.attrs ?? null;
+  const rationale = input.rationale ?? existing?.rationale ?? null;
+  const useCount = existing ? Number(existing.use_count ?? 0) : 0;
+
   if (
     existing &&
     existing.grade === input.grade &&
     existing.fingerprint === input.fingerprint &&
-    existing.symptom_tags === JSON.stringify(input.symptomTags)
+    existing.symptom_tags === JSON.stringify(input.symptomTags) &&
+    Boolean(existing.is_standard) === effectiveIsStandard &&
+    existing.title === title &&
+    existing.rationale === rationale
   ) {
     return;
   }
@@ -748,8 +864,8 @@ export async function upsertGoldLabel(
   const nextVersion = existing ? existing.version + 1 : 1;
   await db.run(
     `INSERT INTO eval_gold_labels
-      (id, tenant_id, project_id, query_id, item_id, grade, fingerprint, symptom_tags, source, version, active, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, query_id, item_id, grade, fingerprint, symptom_tags, source, is_standard, title, category, image_url, price, attrs, rationale, use_count, version, active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       randomId("evg"),
       input.tenantId,
@@ -760,12 +876,87 @@ export async function upsertGoldLabel(
       input.fingerprint,
       JSON.stringify(input.symptomTags),
       input.source,
+      effectiveIsStandard,
+      title,
+      category,
+      imageUrl,
+      price,
+      attrs,
+      rationale,
+      useCount,
       nextVersion,
       true,
       now,
       now,
     ],
   );
+}
+
+export async function startRound(
+  db: PlatformDatabase,
+  tenantId: string,
+  roundId: string,
+): Promise<EvalRoundRow> {
+  const round = await getRoundRow(db, tenantId, roundId);
+  if (!round) throw new EvalError(404, "not_found");
+  if (round.status === "draft") {
+    await db.run(
+      "UPDATE eval_rounds SET status = ? WHERE id = ? AND tenant_id = ?",
+      ["rating", roundId, tenantId],
+    );
+    return { ...round, status: "rating" };
+  }
+  return round;
+}
+
+export async function enrichRoundRows(
+  db: PlatformDatabase,
+  rows: EvalRoundRow[],
+): Promise<EvalRoundSummaryRow[]> {
+  const out: EvalRoundSummaryRow[] = [];
+  for (const row of rows) {
+    const counts = await db.get<{ item_count: number | string; query_count: number | string }>(
+      `SELECT COUNT(*) AS item_count, COUNT(DISTINCT query_id) AS query_count
+       FROM eval_items WHERE round_id = ?`,
+      [row.id],
+    );
+    const judged = await db.get<{ judged_count: number | string }>(
+      `SELECT COUNT(DISTINCT item_row_id) AS judged_count
+       FROM eval_judgments WHERE round_id = ? AND source != 'resample'`,
+      [row.id],
+    );
+    let parsed: Record<string, unknown> = {};
+    try {
+      const val = JSON.parse(row.config) as unknown;
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        parsed = val as Record<string, unknown>;
+      }
+    } catch {
+      parsed = {};
+    }
+    const isGateRound =
+      typeof parsed.gate_run_id === "string" && parsed.gate_run_id.trim() !== "";
+    const querySetId =
+      typeof parsed.query_set_id === "string" && parsed.query_set_id.trim() !== ""
+        ? parsed.query_set_id
+        : null;
+    const querySetName =
+      typeof parsed.query_set_name === "string" && parsed.query_set_name.trim() !== ""
+        ? parsed.query_set_name
+        : null;
+    const configQueryCount = Array.isArray(parsed.query_ids) ? parsed.query_ids.length : 0;
+    const itemQueryCount = Number(counts?.query_count ?? 0);
+    out.push({
+      ...row,
+      query_count: Math.max(itemQueryCount, configQueryCount),
+      item_count: Number(counts?.item_count ?? 0),
+      judged_count: Number(judged?.judged_count ?? 0),
+      is_gate_round: isGateRound,
+      query_set_id: querySetId,
+      query_set_name: querySetName,
+    });
+  }
+  return out;
 }
 
 export interface CompleteRoundResult {
@@ -827,6 +1018,12 @@ export async function completeRound(
       fingerprint: item.fingerprint,
       symptomTags: [...tags],
       source: usable.source ?? "human",
+      isStandard: false,
+      title: item.title,
+      category: item.category,
+      imageUrl: item.image_url,
+      price: item.price,
+      attrs: item.attrs,
       now: nowIso,
     });
     void latestJudgment;

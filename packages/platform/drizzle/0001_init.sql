@@ -143,6 +143,8 @@ CREATE TABLE IF NOT EXISTS "query_sets" (
   "slug" text NOT NULL,
   "kind" text NOT NULL,
   "version" integer NOT NULL DEFAULT 1,
+  "method" text NOT NULL DEFAULT 'manual',
+  "spec_json" text,
   "description" text,
   "created_by" text,
   "created_at" text NOT NULL,
@@ -161,6 +163,8 @@ CREATE TABLE IF NOT EXISTS "query_set_items" (
   "query_hash" text NOT NULL,
   "category" text,
   "daily_pv" integer,
+  "stratum" text,
+  "inclusion_prob" real,
   "tags_json" text NOT NULL DEFAULT '[]',
   "created_at" text NOT NULL
 );

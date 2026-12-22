@@ -20,6 +20,7 @@ import {
 import { RulesService } from "@verqua/rules";
 import { applyCasesMigrations } from "@verqua/cases";
 import { applyRulesMigrations } from "@verqua/rules";
+import { createGateReplayResolver } from "./gate-replay.js";
 
 /** Unified Verqua database handle (SQLite / D1 / PostgreSQL). */
 export type VerquaDb = PlatformDatabase;
@@ -170,9 +171,17 @@ export async function bootstrapApi(
     ...(options.now ? { now: options.now } : {}),
   });
 
+  const gateReplayResolver = createGateReplayResolver({
+    adapterResolver,
+    rulesService: rules,
+  });
+
   const unsubscribeEval = registerEvalEventHandlers(bus, {
     db,
     bus,
+    encryptionKey: options.encryptionKey,
+    adapterResolver,
+    gateReplayResolver,
     ...(options.llmClient !== undefined ? { llmClient: options.llmClient } : {}),
     ...(options.cascadeSecondaryClient !== undefined
       ? { cascadeSecondaryClient: options.cascadeSecondaryClient }

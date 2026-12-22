@@ -7,6 +7,61 @@ import {
   type SymptomTagsConfig,
 } from "./symptom-tags.js";
 
+export interface EvalQcConfig {
+  kappa_threshold: number;
+  require_exam: boolean;
+  exam_size: number;
+  exam_pass_score: number;
+  golden_mix_ratio: number;
+  breaker_consecutive_wrong: number;
+  breaker_window_size: number;
+  breaker_min_accuracy: number;
+  breaker_action: "alert" | "suspend";
+}
+
+export const DEFAULT_QC_CONFIG: EvalQcConfig = {
+  kappa_threshold: 0.6,
+  require_exam: true,
+  exam_size: 10,
+  exam_pass_score: 0.8,
+  golden_mix_ratio: 0.05,
+  breaker_consecutive_wrong: 2,
+  breaker_window_size: 20,
+  breaker_min_accuracy: 0.7,
+  breaker_action: "suspend",
+};
+
+export function parseQcConfig(raw: string | unknown | null | undefined): EvalQcConfig {
+  let obj: Record<string, unknown> = {};
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      obj = {};
+    }
+  } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    obj = raw as Record<string, unknown>;
+  }
+  const num = (v: unknown, fallback: number, min: number, max: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
+  const int = (v: unknown, fallback: number, min: number, max: number) =>
+    typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : fallback;
+  return {
+    kappa_threshold: num(obj.kappa_threshold, DEFAULT_QC_CONFIG.kappa_threshold, 0, 1),
+    require_exam: typeof obj.require_exam === "boolean" ? obj.require_exam : DEFAULT_QC_CONFIG.require_exam,
+    exam_size: int(obj.exam_size, DEFAULT_QC_CONFIG.exam_size, 1, 100),
+    exam_pass_score: num(obj.exam_pass_score, DEFAULT_QC_CONFIG.exam_pass_score, 0, 1),
+    golden_mix_ratio: num(obj.golden_mix_ratio, DEFAULT_QC_CONFIG.golden_mix_ratio, 0, 1),
+    breaker_consecutive_wrong: int(obj.breaker_consecutive_wrong, DEFAULT_QC_CONFIG.breaker_consecutive_wrong, 1, 50),
+    breaker_window_size: int(obj.breaker_window_size, DEFAULT_QC_CONFIG.breaker_window_size, 1, 500),
+    breaker_min_accuracy: num(obj.breaker_min_accuracy, DEFAULT_QC_CONFIG.breaker_min_accuracy, 0, 1),
+    breaker_action: obj.breaker_action === "alert" ? "alert" : "suspend",
+  };
+}
+
 export interface EvalProjectConfigRow {
   id: string;
   tenant_id: string;
@@ -14,6 +69,7 @@ export interface EvalProjectConfigRow {
   grading_levels: number;
   fingerprint_fields: string;
   qc_ratio: number;
+  qc_config: string;
   symptom_tags_config: string;
   created_at: string;
   updated_at: string;
@@ -26,6 +82,7 @@ export interface EvalProject {
   grading_levels: number;
   fingerprint_fields: string[];
   qc_ratio: number;
+  qc_config: EvalQcConfig;
   symptom_tags_config: SymptomTagsConfig;
   created_at: string;
   updated_at: string;
@@ -43,6 +100,7 @@ export interface CreateProjectInput {
   gradingLevels?: number;
   fingerprintFields?: string[];
   qcRatio?: number;
+  qcConfig?: Partial<EvalQcConfig>;
   symptomTagsConfig?: unknown;
   now?: Date;
 }
@@ -51,6 +109,7 @@ export interface UpdateProjectInput {
   gradingLevels?: number;
   fingerprintFields?: string[];
   qcRatio?: number;
+  qcConfig?: Partial<EvalQcConfig>;
   symptomTagsConfig?: unknown;
   now?: Date;
 }
@@ -91,6 +150,7 @@ export function serializeProject(
     grading_levels: config?.grading_levels ?? 4,
     fingerprint_fields,
     qc_ratio: config?.qc_ratio ?? 0.1,
+    qc_config: parseQcConfig(config?.qc_config),
     symptom_tags_config: config
       ? parseSymptomTagsConfig(config.symptom_tags_config)
       : DEFAULT_SYMPTOM_TAGS_CONFIG,
@@ -160,7 +220,7 @@ async function ensureEvalConfigRow(
   at: string,
 ): Promise<EvalProjectConfigRow> {
   const existing = await db.get<EvalProjectConfigRow>(
-    `SELECT id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at
+    `SELECT id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, created_at, updated_at
      FROM eval_project_configs WHERE tenant_id = ? AND project_id = ?`,
     [tenantId, projectId],
   );
@@ -172,14 +232,15 @@ async function ensureEvalConfigRow(
     grading_levels: 4,
     fingerprint_fields: JSON.stringify(DEFAULT_FINGERPRINT_FIELDS),
     qc_ratio: 0.1,
+    qc_config: JSON.stringify(DEFAULT_QC_CONFIG),
     symptom_tags_config: JSON.stringify(DEFAULT_SYMPTOM_TAGS_CONFIG),
     created_at: at,
     updated_at: at,
   };
   await db.run(
     `INSERT INTO eval_project_configs
-      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.tenant_id,
@@ -187,6 +248,7 @@ async function ensureEvalConfigRow(
       row.grading_levels,
       row.fingerprint_fields,
       row.qc_ratio,
+      row.qc_config,
       row.symptom_tags_config,
       row.created_at,
       row.updated_at,
@@ -222,12 +284,15 @@ export async function createProject(
   }
 
   const existingCfg = await db.get<EvalProjectConfigRow>(
-    `SELECT id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at
+    `SELECT id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, created_at, updated_at
      FROM eval_project_configs WHERE tenant_id = ? AND project_id = ?`,
     [input.tenantId, platformProject.id],
   );
   const fingerprintFieldsJson = JSON.stringify(input.fingerprintFields ?? DEFAULT_FINGERPRINT_FIELDS);
   const qcRatio = input.qcRatio ?? 0.1;
+  const qcConfigJson = JSON.stringify(
+    parseQcConfig({ ...DEFAULT_QC_CONFIG, ...(input.qcConfig ?? {}) }),
+  );
   const symptomTagsJson = JSON.stringify(validatedTags.config);
   let cfgRow: EvalProjectConfigRow;
   if (existingCfg) {
@@ -236,14 +301,15 @@ export async function createProject(
       grading_levels: levels,
       fingerprint_fields: fingerprintFieldsJson,
       qc_ratio: qcRatio,
+      qc_config: qcConfigJson,
       symptom_tags_config: symptomTagsJson,
       updated_at: now,
     };
     await db.run(
       `UPDATE eval_project_configs
-       SET grading_levels = ?, fingerprint_fields = ?, qc_ratio = ?, symptom_tags_config = ?, updated_at = ?
+       SET grading_levels = ?, fingerprint_fields = ?, qc_ratio = ?, qc_config = ?, symptom_tags_config = ?, updated_at = ?
        WHERE id = ? AND tenant_id = ?`,
-      [levels, fingerprintFieldsJson, qcRatio, symptomTagsJson, now, existingCfg.id, input.tenantId],
+      [levels, fingerprintFieldsJson, qcRatio, qcConfigJson, symptomTagsJson, now, existingCfg.id, input.tenantId],
     );
   } else {
     cfgRow = {
@@ -253,14 +319,15 @@ export async function createProject(
       grading_levels: levels,
       fingerprint_fields: fingerprintFieldsJson,
       qc_ratio: qcRatio,
+      qc_config: qcConfigJson,
       symptom_tags_config: symptomTagsJson,
       created_at: now,
       updated_at: now,
     };
     await db.run(
       `INSERT INTO eval_project_configs
-        (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         cfgRow.id,
         cfgRow.tenant_id,
@@ -268,6 +335,7 @@ export async function createProject(
         cfgRow.grading_levels,
         cfgRow.fingerprint_fields,
         cfgRow.qc_ratio,
+        cfgRow.qc_config,
         cfgRow.symptom_tags_config,
         cfgRow.created_at,
         cfgRow.updated_at,
@@ -320,6 +388,11 @@ export async function updateProject(
   );
   if (!validatedTags.ok) return validatedTags;
 
+  const mergedQcConfig =
+    patch.qcConfig !== undefined
+      ? parseQcConfig({ ...existing.qc_config, ...patch.qcConfig })
+      : existing.qc_config;
+
   const updatedCfg: EvalProjectConfigRow = {
     ...existingRow,
     grading_levels: levels,
@@ -328,17 +401,19 @@ export async function updateProject(
         ? JSON.stringify(patch.fingerprintFields)
         : existingRow.fingerprint_fields,
     qc_ratio: patch.qcRatio ?? existingRow.qc_ratio,
+    qc_config: JSON.stringify(mergedQcConfig),
     symptom_tags_config: JSON.stringify(validatedTags.config),
     updated_at: now,
   };
   await db.run(
     `UPDATE eval_project_configs
-     SET grading_levels = ?, fingerprint_fields = ?, qc_ratio = ?, symptom_tags_config = ?, updated_at = ?
+     SET grading_levels = ?, fingerprint_fields = ?, qc_ratio = ?, qc_config = ?, symptom_tags_config = ?, updated_at = ?
      WHERE id = ? AND tenant_id = ?`,
     [
       updatedCfg.grading_levels,
       updatedCfg.fingerprint_fields,
       updatedCfg.qc_ratio,
+      updatedCfg.qc_config,
       updatedCfg.symptom_tags_config,
       updatedCfg.updated_at,
       existingRow.id,

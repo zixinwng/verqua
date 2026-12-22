@@ -2,16 +2,31 @@
 import {
   ElButton,
   ElDialog,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElInputNumber,
   ElMessage,
+  ElOption,
+  ElSelect,
+  ElSwitch,
+  ElTabPane,
   ElTable,
   ElTableColumn,
+  ElTabs,
+  ElTag,
 } from "element-plus";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   evalApi,
+  platformApi,
   type EvalCalibrationRun,
   type EvalGoldLabel,
+  type EvalGoldLabelScope,
+  type EvalRound,
+  type LlmProvider,
+  type SymptomTagDefinition,
 } from "../../api/client";
 import { useProjectStore } from "../../stores/project";
 import MetricTile from "../../ui-kit/MetricTile.vue";
@@ -24,16 +39,38 @@ const projectStore = useProjectStore();
 
 const projectId = computed(() => projectStore.activeProjectId);
 const gradingLevels = ref(4);
+const activeScope = ref<EvalGoldLabelScope>("standard");
 const labels = ref<EvalGoldLabel[]>([]);
 const calibrations = ref<EvalCalibrationRun[]>([]);
+const providers = ref<LlmProvider[]>([]);
+const projectRounds = ref<EvalRound[]>([]);
+const roundItemOptions = ref<Array<{ id: string; label: string }>>([]);
+const selectedPromoteRoundId = ref("");
+const symptomTagOptions = ref<SymptomTagDefinition[]>([]);
+const selectedLlmConfigId = ref("");
+const kappaThreshold = ref(0.6);
+const onlyMismatch = ref(false);
 const loading = ref(false);
 const loadError = ref("");
 
 const dialogVisible = ref(false);
+const addTab = ref<"form" | "round" | "upload">("form");
 const labelInput = ref("");
 const savingLabels = ref(false);
 const dialogError = ref("");
 const calibrating = ref(false);
+
+const structuredForm = reactive({
+  query: "",
+  item_id: "",
+  title: "",
+  category: "",
+  price: "",
+  grade: 3,
+  rationale: "",
+  symptom_tags: [] as string[],
+  from_item_row_id: "",
+});
 
 const latestRun = computed(() => calibrations.value[0] ?? null);
 const gradeRange = computed(() => {
@@ -45,6 +82,19 @@ const gradeRange = computed(() => {
   return Array.from({ length: levels }, (_, index) => index);
 });
 
+const calibrationItems = computed(() => {
+  const list = latestRun.value?.items ?? [];
+  return onlyMismatch.value ? list.filter((item) => !item.correct) : list;
+});
+
+async function loadLabels() {
+  if (!projectId.value) {
+    labels.value = [];
+    return;
+  }
+  labels.value = await evalApi.listGoldLabels(projectId.value, { scope: activeScope.value });
+}
+
 async function loadProjectData() {
   if (!projectId.value) {
     labels.value = [];
@@ -55,14 +105,22 @@ async function loadProjectData() {
   loading.value = true;
   loadError.value = "";
   try {
-    const [labelList, runList, config] = await Promise.all([
-      evalApi.listGoldLabels(projectId.value),
+    const [labelList, runList, config, providerList, roundList] = await Promise.all([
+      evalApi.listGoldLabels(projectId.value, { scope: activeScope.value }),
       evalApi.listCalibrations(projectId.value),
       evalApi.getProjectConfig(projectId.value).catch(() => null),
+      platformApi.listLlmProviders().catch(() => [] as LlmProvider[]),
+      evalApi.listProjectRounds(projectId.value).catch(() => [] as EvalRound[]),
     ]);
     labels.value = labelList;
     calibrations.value = runList;
     gradingLevels.value = config?.grading_levels ?? 4;
+    if (config?.qc_config?.kappa_threshold !== undefined) {
+      kappaThreshold.value = config.qc_config.kappa_threshold;
+    }
+    symptomTagOptions.value = config?.symptom_tags_config?.tags ?? [];
+    providers.value = providerList;
+    projectRounds.value = roundList;
   } catch {
     loadError.value = t("calibrationPage.loadFailed");
   } finally {
@@ -70,9 +128,39 @@ async function loadProjectData() {
   }
 }
 
+async function onPromoteRoundChange(roundId: string) {
+  structuredForm.from_item_row_id = "";
+  roundItemOptions.value = [];
+  if (!roundId) return;
+  try {
+    const detail = await evalApi.getRound(roundId);
+    const opts: Array<{ id: string; label: string }> = [];
+    for (const q of detail.queries ?? []) {
+      for (const item of q.items ?? []) {
+        opts.push({ id: item.id, label: `${q.text} · #${item.rank} ${item.title}` });
+      }
+    }
+    roundItemOptions.value = opts;
+  } catch {
+    roundItemOptions.value = [];
+  }
+}
+
 function openAddLabels() {
   labelInput.value = "";
   dialogError.value = "";
+  structuredForm.query = "";
+  structuredForm.item_id = "";
+  structuredForm.title = "";
+  structuredForm.category = "";
+  structuredForm.price = "";
+  structuredForm.grade = 3;
+  structuredForm.rationale = "";
+  structuredForm.symptom_tags = [];
+  structuredForm.from_item_row_id = "";
+  selectedPromoteRoundId.value = "";
+  roundItemOptions.value = [];
+  addTab.value = "form";
   dialogVisible.value = true;
 }
 
@@ -96,25 +184,76 @@ function parseGoldLabelInput(raw: string): Array<Record<string, unknown>> {
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const [query, itemId, gradeRaw] = line.split(",").map((part) => part.trim());
+      const [query, itemId, gradeRaw, title, rationale] = line.split(",").map((part) => part.trim());
       return {
         query,
         item_id: itemId,
         grade: Number(gradeRaw),
+        ...(title ? { title } : {}),
+        ...(rationale ? { rationale } : {}),
+        is_standard: true,
+        source: "standard_bank",
       };
     })
     .filter((entry) => Boolean(entry.query) && Boolean(entry.item_id) && Number.isInteger(entry.grade));
 }
 
+function onUploadFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    labelInput.value = String(reader.result ?? "");
+  };
+  reader.readAsText(file);
+}
+
 async function submitLabels() {
   dialogError.value = "";
   if (!projectId.value) return;
-  let items: Array<Record<string, unknown>>;
-  try {
-    items = parseGoldLabelInput(labelInput.value);
-  } catch {
-    dialogError.value = t("calibrationPage.importInvalid");
-    return;
+  let items: Array<Record<string, unknown>> = [];
+  if (addTab.value === "form") {
+    if (!structuredForm.query.trim() || !structuredForm.item_id.trim()) {
+      dialogError.value = t("calibrationPage.importInvalid");
+      return;
+    }
+    items = [
+      {
+        query: structuredForm.query.trim(),
+        item_id: structuredForm.item_id.trim(),
+        title: structuredForm.title.trim() || structuredForm.item_id.trim(),
+        category: structuredForm.category.trim() || null,
+        price: structuredForm.price.trim() || null,
+        grade: structuredForm.grade,
+        rationale: structuredForm.rationale.trim() || null,
+        symptom_tags: structuredForm.symptom_tags,
+        is_standard: true,
+        source: "standard_bank",
+      },
+    ];
+  } else if (addTab.value === "round") {
+    if (!structuredForm.from_item_row_id.trim()) {
+      dialogError.value = t("calibrationPage.importInvalid");
+      return;
+    }
+    items = [
+      {
+        from_item_row_id: structuredForm.from_item_row_id.trim(),
+        grade: structuredForm.grade,
+        rationale: structuredForm.rationale.trim() || null,
+        symptom_tags: structuredForm.symptom_tags,
+        is_standard: true,
+        source: "standard_bank",
+      },
+    ];
+  } else {
+    try {
+      items = parseGoldLabelInput(labelInput.value);
+    } catch {
+      dialogError.value = t("calibrationPage.importInvalid");
+      return;
+    }
   }
   if (items.length === 0) {
     dialogError.value = t("calibrationPage.importInvalid");
@@ -123,15 +262,24 @@ async function submitLabels() {
   savingLabels.value = true;
   try {
     const result = await evalApi.upsertGoldLabels(projectId.value, { items });
-    ElMessage.success(
-      t("calibrationPage.importSucceeded", { count: result.upserted }),
-    );
+    ElMessage.success(t("calibrationPage.importSucceeded", { count: result.upserted }));
     dialogVisible.value = false;
     await loadProjectData();
   } catch {
     dialogError.value = t("calibrationPage.importFailed");
   } finally {
     savingLabels.value = false;
+  }
+}
+
+async function promoteToStandard(label: EvalGoldLabel) {
+  if (!projectId.value) return;
+  try {
+    await evalApi.updateGoldLabel(projectId.value, label.id, { is_standard: true });
+    ElMessage.success(t("eval.standardBank.promoted"));
+    await loadLabels();
+  } catch {
+    ElMessage.error(t("calibrationPage.importFailed"));
   }
 }
 
@@ -150,7 +298,12 @@ async function runCalibration() {
   if (!projectId.value) return;
   calibrating.value = true;
   try {
-    const run = await evalApi.runCalibration(projectId.value, {});
+    const payload: Record<string, unknown> = {
+      scope: "standard",
+      kappa_threshold: kappaThreshold.value,
+    };
+    if (selectedLlmConfigId.value) payload.llm_config_id = selectedLlmConfigId.value;
+    const run = await evalApi.runCalibration(projectId.value, payload);
     calibrations.value = [run, ...calibrations.value];
     ElMessage.success(t("calibrationPage.calibrateSucceeded"));
   } catch {
@@ -164,6 +317,10 @@ function formatMetric(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   return value.toFixed(3);
 }
+
+watch(activeScope, () => {
+  void loadLabels();
+});
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
@@ -179,19 +336,37 @@ watch(projectId, () => {
   <div class="sl-stack" data-test="calibration-page">
     <PageHeader
       :eyebrow="t('calibrationPage.eyebrow')"
-      :title="t('calibrationPage.title')"
+      :title="t('eval.standardBank.title')"
       :subtitle="t('calibrationPage.subtitle')"
     />
 
     <p v-if="loadError" class="sl-form-error" role="alert">{{ loadError }}</p>
 
     <section class="sl-card sl-stack">
-      <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
-        <h2 class="sl-card__title">{{ t("calibrationPage.goldTitle") }}</h2>
-        <div class="sl-inline">
-          <ElButton data-test="gold-label-create" @click="openAddLabels">
-            {{ t("calibrationPage.addLabelAction") }}
-          </ElButton>
+      <div class="cal-toolbar">
+        <div class="sl-inline" style="gap: 10px; flex-wrap: wrap">
+          <ElSelect
+            v-model="selectedLlmConfigId"
+            clearable
+            :placeholder="t('eval.standardBank.providerDefault')"
+            style="width: 220px"
+            data-test="calibration-provider-select"
+          >
+            <ElOption
+              v-for="p in providers"
+              :key="p.id"
+              :value="p.id"
+              :label="`${p.name} · ${p.model}`"
+            />
+          </ElSelect>
+          <ElInputNumber
+            v-model="kappaThreshold"
+            :min="0"
+            :max="1"
+            :step="0.05"
+            style="width: 140px"
+            data-test="calibration-kappa-threshold"
+          />
           <ElButton
             type="primary"
             :loading="calibrating"
@@ -202,33 +377,55 @@ watch(projectId, () => {
             {{
               calibrating
                 ? t("calibrationPage.calibrating")
-                : t("calibrationPage.calibrateAction")
+                : t("eval.standardBank.runBtn")
             }}
           </ElButton>
         </div>
+        <ElButton data-test="gold-label-create" @click="openAddLabels">
+          {{ t("calibrationPage.addLabelAction") }}
+        </ElButton>
       </div>
 
+      <ElTabs v-model="activeScope" data-test="standard-bank-tabs">
+        <ElTabPane :label="t('eval.standardBank.tabStandard')" name="standard" />
+        <ElTabPane :label="t('eval.standardBank.tabReuse')" name="reuse" />
+      </ElTabs>
+
       <ElTable v-loading="loading" :data="labels" data-test="gold-labels-table">
-        <ElTableColumn :label="t('calibrationPage.colQuery')" min-width="160">
+        <ElTableColumn :label="t('calibrationPage.colQuery')" min-width="140">
           <template #default="{ row }">{{ row.query ?? "—" }}</template>
         </ElTableColumn>
-        <ElTableColumn prop="item_id" :label="t('calibrationPage.colItem')" min-width="130" />
-        <ElTableColumn prop="grade" :label="t('calibrationPage.colGrade')" width="100" />
+        <ElTableColumn :label="t('eval.standardBank.titleLabel')" min-width="180">
+          <template #default="{ row }">{{ row.title || row.item_id }}</template>
+        </ElTableColumn>
+        <ElTableColumn prop="grade" :label="t('calibrationPage.colGrade')" width="80" />
         <ElTableColumn prop="source" :label="t('calibrationPage.colSource')" width="110" />
-        <ElTableColumn :label="t('calibrationPage.colVersion')" width="90">
+        <ElTableColumn :label="t('calibrationPage.colVersion')" width="80">
           <template #default="{ row }">v{{ row.version }}</template>
         </ElTableColumn>
-        <ElTableColumn :label="t('calibrationPage.colActions')" width="110">
+        <ElTableColumn :label="t('calibrationPage.colActions')" width="180">
           <template #default="{ row }">
-            <ElButton
-              size="small"
-              type="danger"
-              plain
-              :data-test="`gold-label-delete-${row.id}`"
-              @click="deleteLabel(row as EvalGoldLabel)"
-            >
-              {{ t("calibrationPage.deleteLabelAction") }}
-            </ElButton>
+            <div class="sl-inline" style="gap: 6px">
+              <ElButton
+                v-if="!row.is_standard"
+                size="small"
+                type="primary"
+                plain
+                :data-test="`promote-standard-${row.id}`"
+                @click="promoteToStandard(row as EvalGoldLabel)"
+              >
+                {{ t("eval.standardBank.promoteBtn") }}
+              </ElButton>
+              <ElButton
+                size="small"
+                type="danger"
+                plain
+                :data-test="`gold-label-delete-${row.id}`"
+                @click="deleteLabel(row as EvalGoldLabel)"
+              >
+                {{ t("calibrationPage.deleteLabelAction") }}
+              </ElButton>
+            </div>
           </template>
         </ElTableColumn>
         <template #empty>
@@ -297,6 +494,27 @@ watch(projectId, () => {
             </tbody>
           </table>
         </div>
+
+        <div v-if="latestRun.items && latestRun.items.length > 0" class="sl-stack" data-test="calibration-items-table">
+          <div class="sl-inline" style="justify-content: space-between">
+            <h3 class="sl-card__title">{{ t("eval.standardBank.colStatus") }}</h3>
+            <ElSwitch v-model="onlyMismatch" :active-text="t('eval.standardBank.onlyMismatch')" data-test="only-mismatch-switch" />
+          </div>
+          <ElTable :data="calibrationItems" size="small">
+            <ElTableColumn prop="query" :label="t('eval.standardBank.colQuery')" min-width="130" />
+            <ElTableColumn prop="title" :label="t('eval.standardBank.colTitle')" min-width="160" />
+            <ElTableColumn prop="expected" :label="t('eval.standardBank.colExpected')" width="80" />
+            <ElTableColumn prop="actual" :label="t('eval.standardBank.colActual')" width="80" />
+            <ElTableColumn :label="t('eval.standardBank.colStatus')" width="90">
+              <template #default="{ row }">
+                <ElTag size="small" :type="row.correct ? 'success' : 'danger'">
+                  {{ row.correct ? t("eval.standardBank.match") : t("eval.standardBank.mismatch") }}
+                </ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn prop="reason" :label="t('eval.standardBank.colReason')" min-width="180" />
+          </ElTable>
+        </div>
       </div>
 
       <div class="sl-stack" data-test="calibration-history">
@@ -305,7 +523,7 @@ watch(projectId, () => {
           {{ t("calibrationPage.emptyCalibrations") }}
         </span>
         <ElTable v-else :data="calibrations" size="small">
-          <ElTableColumn prop="model" label="Model" min-width="140" />
+          <ElTableColumn prop="model" :label="t('eval.standardBank.colModel')" min-width="140" />
           <ElTableColumn :label="t('calibrationPage.kpiKappa')" width="120">
             <template #default="{ row }">{{ formatMetric(row.kappa) }}</template>
           </ElTableColumn>
@@ -330,16 +548,95 @@ watch(projectId, () => {
       </div>
     </section>
 
-    <ElDialog v-model="dialogVisible" :title="t('calibrationPage.dialogTitle')" width="640px">
+    <ElDialog v-model="dialogVisible" :title="t('eval.standardBank.addTitle')" width="680px">
       <div class="sl-stack" data-test="gold-label-dialog">
-        <p class="sl-card__description">{{ t("calibrationPage.dialogHint") }}</p>
-        <textarea
-          v-model="labelInput"
-          class="sl-textarea"
-          rows="8"
-          :placeholder="t('calibrationPage.dialogPlaceholder')"
-          data-test="gold-label-input"
-        />
+        <ElTabs v-model="addTab">
+          <ElTabPane :label="t('eval.standardBank.addTabForm')" name="form">
+            <ElForm label-position="top">
+              <div class="cal-two-col">
+                <ElFormItem :label="t('calibrationPage.colQuery')" required>
+                  <ElInput v-model="structuredForm.query" />
+                </ElFormItem>
+                <ElFormItem :label="t('calibrationPage.colItem')" required>
+                  <ElInput v-model="structuredForm.item_id" />
+                </ElFormItem>
+              </div>
+              <ElFormItem :label="t('eval.standardBank.titleLabel')">
+                <ElInput v-model="structuredForm.title" />
+              </ElFormItem>
+              <div class="cal-two-col">
+                <ElFormItem :label="t('eval.standardBank.categoryLabel')">
+                  <ElInput v-model="structuredForm.category" />
+                </ElFormItem>
+                <ElFormItem :label="t('eval.standardBank.priceLabel')">
+                  <ElInput v-model="structuredForm.price" />
+                </ElFormItem>
+              </div>
+              <ElFormItem :label="t('calibrationPage.colGrade')">
+                <ElInputNumber v-model="structuredForm.grade" :min="0" :max="Math.max(1, gradingLevels - 1)" />
+              </ElFormItem>
+              <ElFormItem v-if="symptomTagOptions.length > 0" :label="t('eval.standardBank.symptomTagsLabel')">
+                <ElSelect v-model="structuredForm.symptom_tags" multiple collapse-tags style="width: 100%">
+                  <ElOption v-for="tag in symptomTagOptions" :key="tag.key" :value="tag.key" :label="tag.label" />
+                </ElSelect>
+              </ElFormItem>
+              <ElFormItem :label="t('eval.standardBank.rationaleLabel')">
+                <ElInput v-model="structuredForm.rationale" type="textarea" :rows="2" />
+              </ElFormItem>
+            </ElForm>
+          </ElTabPane>
+
+          <ElTabPane :label="t('eval.standardBank.addTabRound')" name="round">
+            <ElForm label-position="top">
+              <ElFormItem :label="t('eval.standardBank.selectRoundLabel')" required>
+                <ElSelect
+                  v-model="selectedPromoteRoundId"
+                  filterable
+                  :placeholder="t('eval.standardBank.selectRoundPlaceholder')"
+                  style="width: 100%"
+                  @change="onPromoteRoundChange"
+                >
+                  <ElOption v-for="r in projectRounds" :key="r.id" :value="r.id" :label="r.name" />
+                </ElSelect>
+              </ElFormItem>
+              <ElFormItem :label="t('eval.standardBank.selectItemLabel')" required>
+                <ElSelect
+                  v-model="structuredForm.from_item_row_id"
+                  filterable
+                  :disabled="!selectedPromoteRoundId"
+                  :placeholder="t('eval.standardBank.selectItemPlaceholder')"
+                  style="width: 100%"
+                >
+                  <ElOption v-for="opt in roundItemOptions" :key="opt.id" :value="opt.id" :label="opt.label" />
+                </ElSelect>
+              </ElFormItem>
+              <ElFormItem :label="t('calibrationPage.colGrade')">
+                <ElInputNumber v-model="structuredForm.grade" :min="0" :max="Math.max(1, gradingLevels - 1)" />
+              </ElFormItem>
+              <ElFormItem :label="t('eval.standardBank.rationaleLabel')">
+                <ElInput v-model="structuredForm.rationale" type="textarea" :rows="2" />
+              </ElFormItem>
+            </ElForm>
+          </ElTabPane>
+
+          <ElTabPane :label="t('eval.standardBank.addTabUpload')" name="upload">
+            <div class="sl-stack">
+              <p class="sl-card__description">{{ t("calibrationPage.dialogHint") }}</p>
+              <label class="sl-button sl-button--secondary sl-button--sm" style="align-self: flex-start; cursor: pointer">
+                {{ t("eval.standardBank.addTabUpload") }}
+                <input type="file" accept=".csv,.jsonl,.json,.txt" style="display: none" @change="onUploadFile" />
+              </label>
+              <textarea
+                v-model="labelInput"
+                class="sl-textarea"
+                rows="7"
+                :placeholder="t('calibrationPage.dialogPlaceholder')"
+                data-test="gold-label-input"
+              />
+            </div>
+          </ElTabPane>
+        </ElTabs>
+
         <p v-if="dialogError" class="sl-form-error" role="alert">{{ dialogError }}</p>
         <div class="sl-inline">
           <ElButton
@@ -360,3 +657,18 @@ watch(projectId, () => {
     </ElDialog>
   </div>
 </template>
+
+<style scoped>
+.cal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cal-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+</style>
