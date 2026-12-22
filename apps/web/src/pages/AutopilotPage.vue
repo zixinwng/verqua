@@ -19,6 +19,7 @@ import {
   type RuleSuggestion,
 } from "../api/client";
 import { useAsyncData } from "../composables/useAsyncData";
+import { useProjectStore } from "../stores/project";
 import EmptyState from "../ui-kit/EmptyState.vue";
 import ErrorState from "../ui-kit/ErrorState.vue";
 import PageHeader from "../ui-kit/PageHeader.vue";
@@ -29,15 +30,25 @@ import { formatStatusLabel } from "../utils/labels";
 
 const { t } = useI18n();
 const route = useRoute();
+const projectStore = useProjectStore();
 
-const rulesetsState = useAsyncData(() => rulesApi.listRulesets(), [] as RuleSet[]);
+const projectQuery = () =>
+  projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {};
+
+const rulesetsState = useAsyncData(
+  () => rulesApi.listRulesets(projectQuery()),
+  [] as RuleSet[],
+);
 const clustersState = useAsyncData(
-  () => casesApi.listClusters({ limit: 100 }),
+  () => casesApi.listClusters({ limit: 100, ...projectQuery() }),
   [] as CaseCluster[],
 );
-const runsState = useAsyncData(() => rulesApi.listAutopilotRuns(), [] as AutopilotRun[]);
+const runsState = useAsyncData(
+  () => rulesApi.listAutopilotRuns(projectQuery()),
+  [] as AutopilotRun[],
+);
 const suggestionsState = useAsyncData(
-  () => rulesApi.listAiSuggestions(),
+  () => rulesApi.listAiSuggestions(projectQuery()),
   [] as RuleSuggestion[],
 );
 
@@ -180,6 +191,7 @@ async function submitStart() {
   starting.value = true;
   try {
     await rulesApi.startAutopilotRun({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
       ruleset_id: startForm.rulesetId.trim(),
       ...(clusterId ? { source_cluster_id: clusterId } : {}),
       ...(query ? { query } : {}),
@@ -249,6 +261,7 @@ async function cancelRun(row: unknown) {
 }
 
 async function loadAll() {
+  if (!projectStore.loaded) await projectStore.load();
   await Promise.all([
     rulesetsState.run(),
     clustersState.run(),
@@ -257,6 +270,13 @@ async function loadAll() {
   ]);
   syncPolling();
 }
+
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    void loadAll();
+  },
+);
 
 onMounted(loadAll);
 onBeforeUnmount(stopPolling);

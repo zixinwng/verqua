@@ -140,13 +140,22 @@ export async function getGateRun(
 export async function listGateRuns(
   db: PlatformDatabase,
   tenantId: string,
-  projectId: string,
+  projectId?: string,
 ): Promise<EvalGateRunRow[]> {
+  if (projectId) {
+    const rows = await db.all<RawGateRow>(
+      `SELECT id, tenant_id, project_id, idempotency_key, request_fingerprint, mode, status, verdict, source_ref, baseline_round_id, candidate_round_id, thresholds, metrics, failed_checks, regressed_queries, callback_url, error_code, created_at, updated_at, completed_at
+       FROM eval_gate_runs WHERE tenant_id = ? AND project_id = ?
+       ORDER BY created_at DESC, id DESC`,
+      [tenantId, projectId],
+    );
+    return rows.map(serializeGateRow);
+  }
   const rows = await db.all<RawGateRow>(
     `SELECT id, tenant_id, project_id, idempotency_key, request_fingerprint, mode, status, verdict, source_ref, baseline_round_id, candidate_round_id, thresholds, metrics, failed_checks, regressed_queries, callback_url, error_code, created_at, updated_at, completed_at
-     FROM eval_gate_runs WHERE tenant_id = ? AND project_id = ?
+     FROM eval_gate_runs WHERE tenant_id = ?
      ORDER BY created_at DESC, id DESC`,
-    [tenantId, projectId],
+    [tenantId],
   );
   return rows.map(serializeGateRow);
 }
@@ -332,14 +341,15 @@ export async function createGateRun(
   }
   const input = validated.input;
   const project = await getProject(db, scope.tenantId, scope.projectId);
-  if (!project) return { ok: false, status: 404, error: "not_found" };
+  if (!project) return { ok: false, status: 404, error: "project_not_found" };
+  const projectId = project.id;
 
   const existing = await db.get<{
     id: string;
     request_fingerprint: string;
   }>(
     `SELECT id, request_fingerprint FROM eval_gate_runs WHERE project_id = ? AND idempotency_key = ?`,
-    [scope.projectId, input.idempotency_key],
+    [projectId, input.idempotency_key],
   );
   if (existing) {
     if (existing.request_fingerprint !== validated.fingerprint) {
@@ -352,7 +362,7 @@ export async function createGateRun(
   if (input.baseline_round_id !== undefined) {
     const baselineRow = await db.get<{ id: string }>(
       `SELECT id FROM eval_rounds WHERE id = ? AND project_id = ? AND tenant_id = ?`,
-      [input.baseline_round_id, scope.projectId, scope.tenantId],
+      [input.baseline_round_id, projectId, scope.tenantId],
     );
     if (!baselineRow) return { ok: false, status: 404, error: "not_found" };
     baselineRoundId = baselineRow.id;
@@ -361,7 +371,7 @@ export async function createGateRun(
   if (input.mode === "fast_llm") {
     const calibrated = await findCalibratedLlm(
       db,
-      scope.projectId,
+      projectId,
       deps.calibrationKappaThreshold ?? 0.6,
     );
     if (!calibrated) {
@@ -383,7 +393,7 @@ export async function createGateRun(
       [
         gateRunId,
         scope.tenantId,
-        scope.projectId,
+        projectId,
         input.idempotency_key,
         validated.fingerprint,
         input.mode,
@@ -408,7 +418,7 @@ export async function createGateRun(
     for (const query of input.queries) {
       const row = await ensureQuery(db, {
         tenantId: scope.tenantId,
-        projectId: scope.projectId,
+        projectId,
         text: query.query,
         now: nowIso,
       });
@@ -424,7 +434,7 @@ export async function createGateRun(
       if (baselineRoundId === null) {
         const baselineDetail = await createSyntheticRound(db, {
           tenantId: scope.tenantId,
-          projectId: scope.projectId,
+          projectId,
           gateRunId,
           name: `Gate ${gateRunId} baseline`,
           status: "done",
@@ -437,7 +447,7 @@ export async function createGateRun(
       }
       const candidateDetail = await createSyntheticRound(db, {
         tenantId: scope.tenantId,
-        projectId: scope.projectId,
+        projectId,
         gateRunId,
         name: `Gate ${gateRunId} candidate`,
         status: "done",
@@ -461,7 +471,7 @@ export async function createGateRun(
       );
       await gradeFastRound(db, deps, {
         tenantId: scope.tenantId,
-        projectId: scope.projectId,
+        projectId,
         projectLevels: project.grading_levels,
         symptomConfig,
         round: baselineForGrade,
@@ -470,7 +480,7 @@ export async function createGateRun(
       });
       await gradeFastRound(db, deps, {
         tenantId: scope.tenantId,
-        projectId: scope.projectId,
+        projectId,
         projectLevels: project.grading_levels,
         symptomConfig,
         round: candidateDetail,
@@ -488,7 +498,7 @@ export async function createGateRun(
     if (baselineRoundId === null) {
       const baselineDetail = await createSyntheticRound(db, {
         tenantId: scope.tenantId,
-        projectId: scope.projectId,
+        projectId,
         gateRunId,
         name: `Gate ${gateRunId} baseline`,
         status: "rating",
@@ -501,7 +511,7 @@ export async function createGateRun(
     }
     const candidateDetail = await createSyntheticRound(db, {
       tenantId: scope.tenantId,
-      projectId: scope.projectId,
+      projectId,
       gateRunId,
       name: `Gate ${gateRunId} candidate`,
       status: "rating",

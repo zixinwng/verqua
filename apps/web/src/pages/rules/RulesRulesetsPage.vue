@@ -149,7 +149,11 @@ async function submitCreate() {
   }
   creating.value = true;
   try {
-    await rulesApi.createRuleset({ name, ...(slug ? { slug } : {}) });
+    await rulesApi.createRuleset({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      name,
+      ...(slug ? { slug } : {}),
+    });
     ElMessage.success(t("rules.rulesets.createSucceeded"));
     createVisible.value = false;
     await state.run();

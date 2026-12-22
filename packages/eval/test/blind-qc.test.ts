@@ -4,6 +4,7 @@ import { createEvalRoutes, createProject, createRound, submitJudgment, resolveIt
 import {
   createEvalTestDb,
   SESSION_SECRET,
+  seedEvalPlatformProject,
   seedEvalTenant,
 } from "./helpers.js";
 
@@ -15,9 +16,15 @@ async function setup() {
   const db: PlatformDatabase = await createEvalTestDb();
   const seeded = await seedEvalTenant(db);
   const app = createEvalRoutes({ db, sessionSecret: SESSION_SECRET });
+  await seedEvalPlatformProject(db, {
+    tenantId: seeded.tenantId,
+    projectId: "proj_blind_review",
+    slug: "blind-review",
+    name: "Blind Review Project",
+  });
   const project = await createProject(db, {
     tenantId: seeded.tenantId,
-    name: "Blind Review Project",
+    projectId: "proj_blind_review",
   });
   const baseline = await createRound(db, seeded.tenantId, project.id, {
     name: "Baseline",
@@ -166,5 +173,26 @@ describe("side-by-side blind review and QC arbitration", () => {
 
     const resolution = await resolveItemVotes(ctx.db, candidateRoundId, itemId);
     expect(resolution).toMatchObject({ status: "arbitrated", grade: 1, source: "arbitration" });
+  });
+
+  it("rejects cross-project blind-pair comparisons", async () => {
+    const ctx = await setup();
+    await seedEvalPlatformProject(ctx.db, {
+      tenantId: ctx.tenantId,
+      projectId: "proj_blind_other",
+      slug: "blind-other",
+      name: "Other Project",
+      isDefault: false,
+    });
+    const otherRound = await createRound(ctx.db, ctx.tenantId, "proj_blind_other", {
+      name: "Other Round",
+      queries: [{ query: "蓝牙耳机", items: [{ item_id: "o1", title: "他项耳机", rank: 1 }] }],
+    });
+    const res = await ctx.app.request(
+      `/rounds/${ctx.candidate.round.id}/blind-pairs?baseline_round_id=${otherRound.round.id}`,
+      { headers: auth(ctx.token) },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "cross_project_operation_forbidden" });
   });
 });

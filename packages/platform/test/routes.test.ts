@@ -735,6 +735,13 @@ describe("platform HTTP routes", () => {
       .item;
     expect(shopProj.is_default).toBe(true);
 
+    // GET /projects/:slug resolves by slug as well as id
+    const getBySlug = await ctx.app.request("/projects/shop-search", {
+      headers: autorized(viewerToken),
+    });
+    expect(getBySlug.status).toBe(200);
+    expect(await getBySlug.json()).toMatchObject({ item: { id: shopProj.id, slug: "shop-search" } });
+
     const listRes = await ctx.app.request("/projects", { headers: autorized(viewerToken) });
     expect(listRes.status).toBe(200);
     const listed = ((await listRes.json()) as {

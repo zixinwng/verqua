@@ -570,8 +570,7 @@ export const platformApi = {
 /* Eval API                                                            */
 /* ------------------------------------------------------------------ */
 
-export interface CreateEvalProjectBody {
-  name: string;
+export interface UpdateEvalProjectConfigBody {
   grading_levels?: number;
   fingerprint_fields?: string[];
   qc_ratio?: number;
@@ -607,17 +606,14 @@ export interface CreateEvalRoundBody {
 }
 
 export const evalApi = {
-  async listProjects() {
-    return unwrapItems<EvalProject>(await apiRequest("/api/eval/projects"));
+  getProjectConfig(projectId: string) {
+    return apiRequest<EvalProject>(`/api/eval/projects/${seg(projectId)}/config`);
   },
-  createProject(body: CreateEvalProjectBody) {
-    return apiRequest<EvalProject>("/api/eval/projects", { method: "POST", body });
-  },
-  getProject(id: string) {
-    return apiRequest<EvalProject>(`/api/eval/projects/${seg(id)}`);
-  },
-  updateProject(id: string, body: Partial<CreateEvalProjectBody>) {
-    return apiRequest<EvalProject>(`/api/eval/projects/${seg(id)}`, { method: "PATCH", body });
+  updateProjectConfig(projectId: string, body: UpdateEvalProjectConfigBody) {
+    return apiRequest<EvalProject>(`/api/eval/projects/${seg(projectId)}/config`, {
+      method: "PATCH",
+      body,
+    });
   },
   async listProjectRounds(projectId: string) {
     const payload = await apiRequest<unknown>(
@@ -631,21 +627,8 @@ export const evalApi = {
       body,
     });
   },
-  async listRounds() {
-    const projects = unwrapItems<EvalProject>(await apiRequest("/api/eval/projects"));
-    const results = await Promise.all(
-      projects.map(async (project) => {
-        try {
-          const payload = await apiRequest<unknown>(
-            `/api/eval/projects/${seg(project.id)}/rounds`,
-          );
-          return unwrapItems<EvalRound>(payload as ListResponse<EvalRound>);
-        } catch {
-          return [] as EvalRound[];
-        }
-      }),
-    );
-    return results.flat();
+  async listRounds(query: { project_id?: string } = {}) {
+    return unwrapItems<EvalRound>(await apiRequest("/api/eval/rounds", { query }));
   },
   getRound(id: string) {
     return apiRequest<EvalRoundDetail>(`/api/eval/rounds/${seg(id)}`);
@@ -766,21 +749,8 @@ export const evalApi = {
     );
     return unwrapItems<EvalGateRun>(payload as ListResponse<EvalGateRun>);
   },
-  async listGates() {
-    const projects = unwrapItems<EvalProject>(await apiRequest("/api/eval/projects"));
-    const results = await Promise.all(
-      projects.map(async (project) => {
-        try {
-          const payload = await apiRequest<unknown>(
-            `/api/eval/projects/${seg(project.id)}/gates`,
-          );
-          return unwrapItems<EvalGateRun>(payload as ListResponse<EvalGateRun>);
-        } catch {
-          return [] as EvalGateRun[];
-        }
-      }),
-    );
-    return results.flat();
+  async listGates(query: { project_id?: string } = {}) {
+    return unwrapItems<EvalGateRun>(await apiRequest("/api/eval/gates", { query }));
   },
   getGate(gateRunId: string) {
     return apiRequest<EvalGateRun>(`/api/eval/gates/${seg(gateRunId)}`);
@@ -940,6 +910,7 @@ export const casesApi = {
   },
   async listCases(
     query: {
+      project_id?: string;
       status?: string;
       cluster_id?: string;
       query_hash?: string;
@@ -1020,7 +991,7 @@ export const rulesApi = {
     });
   },
   async listReleases(
-    query: { ruleset_id?: string; status?: string } = {},
+    query: { project_id?: string; ruleset_id?: string; status?: string } = {},
   ) {
     return unwrapItems<RuleRelease>(await apiRequest("/api/rules/releases", { query }));
   },
@@ -1106,7 +1077,7 @@ export const rulesApi = {
     });
   },
   async listAiSuggestions(
-    query: { source_cluster_id?: string; status?: string } = {},
+    query: { project_id?: string; source_cluster_id?: string; status?: string } = {},
   ) {
     return unwrapItems<RuleSuggestion>(await apiRequest("/api/rules/ai/suggestions", { query }));
   },
@@ -1159,7 +1130,7 @@ export const rulesApi = {
       body,
     });
   },
-  async listAutopilotRuns(query: { ruleset_id?: string; status?: string } = {}) {
+  async listAutopilotRuns(query: { project_id?: string; ruleset_id?: string; status?: string } = {}) {
     return unwrapItems<AutopilotRun>(await apiRequest("/api/rules/autopilot/runs", { query }));
   },
   getAutopilotRun(id: string) {
@@ -1260,23 +1231,8 @@ export const experimentsApi = {
       await apiRequest(`/api/experiments/experiments/${seg(id)}/alerts`),
     );
   },
-  async listAlerts() {
-    const experiments = unwrapItems<Experiment>(
-      await apiRequest("/api/experiments/experiments"),
-    );
-    const results = await Promise.all(
-      experiments.map(async (experiment) => {
-        try {
-          const payload = await apiRequest<unknown>(
-            `/api/experiments/experiments/${seg(experiment.id)}/alerts`,
-          );
-          return unwrapItems<ExperimentAlert>(payload as ListResponse<ExperimentAlert>);
-        } catch {
-          return [] as ExperimentAlert[];
-        }
-      }),
-    );
-    return results.flat();
+  async listAlerts(query: { project_id?: string } = {}) {
+    return unwrapItems<ExperimentAlert>(await apiRequest("/api/experiments/alerts", { query }));
   },
   confirmConclusion(experimentId: string, body: Record<string, unknown>) {
     return apiRequest<ExperimentConclusionResponse>(

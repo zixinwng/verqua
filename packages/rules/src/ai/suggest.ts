@@ -13,7 +13,7 @@ import {
   type RulesRuntime,
   type StoredRule,
 } from "../model.js";
-import { addRule, createRuleset } from "../rulesets.js";
+import { addRule, createRuleset, getRulesetRow } from "../rulesets.js";
 import { parseRuleInput, type AuthoringPayload } from "../rules/schemas.js";
 
 const SYSTEM_PROMPT = [
@@ -366,15 +366,28 @@ export async function acceptSuggestion(
     throw new RulesError(422, "invalid_params", "No rules selected for acceptance");
   }
   let rulesetId = input.ruleset_id ?? suggestion.ruleset_id ?? undefined;
-  if (!rulesetId) {
+  if (rulesetId) {
+    const targetRuleset = await getRulesetRow(runtime, tenantId, rulesetId);
+    if (targetRuleset.project_id !== row.project_id) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "Ruleset belongs to another project",
+      );
+    }
+  } else {
     const main = await runtime.db.get<RuleSetRow>(
-      "SELECT * FROM rule_sets WHERE tenant_id = ? AND slug = 'main'",
-      [tenantId],
+      "SELECT * FROM rule_sets WHERE tenant_id = ? AND project_id = ? AND slug = 'main'",
+      [tenantId, row.project_id],
     );
     if (main) {
       rulesetId = main.id;
     } else {
-      const created = await createRuleset(runtime, tenantId, { slug: "main", name: "Main Ruleset" });
+      const created = await createRuleset(runtime, tenantId, {
+        project_id: row.project_id,
+        slug: "main",
+        name: "Main Ruleset",
+      });
       rulesetId = created.id;
     }
   }

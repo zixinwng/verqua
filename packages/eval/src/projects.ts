@@ -39,9 +39,7 @@ export interface ProjectValidationError {
 
 export interface CreateProjectInput {
   tenantId: string;
-  projectId?: string;
-  name: string;
-  slug?: string;
+  projectId: string;
   gradingLevels?: number;
   fingerprintFields?: string[];
   qcRatio?: number;
@@ -50,7 +48,6 @@ export interface CreateProjectInput {
 }
 
 export interface UpdateProjectInput {
-  name?: string;
   gradingLevels?: number;
   fingerprintFields?: string[];
   qcRatio?: number;
@@ -103,18 +100,12 @@ export function serializeProject(
 }
 
 function validateFields(input: {
-  name?: unknown;
   gradingLevels?: unknown;
   fingerprintFields?: unknown;
   qcRatio?: unknown;
   symptomTagsConfig?: unknown;
   levels: number;
 }): ProjectValidationError | null {
-  if (input.name !== undefined) {
-    if (typeof input.name !== "string" || input.name.trim() === "") {
-      return { ok: false, error: "invalid_request", detail: "name must be a non-empty string" };
-    }
-  }
   if (input.gradingLevels !== undefined) {
     if (
       typeof input.gradingLevels !== "number" ||
@@ -160,15 +151,6 @@ function validateFields(input: {
     if (!validated.ok) return validated;
   }
   return null;
-}
-
-function slugifyProjectName(name: string): string {
-  const base = name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/gu, "-")
-    .replace(/^-+|-+$/gu, "");
-  return base || "project";
 }
 
 async function ensureEvalConfigRow(
@@ -217,10 +199,12 @@ export async function createProject(
   db: PlatformDatabase,
   input: CreateProjectInput,
 ): Promise<EvalProject> {
+  if (typeof input.projectId !== "string" || input.projectId.trim() === "") {
+    throw new EvalError(400, "invalid_request", "projectId is required");
+  }
   const levels = input.gradingLevels ?? 4;
   const symptomInput = input.symptomTagsConfig ?? DEFAULT_SYMPTOM_TAGS_CONFIG;
   const invalid = validateFields({
-    name: input.projectId ? input.name || "default" : input.name,
     gradingLevels: levels,
     fingerprintFields: input.fingerprintFields ?? DEFAULT_FINGERPRINT_FIELDS,
     qcRatio: input.qcRatio ?? 0.1,
@@ -232,45 +216,9 @@ export async function createProject(
   if (!validatedTags.ok) throw new EvalError(400, "invalid_request", validatedTags.detail);
 
   const now = (input.now ?? new Date()).toISOString();
-  let platformProject: ProjectRow | null = null;
-  if (input.projectId) {
-    platformProject = await resolveTenantProject(db, input.tenantId, input.projectId);
-    if (!platformProject) {
-      throw new EvalError(404, "project_not_found", "platform project not found");
-    }
-  } else {
-    const existingDefault = await db.get<{ id: string }>(
-      "SELECT id FROM projects WHERE tenant_id = ? AND is_default = ?",
-      [input.tenantId, true],
-    );
-    const id = randomId("proj");
-    const slugBase = input.slug?.trim() || slugifyProjectName(input.name);
-    const slugConflict = await db.get<{ id: string }>(
-      "SELECT id FROM projects WHERE tenant_id = ? AND slug = ?",
-      [input.tenantId, slugBase],
-    );
-    const slug = slugConflict ? `${slugBase}-${id.slice(-4)}` : slugBase;
-    await db.run(
-      `INSERT INTO projects
-        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-         field_mapping_json, status, is_default, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id,
-        input.tenantId,
-        slug,
-        input.name.trim(),
-        null,
-        null,
-        null,
-        "{}",
-        "active",
-        !existingDefault,
-        now,
-        now,
-      ],
-    );
-    platformProject = (await resolveTenantProject(db, input.tenantId, id))!;
+  const platformProject = await resolveTenantProject(db, input.tenantId, input.projectId);
+  if (!platformProject) {
+    throw new EvalError(404, "project_not_found", "platform project not found");
   }
 
   const existingCfg = await db.get<EvalProjectConfigRow>(
@@ -340,26 +288,6 @@ export async function getProject(
   return serializeProject(project, cfg);
 }
 
-export async function listProjects(
-  db: PlatformDatabase,
-  tenantId: string,
-): Promise<EvalProject[]> {
-  const projects = await db.all<ProjectRow>(
-    `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-            field_mapping_json, status, is_default, created_at, updated_at
-     FROM projects WHERE tenant_id = ?
-     ORDER BY is_default DESC, created_at ASC, id ASC`,
-    [tenantId],
-  );
-  const configs = await db.all<EvalProjectConfigRow>(
-    `SELECT id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, symptom_tags_config, created_at, updated_at
-     FROM eval_project_configs WHERE tenant_id = ?`,
-    [tenantId],
-  );
-  const cfgMap = new Map(configs.map((c) => [c.project_id, c]));
-  return projects.map((project) => serializeProject(project, cfgMap.get(project.id) ?? null));
-}
-
 export type UpdateProjectResult =
   | { ok: true; project: EvalProject }
   | { ok: false; error: "invalid_request" | "not_found"; detail?: string };
@@ -377,7 +305,6 @@ export async function updateProject(
   const existing = serializeProject(project, existingRow);
   const levels = patch.gradingLevels ?? existing.grading_levels;
   const invalid = validateFields({
-    name: patch.name,
     gradingLevels: patch.gradingLevels,
     fingerprintFields: patch.fingerprintFields,
     qcRatio: patch.qcRatio,

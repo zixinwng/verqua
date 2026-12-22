@@ -24,9 +24,16 @@ describe("round lifecycle: blind arbitration, QC sampling and LLM pre-annotation
   beforeEach(async () => {
     db = await createEvalTestDb();
     await seedEvalTenant(db);
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["proj_rounds_test", TENANT_ID, "rounds-test", "Rounds Project", null, null, null, "{}", "active", true, "2026-12-15T00:00:00.000Z", "2026-12-15T00:00:00.000Z"],
+    );
     const project = await createProject(db, {
       tenantId: TENANT_ID,
-      name: "Rounds Project",
+      projectId: "proj_rounds_test",
     });
     projectId = project.id;
   });

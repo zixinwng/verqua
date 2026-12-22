@@ -7,17 +7,17 @@ import {
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import {
   evalApi,
   rulesApi,
-  type EvalProject,
   type EvalRound,
   type RuleRelease,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
+import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
@@ -26,8 +26,15 @@ import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
 
-const state = useAsyncData(() => rulesApi.listReleases(), [] as RuleRelease[]);
+const state = useAsyncData(
+  () =>
+    rulesApi.listReleases(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  [] as RuleRelease[],
+);
 
 const detailVisible = ref(false);
 const activeRelease = ref<RuleRelease | null>(null);
@@ -36,14 +43,13 @@ const detailError = ref("");
 const busyVersion = ref("");
 const actionError = ref("");
 
-const projects = ref<EvalProject[]>([]);
 const baselineRounds = ref<EvalRound[]>([]);
 const gateVisible = ref(false);
 const gateSubmitting = ref(false);
 const gateError = ref("");
 const gateVersion = ref("");
+const gateProjectId = ref("");
 const gateForm = reactive({
-  projectId: "",
   baselineRoundId: "",
   mode: "fast_llm" as "fast_llm" | "hybrid_async",
   queriesText: "",
@@ -176,15 +182,6 @@ async function openDetail(row: unknown) {
   }
 }
 
-async function ensureProjects() {
-  if (projects.value.length > 0) return;
-  try {
-    projects.value = await evalApi.listProjects();
-  } catch {
-    projects.value = [];
-  }
-}
-
 async function loadBaselineRounds(projectId: string) {
   if (!projectId) {
     baselineRounds.value = [];
@@ -200,26 +197,19 @@ async function loadBaselineRounds(projectId: string) {
 async function openGateDialog(row: unknown) {
   const release = row as RuleRelease;
   gateVersion.value = release.ruleset_version;
-  gateForm.projectId = "";
+  gateProjectId.value = release.project_id || projectStore.activeProjectId;
   gateForm.baselineRoundId = "";
   gateForm.mode = "fast_llm";
   gateForm.queriesText = extractRulesQueries(release).join("\n");
   gateError.value = "";
   baselineRounds.value = [];
   gateVisible.value = true;
-  await ensureProjects();
-  gateForm.projectId = projects.value[0]?.id ?? "";
-  if (gateForm.projectId) await loadBaselineRounds(gateForm.projectId);
-}
-
-function onGateProjectChange() {
-  gateForm.baselineRoundId = "";
-  void loadBaselineRounds(gateForm.projectId);
+  if (gateProjectId.value) await loadBaselineRounds(gateProjectId.value);
 }
 
 async function submitGate() {
   gateError.value = "";
-  if (!gateForm.projectId) {
+  if (!gateProjectId.value) {
     gateError.value = t("rules.releases.projectRequired");
     return;
   }
@@ -254,7 +244,7 @@ async function submitGate() {
     };
     if (gateForm.baselineRoundId) request.baseline_round_id = gateForm.baselineRoundId;
     await rulesApi.requestGate(gateVersion.value, {
-      project_id: gateForm.projectId,
+      project_id: gateProjectId.value,
       request,
     });
     gateVisible.value = false;
@@ -356,7 +346,17 @@ const decisionTitle = computed(() =>
 
 const activeConflicts = computed(() => conflictEntries(activeRelease.value));
 
-onMounted(state.run);
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    void state.run();
+  },
+);
+
+onMounted(async () => {
+  if (!projectStore.loaded) await projectStore.load();
+  await state.run();
+});
 </script>
 
 <template>
@@ -606,20 +606,6 @@ onMounted(state.run);
     >
       <div class="sl-stack">
         <div class="sl-form-grid">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.releases.projectLabel") }}</span>
-            <select
-              v-model="gateForm.projectId"
-              class="sl-select"
-              data-test="release-gate-project"
-              @change="onGateProjectChange"
-            >
-              <option value="">{{ t("rules.releases.projectPlaceholder") }}</option>
-              <option v-for="project in projects" :key="project.id" :value="project.id">
-                {{ project.name }}
-              </option>
-            </select>
-          </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.releases.baselineLabel") }}</span>
             <select

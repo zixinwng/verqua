@@ -61,7 +61,6 @@ export async function seedExperimentTenant(
   const token = signSessionToken(
     { userId: ownerId, tenantId, role: "owner" },
     SESSION_SECRET,
-    { now: new Date(at) },
   );
   return { tenantId, ownerId, token };
 }

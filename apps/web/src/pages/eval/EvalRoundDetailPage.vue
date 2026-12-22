@@ -331,7 +331,7 @@ async function loadRelated() {
     projectRounds.value = [];
   }
   try {
-    project.value = await evalApi.getProject(projectId);
+    project.value = await evalApi.getProjectConfig(projectId);
   } catch {
     project.value = null;
   }

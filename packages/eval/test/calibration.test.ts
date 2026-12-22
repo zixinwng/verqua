@@ -5,6 +5,7 @@ import {
   createEvalTestDb,
   makeFakeLlmClient,
   SESSION_SECRET,
+  seedEvalPlatformProject,
   seedEvalTenant,
 } from "./helpers.js";
 
@@ -34,12 +35,11 @@ async function setup() {
 describe("gold labels and LLM calibration", () => {
   it("manages gold labels and persists calibration metrics against gold labels", async () => {
     const ctx = await setup();
-    const projectRes = await ctx.app.request("/projects", {
-      method: "POST",
-      headers: auth(ctx.token),
-      body: JSON.stringify({ name: "Calibration Project", grading_levels: 4 }),
+    const project = await seedEvalPlatformProject(ctx.db, {
+      projectId: "proj_calibration",
+      slug: "calibration",
+      name: "Calibration Project",
     });
-    const project = (await projectRes.json()) as { id: string };
     const projectId = project.id;
 
     const emptyCalibration = await ctx.app.request(`/projects/${projectId}/calibrations`, {

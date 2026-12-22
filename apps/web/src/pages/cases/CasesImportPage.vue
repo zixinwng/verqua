@@ -9,10 +9,12 @@ import {
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { casesApi, type CaseImportResult } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
 
 const format = ref<"csv" | "jsonl">("csv");
 const content = ref("");
@@ -59,6 +61,7 @@ function onFileChange(event: Event) {
 
 function buildBody(dryRun: boolean) {
   return {
+    ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
     format: format.value,
     content: content.value,
     dry_run: dryRun,

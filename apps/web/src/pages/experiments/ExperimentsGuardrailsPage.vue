@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElTable, ElTableColumn } from "element-plus";
-import { computed, onMounted } from "vue";
+import { computed, onMounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import {
@@ -9,6 +9,7 @@ import {
   type ExperimentAlert,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
+import { useProjectStore } from "../../stores/project";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
@@ -16,6 +17,7 @@ import type { StatusTone } from "../../ui-kit/types";
 import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
 
 interface GuardrailData {
   experiments: Experiment[];
@@ -23,17 +25,14 @@ interface GuardrailData {
 }
 
 async function loadGuardrails(): Promise<GuardrailData> {
-  const experiments = await experimentsApi.listExperiments();
-  const nested = await Promise.all(
-    experiments.map(async (experiment) => {
-      try {
-        return await experimentsApi.listExperimentAlerts(experiment.id);
-      } catch {
-        return [] as ExperimentAlert[];
-      }
-    }),
-  );
-  return { experiments, alerts: nested.flat() };
+  const scopeQuery = projectStore.activeProjectId
+    ? { project_id: projectStore.activeProjectId }
+    : {};
+  const [experiments, alerts] = await Promise.all([
+    experimentsApi.listExperiments(scopeQuery),
+    experimentsApi.listAlerts(scopeQuery),
+  ]);
+  return { experiments, alerts };
 }
 
 const state = useAsyncData(loadGuardrails, {
@@ -61,7 +60,17 @@ function severityTone(severity: unknown): StatusTone {
   return "neutral";
 }
 
-onMounted(state.run);
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    void state.run();
+  },
+);
+
+onMounted(async () => {
+  if (!projectStore.loaded) await projectStore.load();
+  await state.run();
+});
 </script>
 
 <template>

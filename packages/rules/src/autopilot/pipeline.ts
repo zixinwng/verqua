@@ -378,7 +378,12 @@ export async function startAutopilot(
   );
   if (existing) return serializeRun(existing);
 
-  const project = await resolveRulesProject(runtime.db, tenantId, input.project_id);
+  let projectKey = input.project_id;
+  if (!projectKey && input.ruleset_id) {
+    const rs = await getRulesetRow(runtime, tenantId, input.ruleset_id);
+    projectKey = rs.project_id;
+  }
+  const project = await resolveRulesProject(runtime.db, tenantId, projectKey);
   const rulesetId = await resolveRulesetId(runtime, tenantId, project.id, input.ruleset_id);
   const actorId = input.actor_id ?? "system";
   let suggestionId = input.suggestion_id ?? null;
@@ -402,6 +407,13 @@ export async function startAutopilot(
     );
     if (!suggestionRow) {
       throw new RulesError(404, "suggestion_not_found", "Suggestion not found");
+    }
+    if (suggestionRow.project_id !== project.id) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "Suggestion belongs to another project",
+      );
     }
   }
   const sourceRef: Record<string, unknown> = {
