@@ -10,12 +10,7 @@ Verqua 将 SearchLab 的 5 个独立项目（`QueryJudge`、`CaseLoop`、`RulePi
 - **业务模块**：`packages/eval`（`eval`，`eval_project_configs`）、`packages/cases`（`cases`）、`packages/rules`（`rules`，两级黑名单 `project_id IS NULL` 组织合规 + 项目级合并，版本 `rp-<project_slug>-<ruleset_slug>-v<n>`）、`packages/experiments`（`experiments`）。模块间不直接导入彼此内部实现，通过 `@verqua/shared` 契约或内部事件协作；可使用 `runtime`/`adapters` 基础内核。
 - **应用与客户端**：`apps/api`（Hono 统一宿主，同时挂载 `/v1` 与 `/api` 前缀）、`apps/web`（Vue 3 + Pinia + Vue I18n + `ui-kit` + Element Plus 控制台）、`packages/{sdk,cli,mcp}`。
 - **架构基线**：[`openspec/specs/verqua-architecture.md`](./openspec/specs/verqua-architecture.md) 与当前源码/测试为事实来源。`openspec/changes/archive/` 与 SearchLab 下的兄弟仓库只读，不能作为新需求依据。
-- **当前进行中的变更**（以 `openspec/changes/*/tasks.md` 勾选状态为准，不要假设已完成）：
-  - `p0-1-system-projects-schema`：已完成（平台 `projects` 表与 `/v1/platform/projects`、`eval_project_configs`、Cases/Rules/Experiments 全量 `project_id` 隔离、两级黑名单 `project_id IS NULL` + 项目合并、`rp-<project_slug>-<ruleset_slug>-v<n>`、业务事件强制 `projectId`、双项目 demo seed）。
-  - `p0-2-connector-and-gateway`：已完成（`createProjectAdapterResolver`、`rules` 沙箱真实引擎+两级黑名单、`eval` `source_mode: "connector"` 自动拉取 SERP、`gateway` `projects` 多项目配置与 `/v1/projects/:projectSlug/*` 路由）。
-  - `p0-3-web-project-switcher`：已完成（`useProjectStore`、顶栏 Project Switcher、`/admin/projects`、`/eval/settings`、Eval 连接器拉数向导、沙箱连接器标识、双层黑名单范围切换与全模块 `activeProjectId` 联动）。
-  - `redesign-frontend-closed-loop-ux`：已完成（闭环导航引导 `WorkflowGuide` + 侧栏下一步出口、`OverviewPage` 优先级下一步建议、`ExperimentsNewPage` 摘要侧栏、`ExperimentsDetailPage` 任务标签页、`RulesSandboxPage` 并排工作台、`utils/labels.ts` 中文标签映射）。
-  - `optimize-offline-eval`：已完成（查询集抽样建集与项目查询库子 tab、`eval_gold_labels.is_standard` 标准题库与复用标签分离、标注员准入考试/任务内标准题混检/熔断、`GateReplayResolver` 回归门禁自动 SERP 回放、独立 `/eval/tasks` 标注台、`/eval/arbitration` 仲裁台、`/eval/exam` 准入考试及结构化评测设置/轮次向导/门禁页）。
+- **OpenSpec 变更状态**：当前无进行中的变更；全部已完成变更已归档至 `openspec/changes/archive/`，主规格已同步至 `openspec/specs/`（可用 `openspec validate --specs` 校验）。新增需求按 explore → propose → apply → archive 流程创建新变更。
 
 ## 关键约束与易踩点
 
