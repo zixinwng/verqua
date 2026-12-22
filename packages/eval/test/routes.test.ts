@@ -10,6 +10,7 @@ import {
   makeFakeLlmClient,
   OTHER_TENANT_ID,
   SESSION_SECRET,
+  seedEvalPlatformProject,
   seedEvalTenant,
   TENANT_ID,
 } from "./helpers.js";
@@ -44,7 +45,7 @@ describe("eval HTTP routes", () => {
   });
 
   it("rejects unauthenticated and module-disabled requests with 401/403", async () => {
-    expect((await app.request("/projects")).status).toBe(401);
+    expect((await app.request("/rounds")).status).toBe(401);
 
     const disabled = await createEvalTestDb();
     const seededDisabled = await seedEvalTenant(disabled, {
@@ -53,19 +54,47 @@ describe("eval HTTP routes", () => {
       enabledModules: ["rules"],
     });
     const disabledApp = createEvalRoutes({ db: disabled, sessionSecret: SESSION_SECRET });
-    const res = await disabledApp.request("/projects", {
+    const res = await disabledApp.request("/rounds", {
       headers: { authorization: `Bearer ${seededDisabled.token}` },
     });
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: "module_disabled", module: "eval" });
   });
 
+  it("removes legacy /projects CRUD routes", async () => {
+    await seedEvalPlatformProject(db, { projectId: "proj_legacy", slug: "legacy", name: "Legacy" });
+    expect((await app.request("/projects", { headers: auth(token) })).status).toBe(404);
+    expect(
+      (
+        await app.request("/projects", {
+          method: "POST",
+          headers: auth(token),
+          body: JSON.stringify({ name: "Should Fail" }),
+        })
+      ).status,
+    ).toBe(404);
+    expect((await app.request("/projects/proj_legacy", { headers: auth(token) })).status).toBe(404);
+    expect(
+      (
+        await app.request("/projects/proj_legacy", {
+          method: "PATCH",
+          headers: auth(token),
+          body: JSON.stringify({ qc_ratio: 0.5 }),
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("manages project config, rounds, judgments, low-score export and gates", async () => {
-    const created = await app.request("/projects", {
-      method: "POST",
+    await seedEvalPlatformProject(db, {
+      projectId: "proj_demo_eval",
+      slug: "demo-eval",
+      name: "Demo Eval",
+    });
+    const configured = await app.request("/projects/proj_demo_eval/config", {
+      method: "PATCH",
       headers: auth(token),
       body: JSON.stringify({
-        name: "Demo Eval",
         grading_levels: 4,
         fingerprint_fields: ["title", "category", "price"],
         qc_ratio: 0.2,
@@ -79,8 +108,8 @@ describe("eval HTTP routes", () => {
         },
       }),
     });
-    expect(created.status).toBe(201);
-    const project = await jsonBody(created);
+    expect(configured.status).toBe(200);
+    const project = await jsonBody(configured);
     const projectId = project.id as string;
     expect(project).toMatchObject({
       name: "Demo Eval",
@@ -91,7 +120,7 @@ describe("eval HTTP routes", () => {
       parseSymptomTagsConfig(JSON.stringify(project.symptom_tags_config)).tags,
     ).toHaveLength(2);
 
-    const patched = await app.request(`/projects/${projectId}`, {
+    const patched = await app.request(`/projects/${projectId}/config`, {
       method: "PATCH",
       headers: auth(token),
       body: JSON.stringify({ qc_ratio: 0.35 }),
@@ -99,7 +128,7 @@ describe("eval HTTP routes", () => {
     expect(patched.status).toBe(200);
     expect((await jsonBody(patched)).qc_ratio).toBe(0.35);
 
-    const invalidProject = await app.request(`/projects/${projectId}`, {
+    const invalidProject = await app.request(`/projects/${projectId}/config`, {
       method: "PATCH",
       headers: auth(token),
       body: JSON.stringify({ qc_ratio: 2 }),
@@ -252,6 +281,67 @@ describe("eval HTTP routes", () => {
     });
     expect(list.status).toBe(200);
     expect(await jsonBody(list)).toMatchObject({ total: 1 });
+
+    // Top-level /rounds and /gates with optional project_id
+    const allRounds = await jsonBody(await app.request("/rounds", { headers: auth(token) }));
+    expect((allRounds.items as unknown[]).length).toBeGreaterThanOrEqual(1);
+    const scopedRounds = await jsonBody(
+      await app.request(`/rounds?project_id=demo-eval`, { headers: auth(token) }),
+    );
+    expect((scopedRounds.items as unknown[]).length).toBeGreaterThanOrEqual(1);
+    const unknownRounds = await jsonBody(
+      await app.request(`/rounds?project_id=missing-proj`, { headers: auth(token) }),
+    );
+    expect(unknownRounds.items).toEqual([]);
+
+    const scopedGates = await jsonBody(
+      await app.request(`/gates?project_id=demo-eval`, { headers: auth(token) }),
+    );
+    expect(scopedGates).toMatchObject({ total: 1 });
+  });
+
+  it("normalizes project slug to canonical project.id when creating and listing gates", async () => {
+    const project = await seedEvalPlatformProject(db, {
+      projectId: "proj_slug_gate",
+      slug: "slug-gate",
+      name: "Slug Gate",
+    });
+    await recordCalibrationRun(db, {
+      projectId: project.id,
+      model: "fake-judge",
+      kappa: 0.9,
+      ece: 0.05,
+      sampleCount: 10,
+    });
+    const gateRes = await app.request(`/projects/${project.slug}/gates`, {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        idempotency_key: "slug-gate-key-1",
+        mode: "fast_llm",
+        source_ref: { system: "rulepilot", ruleset_id: "rs_slug_1", ruleset_version: "v1" },
+        queries: [
+          {
+            query: "耳机",
+            role: "target",
+            baseline_items: [{ product_id: "p1", title: "耳机", rank: 1 }],
+            candidate_items: [{ product_id: "p1", title: "耳机", rank: 1 }],
+          },
+        ],
+      }),
+    });
+    expect(gateRes.status).toBe(201);
+    const gateBody = await jsonBody(gateRes);
+    expect(gateBody.project_id).toBe(project.id);
+
+    const listBySlug = await jsonBody(
+      await app.request(`/projects/${project.slug}/gates`, { headers: auth(token) }),
+    );
+    expect(listBySlug).toMatchObject({ total: 1 });
+    const listTop = await jsonBody(
+      await app.request(`/gates?project_id=${project.id}`, { headers: auth(token) }),
+    );
+    expect(listTop).toMatchObject({ total: 1 });
   });
 
   it("preannotates with a deterministic fallback, generates heuristic AI insights and pushes to cases", async () => {
@@ -259,13 +349,12 @@ describe("eval HTTP routes", () => {
       db,
       sessionSecret: SESSION_SECRET,
     });
-    const projectRes = await fallbackApp.request("/projects", {
-      method: "POST",
-      headers: auth(token),
-      body: JSON.stringify({ name: "AI Routes Project", grading_levels: 4 }),
+    const project = await seedEvalPlatformProject(db, {
+      projectId: "proj_ai_routes",
+      slug: "ai-routes",
+      name: "AI Routes Project",
     });
-    const project = await jsonBody(projectRes);
-    const roundRes = await fallbackApp.request(`/projects/${project.id as string}/rounds`, {
+    const roundRes = await fallbackApp.request(`/projects/${project.id}/rounds`, {
       method: "POST",
       headers: auth(token),
       body: JSON.stringify({
@@ -335,13 +424,12 @@ describe("eval HTTP routes", () => {
   });
 
   it("exposes round judgments in round detail and via the judgments endpoint", async () => {
-    const projectRes = await app.request("/projects", {
-      method: "POST",
-      headers: auth(token),
-      body: JSON.stringify({ name: "Judgment Read Project", grading_levels: 4 }),
+    const project = await seedEvalPlatformProject(db, {
+      projectId: "proj_judgment_read",
+      slug: "judgment-read",
+      name: "Judgment Read Project",
     });
-    const project = await jsonBody(projectRes);
-    const roundRes = await app.request(`/projects/${project.id as string}/rounds`, {
+    const roundRes = await app.request(`/projects/${project.id}/rounds`, {
       method: "POST",
       headers: auth(token),
       body: JSON.stringify({
@@ -409,7 +497,7 @@ describe("eval HTTP routes", () => {
     );
 
     // Lazily creates default eval_project_configs on read
-    const getCfg = await app.request("/projects/proj_platform_1", { headers: auth(token) });
+    const getCfg = await app.request("/projects/proj_platform_1/config", { headers: auth(token) });
     expect(getCfg.status).toBe(200);
     expect(await jsonBody(getCfg)).toMatchObject({
       id: "proj_platform_1",
@@ -444,7 +532,7 @@ describe("eval HTTP routes", () => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ["proj_other_1", other.tenantId, "other", "Other", null, null, null, "{}", "active", true, at, at],
     );
-    const crossTenant = await app.request("/projects/proj_other_1", { headers: auth(token) });
+    const crossTenant = await app.request("/projects/proj_other_1/config", { headers: auth(token) });
     expect(crossTenant.status).toBe(404);
     expect(await jsonBody(crossTenant)).toMatchObject({ error: "project_not_found" });
   });

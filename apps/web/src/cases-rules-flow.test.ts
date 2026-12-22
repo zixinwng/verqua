@@ -1013,7 +1013,10 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
 
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/rules/releases" && method === "GET") {
+      if (
+        (url === "/api/rules/releases" || url.startsWith("/api/rules/releases?")) &&
+        method === "GET"
+      ) {
         return { body: { items: releases } };
       }
       if (url === "/api/rules/releases/rp-main-v1" && method === "GET") {
@@ -1059,8 +1062,21 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
         releases = [{ ...releases[0]!, status: "active" }];
         return { body: { release: releases[0] } };
       }
-      if (url === "/api/eval/projects" && method === "GET") {
-        return { body: { items: [projectFixture] } };
+      if (url.startsWith("/api/platform/projects")) {
+        return {
+          body: {
+            items: [
+              {
+                id: "proj-1",
+                tenant_id: "tenant-1",
+                slug: "main-search",
+                name: "电商主搜相关性评测",
+                status: "active",
+                is_default: true,
+              },
+            ],
+          },
+        };
       }
       if (url === "/api/eval/projects/proj-1/rounds" && method === "GET") {
         return {
@@ -1103,8 +1119,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
 
     await click(wrapper, "release-request-gate-rp-main-v1");
     await flushPromises();
-    await setField(wrapper, "release-gate-project", "proj-1");
-    await flushPromises();
+    expect(wrapper.find('[data-test="release-gate-project"]').exists()).toBe(false);
     // Queries auto-assembled from compiled release rules.
     const queriesValue = (field(wrapper, "release-gate-queries").element as HTMLTextAreaElement)
       .value;
@@ -1340,7 +1355,10 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
           },
         };
       }
-      if (url === "/api/rules/autopilot/runs" && method === "GET") {
+      if (
+        (url === "/api/rules/autopilot/runs" || url.startsWith("/api/rules/autopilot/runs?")) &&
+        method === "GET"
+      ) {
         return { body: { items: runs } };
       }
       if (url === "/api/rules/autopilot/runs" && method === "POST" && init.body) {

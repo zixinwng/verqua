@@ -25,7 +25,7 @@ export interface SidebarDefinition {
 
 export const TOP_NAV: readonly TopNavDefinition[] = [
   { id: "overview", to: "/overview", labelKey: "nav.top.overview" },
-  { id: "eval", to: "/eval/projects", labelKey: "nav.top.eval", module: "eval" },
+  { id: "eval", to: "/eval/rounds", labelKey: "nav.top.eval", module: "eval" },
   { id: "cases", to: "/cases/clusters", labelKey: "nav.top.cases", module: "cases" },
   { id: "rules", to: "/rules/rulesets", labelKey: "nav.top.rules", module: "rules" },
   {
@@ -69,12 +69,6 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
     headingKey: "nav.sidebar.eval.heading",
     items: [
       {
-        id: "eval-projects",
-        to: "/eval/projects",
-        labelKey: "nav.sidebar.eval.projects",
-        icon: "FolderOpened",
-      },
-      {
         id: "eval-rounds",
         to: "/eval/rounds",
         labelKey: "nav.sidebar.eval.rounds",
@@ -97,6 +91,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         to: "/eval/gates",
         labelKey: "nav.sidebar.eval.gates",
         icon: "CircleCheck",
+      },
+      {
+        id: "eval-settings",
+        to: "/eval/settings",
+        labelKey: "nav.sidebar.eval.settings",
+        icon: "Setting",
       },
     ],
   },
@@ -284,7 +284,7 @@ const LOOP_GUIDANCE_MAP: Record<
   overview: {
     stageLabelKey: "loop.guidance.overviewStage",
     nextLabelKey: "loop.guidance.overviewNext",
-    nextTo: "/eval/projects",
+    nextTo: "/eval/rounds",
     nextModule: "eval",
   },
   eval: {

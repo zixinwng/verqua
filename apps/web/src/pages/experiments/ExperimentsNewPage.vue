@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -11,6 +11,7 @@ import {
   type QuerySet,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
+import { useProjectStore } from "../../stores/project";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AppInput from "../../ui-kit/AppInput.vue";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
@@ -30,6 +31,7 @@ interface VariantDraft {
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const projectStore = useProjectStore();
 
 const ASSIGNMENT_UNITS = ["user", "session", "query", "request"] as const;
 
@@ -62,7 +64,13 @@ const importedQueryCount = computed(() => {
   return Array.isArray(queries) ? queries.length : 0;
 });
 
-const layersState = useAsyncData(() => experimentsApi.listLayers(), [] as ExperimentLayer[]);
+const layersState = useAsyncData(
+  () =>
+    experimentsApi.listLayers(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  [] as ExperimentLayer[],
+);
 
 const goal = ref("");
 const rulesetVersion = ref(routeRulesetVersion);
@@ -250,7 +258,7 @@ function validateForm(): { ok: true } | { ok: false; message: string } {
   if (!name.value.trim()) {
     return { ok: false, message: t("experiments.new.validation.nameRequired") };
   }
-  if (!layerId.value.trim()) {
+  if (!(layerId.value ?? "").trim()) {
     return { ok: false, message: t("experiments.new.validation.layerRequired") };
   }
   const start = Number(rangeStart.value);
@@ -325,7 +333,8 @@ async function createExperiment() {
   try {
     const guardrailText = guardrailZeroResultMax.value.trim();
     const payload: Record<string, unknown> = {
-      layer_id: layerId.value.trim(),
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      layer_id: (layerId.value ?? "").trim(),
       name: name.value.trim(),
       ...(description.value.trim() ? { description: description.value.trim() } : {}),
       assignment_unit: assignmentUnit.value,
@@ -356,7 +365,9 @@ async function createExperiment() {
 
 async function loadQuerySets() {
   try {
-    querySets.value = await platformApi.listQuerySets();
+    querySets.value = await platformApi.listQuerySets(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    );
   } catch {
     querySets.value = [];
   }
@@ -390,7 +401,18 @@ const selectedLayerName = computed(
   () => layersState.data.value.find((layer) => layer.id === layerId.value)?.name ?? t("loop.experimentSummary.unselected"),
 );
 
-onMounted(() => {
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    layerId.value = "";
+    selectedQuerySetId.value = "";
+    void layersState.run();
+    void loadQuerySets();
+  },
+);
+
+onMounted(async () => {
+  if (!projectStore.loaded) await projectStore.load();
   void layersState.run();
   void loadQuerySets();
 });

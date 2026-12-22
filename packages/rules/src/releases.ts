@@ -242,10 +242,21 @@ export async function requestGate(
     });
   }
 
+  if (options.projectId) {
+    const resolved = await resolveRulesProject(runtime.db, tenantId, options.projectId);
+    if (resolved.id !== row.project_id) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "Gate project must match release project",
+      );
+    }
+  }
+
   const compiled = safeJson<CompiledRulesetEnvelope | null>(row.compiled_payload_json, null);
   let eventId: string | undefined;
   if (runtime.eventBus) {
-    const gateProjectId = options.projectId ?? row.project_id;
+    const gateProjectId = row.project_id;
     const result = await runtime.eventBus.publish({
       type: "rules.gate.requested",
       tenantId,

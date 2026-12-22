@@ -14,14 +14,14 @@ afterEach(() => {
 });
 
 function fixtureHandler(url: string) {
-  if (url.includes("/api/eval/projects/") && url.endsWith("/gates")) {
+  if (url.startsWith("/api/eval/gates")) {
     return {
       body: {
         items: [
           {
             id: "gate-1",
             gate_run_id: "gate-1",
-            project_id: "proj-1",
+            project_id: "proj_demo_main",
             status: "completed",
             verdict: "pass",
             metrics: { candidate_ndcg: 0.842, baseline_ndcg: 0.79 },
@@ -31,15 +31,29 @@ function fixtureHandler(url: string) {
       },
     };
   }
-  if (url.startsWith("/api/eval/projects")) {
+  if (url.includes("/api/eval/projects/") && url.endsWith("/config")) {
+    return {
+      body: {
+        id: "proj_demo_main",
+        name: "主搜",
+        grading_levels: 4,
+        qc_ratio: 0.2,
+        fingerprint_fields: ["title", "category", "price"],
+        symptom_tags_config: { enabled: true, require_below_grade: 2, tags: [] },
+        created_at: "2026-12-15T08:00:00.000Z",
+      },
+    };
+  }
+  if (url.startsWith("/api/eval/rounds")) {
     return {
       body: {
         items: [
           {
-            id: "proj-1",
+            id: "evr-1",
+            project_id: "proj_demo_main",
             name: "搜索相关性主评测",
-            grading_levels: 4,
-            qc_ratio: 0.2,
+            status: "done",
+            mode: "llm_cascade",
             created_at: "2026-12-15T08:00:00.000Z",
           },
         ],
@@ -139,7 +153,8 @@ describe("core pages render", () => {
   });
 
   it.each([
-    ["/eval/projects", "评测项目", "搜索相关性主评测"],
+    ["/eval/rounds", "标注与仲裁", "搜索相关性主评测"],
+    ["/eval/settings", "评测设置", "主搜"],
     ["/cases/clusters", "AI 问题簇", "品牌词召回不足"],
     ["/cases/items", "明细 Badcase", "蓝牙耳机"],
     ["/rules/rulesets", "规则集管理", "默认同义词规则集"],

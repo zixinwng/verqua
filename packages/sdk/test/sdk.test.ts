@@ -246,7 +246,7 @@ describe("sdk VerquaClient", () => {
   it("maps HTTP status and module_disabled to stable error codes", async () => {
     const unauthorized = makeClient((async () =>
       jsonResponse({ error: "unauthorized" }, 401)) as unknown as typeof fetch);
-    await expect(unauthorized.request("GET", "/eval/projects")).rejects.toMatchObject({
+    await expect(unauthorized.request("GET", "/eval/rounds")).rejects.toMatchObject({
       code: "unauthorized",
       status: 401,
     });
@@ -260,10 +260,10 @@ describe("sdk VerquaClient", () => {
 
     const notJson = makeClient((async () =>
       new Response("<html>oops</html>", { status: 200 })) as unknown as typeof fetch);
-    await expect(notJson.request("GET", "/eval/projects")).rejects.toBeInstanceOf(
+    await expect(notJson.request("GET", "/eval/rounds")).rejects.toBeInstanceOf(
       VerquaSdkError,
     );
-    await expect(notJson.request("GET", "/eval/projects")).rejects.toMatchObject({
+    await expect(notJson.request("GET", "/eval/rounds")).rejects.toMatchObject({
       code: "invalid_response",
     });
   });

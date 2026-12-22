@@ -185,4 +185,54 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
 
     expect(addBody).toMatchObject({ project_id: null });
   });
+
+  it("redirects detail pages back to list view when switching active project", async () => {
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/projects")) {
+        return { body: { items: PROJECTS_FIXTURE } };
+      }
+      if (url.startsWith("/api/cases/clusters/clu_1")) {
+        return { body: { cluster_id: "clu_1", title: "测试簇", status: "open", case_count: 1, affected_pv: 10 } };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/cases/clusters/clu_1");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/cases/clusters/clu_1");
+
+    await wrapper.find('[data-test="project-switcher"]').setValue("proj_shop");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/cases/clusters");
+  });
+
+  it("passes project_id to all overview queries in project scope", async () => {
+    const requestedUrls: string[] = [];
+    installFetchMock((url) => {
+      requestedUrls.push(url);
+      if (url.startsWith("/api/platform/projects")) {
+        return { body: { items: PROJECTS_FIXTURE } };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    await mountAt(ctx, "/overview");
+    await flushPromises();
+
+    for (const prefix of [
+      "/api/eval/gates?",
+      "/api/cases/cases?",
+      "/api/rules/rulesets?",
+      "/api/rules/ai/suggestions?",
+      "/api/rules/autopilot/runs?",
+      "/api/experiments/experiments?",
+      "/api/experiments/alerts?",
+      "/api/cases/clusters?",
+    ]) {
+      expect(
+        requestedUrls.some((u) => u.startsWith(prefix) && u.includes("project_id=proj_main")),
+        `Expected ${prefix} to include project_id=proj_main; got ${requestedUrls.filter((u) => u.startsWith(prefix.slice(0, -1))).join(", ")}`,
+      ).toBe(true);
+    }
+  });
 });

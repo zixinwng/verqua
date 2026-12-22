@@ -104,9 +104,17 @@ describe("apps/api in-process closed loop", () => {
       const approverId = seeded.approverId!;
 
       // 1. eval.round.completed carries low-score queries into cases.
+      const at = "2026-12-15T00:00:00.000Z";
+      await api.db.run(
+        `INSERT INTO projects
+          (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+           field_mapping_json, status, is_default, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ["proj_closed_loop", tenantId, "closed-loop", "Closed Loop Project", null, null, null, "{}", "active", true, at, at],
+      );
       const project = await createProject(api.db, {
         tenantId,
-        name: "Closed Loop Project",
+        projectId: "proj_closed_loop",
       });
       await recordCalibrationRun(api.db, {
         projectId: project.id,

@@ -7,23 +7,20 @@ import {
   casesApi,
   evalApi,
   platformApi,
-  type EvalProject,
   type LlmProvider,
   type QuerySet,
 } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import { parseQueryBatch } from "../../utils/evalMetrics";
 
 const props = withDefaults(
   defineProps<{
     modelValue: boolean;
-    projects: EvalProject[];
-    defaultProjectId?: string;
     clusterId?: string;
     prefillQueries?: string[];
     defaultName?: string;
   }>(),
   {
-    defaultProjectId: "",
     clusterId: "",
     prefillQueries: () => [],
     defaultName: "",
@@ -37,6 +34,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const router = useRouter();
+const projectStore = useProjectStore();
 
 const MODES = ["llm_cascade", "llm_panel", "llm_human", "human"] as const;
 const STEP_KEYS = ["stepBasic", "stepMode", "stepReview", "stepSubmit"] as const;
@@ -47,7 +45,7 @@ const visible = computed({
 });
 
 const step = ref(0);
-const projectId = ref("");
+const projectId = computed(() => projectStore.activeProjectId);
 const name = ref("");
 const rawQueries = ref("");
 const mode = ref<(typeof MODES)[number]>("llm_cascade");
@@ -71,9 +69,7 @@ const parseResult = computed<{ queries: ReturnType<typeof parseQueryBatch>; erro
   }
 });
 
-const selectedProject = computed(
-  () => props.projects.find((project) => project.id === projectId.value) ?? null,
-);
+const selectedProject = computed(() => projectStore.activeProject);
 const selectedProvider = computed(
   () => providers.value.find((provider) => provider.id === llmProviderId.value) ?? null,
 );
@@ -153,7 +149,6 @@ function applySample() {
 
 function resetForm() {
   step.value = 0;
-  projectId.value = props.defaultProjectId || "";
   name.value = props.defaultName || "";
   rawQueries.value = "";
   mode.value = "llm_cascade";
@@ -279,15 +274,6 @@ async function submit() {
 
       <template v-if="step === 0">
         <div class="sl-form-grid">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("eval.roundWizard.project") }}</span>
-            <select v-model="projectId" class="sl-select" data-test="wizard-project">
-              <option value="">{{ t("eval.roundWizard.projectPlaceholder") }}</option>
-              <option v-for="project in props.projects" :key="project.id" :value="project.id">
-                {{ project.name }}
-              </option>
-            </select>
-          </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("projectScope.sourceModeConnector") }} / {{ t("projectScope.sourceModeManual") }}</span>
             <select v-model="sourceMode" class="sl-select" data-test="wizard-source-mode">

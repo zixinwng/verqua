@@ -10,14 +10,13 @@ import {
 } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
 import {
   evalApi,
   type EvalGateRun,
-  type EvalProject,
   type EvalRound,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
+import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
@@ -27,12 +26,14 @@ import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
-const route = useRoute();
+const projectStore = useProjectStore();
 
-const projectsState = useAsyncData(() => evalApi.listProjects(), [] as EvalProject[]);
-const gatesState = useAsyncData(() => evalApi.listGates(), [] as EvalGateRun[]);
-const projectFilter = ref(
-  typeof route.query.project_id === "string" ? route.query.project_id : "",
+const gatesState = useAsyncData(
+  () =>
+    evalApi.listGates(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  [] as EvalGateRun[],
 );
 
 const dialogVisible = ref(false);
@@ -40,7 +41,6 @@ const saving = ref(false);
 const formError = ref("");
 const baselineRounds = ref<EvalRound[]>([]);
 const form = reactive({
-  projectId: "",
   mode: "fast_llm" as "fast_llm" | "hybrid_async",
   baselineRoundId: "",
   rulesetId: "",
@@ -53,17 +53,6 @@ const activeGate = ref<EvalGateRun | null>(null);
 const detailError = ref("");
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-const projectNames = computed(() => {
-  const map = new Map<string, string>();
-  for (const project of projectsState.data.value) map.set(project.id, project.name);
-  return map;
-});
-
-const filteredGates = computed(() => {
-  if (!projectFilter.value) return gatesState.data.value;
-  return gatesState.data.value.filter((gate) => gate.project_id === projectFilter.value);
-});
-
 const activeGateId = computed(() => activeGate.value?.gate_run_id ?? activeGate.value?.id ?? "");
 const activeGatePolling = computed(() => {
   const status = activeGate.value?.status ?? "";
@@ -71,19 +60,15 @@ const activeGatePolling = computed(() => {
 });
 
 watch(
-  () => route.query.project_id,
-  (value) => {
-    projectFilter.value = typeof value === "string" ? value : "";
+  () => projectStore.activeProjectId,
+  () => {
+    void gatesState.run();
   },
 );
 
 watch(drawerVisible, (open) => {
   if (!open) stopPolling();
 });
-
-function projectName(projectId: string): string {
-  return projectNames.value.get(projectId) ?? projectId;
-}
 
 function verdictLabel(verdict: string | null | undefined): string {
   if (verdict === "pass") return t("eval.gates.verdictPass");
@@ -150,11 +135,11 @@ function metricsSummary(metrics: EvalGateRun["metrics"]): string {
 }
 
 async function loadAll() {
-  await Promise.all([projectsState.run(), gatesState.run()]);
+  if (!projectStore.loaded) await projectStore.load();
+  await gatesState.run();
 }
 
 function openCreate() {
-  form.projectId = projectFilter.value || projectsState.data.value[0]?.id || "";
   form.mode = "fast_llm";
   form.baselineRoundId = "";
   form.rulesetId = "";
@@ -163,7 +148,7 @@ function openCreate() {
   formError.value = "";
   baselineRounds.value = [];
   dialogVisible.value = true;
-  if (form.projectId) void loadProjectRounds(form.projectId);
+  if (projectStore.activeProjectId) void loadProjectRounds(projectStore.activeProjectId);
 }
 
 async function loadProjectRounds(projectId: string) {
@@ -176,11 +161,6 @@ async function loadProjectRounds(projectId: string) {
   } catch {
     baselineRounds.value = [];
   }
-}
-
-function onProjectChange() {
-  form.baselineRoundId = "";
-  void loadProjectRounds(form.projectId);
 }
 
 interface ParsedGateQuery {
@@ -244,7 +224,8 @@ function parseGateQueries(raw: string): ParsedGateQuery[] {
 
 async function submitGate() {
   formError.value = "";
-  if (!form.projectId) {
+  const activeProjectId = projectStore.activeProjectId;
+  if (!activeProjectId) {
     formError.value = t("eval.gates.projectRequired");
     return;
   }
@@ -264,7 +245,7 @@ async function submitGate() {
   saving.value = true;
   try {
     const body: Record<string, unknown> = {
-      project_id: form.projectId,
+      project_id: activeProjectId,
       idempotency_key: `web-gate-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       mode: form.mode,
       ruleset_id: form.rulesetId.trim(),
@@ -277,7 +258,7 @@ async function submitGate() {
       queries,
     };
     if (form.baselineRoundId) body.baseline_round_id = form.baselineRoundId;
-    await evalApi.createGate(form.projectId, body);
+    await evalApi.createGate(activeProjectId, body);
     dialogVisible.value = false;
     ElMessage.success(t("eval.gates.createSucceeded"));
     await gatesState.run();
@@ -340,18 +321,6 @@ onBeforeUnmount(stopPolling);
       </template>
     </PageHeader>
 
-    <section class="sl-card sl-inline" style="flex-wrap: wrap">
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("eval.gates.filterProject") }}</span>
-        <select v-model="projectFilter" class="sl-select" data-test="gates-project-filter">
-          <option value="">{{ t("eval.gates.allProjects") }}</option>
-          <option v-for="project in projectsState.data.value" :key="project.id" :value="project.id">
-            {{ project.name }}
-          </option>
-        </select>
-      </label>
-    </section>
-
     <ErrorState
       v-if="gatesState.error.value"
       :title="t('common.loadingFailed')"
@@ -361,7 +330,7 @@ onBeforeUnmount(stopPolling);
     />
     <ElTable
       v-else
-      :data="filteredGates"
+      :data="gatesState.data.value"
       v-loading="gatesState.loading.value"
       :empty-text="t('common.empty')"
       data-test="eval-gates-table"
@@ -371,9 +340,6 @@ onBeforeUnmount(stopPolling);
         <template #default="{ row }">
           <span style="font-family: var(--font-mono)">{{ row.gate_run_id ?? row.id }}</span>
         </template>
-      </ElTableColumn>
-      <ElTableColumn :label="t('eval.gates.colProject')" min-width="140">
-        <template #default="{ row }">{{ projectName(row.project_id) }}</template>
       </ElTableColumn>
       <ElTableColumn :label="t('eval.gates.colMode')" width="120">
         <template #default="{ row }">{{ row.mode ? modeLabel(row.mode) : "—" }}</template>
@@ -420,20 +386,6 @@ onBeforeUnmount(stopPolling);
       :close-on-click-modal="false"
     >
       <div class="sl-stack">
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("eval.gates.form.project") }}</span>
-          <select
-            v-model="form.projectId"
-            class="sl-select"
-            data-test="gate-form-project"
-            @change="onProjectChange"
-          >
-            <option value="">{{ t("eval.gates.form.projectPlaceholder") }}</option>
-            <option v-for="project in projectsState.data.value" :key="project.id" :value="project.id">
-              {{ project.name }}
-            </option>
-          </select>
-        </label>
         <div class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("eval.gates.form.mode") }}</span>

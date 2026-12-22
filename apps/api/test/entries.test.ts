@@ -96,7 +96,7 @@ describe("apps/api Node and Workers entries", () => {
 
       const seeded = await seedTenant(worker.db);
       const projects = await worker.fetch(
-        new Request("https://api.verqua.test/v1/eval/projects", {
+        new Request("https://api.verqua.test/v1/eval/rounds", {
           headers: { authorization: `Bearer ${seeded.token}` },
         }),
         { waitUntil() {} },

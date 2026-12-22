@@ -11,7 +11,7 @@ import {
   TrendCharts,
 } from "@element-plus/icons-vue";
 import { ElIcon } from "element-plus";
-import { computed, onMounted, ref, type Component } from "vue";
+import { computed, onMounted, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import AppShell from "../ui-kit/AppShell.vue";
@@ -94,6 +94,24 @@ function toggleTheme() {
     // storage unavailable
   }
 }
+
+const DETAIL_LIST_REDIRECTS: Record<string, string> = {
+  "eval-round-detail": "/eval/rounds",
+  "cases-cluster-detail": "/cases/clusters",
+  "experiments-detail": "/experiments/list",
+};
+
+watch(
+  () => projectStore.activeProjectId,
+  (nextId, prevId) => {
+    if (!prevId || !nextId || prevId === nextId) return;
+    const routeName = typeof route.name === "string" ? route.name : "";
+    const targetList = DETAIL_LIST_REDIRECTS[routeName];
+    if (targetList) {
+      void router.push(targetList);
+    }
+  },
+);
 
 onMounted(() => {
   themeDark.value = document.documentElement.classList.contains("dark");

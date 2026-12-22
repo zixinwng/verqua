@@ -57,9 +57,16 @@ describe("low-score query export", () => {
   beforeEach(async () => {
     db = await createEvalTestDb();
     await seedEvalTenant(db);
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["proj_low_score", TENANT_ID, "low-score", "Search Eval", null, null, null, "{}", "active", true, "2026-12-15T00:00:00.000Z", "2026-12-15T00:00:00.000Z"],
+    );
     const project = await createProject(db, {
       tenantId: TENANT_ID,
-      name: "Search Eval",
+      projectId: "proj_low_score",
       gradingLevels: 4,
       qcRatio: 0.1,
       symptomTagsConfig: {

@@ -53,9 +53,46 @@ export async function seedEvalTenant(
   const token = signSessionToken(
     { userId: ownerId, tenantId, role: "owner" },
     SESSION_SECRET,
-    { now: new Date(at) },
   );
   return { tenantId, ownerId, token };
+}
+
+export async function seedEvalPlatformProject(
+  db: PlatformDatabase,
+  options: {
+    tenantId?: string;
+    projectId: string;
+    slug?: string;
+    name?: string;
+    isDefault?: boolean;
+  },
+): Promise<{ id: string; slug: string; name: string }> {
+  const tenantId = options.tenantId ?? TENANT_ID;
+  const id = options.projectId;
+  const slug = options.slug ?? id.toLowerCase().replace(/[^a-z0-9-]+/gu, "-");
+  const name = options.name ?? id;
+  const at = "2026-12-15T00:00:00.000Z";
+  await db.run(
+    `INSERT INTO projects
+      (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+       field_mapping_json, status, is_default, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      tenantId,
+      slug,
+      name,
+      null,
+      null,
+      null,
+      "{}",
+      "active",
+      Boolean(options.isDefault ?? true),
+      at,
+      at,
+    ],
+  );
+  return { id, slug, name };
 }
 
 export function makeFakeLlmClient(

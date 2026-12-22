@@ -44,9 +44,9 @@ describe("terminology guard (zh-CN single source)", () => {
       autopilot: "AI 自动修复驾驶舱",
     });
     expect(zhCN.nav.sidebar.eval).toMatchObject({
-      projects: "评测项目",
       rounds: "标注与仲裁",
       gates: "回归门禁",
+      settings: "评测设置",
     });
     expect(zhCN.nav.sidebar.cases).toMatchObject({
       clusters: "AI 问题簇",

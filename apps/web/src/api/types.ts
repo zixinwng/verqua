@@ -521,6 +521,7 @@ export interface RuleItem {
 
 export interface RuleRelease {
   id: string;
+  project_id?: string;
   ruleset_id: string;
   ruleset_slug: string;
   ruleset_version: string;

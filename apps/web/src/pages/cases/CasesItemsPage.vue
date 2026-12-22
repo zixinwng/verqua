@@ -9,11 +9,12 @@ import {
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { casesApi, type CaseCluster, type CaseItem } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
+import { useProjectStore } from "../../stores/project";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
@@ -22,6 +23,7 @@ import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
 const route = useRoute();
+const projectStore = useProjectStore();
 
 const STATUSES = [
   "new",
@@ -45,6 +47,7 @@ const page = ref(1);
 const state = useAsyncData(
   () =>
     casesApi.listCases({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
       ...(filters.status ? { status: filters.status } : {}),
       ...(filters.cluster_id.trim() ? { cluster_id: filters.cluster_id.trim() } : {}),
       limit: pageSize,
@@ -54,7 +57,11 @@ const state = useAsyncData(
 );
 
 const clustersState = useAsyncData(
-  () => casesApi.listClusters({ limit: 100 }),
+  () =>
+    casesApi.listClusters({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      limit: 100,
+    }),
   [] as CaseCluster[],
 );
 
@@ -160,7 +167,11 @@ async function submitAdd() {
   };
   addSubmitting.value = true;
   try {
-    await casesApi.ingestBadcases({ source: "manual", items: [item] });
+    await casesApi.ingestBadcases({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      source: "manual",
+      items: [item],
+    });
     ElMessage.success(t("cases.items.addSucceeded"));
     addVisible.value = false;
     await state.run();
@@ -187,7 +198,17 @@ async function openDetail(row: unknown) {
   }
 }
 
-onMounted(() => {
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    page.value = 1;
+    filters.cluster_id = "";
+    void Promise.all([state.run(), clustersState.run()]);
+  },
+);
+
+onMounted(async () => {
+  if (!projectStore.loaded) await projectStore.load();
   void state.run();
   void clustersState.run();
 });

@@ -441,5 +441,32 @@ describe("experiment HTTP routes", () => {
       { headers: auth(token) },
     );
     expect(cfgMismatch.status).toBe(404);
+
+    // Top-level GET /alerts filtered by project_id or slug
+    const expId = ((await jsonBody(expRes)) as { id: string }).id;
+    await db.run(
+      `INSERT INTO exp_alerts
+        (id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["alr_main_1", TENANT_ID, `proj_${TENANT_ID}`, expId, "zero_result_breach", "high", "treatment", "zero spike", "{}", "rollback", "open", at, at],
+    );
+    await db.run(
+      `INSERT INTO exp_alerts
+        (id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["alr_shop_1", TENANT_ID, "proj_shop", expId, "srm_breach", "medium", null, "srm", "{}", "investigate", "open", at, at],
+    );
+    const allAlerts = (await jsonBody(
+      await app.request("/alerts", { headers: auth(token) }),
+    )) as { items: Array<{ id: string }> };
+    expect(allAlerts.items).toHaveLength(2);
+    const shopAlerts = (await jsonBody(
+      await app.request("/alerts?project_id=shop-search", { headers: auth(token) }),
+    )) as { items: Array<{ id: string }> };
+    expect(shopAlerts.items.map((a) => a.id)).toEqual(["alr_shop_1"]);
+    const unknownAlerts = (await jsonBody(
+      await app.request("/alerts?project_id=missing", { headers: auth(token) }),
+    )) as { items: unknown[] };
+    expect(unknownAlerts.items).toEqual([]);
   });
 });

@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import {
   requireAuth,
   requireModule,
+  resolveTenantProject,
   type DomainEventBus,
   type EncryptionKeyInput,
   type PlatformDatabase,
@@ -25,9 +26,7 @@ import {
   resolveEvalLlmClient,
 } from "./llm.js";
 import {
-  createProject,
   getProject,
-  listProjects,
   parseGradingLevels,
   updateProject,
   type EvalProject,
@@ -92,24 +91,20 @@ async function readJson(c: Context): Promise<Record<string, unknown> | null> {
   }
 }
 
-function projectFromBody(
+function projectConfigFromBody(
   body: Record<string, unknown>,
-  partial = false,
 ): {
-  name?: string;
   gradingLevels?: number;
   fingerprintFields?: string[];
   qcRatio?: number;
   symptomTagsConfig?: unknown;
 } {
   const result: {
-    name?: string;
     gradingLevels?: number;
     fingerprintFields?: string[];
     qcRatio?: number;
     symptomTagsConfig?: unknown;
   } = {};
-  if (body.name !== undefined) result.name = body.name as string;
   if (body.grading_levels !== undefined) {
     result.gradingLevels = body.grading_levels as number;
   } else if (body.gradingLevels !== undefined) {
@@ -127,7 +122,6 @@ function projectFromBody(
   } else if (body.symptomTagsConfig !== undefined) {
     result.symptomTagsConfig = body.symptomTagsConfig;
   }
-  if (partial) return result;
   return result;
 }
 
@@ -157,42 +151,38 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     registerEvalEventHandlers(deps.bus, deps);
   }
 
-  app.get("/projects", async (c) => {
+  app.get("/rounds", async (c) => {
     const tenant = c.get("tenant");
-    const items = await listProjects(deps.db, tenant.id);
-    return c.json({ items, projects: items });
-  });
-
-  app.post("/projects", async (c) => {
-    const tenant = c.get("tenant");
-    const body = await readJson(c);
-    if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
-    const input = projectFromBody(body);
-    try {
-      const project = await createProject(deps.db, {
-        tenantId: tenant.id,
-        name: typeof input.name === "string" ? input.name : "",
-        ...(input.gradingLevels !== undefined ? { gradingLevels: input.gradingLevels } : {}),
-        ...(input.fingerprintFields !== undefined
-          ? { fingerprintFields: input.fingerprintFields }
-          : {}),
-        ...(input.qcRatio !== undefined ? { qcRatio: input.qcRatio } : {}),
-        ...(input.symptomTagsConfig !== undefined
-          ? { symptomTagsConfig: input.symptomTagsConfig }
-          : {}),
-        ...(deps.now ? { now: deps.now() } : {}),
-      });
-      return c.json(project, 201);
-    } catch (error) {
-      return handleEvalError(c, error);
+    const projectKey = c.req.query("project_id");
+    if (projectKey !== undefined && projectKey.trim() !== "") {
+      const project = await resolveTenantProject(deps.db, tenant.id, projectKey);
+      if (!project) return c.json({ items: [] });
+      const rows = await deps.db.all<EvalRoundRow>(
+        `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
+         FROM eval_rounds WHERE tenant_id = ? AND project_id = ? ORDER BY created_at DESC, id DESC`,
+        [tenant.id, project.id],
+      );
+      return c.json({ items: rows.map(serializeRoundRow) });
     }
+    const rows = await deps.db.all<EvalRoundRow>(
+      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
+       FROM eval_rounds WHERE tenant_id = ? ORDER BY created_at DESC, id DESC`,
+      [tenant.id],
+    );
+    return c.json({ items: rows.map(serializeRoundRow) });
   });
 
-  app.get("/projects/:id", async (c) => {
+  app.get("/gates", async (c) => {
     const tenant = c.get("tenant");
-    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
-    if (!project) return c.json({ error: "project_not_found" }, 404);
-    return c.json(project);
+    const projectKey = c.req.query("project_id");
+    if (projectKey !== undefined && projectKey.trim() !== "") {
+      const project = await resolveTenantProject(deps.db, tenant.id, projectKey);
+      if (!project) return c.json({ items: [], total: 0 });
+      const items = await listGateRuns(deps.db, tenant.id, project.id);
+      return c.json({ items, total: items.length });
+    }
+    const items = await listGateRuns(deps.db, tenant.id);
+    return c.json({ items, total: items.length });
   });
 
   app.get("/projects/:id/config", async (c) => {
@@ -202,36 +192,11 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     return c.json(project);
   });
 
-  app.patch("/projects/:id", async (c) => {
-    const tenant = c.get("tenant");
-    const body = await readJson(c);
-    if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
-    const input = projectFromBody(body, true);
-    const patch: Parameters<typeof updateProject>[3] = {
-      ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.gradingLevels !== undefined ? { gradingLevels: input.gradingLevels } : {}),
-      ...(input.fingerprintFields !== undefined
-        ? { fingerprintFields: input.fingerprintFields }
-        : {}),
-      ...(input.qcRatio !== undefined ? { qcRatio: input.qcRatio } : {}),
-      ...(input.symptomTagsConfig !== undefined
-        ? { symptomTagsConfig: input.symptomTagsConfig }
-        : {}),
-      ...(deps.now ? { now: deps.now() } : {}),
-    };
-    const result = await updateProject(deps.db, tenant.id, c.req.param("id"), patch);
-    if (!result.ok) {
-      if (result.error === "not_found") return c.json({ error: "project_not_found" }, 404);
-      return c.json({ error: result.error, detail: result.detail }, 400);
-    }
-    return c.json(result.project);
-  });
-
   app.patch("/projects/:id/config", async (c) => {
     const tenant = c.get("tenant");
     const body = await readJson(c);
     if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
-    const input = projectFromBody(body, true);
+    const input = projectConfigFromBody(body);
     const patch: Parameters<typeof updateProject>[3] = {
       ...(input.gradingLevels !== undefined ? { gradingLevels: input.gradingLevels } : {}),
       ...(input.fingerprintFields !== undefined
@@ -586,7 +551,7 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
   app.get("/projects/:id/gates", async (c) => {
     const tenant = c.get("tenant");
     const project = await getProject(deps.db, tenant.id, c.req.param("id"));
-    if (!project) return c.json({ error: "not_found" }, 404);
+    if (!project) return c.json({ error: "project_not_found" }, 404);
     const items = await listGateRuns(deps.db, tenant.id, project.id);
     return c.json({ items, total: items.length });
   });

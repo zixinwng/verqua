@@ -65,7 +65,7 @@ export const useProjectStore = defineStore("project", () => {
     loading.value = true;
     error.value = null;
     try {
-      const list = await platformApi.listProjects();
+      const list = await platformApi.listProjects({ status: "active" });
       projects.value = list;
       const querySlug = readQueryProjectSlug();
       if (querySlug) {

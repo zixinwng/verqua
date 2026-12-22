@@ -148,6 +148,7 @@ async function createLayer() {
   layerCreating.value = true;
   try {
     const created = await experimentsApi.createLayer({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
       name,
       ...(description ? { description } : {}),
       ...(salt ? { salt } : {}),

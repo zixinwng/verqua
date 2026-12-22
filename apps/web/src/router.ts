@@ -17,7 +17,7 @@ import LoginPage from "./pages/LoginPage.vue";
 import OverviewPage from "./pages/OverviewPage.vue";
 import OverviewWorkbenchPage from "./pages/OverviewWorkbenchPage.vue";
 import AutopilotPage from "./pages/AutopilotPage.vue";
-import EvalProjectsPage from "./pages/eval/EvalProjectsPage.vue";
+import EvalSettingsPage from "./pages/eval/EvalSettingsPage.vue";
 import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
 import EvalRoundDetailPage from "./pages/eval/EvalRoundDetailPage.vue";
 import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
@@ -77,15 +77,9 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { module: "rules" },
         },
         {
-          path: "eval/projects",
-          name: "eval-projects",
-          component: EvalProjectsPage,
-          meta: { module: "eval" },
-        },
-        {
           path: "eval/settings",
           name: "eval-settings",
-          component: EvalProjectsPage,
+          component: EvalSettingsPage,
           meta: { module: "eval" },
         },
         {

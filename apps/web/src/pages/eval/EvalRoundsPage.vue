@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ElButton, ElTable, ElTableColumn } from "element-plus";
-import { computed, onMounted, ref, watch } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
-import { evalApi, type EvalProject, type EvalRound } from "../../api/client";
+import { evalApi, type EvalRound } from "../../api/client";
 import RoundCreateWizard from "../../components/eval/RoundCreateWizard.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
+import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
@@ -15,9 +16,15 @@ import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
 const route = useRoute();
+const projectStore = useProjectStore();
 
-const projectsState = useAsyncData(() => evalApi.listProjects(), [] as EvalProject[]);
-const roundsState = useAsyncData(() => evalApi.listRounds(), [] as EvalRound[]);
+const roundsState = useAsyncData(
+  () =>
+    evalApi.listRounds(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  [] as EvalRound[],
+);
 const wizardVisible = ref(false);
 const wizardClusterId = ref(
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "",
@@ -25,14 +32,10 @@ const wizardClusterId = ref(
 const wizardPrefillQueries = ref<string[]>([]);
 const wizardDefaultName = ref("");
 
-const projectFilter = ref(
-  typeof route.query.project_id === "string" ? route.query.project_id : "",
-);
-
 watch(
-  () => route.query.project_id,
-  (value) => {
-    projectFilter.value = typeof value === "string" ? value : "";
+  () => projectStore.activeProjectId,
+  () => {
+    void roundsState.run();
   },
 );
 
@@ -61,21 +64,6 @@ watch(
   },
   { immediate: true },
 );
-
-const projectNames = computed(() => {
-  const map = new Map<string, string>();
-  for (const project of projectsState.data.value) map.set(project.id, project.name);
-  return map;
-});
-
-const filteredRounds = computed(() => {
-  if (!projectFilter.value) return roundsState.data.value;
-  return roundsState.data.value.filter((round) => round.project_id === projectFilter.value);
-});
-
-function projectName(projectId: string): string {
-  return projectNames.value.get(projectId) ?? projectId;
-}
 
 function statusLabel(status: unknown): string {
   if (typeof status !== "string" || !status) return "—";
@@ -108,7 +96,8 @@ function modeTone(mode: unknown): StatusTone {
 }
 
 async function loadAll() {
-  await Promise.all([projectsState.run(), roundsState.run()]);
+  if (!projectStore.loaded) await projectStore.load();
+  await roundsState.run();
 }
 
 onMounted(loadAll);
@@ -128,22 +117,6 @@ onMounted(loadAll);
       </template>
     </PageHeader>
 
-    <section class="sl-card sl-inline" style="flex-wrap: wrap">
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("eval.rounds.filterProject") }}</span>
-        <select v-model="projectFilter" class="sl-select" data-test="rounds-project-filter">
-          <option value="">{{ t("eval.rounds.allProjects") }}</option>
-          <option
-            v-for="project in projectsState.data.value"
-            :key="project.id"
-            :value="project.id"
-          >
-            {{ project.name }}
-          </option>
-        </select>
-      </label>
-    </section>
-
     <ErrorState
       v-if="roundsState.error.value"
       :title="t('common.loadingFailed')"
@@ -153,16 +126,13 @@ onMounted(loadAll);
     />
     <ElTable
       v-else
-      :data="filteredRounds"
+      :data="roundsState.data.value"
       v-loading="roundsState.loading.value"
       :empty-text="t('common.empty')"
       data-test="eval-rounds-table"
       style="width: 100%"
     >
       <ElTableColumn :label="t('eval.rounds.colName')" prop="name" min-width="180" />
-      <ElTableColumn :label="t('eval.rounds.colProject')" min-width="160">
-        <template #default="{ row }">{{ projectName(row.project_id) }}</template>
-      </ElTableColumn>
       <ElTableColumn :label="t('eval.rounds.colStatus')" width="120">
         <template #default="{ row }">
           <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
@@ -194,8 +164,6 @@ onMounted(loadAll);
 
     <RoundCreateWizard
       v-model="wizardVisible"
-      :projects="projectsState.data.value"
-      :default-project-id="projectFilter"
       :cluster-id="wizardClusterId"
       :prefill-queries="wizardPrefillQueries"
       :default-name="wizardDefaultName"

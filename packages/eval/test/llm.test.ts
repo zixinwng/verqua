@@ -42,10 +42,17 @@ describe("LLM pre-annotation and cascade calibration", () => {
     }, calls);
     const db = await (await import("./helpers.js")).createEvalTestDb();
     await (await import("./helpers.js")).seedEvalTenant(db);
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["proj_llm_cal", "ten_eval", "llm-cal", "Cal", null, null, null, "{}", "active", true, "2026-12-15T00:00:00.000Z", "2026-12-15T00:00:00.000Z"],
+    );
     const run = await runCalibration(db, {
       projectId: (await (await import("../src/index.js")).createProject(db, {
         tenantId: "ten_eval",
-        name: "Cal",
+        projectId: "proj_llm_cal",
       })).id,
       model: "fake-judge",
       llmClient: client,

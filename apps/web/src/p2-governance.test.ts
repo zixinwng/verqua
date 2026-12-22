@@ -182,7 +182,7 @@ describe("p2 governance web flows", () => {
     let createdBody: Record<string, unknown> | null = null;
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/experiments/layers" && method === "GET") {
+      if (url.startsWith("/api/experiments/layers") && method === "GET") {
         return {
           body: {
             items: [
@@ -191,12 +191,12 @@ describe("p2 governance web flows", () => {
           },
         };
       }
-      if (url === "/api/platform/query-sets") return { body: { items: [] } };
+      if (url.startsWith("/api/platform/query-sets")) return { body: { items: [] } };
       if (url === "/api/experiments/experiments" && method === "POST" && init.body) {
         createdBody = jsonBody(init);
         return { body: { ...experiment, id: "exp-2", ...createdBody } };
       }
-      if (url === "/api/experiments/experiments" && method === "GET") {
+      if (url.startsWith("/api/experiments/experiments") && method === "GET") {
         return { body: { items: [] } };
       }
       return defaultMockHandler(url);

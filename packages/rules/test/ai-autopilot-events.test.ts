@@ -244,4 +244,74 @@ describe("rules AI cockpit and autopilot orchestration", () => {
     await llmService.cancelAutopilotRun(TENANT_ID, failed.run_id);
     expect((await llmService.getAutopilotRun(TENANT_ID, failed.run_id)).status).toBe("cancelled");
   });
+
+  it("enforces project isolation on requestGate, acceptSuggestion, and startAutopilot", async () => {
+    const service = new RulesService({ db, bus });
+    const at = "2026-12-15T00:00:00.000Z";
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, NULL, NULL, '{}', 'active', ?, ?, ?)`,
+      ["proj_shop_iso", TENANT_ID, "shop-iso", "Shop Iso", false, at, at],
+    );
+    const defaultRs = await service.createRuleset(TENANT_ID, { slug: "main", name: "Default Main" });
+    const shopRs = await service.createRuleset(TENANT_ID, {
+      project_id: "proj_shop_iso",
+      slug: "shop-rs",
+      name: "Shop RS",
+    });
+    await service.addRule(TENANT_ID, shopRs.id, {
+      type: "rewrite",
+      match: { mode: "exact", pattern: "奶茶" },
+      priority: 100,
+      payload: { target_query: "鲜奶茶" },
+    });
+    const rel = await service.createReleaseDraft(TENANT_ID, shopRs.id);
+    await expect(
+      service.requestGate(TENANT_ID, rel.ruleset_version, "usr_owner", {
+        projectId: defaultRs.project_id,
+      }),
+    ).rejects.toMatchObject({ code: "cross_project_operation_forbidden" });
+
+    // acceptSuggestion rejects cross-project ruleset and falls back to suggestion's own project main ruleset
+    const shopSug = await service.generateSuggestion(TENANT_ID, {
+      project_id: "proj_shop_iso",
+      query: "咖啡",
+    });
+    await expect(
+      service.acceptSuggestion(TENANT_ID, shopSug.suggestion_id, { ruleset_id: defaultRs.id }),
+    ).rejects.toMatchObject({ code: "cross_project_operation_forbidden" });
+
+    const accepted = await service.acceptSuggestion(TENANT_ID, shopSug.suggestion_id);
+    expect(accepted.ruleset_id).not.toBe(defaultRs.id);
+    const createdMain = await service.getRuleset(TENANT_ID, accepted.ruleset_id);
+    expect(createdMain.project_id).toBe("proj_shop_iso");
+    expect(createdMain.slug).toBe("main");
+
+    // startAutopilot infers project from ruleset_id when project_id omitted, and rejects cross-project suggestion
+    const defaultSug = await service.generateSuggestion(TENANT_ID, {
+      project_id: defaultRs.project_id,
+      query: "耳机",
+    });
+    await expect(
+      service.startAutopilot(TENANT_ID, {
+        ruleset_id: shopRs.id,
+        suggestion_id: defaultSug.suggestion_id,
+        actor_id: "usr_owner",
+      }),
+    ).rejects.toMatchObject({ code: "cross_project_operation_forbidden" });
+
+    const inferredRun = await service.startAutopilot(TENANT_ID, {
+      ruleset_id: shopRs.id,
+      query: "果茶",
+      actor_id: "usr_owner",
+      request_gate: false,
+    });
+    const runRow = await db.get<{ project_id: string }>(
+      "SELECT project_id FROM rule_autopilot_runs WHERE id = ?",
+      [inferredRun.run_id],
+    );
+    expect(runRow?.project_id).toBe("proj_shop_iso");
+  });
 });

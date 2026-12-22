@@ -285,7 +285,7 @@ describe("Wave 6B rich idempotent demo business seed", () => {
       const { token } = (await login.json()) as { token: string };
       const headers = { authorization: `Bearer ${token}` };
       const [projectsRes, clustersRes, rulesetsRes, experimentsRes] = await Promise.all([
-        api.app.request("/api/eval/projects", { headers }),
+        api.app.request("/api/platform/projects", { headers }),
         api.app.request("/api/cases/clusters", { headers }),
         api.app.request("/api/rules/rulesets", { headers }),
         api.app.request("/api/experiments/experiments", { headers }),

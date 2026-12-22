@@ -3,6 +3,7 @@ import {
   requireAuth,
   requireModule,
   requireScope,
+  resolveTenantProject,
   type DomainEventBus,
   type LlmClient,
   type PlatformDatabase,
@@ -356,6 +357,57 @@ export function createExperimentRoutes(
     );
     if (!report) return c.json({ error: "not_found" }, 404);
     return c.json(report);
+  });
+
+  app.get("/alerts", async (c) => {
+    const tenant = c.get("tenant");
+    const projectKey = c.req.query("project_id");
+    let resolvedProjectId: string | undefined;
+    if (projectKey !== undefined && projectKey.trim() !== "") {
+      const project = await resolveTenantProject(deps.db, tenant.id, projectKey);
+      if (!project) return c.json({ items: [] });
+      resolvedProjectId = project.id;
+    }
+    const rows = resolvedProjectId
+      ? await deps.db.all<{
+          id: string;
+          tenant_id: string;
+          project_id: string;
+          experiment_id: string;
+          alert_type: string;
+          severity: string;
+          variant_key: string | null;
+          message: string;
+          details: string;
+          suggested_conclusion: string | null;
+          status: string;
+          created_at: string;
+          updated_at: string;
+        }>(
+          `SELECT id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
+           FROM exp_alerts WHERE tenant_id = ? AND project_id = ? ORDER BY created_at DESC, id DESC`,
+          [tenant.id, resolvedProjectId],
+        )
+      : await deps.db.all<{
+          id: string;
+          tenant_id: string;
+          project_id: string;
+          experiment_id: string;
+          alert_type: string;
+          severity: string;
+          variant_key: string | null;
+          message: string;
+          details: string;
+          suggested_conclusion: string | null;
+          status: string;
+          created_at: string;
+          updated_at: string;
+        }>(
+          `SELECT id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
+           FROM exp_alerts WHERE tenant_id = ? ORDER BY created_at DESC, id DESC`,
+          [tenant.id],
+        );
+    return c.json({ items: rows.map(serializeAlert) });
   });
 
   app.get("/experiments/:id/alerts", async (c) => {

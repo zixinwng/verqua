@@ -23,12 +23,24 @@ describe("eval calibration page", () => {
     let calibrationCalled = false;
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/eval/projects") {
+      if (url.startsWith("/api/platform/projects")) {
         return {
           body: {
             items: [
-              { id: "proj-1", name: "主搜评测", grading_levels: 4, qc_ratio: 0.2 },
+              { id: "proj-1", tenant_id: "tenant-1", slug: "main", name: "主搜评测", status: "active", is_default: true },
             ],
+          },
+        };
+      }
+      if (url === "/api/eval/projects/proj-1/config") {
+        return {
+          body: {
+            id: "proj-1",
+            name: "主搜评测",
+            grading_levels: 4,
+            qc_ratio: 0.2,
+            fingerprint_fields: ["title"],
+            symptom_tags_config: { enabled: true, require_below_grade: 2, tags: [] },
           },
         };
       }

@@ -93,16 +93,16 @@ describe("apps/api unified host", () => {
     try {
       const seeded = await seedTenant(api.db);
 
-      const unauth = await api.app.request("/v1/eval/projects");
+      const unauth = await api.app.request("/v1/eval/rounds");
       expect(unauth.status).toBe(401);
 
-      const v1 = await api.app.request("/v1/eval/projects", {
+      const v1 = await api.app.request("/v1/eval/rounds", {
         headers: { authorization: `Bearer ${seeded.token}` },
       });
       expect(v1.status).toBe(200);
       expect(await v1.json()).toMatchObject({ items: [] });
 
-      const apiAlias = await api.app.request("/api/eval/projects", {
+      const apiAlias = await api.app.request("/api/eval/rounds", {
         headers: { authorization: `Bearer ${seeded.token}` },
       });
       expect(apiAlias.status).toBe(200);
@@ -145,7 +145,7 @@ describe("apps/api unified host", () => {
         module: "cases",
       });
 
-      const evalRoute = await api.app.request("/v1/eval/projects", {
+      const evalRoute = await api.app.request("/v1/eval/rounds", {
         headers: { authorization: `Bearer ${seeded.token}` },
       });
       expect(evalRoute.status).toBe(200);

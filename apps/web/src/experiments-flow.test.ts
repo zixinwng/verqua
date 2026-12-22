@@ -371,7 +371,12 @@ describe("Wave 6E experiments closed-loop flow", () => {
     await click(wrapper, "experiment-layer-submit");
     await flushPromises();
     expect(layerBodies).toEqual([
-      { name: "结论文档层", description: "用于发布前验证", salt: "abcdef0123456789" },
+      {
+        project_id: "proj_demo_main",
+        name: "结论文档层",
+        description: "用于发布前验证",
+        salt: "abcdef0123456789",
+      },
     ]);
     expect(globalText(wrapper)).toContain("结论文档层");
 
@@ -388,7 +393,7 @@ describe("Wave 6E experiments closed-loop flow", () => {
 
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/experiments/layers" && method === "GET") {
+      if (url.startsWith("/api/experiments/layers") && method === "GET") {
         return { body: { items: [layerFixture] } };
       }
       if (url === "/api/experiments/ai/plan" && method === "POST" && init.body) {
@@ -499,7 +504,7 @@ describe("Wave 6E experiments closed-loop flow", () => {
     const createCalls: Array<Record<string, unknown>> = [];
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/experiments/layers" && method === "GET") {
+      if (url.startsWith("/api/experiments/layers") && method === "GET") {
         return { body: { items: [layerFixture] } };
       }
       if (url === "/api/experiments/experiments" && method === "POST" && init.body) {
@@ -674,13 +679,10 @@ describe("Wave 6E experiments closed-loop flow", () => {
   it("renders guardrail alerts with experiment names, alert types and detail links", async () => {
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/experiments/experiments" && method === "GET") {
+      if (url.startsWith("/api/experiments/experiments") && method === "GET") {
         return { body: { items: [experimentFixture()] } };
       }
-      if (
-        url === "/api/experiments/experiments/exp-1/alerts" &&
-        method === "GET"
-      ) {
+      if (url.startsWith("/api/experiments/alerts") && method === "GET") {
         return { body: { items: alertFixtures } };
       }
       if (url.startsWith("/api/experiments/layers") && method === "GET") {

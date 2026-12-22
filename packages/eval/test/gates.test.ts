@@ -130,9 +130,16 @@ describe("offline regression gates", () => {
   beforeEach(async () => {
     db = await createEvalTestDb();
     await seedEvalTenant(db);
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["proj_gate_test", TENANT_ID, "gate-test", "Gate Project", null, null, null, "{}", "active", true, "2026-12-15T00:00:00.000Z", "2026-12-15T00:00:00.000Z"],
+    );
     const project = await createProject(db, {
       tenantId: TENANT_ID,
-      name: "Gate Project",
+      projectId: "proj_gate_test",
     });
     projectId = project.id;
     await recordCalibrationRun(db, {
@@ -146,9 +153,16 @@ describe("offline regression gates", () => {
   });
 
   it("rejects fast_llm gates when no calibrated LLM is available", async () => {
+    await db.run(
+      `INSERT INTO projects
+        (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+         field_mapping_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["proj_gate_uncal", TENANT_ID, "gate-uncal", "Uncalibrated", null, null, null, "{}", "active", false, "2026-12-15T00:00:00.000Z", "2026-12-15T00:00:00.000Z"],
+    );
     const other = await createProject(db, {
       tenantId: TENANT_ID,
-      name: "Uncalibrated",
+      projectId: "proj_gate_uncal",
     });
     const client = makeFakeLlmClient(gradeOf, calls);
     const result = await createGateRun(

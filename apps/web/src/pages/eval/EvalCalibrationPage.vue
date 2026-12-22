@@ -12,17 +12,18 @@ import {
   evalApi,
   type EvalCalibrationRun,
   type EvalGoldLabel,
-  type EvalProject,
 } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
 
-const projects = ref<EvalProject[]>([]);
-const projectId = ref("");
+const projectId = computed(() => projectStore.activeProjectId);
+const gradingLevels = ref(4);
 const labels = ref<EvalGoldLabel[]>([]);
 const calibrations = ref<EvalCalibrationRun[]>([]);
 const loading = ref(false);
@@ -40,36 +41,28 @@ const gradeRange = computed(() => {
   const levels =
     typeof run?.metadata?.levels === "number"
       ? (run.metadata.levels as number)
-      : projects.value.find((project) => project.id === projectId.value)?.grading_levels ?? 4;
+      : gradingLevels.value;
   return Array.from({ length: levels }, (_, index) => index);
 });
-
-async function loadProjects() {
-  try {
-    projects.value = await evalApi.listProjects();
-    if (!projectId.value && projects.value.length > 0) {
-      projectId.value = projects.value[0]!.id;
-    }
-  } catch {
-    loadError.value = t("calibrationPage.loadFailed");
-  }
-}
 
 async function loadProjectData() {
   if (!projectId.value) {
     labels.value = [];
     calibrations.value = [];
+    gradingLevels.value = 4;
     return;
   }
   loading.value = true;
   loadError.value = "";
   try {
-    const [labelList, runList] = await Promise.all([
+    const [labelList, runList, config] = await Promise.all([
       evalApi.listGoldLabels(projectId.value),
       evalApi.listCalibrations(projectId.value),
+      evalApi.getProjectConfig(projectId.value).catch(() => null),
     ]);
     labels.value = labelList;
     calibrations.value = runList;
+    gradingLevels.value = config?.grading_levels ?? 4;
   } catch {
     loadError.value = t("calibrationPage.loadFailed");
   } finally {
@@ -173,7 +166,7 @@ function formatMetric(value: number | null | undefined): string {
 }
 
 onMounted(async () => {
-  await loadProjects();
+  if (!projectStore.loaded) await projectStore.load();
   await loadProjectData();
 });
 
@@ -190,18 +183,7 @@ watch(projectId, () => {
       :subtitle="t('calibrationPage.subtitle')"
     />
 
-    <section class="sl-card sl-stack">
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("calibrationPage.projectLabel") }}</span>
-        <select v-model="projectId" class="sl-select" data-test="calibration-project">
-          <option value="">{{ t("calibrationPage.projectPlaceholder") }}</option>
-          <option v-for="project in projects" :key="project.id" :value="project.id">
-            {{ project.name }}
-          </option>
-        </select>
-      </label>
-      <p v-if="loadError" class="sl-form-error" role="alert">{{ loadError }}</p>
-    </section>
+    <p v-if="loadError" class="sl-form-error" role="alert">{{ loadError }}</p>
 
     <section class="sl-card sl-stack">
       <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">

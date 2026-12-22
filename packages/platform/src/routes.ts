@@ -12,7 +12,7 @@ import { randomId } from "./ids.js";
 import { verifyPassword } from "./password.js";
 import { signSessionToken, SESSION_TTL_SECONDS } from "./session.js";
 import { generateApiToken, parseTokenScopes } from "./tokens.js";
-import { serializeProject } from "./projects.js";
+import { resolveTenantProject, serializeProject } from "./projects.js";
 import { mountQuerySetRoutes } from "./query-sets.js";
 import { mountRbacRoutes } from "./rbac.js";
 import { mountGatewayRoutes } from "./gateways.js";
@@ -770,12 +770,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
 
   app.get("/projects/:id", auth, async (c) => {
     const tenant = c.get("tenant");
-    const row = await db.get<ProjectRow>(
-      `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, status, is_default, created_at, updated_at
-       FROM projects WHERE id = ? AND tenant_id = ?`,
-      [c.req.param("id"), tenant.id],
-    );
+    const row = await resolveTenantProject(db, tenant.id, c.req.param("id"));
     if (!row) return c.json({ error: "not_found" }, 404);
     return c.json({ item: serializeProject(row) });
   });

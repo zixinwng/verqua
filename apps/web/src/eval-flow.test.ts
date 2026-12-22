@@ -220,59 +220,56 @@ function lowScoreFixture() {
 }
 
 describe("Eval closed-loop flow (Wave 6C)", () => {
-  it("creates and edits an eval project with full grading and symptom tag config", async () => {
-    const projects: Array<Record<string, unknown>> = [{ ...projectFixture }];
-    let createdBody: Record<string, unknown> | null = null;
+  it("edits eval settings for the active project without a project list or create flow", async () => {
     let patchedBody: Record<string, unknown> | null = null;
+    let configState: Record<string, unknown> = { ...projectFixture };
 
     const fetchMock = installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/eval/projects" && method === "POST" && init.body) {
-        createdBody = JSON.parse(String(init.body)) as Record<string, unknown>;
-        const created = {
-          ...projectFixture,
-          id: "proj-2",
-          name: createdBody.name,
-          grading_levels: createdBody.grading_levels,
-          qc_ratio: createdBody.qc_ratio,
-          fingerprint_fields: createdBody.fingerprint_fields,
-          symptom_tags_config: createdBody.symptom_tags_config,
+      if (url.startsWith("/api/platform/projects")) {
+        return {
+          body: {
+            items: [
+              {
+                id: "proj-1",
+                tenant_id: "tenant-1",
+                slug: "main-search",
+                name: "电商主搜相关性评测",
+                status: "active",
+                is_default: true,
+              },
+            ],
+          },
         };
-        projects.push(created);
-        return { body: created };
       }
-      if (url === "/api/eval/projects" && method === "GET") {
-        return { body: { items: projects } };
+      if (url === "/api/eval/projects/proj-1/config" && method === "GET") {
+        return { body: configState };
       }
-      if (url === "/api/eval/projects/proj-1" && method === "PATCH" && init.body) {
+      if (url === "/api/eval/projects/proj-1/config" && method === "PATCH" && init.body) {
         patchedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
-        const updated = { ...projects[0], ...patchedBody };
-        projects[0] = updated;
-        return { body: updated };
+        configState = { ...configState, ...patchedBody };
+        return { body: configState };
       }
       return defaultMockHandler(url);
     });
 
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/eval/projects");
-    expect(wrapper.find("h1").text()).toBe("评测项目");
-    expect(wrapper.text()).toContain("电商主搜相关性评测");
-    expect(wrapper.text()).toContain("2");
+    const wrapper = await mountAt(ctx, "/eval/settings");
+    expect(wrapper.find("h1").text()).toBe("评测设置");
+    expect(wrapper.find('[data-test="eval-settings-project-badge"]').text()).toContain("电商主搜相关性评测");
+    expect(wrapper.find('[data-test="eval-projects-table"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="eval-project-create"]').exists()).toBe(false);
 
-    await wrapper.find('[data-test="eval-project-create"]').trigger("click");
-    await flushPromises();
-    await setField(wrapper, "project-form-name", "新评测项目");
-    await setField(wrapper, "project-form-levels", "3");
-    await setField(wrapper, "project-form-qc", "0.3");
-    await setField(wrapper, "project-form-fingerprint", "title,category");
-    await setField(wrapper, "project-form-symptom-tags", "recall:召回不足,ranking:排序问题");
-    await wrapper.find('[data-test="project-form-submit"]').trigger("click");
+    await setField(wrapper, "eval-settings-levels", "3");
+    await setField(wrapper, "eval-settings-qc", "0.5");
+    await setField(wrapper, "eval-settings-fingerprint", "title,category");
+    await setField(wrapper, "eval-settings-symptom-tags", "recall:召回不足,ranking:排序问题");
+    await wrapper.find('[data-test="eval-settings-submit"]').trigger("click");
     await flushPromises();
 
-    expect(createdBody).toMatchObject({
-      name: "新评测项目",
+    expect(patchedBody).toEqual({
       grading_levels: 3,
-      qc_ratio: 0.3,
+      qc_ratio: 0.5,
       fingerprint_fields: ["title", "category"],
       symptom_tags_config: {
         enabled: true,
@@ -284,32 +281,9 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
       },
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/eval/projects",
-      expect.objectContaining({ method: "POST" }),
-    );
-    expect(wrapper.text()).toContain("新评测项目");
-
-    await wrapper.find('[data-test="project-edit-proj-1"]').trigger("click");
-    await flushPromises();
-    await setField(wrapper, "project-form-qc", "0.5");
-    await wrapper.find('[data-test="project-form-submit"]').trigger("click");
-    await flushPromises();
-
-    expect(patchedBody).toMatchObject({
-      name: "电商主搜相关性评测",
-      qc_ratio: 0.5,
-    });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/eval/projects/proj-1",
+      "/api/eval/projects/proj-1/config",
       expect.objectContaining({ method: "PATCH" }),
     );
-
-    expect(wrapper.find('[data-test="project-rounds-proj-1"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="project-gates-proj-1"]').exists()).toBe(true);
-    await wrapper.find('[data-test="project-rounds-proj-1"]').trigger("click");
-    await flushPromises();
-    expect(ctx.router.currentRoute.value.path).toBe("/eval/rounds");
-    expect(ctx.router.currentRoute.value.query.project_id).toBe("proj-1");
   });
 
   it("creates a round through the 4-step wizard and triggers pre-annotation", async () => {
@@ -325,8 +299,24 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
 
     const fetchMock = installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/eval/projects") {
-        return { body: { items: [projectFixture] } };
+      if (url.startsWith("/api/platform/projects")) {
+        return {
+          body: {
+            items: [
+              {
+                id: "proj-1",
+                tenant_id: "tenant-1",
+                slug: "main-search",
+                name: "电商主搜相关性评测",
+                status: "active",
+                is_default: true,
+              },
+            ],
+          },
+        };
+      }
+      if (url.startsWith("/api/eval/rounds") && method === "GET" && !url.includes("evr-new")) {
+        return { body: { items: [roundFixture] } };
       }
       if (url === "/api/eval/projects/proj-1/rounds" && method === "POST" && init.body) {
         createdBody = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -405,7 +395,7 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
           },
         };
       }
-      if (url === "/api/eval/projects/proj-1") {
+      if (url === "/api/eval/projects/proj-1/config") {
         return { body: projectFixture };
       }
       return defaultMockHandler(url);
@@ -425,7 +415,8 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     const presetValue = (field(wrapper, "wizard-queries").element as HTMLTextAreaElement).value;
     expect(presetValue.length).toBeGreaterThan(0);
 
-    await setField(wrapper, "wizard-project", "proj-1");
+    expect(wrapper.find('[data-test="rounds-project-filter"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="wizard-project"]').exists()).toBe(false);
     await setField(wrapper, "wizard-name", "第一轮验证");
     await setField(wrapper, "wizard-queries", "蓝牙耳机\n机械键盘,数码,100");
     await wrapper.find('[data-test="wizard-next"]').trigger("click");
@@ -542,7 +533,7 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
       if (url === "/api/eval/rounds/evr-0/judgments") {
         return { body: { items: baselineRoundDetail().judgments } };
       }
-      if (url === "/api/eval/projects/proj-1" && method === "GET") {
+      if (url === "/api/eval/projects/proj-1/config" && method === "GET") {
         return { body: projectFixture };
       }
       if (url === "/api/eval/projects/proj-1/rounds") {
@@ -758,8 +749,24 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
 
     const fetchMock = installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/eval/projects" && method === "GET") {
-        return { body: { items: [projectFixture] } };
+      if (url.startsWith("/api/platform/projects")) {
+        return {
+          body: {
+            items: [
+              {
+                id: "proj-1",
+                tenant_id: "tenant-1",
+                slug: "main-search",
+                name: "电商主搜相关性评测",
+                status: "active",
+                is_default: true,
+              },
+            ],
+          },
+        };
+      }
+      if (url.startsWith("/api/eval/gates") && method === "GET" && !url.includes("/gate-")) {
+        return { body: { items: gates } };
       }
       if (url === "/api/eval/projects/proj-1/rounds") {
         return { body: { items: [baselineRoundFixture, roundFixture] } };
@@ -804,10 +811,10 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     expect(wrapper.text()).toContain("不确定");
     expect(wrapper.text()).toContain("rp-main-v2");
 
+    expect(wrapper.find('[data-test="gates-project-filter"]').exists()).toBe(false);
     await wrapper.find('[data-test="gate-create"]').trigger("click");
     await flushPromises();
-    await setField(wrapper, "gate-form-project", "proj-1");
-    await flushPromises();
+    expect(wrapper.find('[data-test="gate-form-project"]').exists()).toBe(false);
     await setField(wrapper, "gate-form-mode", "hybrid_async");
     await setField(wrapper, "gate-form-baseline", "evr-0");
     await setField(wrapper, "gate-form-ruleset-id", "rs_main");

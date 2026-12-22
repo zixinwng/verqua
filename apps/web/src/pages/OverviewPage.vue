@@ -51,7 +51,7 @@ const EMPTY_OVERVIEW: OverviewData = {
 };
 
 const MODULE_ROUTES: Record<EnabledModule, string> = {
-  eval: "/eval/projects",
+  eval: "/eval/rounds",
   cases: "/cases/clusters",
   rules: "/rules/rulesets",
   experiments: "/experiments/list",
@@ -82,6 +82,7 @@ const loader = async (): Promise<OverviewData> => {
     overviewScope.value === "project" && projectStore.activeProjectId
       ? projectStore.activeProjectId
       : undefined;
+  const scopeQuery = scopedProjectId ? { project_id: scopedProjectId } : {};
 
   const [
     gates,
@@ -93,14 +94,14 @@ const loader = async (): Promise<OverviewData> => {
     alerts,
     clusters,
   ] = await Promise.all([
-    canEval ? evalApi.listGates() : Promise.resolve([] as EvalGateRun[]),
-    canCases ? casesApi.listCases({ status: "open", limit: 500 }) : Promise.resolve([]),
-    canRules ? rulesApi.listRulesets(scopedProjectId ? { project_id: scopedProjectId } : {}) : Promise.resolve([]),
-    canRules ? rulesApi.listAiSuggestions() : Promise.resolve([]),
-    canRules ? rulesApi.listAutopilotRuns() : Promise.resolve([]),
-    canExperiments ? experimentsApi.listExperiments(scopedProjectId ? { project_id: scopedProjectId } : {}) : Promise.resolve([]),
-    canExperiments ? experimentsApi.listAlerts() : Promise.resolve([]),
-    canCases ? casesApi.listClusters(scopedProjectId ? { project_id: scopedProjectId } : {}) : Promise.resolve([]),
+    canEval ? evalApi.listGates(scopeQuery) : Promise.resolve([] as EvalGateRun[]),
+    canCases ? casesApi.listCases({ status: "open", limit: 500, ...scopeQuery }) : Promise.resolve([]),
+    canRules ? rulesApi.listRulesets(scopeQuery) : Promise.resolve([]),
+    canRules ? rulesApi.listAiSuggestions(scopeQuery) : Promise.resolve([]),
+    canRules ? rulesApi.listAutopilotRuns(scopeQuery) : Promise.resolve([]),
+    canExperiments ? experimentsApi.listExperiments(scopeQuery) : Promise.resolve([]),
+    canExperiments ? experimentsApi.listAlerts(scopeQuery) : Promise.resolve([]),
+    canCases ? casesApi.listClusters(scopeQuery) : Promise.resolve([]),
   ]);
 
   const gate = latestGate(gates);
@@ -147,7 +148,7 @@ const { data, loading, error, run } = useAsyncData(loader, EMPTY_OVERVIEW);
 
 const quickLinks = computed(() => {
   const links: Array<{ module: EnabledModule; to: string; label: string }> = [
-    { module: "eval", to: "/eval/projects", label: t("overview.health.quickEval") },
+    { module: "eval", to: "/eval/rounds", label: t("overview.health.quickEval") },
     { module: "cases", to: "/cases/clusters", label: t("overview.health.quickCases") },
     { module: "rules", to: "/rules/rulesets", label: t("overview.health.quickRules") },
     { module: "experiments", to: "/experiments/list", label: t("overview.health.quickExperiments") },

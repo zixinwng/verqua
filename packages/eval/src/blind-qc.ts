@@ -105,6 +105,13 @@ export async function buildBlindPairs(
   if (!round) throw new EvalError(404, "not_found");
   const baseline = await getRoundRow(db, tenantId, baselineRoundId);
   if (!baseline) throw new EvalError(404, "baseline_not_found");
+  if (round.project_id !== baseline.project_id) {
+    throw new EvalError(
+      400,
+      "cross_project_operation_forbidden",
+      "baseline round belongs to another project",
+    );
+  }
 
   const loadQueries = async (targetRoundId: string) => {
     const rows = await db.all<EvalQueryRow>(

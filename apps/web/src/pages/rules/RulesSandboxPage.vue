@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElButton, ElMessage } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import {
@@ -25,9 +25,19 @@ const route = useRoute();
 const projectStore = useProjectStore();
 const sandboxEnv = ref<"primary" | "staging">("primary");
 
-const rulesetsState = useAsyncData(() => rulesApi.listRulesets(), [] as RuleSet[]);
+const rulesetsState = useAsyncData(
+  () =>
+    rulesApi.listRulesets(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  [] as RuleSet[],
+);
 const clustersState = useAsyncData(
-  () => casesApi.listClusters({ limit: 100 }),
+  () =>
+    casesApi.listClusters({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      limit: 100,
+    }),
   [] as CaseCluster[],
 );
 
@@ -169,7 +179,9 @@ async function generateSuggestion() {
   }
   generating.value = true;
   try {
-    const body: Record<string, unknown> = {};
+    const body: Record<string, unknown> = {
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+    };
     if (aiClusterId.value) body.source_cluster_id = aiClusterId.value;
     if (aiQuery.value.trim()) body.query = aiQuery.value.trim();
     else if (aiDescription.value.trim()) body.query = aiDescription.value.trim();
@@ -457,7 +469,20 @@ function conflictSeverityLabel(severity: string): string {
     : t("rules.sandbox.conflictWarning");
 }
 
-onMounted(loadBase);
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    liveRulesetId.value = "";
+    aiRulesetId.value = "";
+    if (!routeClusterId) aiClusterId.value = "";
+    void loadBase();
+  },
+);
+
+onMounted(async () => {
+  if (!projectStore.loaded) await projectStore.load();
+  await loadBase();
+});
 </script>
 
 <template>

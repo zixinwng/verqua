@@ -9,7 +9,15 @@ import { createApi } from "../src/index.js";
 import { TEST_ENCRYPTION_KEY, TEST_SESSION_SECRET, seedTenant } from "./helpers.js";
 
 async function seedLowScoreRound(api: Awaited<ReturnType<typeof createApi>>, tenantId: string) {
-  const project = await createProject(api.db, { tenantId, name: "Wave6A" });
+  const at = "2026-12-15T00:00:00.000Z";
+  await api.db.run(
+    `INSERT INTO projects
+      (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
+       field_mapping_json, status, is_default, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ["proj_wave6a", tenantId, "wave6a", "Wave6A", null, null, null, "{}", "active", true, at, at],
+  );
+  const project = await createProject(api.db, { tenantId, projectId: "proj_wave6a" });
   const round = await createRound(api.db, tenantId, project.id, {
     name: "Low score round",
     queries: [
