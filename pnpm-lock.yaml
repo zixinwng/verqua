@@ -38,6 +38,9 @@ importers:
       '@verqua/rules':
         specifier: workspace:*
         version: link:../../packages/rules
+      '@verqua/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
       '@verqua/shared':
         specifier: workspace:*
         version: link:../../packages/shared

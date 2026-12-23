@@ -13,6 +13,7 @@ import {
 } from "@verqua/platform";
 import { RulesService, createRulesRoutes } from "@verqua/rules";
 import { createGateReplayResolver } from "./gate-replay.js";
+import { buildPipelineOverview } from "./pipeline-overview.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -130,6 +131,14 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     eventBus: bus,
     service: rulesService,
+    pipelineOverview: (tenantId, projectId) =>
+      buildPipelineOverview({
+        db: deps.db,
+        tenantId,
+        projectId,
+        rulesService,
+        ...(deps.now ? { now: deps.now() } : {}),
+      }),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });

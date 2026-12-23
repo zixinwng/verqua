@@ -5,6 +5,10 @@ import {
   rulesApi,
   type PipelineCatalogResponse,
   type PipelineDefinition,
+  type PipelineOverviewBranch,
+  type PipelineOverviewPipeline,
+  type PipelineOverviewResponse,
+  type PipelineOverviewStage,
   type PipelineProfile,
   type PipelineStageDefinition,
   type PipelineStageKind,
@@ -43,6 +47,15 @@ const EMPTY_CATALOG: PipelineCatalogResponse = {
   rule_hook_for_type: {} as Record<RuleType, string>,
   provider_slots: [],
   config_source: "gateway_yaml",
+};
+
+const EMPTY_OVERVIEW: PipelineOverviewResponse = {
+  project_id: "",
+  generated_at: "",
+  active_ruleset_version: null,
+  layers: [],
+  branches: [],
+  pipelines: [],
 };
 
 interface TunableDraft {
@@ -89,6 +102,13 @@ const profilesState = useAsyncData(
     ),
   [] as PipelineProfile[],
 );
+const overviewState = useAsyncData(
+  () =>
+    rulesApi.getPipelineOverview(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  EMPTY_OVERVIEW,
+);
 
 const activeRuleset = ref<RuleSet | null>(null);
 const rules = ref<RuleItem[]>([]);
@@ -109,6 +129,18 @@ const editorBusy = ref(false);
 const newStageKind = ref<PipelineStageKind>("recall");
 
 const catalog = computed(() => catalogState.data.value);
+const overview = computed<PipelineOverviewResponse>(() => {
+  const raw = overviewState.data.value as Partial<PipelineOverviewResponse> | null;
+  return {
+    project_id: typeof raw?.project_id === "string" ? raw.project_id : "",
+    generated_at: typeof raw?.generated_at === "string" ? raw.generated_at : "",
+    active_ruleset_version:
+      typeof raw?.active_ruleset_version === "string" ? raw.active_ruleset_version : null,
+    layers: Array.isArray(raw?.layers) ? raw.layers : [],
+    branches: Array.isArray(raw?.branches) ? raw.branches : [],
+    pipelines: Array.isArray(raw?.pipelines) ? raw.pipelines : [],
+  };
+});
 const profiles = computed(() => profilesState.data.value);
 const selectedProfile = computed(
   () => profiles.value.find((profile) => profile.id === selectedProfileId.value) ?? null,
@@ -145,6 +177,69 @@ function hookForType(type: string): string {
 
 function rulesForHook(hook: string): RuleItem[] {
   return rules.value.filter((rule) => hookForType(rule.type) === hook);
+}
+
+function overviewPipeline(slug: string): PipelineOverviewPipeline | null {
+  return overview.value.pipelines.find((pipeline) => pipeline.slug === slug) ?? null;
+}
+
+function branchStages(branch: PipelineOverviewBranch): PipelineOverviewStage[] {
+  return overviewPipeline(branch.pipeline_profile)?.stages ?? [];
+}
+
+function branchStageRules(
+  stage: PipelineOverviewStage,
+  branch: PipelineOverviewBranch,
+): PipelineOverviewStage["rules"] {
+  if (!branch.ruleset_version) return [];
+  return stage.rules.filter((group) => group.ruleset_version === branch.ruleset_version);
+}
+
+function skippedRulesForBranch(branch: PipelineOverviewBranch) {
+  if (!branch.ruleset_version) return [];
+  const pipeline = overviewPipeline(branch.pipeline_profile);
+  return (pipeline?.skipped_hooks ?? []).filter(
+    (group) => group.ruleset_version === branch.ruleset_version,
+  );
+}
+
+function variantRoleLabel(branch: PipelineOverviewBranch): string {
+  return branch.is_control
+    ? t("rules.pipeline.flow.controlGroup")
+    : t("rules.pipeline.flow.treatmentGroup");
+}
+
+function branchRulesetSourceLabel(branch: PipelineOverviewBranch): string {
+  const key = `rules.pipeline.flow.rulesetSource.${branch.ruleset_source}`;
+  const translated = t(key);
+  return translated === key ? branch.ruleset_source : translated;
+}
+
+function pipelineOriginLabel(branch: PipelineOverviewBranch): string {
+  if (branch.pipeline_origin === "system_preset") {
+    return t("rules.pipeline.flow.originSystemPreset");
+  }
+  return branch.pipeline_profile === "default"
+    ? t("rules.pipeline.flow.originOverride")
+    : t("rules.pipeline.flow.originControlPlane");
+}
+
+function pipelineStatusLabel(pipeline: PipelineOverviewPipeline): string {
+  if (pipeline.origin === "draft_only") return t("rules.pipeline.flow.originDraftOnly");
+  if (pipeline.overrides_system_default) return t("rules.pipeline.flow.originOverride");
+  if (pipeline.origin === "system_preset") return t("rules.pipeline.flow.originSystemPreset");
+  return t("rules.pipeline.flow.originControlPlane");
+}
+
+function pipelineStatusTone(pipeline: PipelineOverviewPipeline): StatusTone {
+  if (pipeline.origin === "draft_only") return "warning";
+  if (pipeline.origin === "system_preset") return "info";
+  return "accent";
+}
+
+function branchSegmentClass(branch: PipelineOverviewBranch): string {
+  if (branch.source === "default") return "is-default";
+  return branch.pipeline_origin === "control_plane" ? "is-custom" : "is-experiment";
 }
 
 function ruleCountForHook(hook: string): number {
@@ -190,7 +285,12 @@ async function loadVersions(profileId: string) {
 
 async function loadAll() {
   actionError.value = "";
-  await Promise.all([catalogState.run(), rulesetsState.run(), profilesState.run()]);
+  await Promise.all([
+    catalogState.run(),
+    rulesetsState.run(),
+    profilesState.run(),
+    overviewState.run(),
+  ]);
   const sets = rulesetsState.data.value;
   const target = sets.find((entry) => entry.active_ruleset_version) ?? sets[0] ?? null;
   await loadRules(target);
@@ -440,7 +540,7 @@ function buildStagesPayload(
 }
 
 async function refreshAfterMutation(profileId: string) {
-  await profilesState.run();
+  await Promise.all([profilesState.run(), overviewState.run()]);
   selectedProfileId.value = profileId;
   await loadVersions(profileId);
 }
@@ -626,6 +726,183 @@ onMounted(loadAll);
     <p v-if="actionNotice" class="sl-banner sl-banner--success" data-test="pipeline-action-notice">
       {{ actionNotice }}
     </p>
+
+    <section
+      v-if="overview.layers.length > 0"
+      class="sl-card sl-stack"
+      data-test="pipeline-flow-overview"
+    >
+      <div>
+        <h2 class="sl-card__title">{{ t("rules.pipeline.flow.title") }}</h2>
+        <p class="sl-card__description">{{ t("rules.pipeline.flow.hint") }}</p>
+      </div>
+      <div
+        v-for="layer in overview.layers"
+        :key="layer.layer_id"
+        class="sl-stack"
+        style="gap: 8px"
+        :data-test="`pipeline-flow-layer-${layer.layer_id}`"
+      >
+        <div class="sl-inline" style="flex-wrap: wrap; gap: 8px">
+          <strong>{{ t("rules.pipeline.flow.layerLabel", { name: layer.layer_name }) }}</strong>
+          <span class="sl-field__hint">{{ t("rules.pipeline.flow.layerTraffic") }}</span>
+        </div>
+        <div class="pipeline-flow-bar" data-test="pipeline-flow-distribution-bar">
+          <div
+            v-for="branch in layer.branches"
+            :key="branch.branch_id"
+            class="pipeline-flow-bar__segment"
+            :class="branchSegmentClass(branch)"
+            :style="{ width: `${Math.max(4, branch.share_pct)}%` }"
+            :data-test="`flow-segment-${branch.branch_id}`"
+            :title="`${branch.share_pct}%`"
+          >
+            <span>{{ branch.share_pct }}%</span>
+          </div>
+        </div>
+        <div
+          v-for="branch in layer.branches"
+          :key="branch.branch_id"
+          class="pipeline-flow-row"
+          :data-test="`pipeline-flow-branch-${branch.branch_id}`"
+        >
+          <div class="pipeline-flow-source">
+            <div class="sl-inline" style="flex-wrap: wrap; gap: 6px">
+              <StatusBadge
+                :label="`${branch.share_pct}%`"
+                :tone="branch.source === 'default' ? 'info' : 'accent'"
+              />
+              <strong>
+                {{
+                  branch.source === "default"
+                    ? t("rules.pipeline.flow.defaultTraffic")
+                    : branch.experiment_name
+                }}
+              </strong>
+              <StatusBadge
+                v-if="branch.source === 'experiment'"
+                :label="variantRoleLabel(branch)"
+                :tone="branch.is_control ? 'info' : 'accent'"
+              />
+            </div>
+            <div v-if="branch.source === 'experiment'" class="sl-field__hint">
+              {{ t("rules.pipeline.flow.variantLine", {
+                key: branch.variant_key ?? "—",
+                name: branch.variant_name ?? "—",
+                role: variantRoleLabel(branch),
+              }) }}
+            </div>
+            <div class="sl-field__hint">
+              {{ t("rules.pipeline.flow.rulesetLine", {
+                version: branch.ruleset_version ?? t("rules.pipeline.flow.noRuleset"),
+                count: branch.ruleset_rule_count,
+                source: branchRulesetSourceLabel(branch),
+              }) }}
+            </div>
+            <div v-if="branch.fallback_reason" class="sl-form-error">
+              {{ branch.fallback_reason }}
+            </div>
+          </div>
+          <div class="pipeline-flow-arrow" aria-hidden="true">→</div>
+          <div class="pipeline-flow-target">
+            <div class="sl-inline" style="flex-wrap: wrap; gap: 6px">
+              <StatusBadge
+                :label="pipelineOriginLabel(branch)"
+                :tone="branch.pipeline_origin === 'system_preset' ? 'info' : 'accent'"
+              />
+              <strong>{{ branch.pipeline_profile }}</strong>
+              <code>{{ branch.pipeline_version }}</code>
+              <span class="sl-field__hint">{{ branch.pipeline_name }}</span>
+              <span v-if="branch.requested_profile" class="sl-field__hint">
+                {{ t("rules.pipeline.flow.requestedProfile", { profile: branch.requested_profile }) }}
+              </span>
+            </div>
+            <div class="pipeline-flow-stages">
+              <template v-for="(stage, stageIndex) in branchStages(branch)" :key="stage.stage_id">
+                <div
+                  class="pipeline-flow-stage"
+                  :class="{ 'is-hook': stage.kind === 'rule_hook' }"
+                  :data-test="`flow-branch-stage-${branch.branch_id}-${stage.stage_id}`"
+                >
+                  <div class="sl-inline" style="flex-wrap: wrap; gap: 4px">
+                    <StatusBadge :label="kindLabel(stage.kind)" :tone="kindTone(stage.kind)" />
+                    <strong>{{ stage.stage_id }}</strong>
+                  </div>
+                  <div v-if="stage.provider" class="sl-field__hint">
+                    {{ t("rules.pipeline.stageProvider") }}: {{ providerLabel(stage.provider) }}
+                  </div>
+                  <div v-if="stage.hook" class="sl-field__hint">
+                    {{ hookLabel(stage.hook) }}
+                  </div>
+                  <div
+                    v-for="group in branchStageRules(stage, branch)"
+                    :key="group.ruleset_version"
+                    class="pipeline-flow-rule-group"
+                  >
+                    <div
+                      v-for="rule in group.rules"
+                      :key="rule.rule_id"
+                      class="pipeline-flow-rule"
+                      :data-test="`flow-rule-${branch.branch_id}-${stage.stage_id}-${rule.rule_id}`"
+                    >
+                      <StatusBadge :label="ruleTypeLabel(rule.type)" tone="info" />
+                      <span class="sl-field__hint">
+                        {{ rule.match_mode }} {{ rule.match_pattern || "*" }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <span
+                  v-if="stageIndex < branchStages(branch).length - 1"
+                  class="pipeline-flow-stage-arrow"
+                  aria-hidden="true"
+                >
+                  →
+                </span>
+              </template>
+            </div>
+            <div
+              v-if="skippedRulesForBranch(branch).length > 0"
+              class="sl-field__hint"
+              data-test="pipeline-flow-skipped"
+            >
+              <strong>{{ t("rules.pipeline.flow.skippedHooks") }}：</strong>
+              <span
+                v-for="group in skippedRulesForBranch(branch)"
+                :key="`${group.hook}-${group.ruleset_version}`"
+              >
+                {{ hookLabel(group.hook) }} ·
+                {{ group.rules.map((rule) => ruleTypeLabel(rule.type)).join(" / ") }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div v-if="overview.pipelines.length > 0" class="sl-stack" data-test="pipeline-status-list">
+        <h3 class="sl-card__title">{{ t("rules.pipeline.flow.statusTitle") }}</h3>
+        <div
+          v-for="pipeline in overview.pipelines"
+          :key="pipeline.slug"
+          class="sl-inline"
+          style="flex-wrap: wrap; gap: 8px"
+          :data-test="`pipeline-status-${pipeline.slug}`"
+        >
+          <StatusBadge
+            :label="pipelineStatusLabel(pipeline)"
+            :tone="pipelineStatusTone(pipeline)"
+          />
+          <strong>{{ pipeline.slug }}</strong>
+          <code>{{ pipeline.pipeline_version }}</code>
+          <span class="sl-field__hint">{{ pipeline.name }}</span>
+          <span class="sl-field__hint">
+            {{ t("rules.pipeline.flow.referenced", {
+              count: pipeline.referenced_branches,
+              share: pipeline.referenced_share_pct,
+            }) }}
+          </span>
+        </div>
+      </div>
+    </section>
 
     <ErrorState
       v-if="catalogState.error.value"
@@ -1199,3 +1476,123 @@ onMounted(loadAll);
     </template>
   </div>
 </template>
+
+<style scoped>
+.pipeline-flow-bar {
+  display: flex;
+  width: 100%;
+  min-height: 32px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+
+.pipeline-flow-bar__segment {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  border-right: 1px solid var(--surface);
+}
+
+.pipeline-flow-bar__segment:last-child {
+  border-right: none;
+}
+
+.pipeline-flow-bar__segment.is-experiment {
+  background: var(--accent-fill);
+}
+
+.pipeline-flow-bar__segment.is-custom {
+  background: var(--signal);
+}
+
+.pipeline-flow-bar__segment.is-default {
+  background: var(--info);
+}
+
+.pipeline-flow-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.9fr) auto minmax(0, 2.4fr);
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.pipeline-flow-source,
+.pipeline-flow-target {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pipeline-flow-arrow {
+  font-size: 22px;
+  color: var(--accent);
+  line-height: 1;
+}
+
+.pipeline-flow-stages {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.pipeline-flow-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 152px;
+  max-width: 240px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.pipeline-flow-stage.is-hook {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.pipeline-flow-stage-arrow {
+  align-self: center;
+  color: var(--text-faint);
+}
+
+.pipeline-flow-rule-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pipeline-flow-rule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+@media (max-width: 960px) {
+  .pipeline-flow-row {
+    grid-template-columns: 1fr;
+  }
+
+  .pipeline-flow-arrow {
+    transform: rotate(90deg);
+    align-self: start;
+  }
+}
+</style>

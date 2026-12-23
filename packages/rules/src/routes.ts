@@ -28,6 +28,10 @@ import type { RuleSource as RuleSourceType } from "./rules/compiler.js";
 
 export interface RulesRoutesDeps extends RulesRouteDeps {
   service?: RulesService;
+  pipelineOverview?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<import("./pipeline-overview.js").PipelineOverviewResponse>;
 }
 
 async function readJson(c: Context<PlatformEnv>): Promise<Record<string, unknown>> {
@@ -105,6 +109,22 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   /* ----------------------------- Rulesets ----------------------------- */
 
   app.get("/pipeline/catalog", (c) => c.json(buildPipelineCatalog()));
+
+  app.get("/pipeline/overview", async (c) => {
+    if (!deps.pipelineOverview) {
+      return c.json(
+        { error: "pipeline_overview_unavailable", message: "pipeline overview provider is not configured" },
+        503,
+      );
+    }
+    const projectId = c.req.query("project_id");
+    return c.json(
+      await deps.pipelineOverview(
+        tenantIdOf(c),
+        projectId && projectId.trim() !== "" ? projectId : undefined,
+      ),
+    );
+  });
 
   app.get("/pipeline/profiles", async (c) => {
     const items = await listPipelineProfiles(service.runtime, tenantIdOf(c), {

@@ -26,6 +26,7 @@
     "@verqua/experiments": "workspace:*",
     "@verqua/platform": "workspace:*",
     "@verqua/rules": "workspace:*",
+    "@verqua/runtime": "workspace:*",
     "@verqua/shared": "workspace:*",
     "hono": "^5.0.2"
   }

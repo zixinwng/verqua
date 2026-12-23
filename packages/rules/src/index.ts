@@ -18,6 +18,7 @@ export * from "./autopilot/store.js";
 export * from "./autopilot/pipeline.js";
 export * from "./events.js";
 export * from "./pipeline-catalog.js";
+export * from "./pipeline-overview.js";
 export * from "./pipelines.js";
 export * from "./service.js";
 export * from "./routes.js";

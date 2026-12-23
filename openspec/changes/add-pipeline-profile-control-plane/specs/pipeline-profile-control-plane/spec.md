@@ -48,6 +48,32 @@ The Web console `/rules/pipeline` page SHALL let users create and edit profiles 
 - **WHEN** an operator opens the pipeline page for a project with an active ruleset containing a `pin` rule
 - **THEN** the `finalize` hook row lists that matched rule (or its readable type/match) and the ruleset detail links to `/rules/pipeline`
 
+### Requirement: Pipeline Traffic Overview Read Model
+`GET /rules/pipeline/overview` SHALL return per-layer traffic branches computed from running experiments' ranges and variant weights plus default residual traffic, resolving each branch's effective pipeline/version/ruleset via runtime fallback semantics and exposing per-hook rule penetration (and skipped hooks) for every pipeline.
+
+#### Scenario: Branch maps experiment variant and traffic share to a custom pipeline
+- **WHEN** a running experiment has a treatment variant with 50% sub-range and `algorithm_params.pipeline.profile` targeting a published control-plane profile
+- **THEN** the overview returns a 50% treatment branch pointing at that profile/version with its variant ruleset and hook rule distribution
+
+#### Scenario: Unknown requested profile falls back to default
+- **WHEN** a running variant requests a profile slug with no active control-plane version
+- **THEN** the branch effective pipeline is the default profile/version and `fallback_reason` records the requested profile and fallback
+
+#### Scenario: Remaining layer traffic enters the default pipeline
+- **WHEN** running experiments in a layer cover 60% of bucket ranges
+- **THEN** the layer includes a default-source branch with 40% share using the active ruleset version
+
+### Requirement: Pipeline Flow Visualization and Profile Status
+The `/rules/pipeline` page SHALL render the traffic overview as a flow board: per-layer distribution bar, experiment/variant/group source cards with ruleset version and share, arrow-connected resolved pipeline stage chains with hook rules for that branch's ruleset version and skipped-hook warnings, plus a pipeline status strip distinguishing 系统预设, 自定义, 覆盖系统默认 and 草稿未生效.
+
+#### Scenario: Flow board shows experiment-to-pipeline and rule penetration
+- **WHEN** the overview contains an experiment branch bound to a custom profile and a default branch
+- **THEN** the page shows both bar segments, the experiment name/group and profile/version, and the matched rule badges inside each hook stage or a skipped-hook warning
+
+#### Scenario: Pipeline status strip separates preset and custom profiles
+- **WHEN** the overview includes the built-in default pipeline and an active custom pipeline
+- **THEN** their status badges read 系统预设 and 自定义 with referenced branch counts and configured share percentages
+
 ### Requirement: Dual-Dialect Schema Parity and Regression Safety
 Pipeline persistence tables MUST exist with equivalent columns, types, constraints and indexes in SQLite/D1 and PostgreSQL baseline migrations and inline migration SQL, verified by `pnpm build:pg`. Existing pipeline golden vectors, runtime behavior without delivered profiles and ruleset/blocklist envelopes MUST remain valid.
 

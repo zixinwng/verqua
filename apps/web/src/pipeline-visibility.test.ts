@@ -269,6 +269,200 @@ describe("pipeline visibility in the intervention console", () => {
     expect(wrapper.find('[data-test="pipeline-hook-finalize"]').text()).toContain("置顶固定");
   });
 
+  it("renders the traffic-to-pipeline flow board with experiments, hook rules and skipped hooks", async () => {
+    const overview = {
+      project_id: "proj_demo_main",
+      generated_at: "2026-12-23T00:00:00.000Z",
+      active_ruleset_version: "rp-main-v1",
+      layers: [
+        {
+          layer_id: "layer-1",
+          layer_name: "主搜实验层",
+          branches: [
+            {
+              branch_id: "exp:exp1:treatment",
+              layer_id: "layer-1",
+              layer_name: "主搜实验层",
+              source: "experiment",
+              experiment_id: "exp1",
+              experiment_name: "同义词实验",
+              experiment_status: "running",
+              variant_key: "treatment",
+              variant_name: "实验组",
+              is_control: false,
+              share_pct: 30,
+              requested_profile: "rerank-v2",
+              pipeline_profile: "rerank-v2",
+              pipeline_version: "pl-rerank-v2-v1",
+              pipeline_name: "重排实验管线",
+              pipeline_origin: "control_plane",
+              fallback_reason: null,
+              ruleset_version: "rp-main-v2",
+              ruleset_source: "variant",
+              ruleset_rule_count: 2,
+            },
+            {
+              branch_id: "default:layer-1",
+              layer_id: "layer-1",
+              layer_name: "主搜实验层",
+              source: "default",
+              experiment_id: null,
+              experiment_name: null,
+              experiment_status: null,
+              variant_key: null,
+              variant_name: null,
+              is_control: null,
+              share_pct: 70,
+              requested_profile: null,
+              pipeline_profile: "default",
+              pipeline_version: "pl-default-v1",
+              pipeline_name: "Default pipeline",
+              pipeline_origin: "system_preset",
+              fallback_reason: null,
+              ruleset_version: "rp-main-v1",
+              ruleset_source: "active_ruleset",
+              ruleset_rule_count: 1,
+            },
+          ],
+        },
+      ],
+      branches: [],
+      pipelines: [
+        {
+          slug: "default",
+          name: "Default pipeline",
+          origin: "system_preset",
+          is_system_preset: true,
+          overrides_system_default: false,
+          pipeline_version: "pl-default-v1",
+          active_version: null,
+          draft_version: null,
+          stages: [
+            {
+              stage_id: "query_rules",
+              kind: "rule_hook",
+              hook: "pre_recall",
+              rules: [
+                {
+                  ruleset_version: "rp-main-v1",
+                  rules: [
+                    {
+                      rule_id: "r-syn",
+                      type: "synonym",
+                      match_mode: "contains",
+                      match_pattern: "耳机",
+                      priority: 100,
+                      group_name: null,
+                    },
+                  ],
+                },
+              ],
+            },
+            { stage_id: "primary_recall", kind: "recall", provider: "adapter", rules: [] },
+            { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize", rules: [] },
+          ],
+          skipped_hooks: [],
+          referenced_branches: 1,
+          referenced_share_pct: 70,
+        },
+        {
+          slug: "rerank-v2",
+          name: "重排实验管线",
+          origin: "control_plane",
+          is_system_preset: false,
+          overrides_system_default: false,
+          pipeline_version: "pl-rerank-v2-v1",
+          active_version: "pl-rerank-v2-v1",
+          draft_version: "pl-rerank-v2-v2",
+          stages: [
+            { stage_id: "recall", kind: "recall", provider: "adapter", rules: [] },
+            {
+              stage_id: "score_rules",
+              kind: "rule_hook",
+              hook: "score_adjust",
+              rules: [
+                {
+                  ruleset_version: "rp-main-v2",
+                  rules: [
+                    {
+                      rule_id: "r-boost",
+                      type: "boost",
+                      match_mode: "contains",
+                      match_pattern: "耳机",
+                      priority: 100,
+                      group_name: null,
+                    },
+                  ],
+                },
+              ],
+            },
+            { stage_id: "rerank", kind: "rerank", provider: "model_rerank", rules: [] },
+          ],
+          skipped_hooks: [
+            {
+              hook: "finalize",
+              ruleset_version: "rp-main-v2",
+              rules: [
+                {
+                  rule_id: "r-pin",
+                  type: "pin",
+                  match_mode: "any",
+                  match_pattern: "",
+                  priority: 100,
+                  group_name: null,
+                },
+              ],
+            },
+          ],
+          referenced_branches: 1,
+          referenced_share_pct: 30,
+        },
+      ],
+    };
+    installFetchMock((url) => {
+      if (url === "/api/rules/pipeline/catalog") return { body: catalog };
+      if (url === "/api/rules/pipeline/overview?project_id=proj_demo_main") {
+        return { body: overview };
+      }
+      if (url.startsWith("/api/rules/pipeline/profiles")) return { body: { items: [] } };
+      if (url.startsWith("/api/rules/rulesets?") || url === "/api/rules/rulesets") {
+        return { body: { items: [] } };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/rules/pipeline");
+    await flushPromises();
+
+    const flow = wrapper.find('[data-test="pipeline-flow-overview"]');
+    expect(flow.exists()).toBe(true);
+    expect(flow.text()).toContain("主搜实验层");
+    expect(wrapper.find('[data-test="flow-segment-exp:exp1:treatment"]').text()).toBe("30%");
+    expect(wrapper.find('[data-test="flow-segment-default:layer-1"]').text()).toBe("70%");
+    const customBranch = wrapper.find('[data-test="pipeline-flow-branch-exp:exp1:treatment"]');
+    expect(customBranch.text()).toContain("同义词实验");
+    expect(customBranch.text()).toContain("实验组");
+    expect(customBranch.text()).toContain("rerank-v2");
+    expect(customBranch.text()).toContain("pl-rerank-v2-v1");
+    expect(customBranch.text()).toContain("自定义");
+    expect(customBranch.text()).toContain("自定义");
+    expect(
+      wrapper.find('[data-test="flow-rule-exp:exp1:treatment-score_rules-r-boost"]').text(),
+    ).toContain("加权提升");
+    expect(customBranch.find('[data-test="pipeline-flow-skipped"]').text()).toContain(
+      "收尾置顶",
+    );
+    const defaultBranch = wrapper.find('[data-test="pipeline-flow-branch-default:layer-1"]');
+    expect(defaultBranch.text()).toContain("默认流量");
+    expect(defaultBranch.text()).toContain("系统预设");
+    expect(
+      wrapper.find('[data-test="flow-rule-default:layer-1-query_rules-r-syn"]').text(),
+    ).toContain("同义词");
+    expect(wrapper.find('[data-test="pipeline-status-rerank-v2"]').text()).toContain(
+      "1 个流量分支 · 30% 配置流量",
+    );
+  });
+
   it("shows rule hook badges and readable conditions in the ruleset drawer", async () => {
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";

@@ -127,6 +127,18 @@ keeping their domain boundaries explicit.
   no DB) returns the built-in `DEFAULT_PIPELINE` profile, hook mapping, stage kinds
   and provider slots, powering the `/rules/pipeline` "阶段管线" page with active-project
   rule counts grouped by hook. Custom profiles/providers remain gateway YAML config.
+- Pipeline traffic overview: `apps/api/src/pipeline-overview.ts` composes rules
+  profiles/releases/rules with experiments layers/ranges/variants and runtime
+  resolution to back `GET /rules/pipeline/overview` (injected provider on rules
+  routes; auth + rules module). It returns per-layer traffic branches (running
+  experiments: variant `(sub_end - sub_start) / 100` share, default residual from
+  uncovered experiment ranges), branch effective pipeline/version via
+  `resolvePipelineForAssignment` (unknown/unpublished requested profiles fall back
+  to default with reason), and per-pipeline hook rule penetration/skipped hooks.
+  `/rules/pipeline` top renders a flow board: distribution bar, experiment/variant →
+  pipeline stage chain with matched rules/skipped warnings, and a status strip for
+  系统预设 / 自定义 / 覆盖系统默认 / 草稿未生效 with referenced branch count/share.
+  Shares are configured plans, not real-time exposure attribution.
 - Experiment creation (`ExperimentsNewPage.vue`) provides structured per-variant
   `pipeline.profile` and dynamic `pipeline.tunables` rows (stage id / key / value with
   number/boolean/string coercion), serialized into `algorithm_params.pipeline` while

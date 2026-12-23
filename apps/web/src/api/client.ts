@@ -51,6 +51,7 @@ import type {
   OutboundWebhook,
   PipelineCatalogResponse,
   PipelineDefinition,
+  PipelineOverviewResponse,
   PipelineProfile,
   PipelineStageDefinition,
   PipelineVersion,
@@ -1088,6 +1089,9 @@ export interface RuleInputBody {
 export const rulesApi = {
   getPipelineCatalog() {
     return apiRequest<PipelineCatalogResponse>("/api/rules/pipeline/catalog");
+  },
+  getPipelineOverview(query: { project_id?: string } = {}) {
+    return apiRequest<PipelineOverviewResponse>("/api/rules/pipeline/overview", { query });
   },
   async listPipelineProfiles(query: { project_id?: string } = {}) {
     return unwrapItems<PipelineProfile>(

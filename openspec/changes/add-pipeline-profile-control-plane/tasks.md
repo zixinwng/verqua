@@ -27,6 +27,13 @@
 - [x] 5.1 Update `openspec/specs/verqua-architecture.md` and `AGENTS.md` with pipeline profile tables/routes/delivery/UI; verify `openspec validate add-pipeline-profile-control-plane --strict`.
 - [x] 5.2 Run full gates: `pnpm build:pg`, `pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm test:e2e:fullstack`; verify no unexpected failures and restart local API/web demo to confirm the editor page loads.
 
+## 6. Traffic-to-Pipeline Overview & Flow Visualization
+
+- [x] 6.1 Implement `apps/api/src/pipeline-overview.ts` composing rules + experiments + runtime resolution and inject provider into `createRulesRoutes`; add `apps/api/test/pipeline-overview.test.ts` covering experiment branches, default residual, custom profile resolution, hook rule penetration, skipped hooks and unknown-profile fallback; verify `pnpm --filter @verqua/api test`.
+- [x] 6.2 Expose `GET /rules/pipeline/overview` auth/module-guarded route and web API types/client; add route tests in rules/api and verify 401 unauthenticated behavior.
+- [x] 6.3 Render flow board in `RulesPipelinePage.vue` (distribution bar, branch source cards, arrows, pipeline stage chains with hook rules/skipped warnings, status strip) with scoped styles and locale keys; add web test in `pipeline-visibility.test.ts` covering branches, 30/70 bar, hook rules and skipped hook.
+- [x] 6.4 Update `openspec/specs/verqua-architecture.md` / `AGENTS.md` for overview read model, flow UI and preset/custom/override/draft status semantics; verify `openspec validate add-pipeline-profile-control-plane --strict`.
+
 ## Workflow follow-up
 
 - After review, archive `add-pipeline-profile-control-plane` and sync specs.
