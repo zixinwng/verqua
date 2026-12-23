@@ -144,6 +144,7 @@ export interface MockRulePilotOptions {
   ruleset: CompiledRuleset;
   blocklist: CompiledBlocklist;
   rulesetFault?: "unreachable" | "invalid" | "500";
+  pipelines?: unknown[];
 }
 
 export interface MockRulePilotState {
@@ -177,6 +178,9 @@ export function createMockRulePilot(options: MockRulePilotOptions): MockRulePilo
     if (url.includes("/v1/delivery/blocklist/active")) {
       state.blocklistRequests += 1;
       return jsonResponse(options.blocklist);
+    }
+    if (url.includes("/v1/delivery/pipelines/active")) {
+      return jsonResponse({ profiles: options.pipelines ?? [] });
     }
     if (url.includes("/v1/delivery/rulesets/active")) {
       return jsonResponse(options.ruleset);

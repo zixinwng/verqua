@@ -128,10 +128,145 @@ describe("pipeline visibility in the intervention console", () => {
     expect(wrapper.find('[data-test="pipeline-stage-query_rules"]').text()).toContain("召回前");
     expect(wrapper.find('[data-test="pipeline-stage-baseline_rank"]').text()).toContain("top_n=20");
     expect(wrapper.find('[data-test="pipeline-hook-pre_recall"]').find('[data-test="pipeline-hook-count"]').text()).toBe("1");
+    expect(wrapper.find('[data-test="pipeline-hook-pre_recall"]').text()).toContain("查询改写");
     expect(wrapper.find('[data-test="pipeline-hook-score_adjust"]').find('[data-test="pipeline-hook-count"]').text()).toBe("1");
     expect(wrapper.find('[data-test="pipeline-hook-finalize"]').text()).toContain("置顶固定");
     expect(wrapper.find('[data-test="pipeline-provider-rank"]').text()).toContain("基线分数排序");
     expect(wrapper.find('[data-test="pipeline-provider-rank"]').text()).toContain("HTTP JSON Provider");
+  });
+
+  it("creates a draft profile, publishes it and shows version history", async () => {
+    let profiles: any[] = [];
+    let versions: any[] = [];
+    let lastPatch: any = null;
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url === "/api/rules/pipeline/catalog") return { body: catalog };
+      if (url.startsWith("/api/rules/pipeline/profiles?") && method === "GET") {
+        return { body: { items: profiles } };
+      }
+      if (url === "/api/rules/pipeline/profiles" && method === "POST" && init.body) {
+        const body = jsonBody(init) as any;
+        const created = {
+          id: "rpp_1",
+          project_id: "proj_demo_main",
+          slug: body.slug,
+          name: body.name ?? body.slug,
+          description: body.description ?? null,
+          active_version: null,
+          draft_version: `pl-${body.slug}-v1`,
+          next_seq: 1,
+          draft: {
+            schema_version: "1.0",
+            pipeline_id: body.slug,
+            pipeline_version: `pl-${body.slug}-v1`,
+            stages: body.stages ?? [],
+          },
+          created_at: "2026-12-23T00:00:00.000Z",
+          updated_at: "2026-12-23T00:00:00.000Z",
+        };
+        profiles = [created];
+        return { body: created, status: 201 };
+      }
+      if (url === "/api/rules/pipeline/profiles/rpp_1" && method === "PATCH" && init.body) {
+        lastPatch = jsonBody(init);
+        profiles = profiles.map((profile) => ({
+          ...profile,
+          name: lastPatch.name ?? profile.name,
+          draft: { ...profile.draft, stages: lastPatch.stages ?? profile.draft.stages },
+        }));
+        return { body: profiles[0] };
+      }
+      if (url === "/api/rules/pipeline/profiles/rpp_1/publish" && method === "POST") {
+        const profile = profiles[0];
+        const version = {
+          id: "rpv_1",
+          profile_id: "rpp_1",
+          project_id: "proj_demo_main",
+          slug: profile.slug,
+          pipeline_version: profile.draft_version,
+          seq: profile.next_seq,
+          status: "active",
+          definition: profile.draft,
+          created_by: "u1",
+          created_at: "2026-12-23T00:00:00.000Z",
+          activated_at: "2026-12-23T00:00:00.000Z",
+        };
+        versions = versions.map((entry) => ({ ...entry, status: "superseded" }));
+        versions = [version, ...versions];
+        profiles = profiles.map((entry) => ({
+          ...entry,
+          active_version: version.pipeline_version,
+          draft_version: `pl-${entry.slug}-v${entry.next_seq + 1}`,
+          next_seq: entry.next_seq + 1,
+        }));
+        return { body: { profile: profiles[0], version }, status: 201 };
+      }
+      if (url === "/api/rules/pipeline/profiles/rpp_1/versions" && method === "GET") {
+        return { body: { items: versions } };
+      }
+      if (url.startsWith("/api/rules/rulesets?") && method === "GET") {
+        return {
+          body: {
+            items: [
+              {
+                id: "rs-1",
+                slug: "main",
+                name: "主搜规则集",
+                active_ruleset_version: "rp-main-v1",
+                next_seq: 1,
+                created_at: "2026-12-15T00:00:00.000Z",
+                updated_at: "2026-12-15T00:00:00.000Z",
+              },
+            ],
+          },
+        };
+      }
+      if (url === "/api/rules/rulesets/rs-1/rules" && method === "GET") {
+        return {
+          body: {
+            items: [
+              { id: "r-pin", type: "pin", match: { mode: "any", pattern: "" }, priority: 10, payload: {} },
+            ],
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/rules/pipeline");
+    await flushPromises();
+
+    await wrapper.find('[data-test="pipeline-create-button"]').trigger("click");
+    expect(wrapper.find('[data-test="pipeline-editor"]').exists()).toBe(true);
+    await field(wrapper, "pipeline-editor-slug").setValue("rerank-v2");
+    await field(wrapper, "pipeline-editor-name").setValue("Rerank V2");
+    await field(wrapper, "pipeline-add-stage-kind").setValue("rerank");
+    await wrapper.find('[data-test="pipeline-add-stage"]').trigger("click");
+    await field(wrapper, "pipeline-editor-stage-id-6").setValue("rerank");
+    await field(wrapper, "pipeline-editor-stage-provider-6").setValue("model_rerank");
+    await field(wrapper, "pipeline-editor-stage-timeout-6").setValue("150");
+    await wrapper.find('[data-test="pipeline-save-draft"]').trigger("click");
+    await flushPromises();
+
+    expect(lastPatch).toBeNull();
+    expect(profiles).toHaveLength(1);
+    expect(profiles[0].draft.stages[6]).toMatchObject({
+      stage_id: "rerank",
+      kind: "rerank",
+      provider: "model_rerank",
+      timeout_ms: 150,
+    });
+    expect(wrapper.find('[data-test="pipeline-editor-notice"]').text()).toContain("草稿已保存");
+
+    await wrapper.find('[data-test="pipeline-editor-publish"]').trigger("click");
+    await flushPromises();
+    expect(profiles[0].active_version).toBe("pl-rerank-v2-v1");
+    expect(wrapper.find('[data-test="pipeline-summary-version"]').text()).toBe("pl-rerank-v2-v1");
+    const versionRow = wrapper.find('[data-test="pipeline-version-pl-rerank-v2-v1"]');
+    expect(versionRow.exists()).toBe(true);
+    expect(versionRow.text()).toContain("生效中");
+    expect(wrapper.find('[data-test="pipeline-hook-finalize"]').text()).toContain("置顶固定");
   });
 
   it("shows rule hook badges and readable conditions in the ruleset drawer", async () => {
@@ -204,6 +339,9 @@ describe("pipeline visibility in the intervention console", () => {
     expect(wrapper.find('[data-test="rule-hook-r1"]').text()).toContain("召回前");
     expect(wrapper.find('[data-test="rule-conditions-r1"]').text()).toContain("device: ios");
     expect(wrapper.find('[data-test="rule-hook-r2"]').text()).toContain("收尾置顶");
+    expect(wrapper.find('[data-test="ruleset-pipeline-hint"]').text()).toContain(
+      "规则类型固定落到管线 Hook",
+    );
   });
 
   it("renders pipeline identity and ordered stage traces in sandbox preview", async () => {

@@ -637,6 +637,9 @@ onMounted(state.run);
         <p v-if="latestReleaseVersion" class="sl-banner sl-banner--success" data-test="ruleset-release-result">
           {{ t("rules.rulesets.releaseCreated", { version: latestReleaseVersion }) }}
         </p>
+        <p class="sl-card__description" data-test="ruleset-pipeline-hint">
+          {{ t("rules.rulesets.hookHint") }}
+        </p>
         <p v-if="detailError" class="sl-form-error" role="alert">{{ detailError }}</p>
 
         <h3 class="sl-card__title">{{ t("rules.rulesets.rulesTitle") }}</h3>

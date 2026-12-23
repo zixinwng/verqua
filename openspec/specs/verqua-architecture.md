@@ -131,6 +131,22 @@ keeping their domain boundaries explicit.
   `pipeline.profile` and dynamic `pipeline.tunables` rows (stage id / key / value with
   number/boolean/string coercion), serialized into `algorithm_params.pipeline` while
   preserving other raw `algorithm_params` keys; incomplete tunable rows block submit.
+- Pipeline profile control plane: `packages/rules/src/pipelines.ts` persists profiles
+  and versions (`rule_pipeline_profiles`, `rule_pipeline_versions`), exposes
+  authenticated `/pipeline/profiles*` CRUD/draft/publish/activate/delete routes and
+  `/delivery/pipelines/active` (scope `delivery:read`, optional `project_id`, ETag/304).
+  Draft saves validate with the runtime pipeline validator and do not affect active
+  delivery until publish; publish creates an immutable `pl-<slug>-v<n>` snapshot and
+  makes it active; activating an older version is rollback.
+- Runtime `RulePilotClient` fetches/caches `/delivery/pipelines/active` with
+  `activeTtlMs` TTL, ETag refresh and fail-open to cached/static profiles; runtime
+  merges delivered profiles over YAML/builtin profiles before resolving
+  `algorithm_params.pipeline`. Gateway `rulepilot.projectId` (defaults from project
+  config) scopes delivery. The `/rules/pipeline` console page edits drafts (stage
+  add/remove/reorder, kind/provider/hook, failure policy, timeout, candidate cap,
+  tunables, config JSON), publishes, deletes, lists versions and activates rollback,
+  and lists active-ruleset matched rules per hook; ruleset detail links to it with a
+  hook-mapping hint.
 
 ## 2. Database Dialects and Table Namespaces
 
@@ -157,7 +173,7 @@ Conventions:
   - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings including `qc_config` (exam/golden-mix/circuit-breaker policy); `eval_queries` serves as the project query library (`query_type`, `daily_pv`, `category`); `eval_rounds` carries `source_mode`, `connector_id`, and optional `query_set_id` / `reuse_gold_labels`; `eval_gold_labels` separates curated standard-bank entries (`is_standard = true`, used for LLM calibration, qualification exams, and in-task opaque QC mixing) from round-completed reuse labels (`is_standard = false`); `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, and `eval_resample_tasks` back qualification exams, in-task golden mixing, circuit-breaker suspension, and resample QC. Regression gates (`eval_gate_runs`) support `query_set_id` auto-SERP replay via injected `GateReplayResolver` wired in `apps/api`.
   - `platform` query sets: `query_sets` carries `method` (`manual | random | stratified | pps`) and `spec_json`; `query_set_items` carries `stratum` and `inclusion_prob`.
   - `cases`: `case_clusters`, `case_items`, `case_attributions`, `case_history_events` all carry `project_id NOT NULL`; cross-project cluster merge/split returns `400 cross_project_operation_forbidden`.
-  - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery.
+  - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery. Pipeline profiles use `rule_pipeline_profiles` (`UNIQUE(tenant_id, project_id, slug)`, editable draft, nullable `active_version`, `next_seq`) and immutable `rule_pipeline_versions` (`UNIQUE(tenant_id, pipeline_version)`, `UNIQUE(tenant_id, profile_id, seq)`, `status` active/superseded), with versions `pl-<slug>-v<n>`.
   - `experiments`: `exp_layers` (`UNIQUE(tenant_id, project_id, name)`), `exp_experiments`, `exp_events`, `exp_alerts`, `exp_conclusions` carry `project_id NOT NULL`; cross-project `layer_id` or `ruleset_version` references return `400 cross_project_operation_forbidden`.
 
 ## 3. Internal Event Bus Contract

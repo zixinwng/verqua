@@ -337,6 +337,44 @@ pipeline:
     expect(masked).toContain("[redacted]");
   });
 
+  it("validates optional rulepilot projectId for pipeline delivery", () => {
+    const loaded = loadConfig({
+      yaml: `
+adapter:
+  type: demo
+server:
+  internalToken: internal-secret
+rulepilot:
+  baseUrl: https://rulepilot.example.com
+  deliveryToken: token
+  projectId: proj_main
+`,
+      env: {},
+    });
+    expect(loaded.config.rulepilot?.projectId).toBe("proj_main");
+    try {
+      loadConfig({
+        yaml: `
+adapter:
+  type: demo
+server:
+  internalToken: internal-secret
+rulepilot:
+  baseUrl: https://rulepilot.example.com
+  deliveryToken: token
+  projectId: ""
+`,
+        env: {},
+      });
+      throw new Error("expected config error");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      expect((error as ConfigError).issues.map((issue) => issue.path)).toContain(
+        "rulepilot.projectId",
+      );
+    }
+  });
+
   it("rejects unknown pipeline providers, invalid definitions and unknown default profiles", () => {
     try {
       loadConfig({

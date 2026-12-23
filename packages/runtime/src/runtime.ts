@@ -236,8 +236,21 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     const topK = Math.max(1, Number.isInteger(request.top_k) ? (request.top_k as number) : DEFAULT_TOP_K);
 
     const assignment = await assignmentFor(request, traceId, hash);
+    let deliveredPipelines: Record<string, PipelineDefinition> | null = null;
+    if (rulepilot) {
+      try {
+        deliveredPipelines = await rulepilot.getActivePipelines();
+      } catch (error) {
+        logger?.warn?.("runtime.pipeline_profiles_unavailable", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    const effectiveProfiles = deliveredPipelines
+      ? { ...profiles, ...deliveredPipelines }
+      : profiles;
     const pipelineResolution = resolvePipelineForAssignment(
-      profiles,
+      effectiveProfiles,
       defaultProfileId,
       assignment?.algorithm_params,
     );

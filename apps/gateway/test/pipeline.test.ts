@@ -261,6 +261,85 @@ describe("gateway pipeline metadata and experiment binding", () => {
     );
   });
 
+  it("uses a control-plane delivered pipeline profile and falls back on delivery errors", async () => {
+    const adapter = stubAdapter();
+    const config = baseConfig({
+      rulepilot: {
+        baseUrl: "https://rulepilot.test",
+        deliveryToken: "delivery-token",
+        startPolling: false,
+      },
+    });
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/delivery/pipelines/active")) {
+        return new Response(
+          JSON.stringify({
+            profiles: [
+              {
+                schema_version: "1.0",
+                pipeline_id: "default",
+                pipeline_version: "pl-delivered-v1",
+                stages: [
+                  { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json", etag: '"pls-test"' } },
+        );
+      }
+      if (url.includes("/delivery/blocklist/active")) {
+        return new Response(
+          JSON.stringify({
+            schema_version: "2.0",
+            blocklist_version: "gb-v1",
+            compiled_at: "2026-12-13T06:00:00Z",
+            blocked_queries: [],
+            blocked_items: [],
+            blocked_categories: [],
+            blocked_shops: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/delivery/rulesets/active")) {
+        return new Response(JSON.stringify({ ruleset_version: "rp-main-v1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/delivery/rulesets/rp-main-v1")) {
+        return new Response(
+          JSON.stringify({
+            schema_version: "2.0",
+            ruleset_id: "rs_main",
+            ruleset_slug: "main",
+            ruleset_version: "rp-main-v1",
+            status: "active",
+            compiled_at: "2026-12-13T06:00:00Z",
+            rules: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const gateway = createGateway(config, {
+      startPolling: false,
+      adapter,
+      fetch: fetchImpl,
+    });
+    const response = await postSearch(gateway.app, { query: "phone", top_k: 5 });
+    const body = (await response.json()) as any;
+    expect(response.status).toBe(200);
+    expect(body.meta.pipeline_id).toBe("default");
+    expect(body.meta.pipeline_version).toBe("pl-delivered-v1");
+    expect(body.meta.stage_traces.map((trace: any) => trace.stage_id)).toEqual([
+      "primary_recall",
+    ]);
+  });
+
   it("runs a configured HTTP rank provider and fails open when it errors", async () => {
     const adapter = stubAdapter(
       {},

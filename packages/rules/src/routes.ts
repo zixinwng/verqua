@@ -12,6 +12,17 @@ import { loadRulesetItemRows } from "./rulesets.js";
 import type { RuleSource } from "./rules/compiler.js";
 import type { SandboxPreviewInput } from "./sandbox.js";
 import { buildPipelineCatalog } from "./pipeline-catalog.js";
+import {
+  activatePipelineVersion,
+  createPipelineProfile,
+  deletePipelineProfile,
+  deliveryActivePipelineProfiles,
+  getPipelineProfile,
+  listPipelineProfiles,
+  listPipelineVersions,
+  publishPipelineProfile,
+  updatePipelineProfile,
+} from "./pipelines.js";
 import { parseRuleInput } from "./rules/schemas.js";
 import type { RuleSource as RuleSourceType } from "./rules/compiler.js";
 
@@ -94,6 +105,78 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   /* ----------------------------- Rulesets ----------------------------- */
 
   app.get("/pipeline/catalog", (c) => c.json(buildPipelineCatalog()));
+
+  app.get("/pipeline/profiles", async (c) => {
+    const items = await listPipelineProfiles(service.runtime, tenantIdOf(c), {
+      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
+    });
+    return c.json({ items });
+  });
+
+  app.post("/pipeline/profiles", async (c) => {
+    const body = await readJson(c);
+    const profile = await createPipelineProfile(service.runtime, tenantIdOf(c), {
+      ...body,
+      created_by: actorIdOf(c),
+    });
+    return c.json(profile, 201);
+  });
+
+  app.get("/pipeline/profiles/:id", async (c) => {
+    return c.json(await getPipelineProfile(service.runtime, tenantIdOf(c), c.req.param("id")));
+  });
+
+  app.patch("/pipeline/profiles/:id", async (c) => {
+    const body = await readJson(c);
+    return c.json(
+      await updatePipelineProfile(service.runtime, tenantIdOf(c), c.req.param("id"), body),
+    );
+  });
+
+  app.delete("/pipeline/profiles/:id", async (c) => {
+    await deletePipelineProfile(service.runtime, tenantIdOf(c), c.req.param("id"));
+    return c.json({ deleted: true });
+  });
+
+  app.post("/pipeline/profiles/:id/publish", async (c) => {
+    return c.json(
+      await publishPipelineProfile(service.runtime, tenantIdOf(c), c.req.param("id"), {
+        created_by: actorIdOf(c),
+      }),
+      201,
+    );
+  });
+
+  app.get("/pipeline/profiles/:id/versions", async (c) => {
+    const items = await listPipelineVersions(service.runtime, tenantIdOf(c), c.req.param("id"));
+    return c.json({ items });
+  });
+
+  app.post("/pipeline/profiles/:id/versions/:version/activate", async (c) => {
+    return c.json(
+      await activatePipelineVersion(
+        service.runtime,
+        tenantIdOf(c),
+        c.req.param("id"),
+        c.req.param("version"),
+      ),
+    );
+  });
+
+  app.get("/delivery/pipelines/active", async (c) => {
+    const response = await deliveryActivePipelineProfiles(
+      service.runtime,
+      tenantIdOf(c),
+      c.req.query("project_id") ?? null,
+    );
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=5");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json({ profiles: response.profiles });
+  });
 
   app.get("/rulesets", async (c) => {
     const items = await service.listRulesets(tenantIdOf(c), {

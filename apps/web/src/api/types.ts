@@ -699,9 +699,11 @@ export interface PipelineTunableSpec {
   enum?: string[];
 }
 
+export type PipelineStageKind = "recall" | "rank" | "rerank" | "ad_mix" | "rule_hook";
+
 export interface PipelineStageDefinition {
   stage_id: string;
-  kind: "recall" | "rank" | "rerank" | "ad_mix" | "rule_hook";
+  kind: PipelineStageKind;
   provider?: string;
   hook?: string;
   max_candidates?: number;
@@ -728,6 +730,34 @@ export interface PipelineCatalogResponse {
   rule_hook_for_type: Record<RuleType, string>;
   provider_slots: Array<{ kind: string; builtin: string[]; external: string[] }>;
   config_source: "gateway_yaml";
+}
+
+export interface PipelineProfile {
+  id: string;
+  project_id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  active_version: string | null;
+  draft_version: string;
+  next_seq: number;
+  draft: PipelineDefinition;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PipelineVersion {
+  id: string;
+  profile_id: string;
+  project_id: string;
+  slug: string;
+  pipeline_version: string;
+  seq: number;
+  status: "active" | "superseded" | string;
+  definition: PipelineDefinition;
+  created_by: string | null;
+  created_at: string;
+  activated_at: string | null;
 }
 
 export interface RuleSuggestion {

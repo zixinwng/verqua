@@ -50,6 +50,10 @@ import type {
   MeResponse,
   OutboundWebhook,
   PipelineCatalogResponse,
+  PipelineDefinition,
+  PipelineProfile,
+  PipelineStageDefinition,
+  PipelineVersion,
   RuleBlocklistEnvelope,
   RuleDiagnostics,
   BlocklistImpactResult,
@@ -1084,6 +1088,64 @@ export interface RuleInputBody {
 export const rulesApi = {
   getPipelineCatalog() {
     return apiRequest<PipelineCatalogResponse>("/api/rules/pipeline/catalog");
+  },
+  async listPipelineProfiles(query: { project_id?: string } = {}) {
+    return unwrapItems<PipelineProfile>(
+      await apiRequest("/api/rules/pipeline/profiles", { query }),
+    );
+  },
+  getPipelineProfile(profileId: string) {
+    return apiRequest<PipelineProfile>(`/api/rules/pipeline/profiles/${seg(profileId)}`);
+  },
+  createPipelineProfile(body: {
+    project_id?: string;
+    slug: string;
+    name?: string;
+    description?: string | null;
+    stages?: PipelineStageDefinition[];
+    budget?: PipelineDefinition["budget"];
+  }) {
+    return apiRequest<PipelineProfile>("/api/rules/pipeline/profiles", {
+      method: "POST",
+      body,
+    });
+  },
+  updatePipelineProfile(
+    profileId: string,
+    body: {
+      name?: string;
+      description?: string | null;
+      stages?: PipelineStageDefinition[];
+      budget?: PipelineDefinition["budget"] | null;
+    },
+  ) {
+    return apiRequest<PipelineProfile>(
+      `/api/rules/pipeline/profiles/${seg(profileId)}`,
+      { method: "PATCH", body },
+    );
+  },
+  deletePipelineProfile(profileId: string) {
+    return apiRequest<{ deleted: boolean }>(
+      `/api/rules/pipeline/profiles/${seg(profileId)}`,
+      { method: "DELETE" },
+    );
+  },
+  publishPipelineProfile(profileId: string) {
+    return apiRequest<{ profile: PipelineProfile; version: PipelineVersion }>(
+      `/api/rules/pipeline/profiles/${seg(profileId)}/publish`,
+      { method: "POST" },
+    );
+  },
+  async listPipelineVersions(profileId: string) {
+    return unwrapItems<PipelineVersion>(
+      await apiRequest(`/api/rules/pipeline/profiles/${seg(profileId)}/versions`),
+    );
+  },
+  activatePipelineVersion(profileId: string, version: string) {
+    return apiRequest<{ profile: PipelineProfile; version: PipelineVersion }>(
+      `/api/rules/pipeline/profiles/${seg(profileId)}/versions/${seg(version)}/activate`,
+      { method: "POST" },
+    );
   },
   async listRulesets(query: { project_id?: string } = {}) {
     return unwrapItems<RuleSet>(await apiRequest("/api/rules/rulesets", { query }));

@@ -223,6 +223,11 @@ function buildRuntimeForProject(
       ? {
           rulepilot: {
             ...proj.rulepilot,
+            ...(proj.rulepilot.projectId
+              ? {}
+              : proj.projectId
+                ? { projectId: proj.projectId }
+                : {}),
             startPolling: proj.rulepilot.startPolling ?? startPolling,
             ...(options.fetch ? { fetch: options.fetch } : {}),
             ...(options.logger ? { logger: options.logger } : {}),

@@ -1,4 +1,6 @@
 import { SearchError } from "../errors.js";
+import { validatePipelineDefinition } from "../pipeline/definition.js";
+import type { PipelineDefinition } from "../pipeline/types.js";
 import { fetchWithTimeout, joinUrl, readJson, unrefTimer } from "../http.js";
 import {
   isValidBlocklistVersion,
@@ -20,6 +22,8 @@ export interface RulePilotClientOptions {
   deliveryToken: string;
   rulesetId?: string;
   defaultRulesetSlug?: string;
+  /** Optional project scope for pipeline profile delivery. */
+  projectId?: string;
   blocklistPollMs?: number;
   activeTtlMs?: number;
   rulesetCacheSize?: number;
@@ -39,6 +43,8 @@ export interface RulePilotClient {
   getActiveRulesetVersion(forceRefresh?: boolean): Promise<string | null>;
   getBlocklist(): Promise<CompiledBlocklist | null>;
   invalidateBlocklist(): Promise<CompiledBlocklist | null>;
+  getActivePipelines(forceRefresh?: boolean): Promise<Record<string, PipelineDefinition> | null>;
+  getCachedPipelines(): Record<string, PipelineDefinition> | null;
   getCachedActiveRulesetVersion(): string | null;
   getCachedRuleset(version: string): CompiledRuleset | null;
   getCachedBlocklist(): CompiledBlocklist | null;
@@ -53,6 +59,11 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   const deliveryToken = options.deliveryToken;
   const rulesetId = options.rulesetId;
   const defaultRulesetSlug = options.defaultRulesetSlug;
+  const projectId = options.projectId;
+  let pipelineProfiles: Record<string, PipelineDefinition> | null = null;
+  let pipelineEtag: string | null = null;
+  let pipelineExpiresAt = 0;
+  let pipelineInFlight: Promise<Record<string, PipelineDefinition> | null> | null = null;
   const blocklistPollMs = options.blocklistPollMs ?? 5_000;
   const activeTtlMs = options.activeTtlMs ?? 60_000;
   const rulesetCacheSize = Math.max(1, options.rulesetCacheSize ?? 32);
@@ -247,6 +258,76 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     return blocklistInFlight;
   }
 
+  async function fetchActivePipelines(): Promise<Record<string, PipelineDefinition> | null> {
+    try {
+      const headers: Record<string, string> = { ...authHeaders };
+      if (pipelineEtag) headers["if-none-match"] = pipelineEtag;
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        joinUrl(baseUrl, `${apiBasePath}/pipelines/active`) + query,
+        { method: "GET", headers },
+        requestTimeoutMs,
+      );
+      if (response.status === 304 && pipelineProfiles) {
+        pipelineExpiresAt = now() + activeTtlMs;
+        return pipelineProfiles;
+      }
+      if (!response.ok) {
+        throw new SearchError(
+          "PIPELINE_PROFILES_UNAVAILABLE",
+          `pipeline profiles ${response.status}`,
+          { status: response.status, retryable: response.status >= 500 },
+        );
+      }
+      const parsed = await readJson(response, "PIPELINE_PROFILES_INVALID");
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        !Array.isArray((parsed as { profiles?: unknown }).profiles)
+      ) {
+        throw new SearchError(
+          "PIPELINE_PROFILES_INVALID",
+          "pipeline delivery payload must contain a profiles array",
+        );
+      }
+      const next: Record<string, PipelineDefinition> = {};
+      for (const raw of (parsed as { profiles: unknown[] }).profiles) {
+        try {
+          const definition = validatePipelineDefinition(raw);
+          next[definition.pipeline_id] = definition;
+        } catch (error) {
+          logger?.warn?.("rulepilot.pipeline_profile_invalid", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      pipelineProfiles = next;
+      pipelineEtag = response.headers.get("etag");
+      pipelineExpiresAt = now() + activeTtlMs;
+      return next;
+    } catch (error) {
+      logger?.warn?.("rulepilot.pipeline_profiles_failed", {
+        error: error instanceof Error ? error.message : String(error),
+        retained: pipelineProfiles ? Object.keys(pipelineProfiles) : [],
+      });
+      return pipelineProfiles;
+    }
+  }
+
+  function getActivePipelines(
+    forceRefresh = false,
+  ): Promise<Record<string, PipelineDefinition> | null> {
+    if (!forceRefresh && pipelineProfiles !== null && now() < pipelineExpiresAt) {
+      return Promise.resolve(pipelineProfiles);
+    }
+    if (pipelineInFlight) return pipelineInFlight;
+    pipelineInFlight = fetchActivePipelines().finally(() => {
+      pipelineInFlight = null;
+    });
+    return pipelineInFlight;
+  }
+
   function start(): void {
     if (stopped || blocklistPollMs <= 0) return;
     void getBlocklist();
@@ -271,6 +352,8 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     getActiveRulesetVersion,
     getBlocklist,
     invalidateBlocklist,
+    getActivePipelines,
+    getCachedPipelines: () => pipelineProfiles,
     getCachedActiveRulesetVersion: () => activePointer?.version ?? null,
     getCachedRuleset: (version) => rulesetCache.get(version)?.ruleset ?? null,
     getCachedBlocklist: () => blocklist,

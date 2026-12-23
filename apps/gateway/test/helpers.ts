@@ -49,6 +49,9 @@ export function deliveryFetch(fixture: DeliveryFixture): typeof fetch {
     if (url.includes("/v1/delivery/blocklist/active")) {
       return jsonResponse(fixture.blocklist ?? blocklistOf());
     }
+    if (url.includes("/v1/delivery/pipelines/active")) {
+      return jsonResponse({ profiles: [] });
+    }
     if (url.includes("/v1/delivery/rulesets/active")) {
       return jsonResponse({
         ruleset_id: "rs_main",

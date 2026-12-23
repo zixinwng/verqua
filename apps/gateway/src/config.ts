@@ -53,6 +53,8 @@ export interface RulePilotConfig {
   deliveryToken: string;
   rulesetId?: string;
   defaultRulesetSlug?: string;
+  /** Optional project scope for control-plane pipeline profile delivery. */
+  projectId?: string;
   blocklistPollMs?: number;
   activeTtlMs?: number;
   rulesetCacheSize?: number;
@@ -456,6 +458,15 @@ function normalizeRulePilot(raw: unknown, issues: ConfigIssue[]): RulePilotConfi
   const baseUrl = requireString(raw, "baseUrl", "rulepilot.baseUrl", issues);
   const deliveryToken = requireString(raw, "deliveryToken", "rulepilot.deliveryToken", issues);
   validateApiBasePath(raw, "rulepilot", issues);
+  if (
+    raw.projectId !== undefined &&
+    (typeof raw.projectId !== "string" || raw.projectId.trim() === "")
+  ) {
+    issues.push({
+      path: "rulepilot.projectId",
+      message: "rulepilot.projectId must be a non-empty string",
+    });
+  }
   optionalNumber(raw, "blocklistPollMs", "rulepilot.blocklistPollMs", issues, { min: 0 });
   optionalNumber(raw, "activeTtlMs", "rulepilot.activeTtlMs", issues, { min: 0 });
   optionalNumber(raw, "rulesetCacheSize", "rulepilot.rulesetCacheSize", issues, { min: 1, integer: true });
