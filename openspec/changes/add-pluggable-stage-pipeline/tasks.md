@@ -40,6 +40,16 @@
 - [x] 6.2 Run end-to-end gates after `pnpm build`: verify `pnpm test:e2e` and `pnpm test:e2e:fullstack` pass with no gateway config changes required for existing examples.
 - [x] 6.3 Run full workspace verification: `pnpm test`, `pnpm typecheck`, `pnpm build` (and `pnpm --filter @verqua/web typecheck`/`build` only if web types were touched); confirm `git diff --stat` shows no files under `*/db/schema*.ts`, `*/drizzle*`, or `*/migrations.ts` (no `pnpm build:pg` needed), otherwise stop and revise the plan before adding migrations.
 
+## 7. Web Console Pipeline Visibility
+
+- [x] 7.1 Add `pipeline_id`, `pipeline_version` and `stage_traces` to sandbox `RuntimeResult` (including blocked-query responses) and add tests verifying default pipeline metadata and stage trace preservation; verify `pnpm --filter @verqua/runtime test test/sandbox-runtime.test.ts` and `pnpm --filter @verqua/rules test` pass.
+- [x] 7.2 Add read-only `GET /rules/pipeline/catalog` in `packages/rules` returning built-in default pipeline, hook-to-rule-type mapping, stage kinds and provider slots, guarded by existing auth + `rules` module middleware; add route tests and verify `pnpm --filter @verqua/rules test` passes.
+- [x] 7.3 Add API types/client method, zh-CN copy, sidebar entry and `/rules/pipeline` route plus `RulesPipelinePage.vue` rendering catalog topology, hook mapping, provider slots and active-project rule counts by hook; update navigation/terminology tests and add page test; verify `pnpm --filter @verqua/web test`.
+- [x] 7.4 Add hook badge column and readable condition badges to `RulesRulesetsPage.vue` with tests covering `rewrite`→`pre_recall` and `conditions` display.
+- [x] 7.5 Render pipeline identity and ordered stage traces (status, duration, candidate counts, warning code) in `RulesSandboxPage.vue`; add page test with a `failed_open` trace.
+- [x] 7.6 Add structured variant pipeline profile + tunable rows to `ExperimentsNewPage.vue`, serialize into `algorithm_params.pipeline`, preserve other JSON keys and validate incomplete rows; add web tests and verify `pnpm --filter @verqua/web test`, `pnpm --filter @verqua/web typecheck` and `pnpm --filter @verqua/web build`.
+- [x] 7.7 Document the console surfaces and catalog endpoint in `openspec/specs/verqua-architecture.md` and `AGENTS.md`; verify `openspec validate add-pluggable-stage-pipeline --strict`.
+
 ## Workflow follow-up
 
 - Archive the change after review and production verification, then run `openspec validate --specs`.

@@ -4,7 +4,11 @@ import { DEFAULT_PIPELINE, validatePipelineDefinition } from "./pipeline/definit
 import { executePipeline } from "./pipeline/engine.js";
 import { isBlockedQuery } from "./pipeline/hooks.js";
 import { createDefaultProviders, mergeProviderRegistries } from "./pipeline/providers.js";
-import type { PipelineDefinition, ProviderRegistry } from "./pipeline/types.js";
+import type {
+  PipelineDefinition,
+  ProviderRegistry,
+  StageTrace,
+} from "./pipeline/types.js";
 import type {
   SandboxCompiledRule,
   SandboxCompiledRulesetEnvelope,
@@ -32,6 +36,9 @@ export interface RuntimeResult {
   warnings: RuntimeWarning[];
   simulated_mode: "connector_query" | "local_rerank";
   blocked_item_ids: string[];
+  pipeline_id: string;
+  pipeline_version: string;
+  stage_traces: StageTrace[];
 }
 
 export interface ExecuteRulesetInput {
@@ -146,6 +153,9 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
   const topK = Math.max(1, Math.trunc(request.top_k));
   const normalized = normalizeQuery(request.query);
   const warnings: SearchWarning[] = [];
+  const definition = input.pipeline
+    ? validatePipelineDefinition(input.pipeline)
+    : DEFAULT_PIPELINE;
 
   if (isBlockedQuery(blocklist, normalized)) {
     return {
@@ -159,12 +169,12 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
       warnings: [],
       simulated_mode: "local_rerank",
       blocked_item_ids: [],
+      pipeline_id: definition.pipeline_id,
+      pipeline_version: definition.pipeline_version,
+      stage_traces: [],
     };
   }
 
-  const definition = input.pipeline
-    ? validatePipelineDefinition(input.pipeline)
-    : DEFAULT_PIPELINE;
   const searchAdapter = sandboxAdapterToSearchAdapter(adapter);
   const providers = mergeProviderRegistries(
     createDefaultProviders(searchAdapter),
@@ -223,6 +233,9 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
         ? "connector_query"
         : "local_rerank",
     blocked_item_ids: result.blocked_item_ids,
+    pipeline_id: result.pipeline_id,
+    pipeline_version: result.pipeline_version,
+    stage_traces: result.stage_traces,
   };
 }
 

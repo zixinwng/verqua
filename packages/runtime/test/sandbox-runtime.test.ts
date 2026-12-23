@@ -412,3 +412,74 @@ describe('trigger matching and scheduling', () => {
     expect(result.total).toBe(2);
   });
 });
+
+describe('sandbox pipeline metadata and stage traces', () => {
+  it('exposes default pipeline metadata and ordered stage traces', async () => {
+    const result = await executeRuleset({
+      request: { query: 'iphone16pro', top_k: 5 },
+      ruleset: envelopeFor({
+        name: 'rewrite',
+        request: { query: 'iphone16pro', top_k: 5 },
+        rules: [
+          {
+            rule_id: 'rul_rewrite',
+            type: 'rewrite',
+            match: { mode: 'exact', pattern: 'iphone16pro' },
+            priority: 100,
+            payload: { target_query: 'iphone 16 pro' },
+          },
+        ],
+        upstream: { 'iphone 16 pro': [{ item_id: 'a', score: 2 }] },
+        expected: {} as never,
+      }),
+      blocklist: emptyBlocklist(),
+      adapter: {
+        async search(request) {
+          return {
+            total: 1,
+            took_ms: 1,
+            items: [{ item_id: 'a', title: 'A', score: 2, rank: 1, category: '', brand: '', shop_id: '', price: 0, image_url: '', attributes: {}, raw: {} }],
+          };
+        },
+      },
+      now: NOW,
+    });
+    expect(result.pipeline_id).toBe('default');
+    expect(result.pipeline_version).toBe('pl-default-v1');
+    expect(result.stage_traces.map((trace) => trace.stage_id)).toEqual([
+      'query_rules',
+      'primary_recall',
+      'recall_rules',
+      'score_rules',
+      'baseline_rank',
+      'finalize_rules',
+    ]);
+    expect(result.stage_traces.every((trace) => trace.status === 'ok')).toBe(true);
+  });
+
+  it('keeps pipeline metadata on blocked-query short circuit with no traces', async () => {
+    const result = await executeRuleset({
+      request: { query: 'bad word', top_k: 2 },
+      ruleset: envelopeFor({
+        name: 'blocked',
+        request: { query: 'bad word', top_k: 2 },
+        upstream: {},
+        expected: {} as never,
+      }),
+      blocklist: {
+        ...emptyBlocklist(),
+        blocked_queries: [{ entry_id: 'q1', mode: 'exact', pattern: 'bad word' }],
+      },
+      adapter: {
+        async search() {
+          throw new Error('should not be called');
+        },
+      },
+      now: NOW,
+    });
+    expect(result.policy_blocked).toBe(true);
+    expect(result.pipeline_id).toBe('default');
+    expect(result.pipeline_version).toBe('pl-default-v1');
+    expect(result.stage_traces).toEqual([]);
+  });
+});

@@ -11,6 +11,7 @@ import { isRecord, rowToRuleSource, type RuleItemRow } from "./model.js";
 import { loadRulesetItemRows } from "./rulesets.js";
 import type { RuleSource } from "./rules/compiler.js";
 import type { SandboxPreviewInput } from "./sandbox.js";
+import { buildPipelineCatalog } from "./pipeline-catalog.js";
 import { parseRuleInput } from "./rules/schemas.js";
 import type { RuleSource as RuleSourceType } from "./rules/compiler.js";
 
@@ -91,6 +92,8 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   });
 
   /* ----------------------------- Rulesets ----------------------------- */
+
+  app.get("/pipeline/catalog", (c) => c.json(buildPipelineCatalog()));
 
   app.get("/rulesets", async (c) => {
     const items = await service.listRulesets(tenantIdOf(c), {

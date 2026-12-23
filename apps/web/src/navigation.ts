@@ -145,6 +145,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         icon: "SetUp",
       },
       {
+        id: "rules-pipeline",
+        to: "/rules/pipeline",
+        labelKey: "nav.sidebar.rules.pipeline",
+        icon: "Connection",
+      },
+      {
         id: "rules-sandbox",
         to: "/rules/sandbox",
         labelKey: "nav.sidebar.rules.sandbox",

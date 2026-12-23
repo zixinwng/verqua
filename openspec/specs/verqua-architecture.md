@@ -119,6 +119,18 @@ keeping their domain boundaries explicit.
   rerank fail-open, ad-mix slots, condition targeting, omitted hooks and required
   recall failures; existing vector files stay unchanged. Sandbox preview accepts
   optional `pipeline` / `providers` input.
+- Console visibility under 「干预与规则」: ruleset detail rows show a derived execution
+  hook badge (`rule_hook_for_type`, `filter` alias maps to `post_recall`) and readable
+  condition badges; sandbox previews render `pipeline_id` / `pipeline_version` and an
+  ordered `stage_traces` timeline (status, duration, input/output counts, warning code)
+  from `RuntimeResult`; read-only `GET /rules/pipeline/catalog` (auth + `rules` module,
+  no DB) returns the built-in `DEFAULT_PIPELINE` profile, hook mapping, stage kinds
+  and provider slots, powering the `/rules/pipeline` "阶段管线" page with active-project
+  rule counts grouped by hook. Custom profiles/providers remain gateway YAML config.
+- Experiment creation (`ExperimentsNewPage.vue`) provides structured per-variant
+  `pipeline.profile` and dynamic `pipeline.tunables` rows (stage id / key / value with
+  number/boolean/string coercion), serialized into `algorithm_params.pipeline` while
+  preserving other raw `algorithm_params` keys; incomplete tunable rows block submit.
 
 ## 2. Database Dialects and Table Namespaces
 

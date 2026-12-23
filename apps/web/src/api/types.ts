@@ -667,12 +667,67 @@ export interface RuleBlocklistEnvelope {
   blocked_shops: string[];
 }
 
+export interface SandboxStageTrace {
+  stage_id: string;
+  kind: string;
+  status: "ok" | "failed_open" | "skipped" | string;
+  duration_ms: number;
+  input_count: number;
+  output_count: number;
+  warning_code?: string;
+}
+
+export interface SandboxResult extends Record<string, unknown> {
+  pipeline_id?: string;
+  pipeline_version?: string;
+  stage_traces?: SandboxStageTrace[];
+}
+
 export interface SandboxPreviewResult {
   ruleset: Record<string, unknown>;
   blocklist: RuleBlocklistEnvelope;
   conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
-  result: Record<string, unknown>;
+  result: SandboxResult;
   connector?: { id: string; name: string; type: string };
+}
+
+export interface PipelineTunableSpec {
+  type: "number" | "boolean" | "string";
+  default: number | boolean | string;
+  min?: number;
+  max?: number;
+  enum?: string[];
+}
+
+export interface PipelineStageDefinition {
+  stage_id: string;
+  kind: "recall" | "rank" | "rerank" | "ad_mix" | "rule_hook";
+  provider?: string;
+  hook?: string;
+  max_candidates?: number;
+  timeout_ms?: number;
+  failure_policy?: "required" | "fail_open";
+  tunables?: Record<string, PipelineTunableSpec>;
+  config?: Record<string, unknown>;
+}
+
+export interface PipelineDefinition {
+  schema_version: "1.0";
+  pipeline_id: string;
+  pipeline_version: string;
+  stages: PipelineStageDefinition[];
+  budget?: { max_candidates?: number; timeout_ms?: number };
+}
+
+export interface PipelineCatalogResponse {
+  source: "builtin";
+  default_profile: string;
+  profiles: PipelineDefinition[];
+  stage_kinds: string[];
+  hooks: Array<{ hook: string; rule_types: RuleType[] }>;
+  rule_hook_for_type: Record<RuleType, string>;
+  provider_slots: Array<{ kind: string; builtin: string[]; external: string[] }>;
+  config_source: "gateway_yaml";
 }
 
 export interface RuleSuggestion {

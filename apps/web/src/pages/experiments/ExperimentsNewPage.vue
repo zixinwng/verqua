@@ -19,6 +19,12 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { prettyJson } from "../../utils/format";
 
+interface VariantTunableDraft {
+  stageId: string;
+  key: string;
+  value: string;
+}
+
 interface VariantDraft {
   variant_key: string;
   name: string;
@@ -26,6 +32,71 @@ interface VariantDraft {
   is_control: boolean;
   ruleset_version: string;
   algorithmParams: string;
+  pipelineProfile: string;
+  pipelineTunables: VariantTunableDraft[];
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseTunableValue(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/u.test(trimmed)) return Number(trimmed);
+  return trimmed;
+}
+
+function buildVariantAlgorithmParams(
+  variant: VariantDraft,
+):
+  | { ok: true; value: Record<string, unknown> | null }
+  | { ok: false; messageKey: string } {
+  let value: Record<string, unknown> = {};
+  if (variant.algorithmParams.trim()) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(variant.algorithmParams) as unknown;
+    } catch {
+      return { ok: false, messageKey: "p2.experimentNew.algorithmParamsInvalid" };
+    }
+    if (!isPlainRecord(parsed)) {
+      return { ok: false, messageKey: "p2.experimentNew.algorithmParamsInvalid" };
+    }
+    value = { ...parsed };
+  }
+  const structured =
+    variant.pipelineProfile.trim() !== "" || variant.pipelineTunables.length > 0;
+  if (!structured) {
+    return { ok: true, value: Object.keys(value).length > 0 ? value : null };
+  }
+  const existingPipeline = isPlainRecord(value.pipeline) ? { ...value.pipeline } : {};
+  const pipeline: Record<string, unknown> = { ...existingPipeline };
+  if (variant.pipelineProfile.trim()) pipeline.profile = variant.pipelineProfile.trim();
+  if (variant.pipelineTunables.length > 0) {
+    const tunables: Record<string, Record<string, unknown>> = {};
+    if (isPlainRecord(existingPipeline.tunables)) {
+      for (const [stageId, stageParams] of Object.entries(existingPipeline.tunables)) {
+        if (isPlainRecord(stageParams)) tunables[stageId] = { ...stageParams };
+      }
+    }
+    for (const row of variant.pipelineTunables) {
+      const stageId = row.stageId.trim();
+      const key = row.key.trim();
+      const rawValue = row.value.trim();
+      if (!stageId || !key || rawValue === "") {
+        return { ok: false, messageKey: "experiments.new.pipelineTunableRequired" };
+      }
+      tunables[stageId] = {
+        ...(tunables[stageId] ?? {}),
+        [key]: parseTunableValue(rawValue),
+      };
+    }
+    pipeline.tunables = tunables;
+  }
+  value.pipeline = pipeline;
+  return { ok: true, value };
 }
 
 const { t } = useI18n();
@@ -95,6 +166,8 @@ const variants = ref<VariantDraft[]>([
     is_control: true,
     ruleset_version: "",
     algorithmParams: "",
+    pipelineProfile: "",
+    pipelineTunables: [],
   },
   {
     variant_key: "treatment",
@@ -103,6 +176,8 @@ const variants = ref<VariantDraft[]>([
     is_control: false,
     ruleset_version: "",
     algorithmParams: "",
+    pipelineProfile: "",
+    pipelineTunables: [],
   },
 ]);
 const creating = ref(false);
@@ -220,6 +295,8 @@ function applyPlan() {
     is_control: variant.is_control,
     ruleset_version: variant.ruleset_version ?? "",
     algorithmParams: "",
+    pipelineProfile: "",
+    pipelineTunables: [],
   }));
   if (!layerId.value && layersState.data.value.length > 0) {
     layerId.value = layersState.data.value[0]!.id;
@@ -240,7 +317,17 @@ function addVariant() {
     is_control: false,
     ruleset_version: "",
     algorithmParams: "",
+    pipelineProfile: "",
+    pipelineTunables: [],
   });
+}
+
+function addTunableRow(variant: VariantDraft) {
+  variant.pipelineTunables.push({ stageId: "", key: "", value: "" });
+}
+
+function removeTunableRow(variant: VariantDraft, index: number) {
+  variant.pipelineTunables.splice(index, 1);
 }
 
 function removeVariant(index: number) {
@@ -296,14 +383,9 @@ function validateForm(): { ok: true } | { ok: false; message: string } {
     keys.add(key);
   }
   for (const variant of variants.value) {
-    if (!variant.algorithmParams.trim()) continue;
-    try {
-      const parsed = JSON.parse(variant.algorithmParams) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { ok: false, message: t("p2.experimentNew.algorithmParamsInvalid") };
-      }
-    } catch {
-      return { ok: false, message: t("p2.experimentNew.algorithmParamsInvalid") };
+    const built = buildVariantAlgorithmParams(variant);
+    if (!built.ok) {
+      return { ok: false, message: t(built.messageKey) };
     }
   }
   const controls = variants.value.filter((variant) => variant.is_control).length;
@@ -342,16 +424,17 @@ async function createExperiment() {
       range_end: Number(rangeEnd.value),
       guardrail_zero_result_max: guardrailText === "" ? null : Number(guardrailText),
       ...(parsedQuerySet.value.value !== null ? { query_set: parsedQuerySet.value.value } : {}),
-      variants: variants.value.map((variant) => ({
-        variant_key: variant.variant_key.trim(),
-        name: variant.name.trim() || variant.variant_key.trim(),
-        weight: Number(variant.weight),
-        is_control: Boolean(variant.is_control),
-        ruleset_version: variant.ruleset_version.trim() || null,
-        ...(variant.algorithmParams.trim()
-          ? { algorithm_params: JSON.parse(variant.algorithmParams) as unknown }
-          : {}),
-      })),
+      variants: variants.value.map((variant) => {
+        const built = buildVariantAlgorithmParams(variant);
+        return {
+          variant_key: variant.variant_key.trim(),
+          name: variant.name.trim() || variant.variant_key.trim(),
+          weight: Number(variant.weight),
+          is_control: Boolean(variant.is_control),
+          ruleset_version: variant.ruleset_version.trim() || null,
+          ...(built.ok && built.value ? { algorithm_params: built.value } : {}),
+        };
+      }),
     };
     if (rulesetVersion.value.trim()) payload.ruleset_version = rulesetVersion.value.trim();
     await experimentsApi.createExperiment(payload);
@@ -723,6 +806,79 @@ onMounted(async () => {
               :data-test="`experiment-variant-algorithm-params-${index}`"
             />
           </label>
+          <div
+            class="sl-card sl-stack"
+            style="gap: 8px"
+            :data-test="`experiment-variant-pipeline-${index}`"
+          >
+            <div class="sl-inline" style="justify-content: space-between; align-items: center">
+              <span class="sl-field__label">{{ t("experiments.new.pipelineBindingTitle") }}</span>
+              <AppButton
+                variant="secondary"
+                size="sm"
+                :test-id="`experiment-variant-add-tunable-${index}`"
+                @click="addTunableRow(variant)"
+              >
+                {{ t("experiments.new.addTunableAction") }}
+              </AppButton>
+            </div>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("experiments.new.pipelineProfileLabel") }}</span>
+              <input
+                v-model="variant.pipelineProfile"
+                class="sl-input"
+                :placeholder="t('experiments.new.pipelineProfilePlaceholder')"
+                :data-test="`experiment-variant-pipeline-profile-${index}`"
+              />
+              <span class="sl-field__hint">{{ t("experiments.new.pipelineProfileHint") }}</span>
+            </label>
+            <p v-if="variant.pipelineTunables.length === 0" class="sl-field__hint">
+              {{ t("experiments.new.pipelineTunablesEmpty") }}
+            </p>
+            <div
+              v-for="(row, rowIndex) in variant.pipelineTunables"
+              :key="rowIndex"
+              class="sl-form-grid"
+              style="grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end"
+              :data-test="`experiment-variant-tunable-row-${index}-${rowIndex}`"
+            >
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("experiments.new.tunableStageLabel") }}</span>
+                <input
+                  v-model="row.stageId"
+                  class="sl-input"
+                  :placeholder="t('experiments.new.tunableStagePlaceholder')"
+                  :data-test="`experiment-variant-tunable-stage-${index}-${rowIndex}`"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("experiments.new.tunableKeyLabel") }}</span>
+                <input
+                  v-model="row.key"
+                  class="sl-input"
+                  :placeholder="t('experiments.new.tunableKeyPlaceholder')"
+                  :data-test="`experiment-variant-tunable-key-${index}-${rowIndex}`"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("experiments.new.tunableValueLabel") }}</span>
+                <input
+                  v-model="row.value"
+                  class="sl-input"
+                  :placeholder="t('experiments.new.tunableValuePlaceholder')"
+                  :data-test="`experiment-variant-tunable-value-${index}-${rowIndex}`"
+                />
+              </label>
+              <AppButton
+                variant="danger"
+                size="sm"
+                :test-id="`experiment-variant-remove-tunable-${index}-${rowIndex}`"
+                @click="removeTunableRow(variant, rowIndex)"
+              >
+                {{ t("experiments.new.removeTunableAction") }}
+              </AppButton>
+            </div>
+          </div>
           <div class="sl-inline">
             <AppButton
               variant="danger"

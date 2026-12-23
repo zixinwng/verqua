@@ -9,6 +9,7 @@ import {
   ElTableColumn,
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import {
   rulesApi,
@@ -26,7 +27,54 @@ import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
+const router = useRouter();
 const projectStore = useProjectStore();
+
+const RULE_HOOK_BY_TYPE: Record<string, string> = {
+  rewrite: "pre_recall",
+  synonym: "pre_recall",
+  block: "post_recall",
+  fallback: "post_recall",
+  filter: "post_recall",
+  boost: "score_adjust",
+  bury: "score_adjust",
+  pin: "finalize",
+};
+
+function hookForRuleType(type: unknown): string {
+  return typeof type === "string" ? RULE_HOOK_BY_TYPE[type] ?? "—" : "—";
+}
+
+function hookLabel(hook: string): string {
+  if (hook === "—") return hook;
+  const key = `rules.hooks.${hook}`;
+  const translated = t(key);
+  return translated === key ? hook : translated;
+}
+
+function hookTone(type: unknown): "info" | "accent" | "warning" | "success" {
+  const hook = hookForRuleType(type);
+  if (hook === "pre_recall") return "info";
+  if (hook === "post_recall") return "warning";
+  if (hook === "score_adjust") return "accent";
+  if (hook === "finalize") return "success";
+  return "info";
+}
+
+function conditionBadges(conditions: unknown): Array<{ key: string; text: string }> {
+  if (!conditions || typeof conditions !== "object" || Array.isArray(conditions)) return [];
+  const badges: Array<{ key: string; text: string }> = [];
+  for (const [key, rawValues] of Object.entries(conditions as Record<string, unknown>)) {
+    const values = Array.isArray(rawValues)
+      ? rawValues.filter((value): value is string => typeof value === "string")
+      : typeof rawValues === "string"
+        ? [rawValues]
+        : [];
+    if (values.length === 0) continue;
+    badges.push({ key, text: `${key}: ${values.join(" / ")}` });
+  }
+  return badges;
+}
 
 const state = useAsyncData(
   () =>
@@ -441,6 +489,9 @@ onMounted(state.run);
       :subtitle="t('rules.rulesets.subtitle')"
     >
       <template #actions>
+        <ElButton data-test="rulesets-view-pipeline" @click="router.push('/rules/pipeline')">
+          {{ t("rules.rulesets.viewPipeline") }}
+        </ElButton>
         <ElButton type="primary" data-test="ruleset-create-button" @click="openCreate">
           {{ t("rules.rulesets.createAction") }}
         </ElButton>
@@ -600,6 +651,16 @@ onMounted(state.run);
           <ElTableColumn :label="t('rules.rulesets.colRuleType')" width="110">
             <template #default="{ row }">{{ typeLabel(row.type) }}</template>
           </ElTableColumn>
+          <ElTableColumn :label="t('rules.rulesets.colHook')" width="140">
+            <template #default="{ row }">
+              <span :data-test="`rule-hook-${row.id}`">
+                <StatusBadge
+                  :label="hookLabel(hookForRuleType(row.type))"
+                  :tone="hookTone(row.type)"
+                />
+              </span>
+            </template>
+          </ElTableColumn>
           <ElTableColumn :label="t('rules.rulesets.colMatch')" min-width="170">
             <template #default="{ row }">
               {{ matchModeLabel(row.match?.mode) }} · {{ row.match?.pattern || "*" }}
@@ -618,9 +679,20 @@ onMounted(state.run);
           </ElTableColumn>
           <ElTableColumn :label="t('p2.rules.colConditions')" min-width="160">
             <template #default="{ row }">
-              <code style="font-size: 11.5px">
-                {{ Object.keys(row.conditions ?? {}).length ? prettyJson(row.conditions).replace(/\s+/gu, " ") : "—" }}
-              </code>
+              <div
+                v-if="conditionBadges(row.conditions).length > 0"
+                class="sl-inline"
+                style="flex-wrap: wrap; gap: 4px"
+                :data-test="`rule-conditions-${row.id}`"
+              >
+                <StatusBadge
+                  v-for="badge in conditionBadges(row.conditions)"
+                  :key="badge.key"
+                  :label="badge.text"
+                  tone="info"
+                />
+              </div>
+              <span v-else>—</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('rules.rulesets.colEnabled')" width="90">

@@ -102,6 +102,32 @@ Online search and sandbox `executeRuleset` SHALL execute the same pipeline engin
 - **WHEN** sandbox preview is given a pipeline definition containing a rerank stage and an injected deterministic provider
 - **THEN** the rerank stage runs in declared order and the sandbox result reflects its ordering
 
+### Requirement: Web Console Pipeline Visibility
+The Web console SHALL make pipeline behavior visible under 「干预与规则」: ruleset details SHALL show each rule's execution hook and readable condition badges; sandbox previews SHALL expose and render `pipeline_id`, `pipeline_version` and per-stage execution traces; and a read-only `/rules/pipeline` page SHALL render the catalog returned by `GET /rules/pipeline/catalog` together with project rule counts grouped by hook.
+
+#### Scenario: Rule details expose hooks and readable conditions
+- **WHEN** a ruleset drawer is opened with a rewrite rule carrying `conditions.device: ["ios"]`
+- **THEN** the rule row shows the `pre_recall` hook label and a readable `device: ios` condition badge
+
+#### Scenario: Sandbox preview shows pipeline stage traces
+- **WHEN** a sandbox preview response contains `pipeline_id`, `pipeline_version` and `stage_traces` including a `failed_open` stage
+- **THEN** the result card renders the pipeline identity and an ordered stage timeline with the failed-open status and warning code
+
+#### Scenario: Pipeline page renders catalog and project hook distribution
+- **WHEN** a user with the rules module opens `/rules/pipeline`
+- **THEN** the page requests `/api/rules/pipeline/catalog`, renders the default pipeline stage topology, hook mapping and provider slots, and shows the active project's rules grouped by hook
+
+### Requirement: Experiment Pipeline Binding Editor
+The experiment creation form SHALL provide structured per-variant inputs for `algorithm_params.pipeline.profile` and allowlisted stage tunable rows (stage id, parameter key, value), serialize them into `algorithm_params.pipeline`, preserve unrelated raw `algorithm_params` keys, and reject incomplete tunable rows before submission.
+
+#### Scenario: Structured pipeline fields serialize into algorithm_params
+- **WHEN** a user creates an experiment with variant pipeline profile `alt` and tunable row `rank` / `top_n` / `30`
+- **THEN** the created experiment variant contains `algorithm_params.pipeline: { profile: "alt", tunables: { rank: { top_n: 30 } } }` with numeric `30`
+
+#### Scenario: Incomplete tunable row blocks submission
+- **WHEN** a variant tunable row has a stage id but an empty parameter key or value
+- **THEN** the form shows a validation error and does not send the create-experiment request
+
 ### Requirement: Golden Vector Compatibility
 Existing golden vector files (`query-hash`, `bucketing`, `pipeline`, `fail-open`) MUST remain valid without expectation changes. New vectors MUST cover stage ordering, provider fail-open, multi-recall merging and ad-mix placement.
 

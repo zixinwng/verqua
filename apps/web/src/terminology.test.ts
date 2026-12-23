@@ -59,6 +59,7 @@ describe("terminology guard (zh-CN single source)", () => {
     });
     expect(zhCN.nav.sidebar.rules).toMatchObject({
       rulesets: "规则集管理",
+      pipeline: "阶段管线",
       sandbox: "沙箱预览",
       blocklist: "全局黑名单",
       releases: "发布与审批",

@@ -18,15 +18,16 @@ See `proposal.md` for motivation. Current implementation facts that shape this d
 - One pipeline engine shared by online search and sandbox preview, driven by a declarative, validated, versioned pipeline definition.
 - Rules stay the deterministic override layer at named hooks, with identical semantics online and in sandbox.
 - First-class extension points for multi-recall, ranking/reranking providers and ad/business mixing, each with explicit budgets, timeout and failure policy.
-- Per-project gateway configuration for profiles/providers, experiment-driven profile selection and allowlisted tunables, and additive execution traces in response metadata.
+- Per-project gateway configuration for pipeline profiles/providers, experiment-driven profile selection and allowlisted tunables, and additive execution traces in response metadata.
+- Visible Web console surfaces for the new pipeline model in the rules/intervention and experiment-creation flows.
 - Zero database migrations and backward-compatible ruleset/blocklist envelopes and golden vectors.
 
 **Non-Goals:**
 
-- Remote/control-plane pipeline authoring, CRUD API or database storage for pipeline definitions (see Decision D8).
+- Remote/control-plane pipeline authoring, CRUD API, or database storage for pipeline definitions; the console displays the built-in/read-only catalog and static gateway-configured topology, not per-tenant editable profiles.
 - Ad auction/pacing/ecpm logic inside the kernel; the ad provider supplies selected candidates and the stage only applies deterministic placement policy.
 - New rule types, rule schema v3, vector/embedding recall, personalized model features, or changes to tenant module switches/events.
-- Reworking the web console; only configuration/docs/contracts and backend runtime/gateway are in scope.
+- Reworking unrelated Web console pages outside rules/intervention visibility and experiment pipeline binding fields.
 
 ## Decisions
 
@@ -276,7 +277,17 @@ interface GatewayRemoteProviderConfig {
 - `packages/rules/src/sandbox.ts` keeps existing HTTP surface and passes optional `pipeline` through `SandboxPreviewInput`; connector resolution and `toSandboxAdapter` extended with `capabilities` so expansion strategy is deterministic.
 - `verifyRuleset`/`prepare` flows keep using sandbox adapter with real connector when configured; default behavior unchanged for callers.
 
-### D8. Delivery phases and rollback
+### D8. Web console visibility (intervention + experiments)
+
+The backend already owns the pipeline contracts; the console adds thin read-only/editor surfaces without introducing a new persistence layer:
+
+- **Ruleset details** (`RulesRulesetsPage.vue`): derive each rule's hook from its type (`rewrite/synonym → pre_recall`, `block/fallback → post_recall`, `boost/bury → score_adjust`, `pin → finalize`, `filter` alias maps to `post_recall`), display a hook badge column, and render `conditions` as readable badges instead of raw JSON.
+- **Sandbox preview** (`RuntimeResult` + `RulesSandboxPage.vue`): `executeRuleset` returns `pipeline_id`, `pipeline_version`, `stage_traces`; the page renders a stage timeline with status (`ok`/`failed_open`), duration, input/output counts and warning code. Existing `RuntimeResult` fields and legacy warning mapping stay intact.
+- **Read-only pipeline catalog**: add `GET /rules/pipeline/catalog` (tenant/project rules auth; module `rules`; no DB) returning the built-in `DEFAULT_PIPELINE`, hook-to-rule-type map, stage kinds and provider slot capabilities, with `source: "builtin"` and explicit note that custom profiles/providers live in gateway YAML. New page `/rules/pipeline` ("阶段管线", module `rules`) renders profile/stage topology, hook mapping, provider slots and the active project's rule count grouped by hook (fetched from existing rulesets/rules APIs).
+- **Experiment create form** (`ExperimentsNewPage.vue`): each variant draft gets structured `pipeline.profile` input and dynamic `pipeline.tunables` rows (stage id / param key / value, values coerced to number/boolean/string). The serializer merges them into the existing `algorithm_params.pipeline` JSON while preserving any other raw `algorithm_params` keys entered in the advanced JSON textarea. Validation rejects incomplete tunable rows; runtime/gateway remain the source of truth for profile/tunable allowlists (fail-open warnings still apply).
+- No DB schema changes; existing page `data-test` selectors remain valid.
+
+### D9. Delivery phases and rollback
 
 Ship incrementally behind the built-in default profile; every phase is independently rollback-able by reverting the phase commit (no persisted state changes):
 
@@ -285,7 +296,8 @@ Ship incrementally behind the built-in default profile; every phase is independe
 3. **Gateway config & profile selection** — config types/loader/validation/redaction, bootstrap wiring, `meta` fields, `algorithm_params.pipeline` handling; adapter/provider registry includes built-ins only.
 4. **Model rank/rerank providers** — HTTP provider implementation in `@verqua/adapters`, gateway registration, fail-open/timeout/cap tests, vectors for provider behavior.
 5. **Ad-mix stage** — provider contract implementation, deterministic placement policy, `source: "ad"` additive wire field, blocklist/dedupe/fail-open tests, vectors.
-6. **Docs & release gates** — update `AGENTS.md`, `openspec/specs/verqua-architecture.md`, `contracts/vectors/README.md`; run full gates (`pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm test:e2e`, `pnpm test:e2e:fullstack`). No `pnpm build:pg` required because no schema changes; if implementation discovers a necessary schema change, stop and revise the plan before adding migrations.
+6. **Web console visibility** — publish sandbox pipeline metadata/traces, add rules pipeline catalog endpoint, new `/rules/pipeline` page/navigation, ruleset hook/condition badges, sandbox trace timeline and experiment structured pipeline bindings; verify web tests/typecheck/build.
+7. **Docs & release gates** — update `AGENTS.md`, `openspec/specs/verqua-architecture.md`, `contracts/vectors/README.md`; run full gates (`pnpm test`, `pnpm typecheck`, `pnpm build`, `pnpm test:e2e`, `pnpm test:e2e:fullstack`). No `pnpm build:pg` required because no schema changes; if implementation discovers a necessary schema change, stop and revise the plan before adding migrations.
 
 Rollback at deploy time: omit `pipeline` config / keep `default` profile -> exact old behavior; per-project profiles can be reverted by editing YAML without DB rollback. Experiment variant referencing a removed profile falls back to default with warning.
 

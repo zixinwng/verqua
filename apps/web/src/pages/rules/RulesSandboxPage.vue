@@ -441,6 +441,21 @@ const previewView = computed(() => {
       })
     : [];
 
+  const pipelineId = asString(result.pipeline_id);
+  const pipelineVersion = asString(result.pipeline_version);
+  const stageTraces = Array.isArray(result.stage_traces)
+    ? result.stage_traces.filter(isRecord).map((entry, index) => ({
+        key: `${asString(entry.stage_id)}-${index}`,
+        stageId: asString(entry.stage_id) || "—",
+        kind: asString(entry.kind) || "—",
+        status: asString(entry.status) || "ok",
+        durationMs: asNumber(entry.duration_ms) ?? 0,
+        inputCount: asNumber(entry.input_count) ?? 0,
+        outputCount: asNumber(entry.output_count) ?? 0,
+        warningCode: asString(entry.warning_code),
+      }))
+    : [];
+
   return {
     effectiveQuery,
     expandedQueries,
@@ -454,10 +469,25 @@ const previewView = computed(() => {
     listLines,
     conflicts,
     runtimeWarnings,
+    pipelineId,
+    pipelineVersion,
+    stageTraces,
     items,
     rawResult: result,
   };
 });
+
+function stageStatusLabel(status: string): string {
+  const key = `rules.sandbox.stageStatuses.${status}`;
+  const translated = t(key);
+  return translated === key ? status : translated;
+}
+
+function stageStatusTone(status: string): StatusTone {
+  if (status === "failed_open") return "danger";
+  if (status === "skipped") return "warning";
+  return "success";
+}
 
 function conflictTone(severity: string): StatusTone {
   return severity === "blocking" ? "danger" : "warning";
@@ -760,6 +790,42 @@ onMounted(async () => {
             :before="previewView.beforeText"
             :after="previewView.afterText"
           />
+
+          <div class="sl-card sl-stack" style="gap: 6px" data-test="sandbox-pipeline-trace">
+            <h3 class="sl-card__title">{{ t("rules.sandbox.pipelineTraceTitle") }}</h3>
+            <div class="sl-inline" style="flex-wrap: wrap">
+              <span class="sl-field__label">{{ t("rules.sandbox.pipelineLabel") }}</span>
+              <StatusBadge
+                :label="
+                  previewView.pipelineId
+                    ? `${previewView.pipelineId} · ${previewView.pipelineVersion || '—'}`
+                    : '—'
+                "
+                tone="info"
+              />
+            </div>
+            <p v-if="previewView.stageTraces.length === 0" class="sl-field__hint">
+              {{ t("rules.sandbox.pipelineTraceEmpty") }}
+            </p>
+            <div
+              v-for="(trace, index) in previewView.stageTraces"
+              :key="trace.key"
+              class="sl-inline"
+              style="flex-wrap: wrap; gap: 6px"
+              :data-test="`sandbox-stage-trace-${trace.stageId}`"
+            >
+              <StatusBadge :label="`${index + 1} ${trace.stageId}`" tone="info" />
+              <StatusBadge
+                :label="stageStatusLabel(trace.status)"
+                :tone="stageStatusTone(trace.status)"
+              />
+              <span class="sl-field__hint">
+                {{ trace.kind }} · {{ trace.durationMs }}ms ·
+                {{ t("rules.sandbox.stageCounts", { input: trace.inputCount, output: trace.outputCount }) }}
+                <template v-if="trace.warningCode"> · {{ trace.warningCode }}</template>
+              </span>
+            </div>
+          </div>
 
           <div class="sl-stack" style="gap: 6px">
             <span class="sl-field__label">{{ t("rules.sandbox.effectiveQuery") }}</span>

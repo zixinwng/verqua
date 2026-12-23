@@ -49,6 +49,7 @@ import type {
   LoginResponse,
   MeResponse,
   OutboundWebhook,
+  PipelineCatalogResponse,
   RuleBlocklistEnvelope,
   RuleDiagnostics,
   BlocklistImpactResult,
@@ -1081,6 +1082,9 @@ export interface RuleInputBody {
 }
 
 export const rulesApi = {
+  getPipelineCatalog() {
+    return apiRequest<PipelineCatalogResponse>("/api/rules/pipeline/catalog");
+  },
   async listRulesets(query: { project_id?: string } = {}) {
     return unwrapItems<RuleSet>(await apiRequest("/api/rules/rulesets", { query }));
   },

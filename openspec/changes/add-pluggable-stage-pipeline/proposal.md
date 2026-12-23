@@ -14,6 +14,7 @@ We need a pluggable, versioned stage pipeline where deterministic rules remain a
 - Add pure-TS provider contracts and gateway configuration for additional recall sources, rank/rerank providers and ad-mix providers. Stage failures honor per-stage policies with warnings, timeouts and candidate budgets; rerank/rank/ad failures fail open to the previous candidate state.
 - Extend per-project gateway configuration with validated, secret-redacted `pipeline` profiles and provider bindings, and add additive response `meta` fields: `pipeline_id`, `pipeline_version` and compact `stage_traces`.
 - Bind experiment variants to pipeline profiles and allowlisted tunable overrides through the existing `algorithm_params` JSON (no schema change). Unknown profiles or invalid overrides fail open to the project default with a warning.
+- Expose the pipeline capabilities in the Web console: rule hook/condition badges in ruleset details, pipeline metadata and stage traces in sandbox previews, a read-only project "阶段管线" page backed by a new rules catalog endpoint, and structured pipeline profile/tunable editors in the experiment create form.
 - Add characterization tests and golden vectors for the default pipeline and for new stage ordering, fail-open, multi-recall and ad-mix semantics; existing golden vectors (`query-hash`, `bucketing`, `pipeline`, `fail-open`) and the `SearchResultItem` wire shape remain unchanged.
 
 ## Capabilities
@@ -31,6 +32,7 @@ None. Existing requirement behavior for experiments (`algorithm_params`) and rul
 - **Core runtime**: `packages/runtime` (pipeline engine, candidate model, default pipeline, rule hooks, provider contracts, sandbox migration). Core stays pure TypeScript with injected `fetch`, safe for Node 22 and Cloudflare Workers.
 - **Gateway**: `apps/gateway` (config schema/validation/redaction, bootstrap wiring, response meta, stage tracing).
 - **Adapters / providers**: `packages/adapters` (HTTP rank/rerank/ad-mix provider implementations reusing the existing JSON transport) and wiring for extra recall sources.
-- **Governance modules**: `packages/rules` (sandbox preview accepts optional pipeline/profile wiring), `packages/experiments` (pass-through/validation notes for `algorithm_params.pipeline`, reports untouched), `packages/shared` (additive pipeline/meta contract types if needed).
+- **Governance modules**: `packages/rules` (sandbox preview exposes pipeline metadata/stage traces and a read-only `GET /rules/pipeline/catalog` endpoint), `packages/experiments` (pass-through/validation notes for `algorithm_params.pipeline`, reports untouched), `packages/shared` (additive pipeline/meta contract types if needed).
+- **Web console**: `apps/web` (`/rules/pipeline` read-only stage pipeline page, ruleset hook/condition visibility, sandbox stage traces, structured experiment pipeline profile/tunable editor, navigation/locales/types/client/tests).
 - **Contracts & docs**: `contracts/vectors` (new stage-pipeline vector file; README matrix), `AGENTS.md`, `openspec/specs/verqua-architecture.md`.
 - **No database schema or migration changes** in either SQLite/D1 or PostgreSQL; ruleset/blocklist envelopes remain `schema_version: "2.0"`; tenant module switches and event bus contracts are untouched.
