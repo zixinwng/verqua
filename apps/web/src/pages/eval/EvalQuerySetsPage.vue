@@ -2,6 +2,8 @@
 import {
   ElButton,
   ElDialog,
+  ElForm,
+  ElFormItem,
   ElInput,
   ElInputNumber,
   ElMessage,
@@ -53,7 +55,9 @@ const loading = ref(false);
 const loadError = ref("");
 const creating = ref(false);
 const createError = ref("");
+const manualCreateVisible = ref(false);
 const samplingVisible = ref(false);
+const libraryFileInput = ref<HTMLInputElement | null>(null);
 const form = reactive({
   name: "",
   slug: "",
@@ -163,6 +167,15 @@ async function loadLibrary() {
   }
 }
 
+function openManualCreate() {
+  form.name = "";
+  form.slug = "";
+  form.description = "";
+  form.kind = "regression";
+  createError.value = "";
+  manualCreateVisible.value = true;
+}
+
 async function createSet() {
   createError.value = "";
   if (!form.name.trim()) {
@@ -183,8 +196,9 @@ async function createSet() {
     form.slug = "";
     form.description = "";
     form.kind = "regression";
+    manualCreateVisible.value = false;
     await loadSets();
-    openDetail(created.item.id);
+    await openDetail(created.item.id);
   } catch {
     createError.value = t("querySets.createFailed");
   } finally {
@@ -298,6 +312,15 @@ async function submitLibraryImport() {
   }
 }
 
+function searchLibrary() {
+  libraryPage.value = 1;
+  void loadLibrary();
+}
+
+function triggerLibraryFile() {
+  libraryFileInput.value?.click();
+}
+
 function onLibraryFile(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -307,6 +330,7 @@ function onLibraryFile(event: Event) {
     libraryImportText.value = String(reader.result ?? "");
   };
   reader.readAsText(file);
+  input.value = "";
 }
 
 async function removeLibraryItem(item: EvalQueryLibraryItem) {
@@ -328,6 +352,12 @@ async function onSampleCreated(payload: { id: string }) {
   activeTab.value = "sets";
   await loadSets();
   await openDetail(payload.id);
+}
+
+function handleGoImportFromSampling() {
+  samplingVisible.value = false;
+  activeTab.value = "library";
+  libraryImportVisible.value = true;
 }
 
 watch(activeTab, (tab) => {
@@ -353,6 +383,9 @@ watch(projectId, () => {
       :subtitle="t('querySets.subtitle')"
     >
       <template #actions>
+        <ElButton data-test="open-manual-create" @click="openManualCreate">
+          {{ t("eval.querySetsExt.createManual") }}
+        </ElButton>
         <ElButton
           type="primary"
           data-test="open-sampling-wizard"
@@ -365,118 +398,61 @@ watch(projectId, () => {
 
     <ElTabs v-model="activeTab" data-test="query-sets-tabs">
       <ElTabPane :label="t('eval.querySetsExt.tabSets')" name="sets">
-        <div class="sl-stack">
-          <section class="sl-card sl-stack">
-            <h2 class="sl-card__title">{{ t("eval.querySetsExt.createManual") }}</h2>
-            <div class="sl-form-grid">
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("querySets.nameLabel") }}</span>
-                <input
-                  v-model="form.name"
-                  class="sl-input"
-                  :placeholder="t('querySets.namePlaceholder')"
-                  data-test="query-set-name"
-                />
-              </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("querySets.slugLabel") }}</span>
-                <input
-                  v-model="form.slug"
-                  class="sl-input"
-                  :placeholder="t('querySets.slugPlaceholder')"
-                  data-test="query-set-slug"
-                />
-              </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("querySets.kindLabel") }}</span>
-                <select v-model="form.kind" class="sl-select" data-test="query-set-kind">
-                  <option v-for="kind in KINDS" :key="kind" :value="kind">
-                    {{ kindLabel(kind) }}
-                  </option>
-                </select>
-              </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("querySets.descriptionLabel") }}</span>
-                <input
-                  v-model="form.description"
-                  class="sl-input"
-                  :placeholder="t('querySets.descriptionPlaceholder')"
-                  data-test="query-set-description"
-                />
-              </label>
-            </div>
-            <div class="sl-inline">
-              <button
-                type="button"
-                class="sl-button sl-button--primary"
-                :disabled="creating"
-                data-test="query-set-create"
-                @click="createSet"
-              >
-                {{ creating ? t("querySets.creating") : t("querySets.createAction") }}
-              </button>
-            </div>
-            <p v-if="createError" class="sl-form-error" role="alert" data-test="query-set-create-error">
-              {{ createError }}
-            </p>
-          </section>
-
-          <section class="sl-card sl-stack">
-            <p v-if="loadError" class="sl-form-error" role="alert">{{ loadError }}</p>
-            <ElTable v-loading="loading" :data="sets" data-test="query-set-table">
-              <ElTableColumn prop="name" :label="t('querySets.colName')" min-width="180" />
-              <ElTableColumn :label="t('eval.querySetsExt.methodLabel')" width="120">
-                <template #default="{ row }">
-                  <ElTag size="small" type="info">
-                    {{ t(`eval.querySetsExt.methods.${row.method ?? 'manual'}`) }}
-                  </ElTag>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('querySets.colKind')" width="110">
-                <template #default="{ row }">
-                  <StatusBadge :label="kindLabel(row.kind)" tone="info" />
-                </template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('querySets.colCount')" width="90">
-                <template #default="{ row }">{{ row.item_count ?? 0 }}</template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('querySets.colUpdated')" min-width="160">
-                <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('querySets.colActions')" min-width="260">
-                <template #default="{ row }">
-                  <div class="sl-inline" style="gap: 6px">
-                    <ElButton size="small" type="primary" plain @click="useForEval(row.id)">
-                      {{ t("eval.querySetsExt.useForEval") }}
-                    </ElButton>
-                    <button
-                      type="button"
-                      class="sl-button sl-button--secondary"
-                      :data-test="`query-set-import-${row.id}`"
-                      @click="openDetail(row.id)"
-                    >
-                      {{ t("querySets.importAction") }}
-                    </button>
-                    <button
-                      type="button"
-                      class="sl-button sl-button--ghost"
-                      :data-test="`query-set-delete-${row.id}`"
-                      @click="removeSet(row)"
-                    >
-                      {{ t("querySets.deleteAction") }}
-                    </button>
-                  </div>
-                </template>
-              </ElTableColumn>
-              <template #empty>
-                <div class="sl-stack" data-test="query-set-empty">
-                  <span>{{ t("querySets.empty") }}</span>
-                  <span class="sl-field__hint">{{ t("querySets.emptyHint") }}</span>
+        <section class="sl-card sl-stack">
+          <p v-if="loadError" class="sl-form-error" role="alert">{{ loadError }}</p>
+          <ElTable v-loading="loading" :data="sets" data-test="query-set-table">
+            <ElTableColumn prop="name" :label="t('querySets.colName')" min-width="180" />
+            <ElTableColumn :label="t('eval.querySetsExt.methodLabel')" width="120">
+              <template #default="{ row }">
+                <ElTag size="small" type="info">
+                  {{ t(`eval.querySetsExt.methods.${row.method ?? 'manual'}`) }}
+                </ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('querySets.colKind')" width="110">
+              <template #default="{ row }">
+                <StatusBadge :label="kindLabel(row.kind)" tone="info" />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('querySets.colCount')" width="90">
+              <template #default="{ row }">{{ row.item_count ?? 0 }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('querySets.colUpdated')" min-width="160">
+              <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('querySets.colActions')" min-width="290">
+              <template #default="{ row }">
+                <div class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+                  <ElButton size="small" type="primary" plain @click="useForEval(row.id)">
+                    {{ t("eval.querySetsExt.useForEval") }}
+                  </ElButton>
+                  <ElButton
+                    size="small"
+                    :data-test="`query-set-import-${row.id}`"
+                    @click="openDetail(row.id)"
+                  >
+                    {{ t("querySets.importAction") }}
+                  </ElButton>
+                  <ElButton
+                    size="small"
+                    type="danger"
+                    plain
+                    :data-test="`query-set-delete-${row.id}`"
+                    @click="removeSet(row)"
+                  >
+                    {{ t("querySets.deleteAction") }}
+                  </ElButton>
                 </div>
               </template>
-            </ElTable>
-          </section>
-        </div>
+            </ElTableColumn>
+            <template #empty>
+              <div class="sl-stack" data-test="query-set-empty">
+                <span>{{ t("querySets.empty") }}</span>
+                <span class="sl-field__hint">{{ t("querySets.emptyHint") }}</span>
+              </div>
+            </template>
+          </ElTable>
+        </section>
       </ElTabPane>
 
       <ElTabPane :label="t('eval.querySetsExt.tabLibrary')" name="library">
@@ -487,7 +463,7 @@ watch(projectId, () => {
               clearable
               :placeholder="t('eval.querySetsExt.librarySearch')"
               style="width: 200px"
-              @keyup.enter="loadLibrary"
+              @keyup.enter="searchLibrary"
             />
             <ElSelect
               v-model="libraryFilters.category"
@@ -506,7 +482,7 @@ watch(projectId, () => {
               <ElOption v-for="qt in libraryTypes" :key="qt" :label="qt" :value="qt" />
             </ElSelect>
             <ElInputNumber v-model="libraryFilters.min_pv" :min="0" :placeholder="t('eval.querySetsExt.libraryMinPv')" />
-            <ElButton @click="loadLibrary">{{ t("common.search") }}</ElButton>
+            <ElButton @click="searchLibrary">{{ t("common.search") }}</ElButton>
             <ElButton type="primary" plain @click="libraryImportVisible = true">
               {{ t("eval.querySetsExt.libraryImport") }}
             </ElButton>
@@ -550,6 +526,66 @@ watch(projectId, () => {
     </ElTabs>
 
     <ElDialog
+      v-model="manualCreateVisible"
+      :title="t('eval.querySetsExt.createManualTitle')"
+      width="560px"
+      :close-on-click-modal="false"
+      data-test="query-set-create-dialog"
+    >
+      <ElForm label-position="top">
+        <ElFormItem :label="t('querySets.nameLabel')" required>
+          <ElInput
+            v-model="form.name"
+            :placeholder="t('querySets.namePlaceholder')"
+            data-test="query-set-name"
+          />
+        </ElFormItem>
+        <div class="qs-two-col">
+          <ElFormItem :label="t('querySets.slugLabel')">
+            <ElInput
+              v-model="form.slug"
+              :placeholder="t('querySets.slugPlaceholder')"
+              data-test="query-set-slug"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('querySets.kindLabel')">
+            <ElSelect v-model="form.kind" style="width: 100%" data-test="query-set-kind">
+              <ElOption
+                v-for="kind in KINDS"
+                :key="kind"
+                :label="kindLabel(kind)"
+                :value="kind"
+              />
+            </ElSelect>
+          </ElFormItem>
+        </div>
+        <ElFormItem :label="t('querySets.descriptionLabel')">
+          <ElInput
+            v-model="form.description"
+            type="textarea"
+            :rows="2"
+            :placeholder="t('querySets.descriptionPlaceholder')"
+            data-test="query-set-description"
+          />
+        </ElFormItem>
+      </ElForm>
+      <p v-if="createError" class="sl-form-error" role="alert" data-test="query-set-create-error">
+        {{ createError }}
+      </p>
+      <template #footer>
+        <ElButton @click="manualCreateVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="creating"
+          data-test="query-set-create"
+          @click="createSet"
+        >
+          {{ creating ? t("querySets.creating") : t("querySets.createAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
       v-model="dialogVisible"
       :title="activeSet ? `${activeSet.item.name} · v${activeSet.item.version}` : t('querySets.itemsTitle')"
       width="760px"
@@ -577,8 +613,8 @@ watch(projectId, () => {
           <ElTableColumn prop="query" :label="t('eval.workbench.queryLabel')" min-width="180" />
           <ElTableColumn prop="category" :label="t('eval.workbench.categoryLabel')" width="130" />
           <ElTableColumn prop="daily_pv" label="PV" width="90" />
-          <ElTableColumn prop="stratum" width="90" />
-          <ElTableColumn width="90">
+          <ElTableColumn prop="stratum" :label="t('eval.querySetsExt.colStratum')" width="90" />
+          <ElTableColumn :label="t('eval.querySetsExt.colAction')" width="90">
             <template #default="{ row }">
               <ElButton size="small" type="danger" plain @click="deleteActiveItem(row as QuerySetItem)">
                 {{ t("common.delete") }}
@@ -598,24 +634,23 @@ watch(projectId, () => {
         <div class="sl-stack">
           <h3 class="sl-card__title">{{ t("querySets.importTitle") }}</h3>
           <p class="sl-card__description">{{ t("querySets.importHint") }}</p>
-          <textarea
+          <ElInput
             v-model="importText"
-            class="sl-textarea"
-            rows="4"
+            type="textarea"
+            :rows="4"
             :placeholder="t('querySets.importPlaceholder')"
             data-test="query-set-items-input"
           />
           <p v-if="importError" class="sl-form-error" role="alert">{{ importError }}</p>
           <div class="sl-inline">
-            <button
-              type="button"
-              class="sl-button sl-button--primary"
-              :disabled="importing"
+            <ElButton
+              type="primary"
+              :loading="importing"
               data-test="query-set-items-submit"
               @click="submitItems"
             >
               {{ importing ? t("querySets.importing") : t("querySets.importSubmit") }}
-            </button>
+            </ElButton>
           </div>
         </div>
       </div>
@@ -628,10 +663,18 @@ watch(projectId, () => {
     >
       <div class="sl-stack">
         <p class="sl-card__description">{{ t("eval.querySetsExt.libraryImportHint") }}</p>
-        <label class="sl-button sl-button--secondary sl-button--sm" style="align-self: flex-start; cursor: pointer">
-          {{ t("eval.standardBank.addTabUpload") }}
-          <input type="file" accept=".csv,.jsonl,.json,.txt" style="display: none" @change="onLibraryFile" />
-        </label>
+        <div>
+          <ElButton size="small" @click="triggerLibraryFile">
+            {{ t("eval.standardBank.addTabUpload") }}
+          </ElButton>
+          <input
+            ref="libraryFileInput"
+            type="file"
+            accept=".csv,.jsonl,.json,.txt"
+            style="display: none"
+            @change="onLibraryFile"
+          />
+        </div>
         <ElInput v-model="libraryImportText" type="textarea" :rows="7" />
       </div>
       <template #footer>
@@ -645,9 +688,12 @@ watch(projectId, () => {
     <QuerySetSamplingWizard
       v-model="samplingVisible"
       :project-id="projectId"
+      :project-name="projectStore.activeProject?.name ?? ''"
+      :library-total="libraryTotal"
       :categories="libraryCategories"
       :query-types="libraryTypes"
       @created="onSampleCreated"
+      @go-import="handleGoImportFromSampling"
     />
   </div>
 </template>
@@ -658,5 +704,15 @@ watch(projectId, () => {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+.qs-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+@media (max-width: 640px) {
+  .qs-two-col {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

@@ -59,6 +59,7 @@ const labelInput = ref("");
 const savingLabels = ref(false);
 const dialogError = ref("");
 const calibrating = ref(false);
+const uploadFileInput = ref<HTMLInputElement | null>(null);
 
 const structuredForm = reactive({
   query: "",
@@ -198,6 +199,10 @@ function parseGoldLabelInput(raw: string): Array<Record<string, unknown>> {
     .filter((entry) => Boolean(entry.query) && Boolean(entry.item_id) && Number.isInteger(entry.grade));
 }
 
+function triggerUploadFile() {
+  uploadFileInput.value?.click();
+}
+
 function onUploadFile(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -207,6 +212,7 @@ function onUploadFile(event: Event) {
     labelInput.value = String(reader.result ?? "");
   };
   reader.readAsText(file);
+  input.value = "";
 }
 
 async function submitLabels() {
@@ -338,54 +344,17 @@ watch(projectId, () => {
       :eyebrow="t('calibrationPage.eyebrow')"
       :title="t('eval.standardBank.title')"
       :subtitle="t('calibrationPage.subtitle')"
-    />
+    >
+      <template #actions>
+        <ElButton type="primary" data-test="gold-label-create" @click="openAddLabels">
+          {{ t("calibrationPage.addLabelAction") }}
+        </ElButton>
+      </template>
+    </PageHeader>
 
     <p v-if="loadError" class="sl-form-error" role="alert">{{ loadError }}</p>
 
     <section class="sl-card sl-stack">
-      <div class="cal-toolbar">
-        <div class="sl-inline" style="gap: 10px; flex-wrap: wrap">
-          <ElSelect
-            v-model="selectedLlmConfigId"
-            clearable
-            :placeholder="t('eval.standardBank.providerDefault')"
-            style="width: 220px"
-            data-test="calibration-provider-select"
-          >
-            <ElOption
-              v-for="p in providers"
-              :key="p.id"
-              :value="p.id"
-              :label="`${p.name} · ${p.model}`"
-            />
-          </ElSelect>
-          <ElInputNumber
-            v-model="kappaThreshold"
-            :min="0"
-            :max="1"
-            :step="0.05"
-            style="width: 140px"
-            data-test="calibration-kappa-threshold"
-          />
-          <ElButton
-            type="primary"
-            :loading="calibrating"
-            :disabled="!projectId"
-            data-test="run-calibration"
-            @click="runCalibration"
-          >
-            {{
-              calibrating
-                ? t("calibrationPage.calibrating")
-                : t("eval.standardBank.runBtn")
-            }}
-          </ElButton>
-        </div>
-        <ElButton data-test="gold-label-create" @click="openAddLabels">
-          {{ t("calibrationPage.addLabelAction") }}
-        </ElButton>
-      </div>
-
       <ElTabs v-model="activeScope" data-test="standard-bank-tabs">
         <ElTabPane :label="t('eval.standardBank.tabStandard')" name="standard" />
         <ElTabPane :label="t('eval.standardBank.tabReuse')" name="reuse" />
@@ -403,7 +372,7 @@ watch(projectId, () => {
         <ElTableColumn :label="t('calibrationPage.colVersion')" width="80">
           <template #default="{ row }">v{{ row.version }}</template>
         </ElTableColumn>
-        <ElTableColumn :label="t('calibrationPage.colActions')" width="180">
+        <ElTableColumn :label="t('calibrationPage.colActions')" width="190">
           <template #default="{ row }">
             <div class="sl-inline" style="gap: 6px">
               <ElButton
@@ -432,6 +401,54 @@ watch(projectId, () => {
           <span>{{ t("calibrationPage.emptyLabels") }}</span>
         </template>
       </ElTable>
+    </section>
+
+    <section class="sl-card sl-stack">
+      <div class="cal-toolbar">
+        <div class="cal-controls">
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.standardBank.providerLabel") }}</span>
+            <ElSelect
+              v-model="selectedLlmConfigId"
+              clearable
+              :placeholder="t('eval.standardBank.providerDefault')"
+              style="width: 240px"
+              data-test="calibration-provider-select"
+            >
+              <ElOption
+                v-for="p in providers"
+                :key="p.id"
+                :value="p.id"
+                :label="`${p.name} · ${p.model}`"
+              />
+            </ElSelect>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.standardBank.thresholdLabel") }}</span>
+            <ElInputNumber
+              v-model="kappaThreshold"
+              :min="0"
+              :max="1"
+              :step="0.05"
+              style="width: 150px"
+              data-test="calibration-kappa-threshold"
+            />
+          </div>
+        </div>
+        <ElButton
+          type="primary"
+          :loading="calibrating"
+          :disabled="!projectId"
+          data-test="run-calibration"
+          @click="runCalibration"
+        >
+          {{
+            calibrating
+              ? t("calibrationPage.calibrating")
+              : t("eval.standardBank.runBtn")
+          }}
+        </ElButton>
+      </div>
 
       <div v-if="latestRun" class="sl-stack" data-test="calibration-result">
         <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
@@ -444,7 +461,7 @@ watch(projectId, () => {
             <span class="sl-field__hint">{{ latestRun.model }} · {{ formatTime(latestRun.created_at) }}</span>
           </div>
         </div>
-        <div class="sl-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
+        <div class="sl-grid cal-kpi-grid">
           <MetricTile
             :label="t('calibrationPage.kpiKappa')"
             :value="formatMetric(latestRun.kappa)"
@@ -497,7 +514,7 @@ watch(projectId, () => {
 
         <div v-if="latestRun.items && latestRun.items.length > 0" class="sl-stack" data-test="calibration-items-table">
           <div class="sl-inline" style="justify-content: space-between">
-            <h3 class="sl-card__title">{{ t("eval.standardBank.colStatus") }}</h3>
+            <h3 class="sl-card__title">{{ t("eval.standardBank.itemsDetailTitle") }}</h3>
             <ElSwitch v-model="onlyMismatch" :active-text="t('eval.standardBank.onlyMismatch')" data-test="only-mismatch-switch" />
           </div>
           <ElTable :data="calibrationItems" size="small">
@@ -516,36 +533,36 @@ watch(projectId, () => {
           </ElTable>
         </div>
       </div>
+    </section>
 
-      <div class="sl-stack" data-test="calibration-history">
-        <h3 class="sl-card__title">{{ t("calibrationPage.historyTitle") }}</h3>
-        <span v-if="calibrations.length === 0" class="sl-field__hint">
-          {{ t("calibrationPage.emptyCalibrations") }}
-        </span>
-        <ElTable v-else :data="calibrations" size="small">
-          <ElTableColumn prop="model" :label="t('eval.standardBank.colModel')" min-width="140" />
-          <ElTableColumn :label="t('calibrationPage.kpiKappa')" width="120">
-            <template #default="{ row }">{{ formatMetric(row.kappa) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('calibrationPage.kpiEce')" width="120">
-            <template #default="{ row }">{{ formatMetric(row.ece) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('calibrationPage.kpiAccuracy')" width="120">
-            <template #default="{ row }">{{ formatMetric(row.accuracy) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('calibrationPage.kpiSamples')" width="100">
-            <template #default="{ row }">{{ row.sample_count }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('calibrationPage.colActions')" width="130">
-            <template #default="{ row }">
-              <StatusBadge
-                :label="row.passed ? t('calibrationPage.passed') : t('calibrationPage.failed')"
-                :tone="row.passed ? 'success' : 'danger'"
-              />
-            </template>
-          </ElTableColumn>
-        </ElTable>
-      </div>
+    <section class="sl-card sl-stack" data-test="calibration-history">
+      <h3 class="sl-card__title">{{ t("calibrationPage.historyTitle") }}</h3>
+      <span v-if="calibrations.length === 0" class="sl-field__hint">
+        {{ t("calibrationPage.emptyCalibrations") }}
+      </span>
+      <ElTable v-else :data="calibrations" size="small">
+        <ElTableColumn prop="model" :label="t('eval.standardBank.colModel')" min-width="140" />
+        <ElTableColumn :label="t('calibrationPage.kpiKappa')" width="120">
+          <template #default="{ row }">{{ formatMetric(row.kappa) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('calibrationPage.kpiEce')" width="120">
+          <template #default="{ row }">{{ formatMetric(row.ece) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('calibrationPage.kpiAccuracy')" width="120">
+          <template #default="{ row }">{{ formatMetric(row.accuracy) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('calibrationPage.kpiSamples')" width="100">
+          <template #default="{ row }">{{ row.sample_count }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('eval.standardBank.colVerdict')" width="130">
+          <template #default="{ row }">
+            <StatusBadge
+              :label="row.passed ? t('calibrationPage.passed') : t('calibrationPage.failed')"
+              :tone="row.passed ? 'success' : 'danger'"
+            />
+          </template>
+        </ElTableColumn>
+      </ElTable>
     </section>
 
     <ElDialog v-model="dialogVisible" :title="t('eval.standardBank.addTitle')" width="680px">
@@ -576,7 +593,13 @@ watch(projectId, () => {
                 <ElInputNumber v-model="structuredForm.grade" :min="0" :max="Math.max(1, gradingLevels - 1)" />
               </ElFormItem>
               <ElFormItem v-if="symptomTagOptions.length > 0" :label="t('eval.standardBank.symptomTagsLabel')">
-                <ElSelect v-model="structuredForm.symptom_tags" multiple collapse-tags style="width: 100%">
+                <ElSelect
+                  v-model="structuredForm.symptom_tags"
+                  multiple
+                  collapse-tags
+                  :placeholder="t('eval.standardBank.symptomTagsLabel')"
+                  style="width: 100%"
+                >
                   <ElOption v-for="tag in symptomTagOptions" :key="tag.key" :value="tag.key" :label="tag.label" />
                 </ElSelect>
               </ElFormItem>
@@ -622,10 +645,18 @@ watch(projectId, () => {
           <ElTabPane :label="t('eval.standardBank.addTabUpload')" name="upload">
             <div class="sl-stack">
               <p class="sl-card__description">{{ t("calibrationPage.dialogHint") }}</p>
-              <label class="sl-button sl-button--secondary sl-button--sm" style="align-self: flex-start; cursor: pointer">
-                {{ t("eval.standardBank.addTabUpload") }}
-                <input type="file" accept=".csv,.jsonl,.json,.txt" style="display: none" @change="onUploadFile" />
-              </label>
+              <div>
+                <ElButton size="small" @click="triggerUploadFile">
+                  {{ t("eval.standardBank.addTabUpload") }}
+                </ElButton>
+                <input
+                  ref="uploadFileInput"
+                  type="file"
+                  accept=".csv,.jsonl,.json,.txt"
+                  style="display: none"
+                  @change="onUploadFile"
+                />
+              </div>
               <textarea
                 v-model="labelInput"
                 class="sl-textarea"
@@ -662,13 +693,27 @@ watch(projectId, () => {
 .cal-toolbar {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-end;
   gap: 12px;
   flex-wrap: wrap;
+}
+.cal-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cal-kpi-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .cal-two-col {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+@media (max-width: 900px) {
+  .cal-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

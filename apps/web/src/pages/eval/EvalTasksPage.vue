@@ -111,33 +111,50 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="vq-page" data-test="eval-tasks-page">
+  <div class="sl-stack" data-test="eval-tasks-page">
     <PageHeader :title="t('eval.tasks.title')" :subtitle="t('eval.tasks.subtitle')">
+      <template #meta>
+        <div class="sl-inline" style="flex-wrap: wrap">
+          <ElTag :type="qualTagType" data-test="tasks-qual-badge">
+            {{ t(`eval.tasks.qualStatus.${qualification}`) }}
+          </ElTag>
+          <ElTag type="info">{{ t("eval.tasks.pendingCount", { count: pendingCount }) }}</ElTag>
+          <ElTag type="success">{{ t("eval.tasks.sessionCount", { count: sessionCount }) }}</ElTag>
+        </div>
+      </template>
       <template #actions>
-        <ElTag :type="qualTagType" data-test="tasks-qual-badge">
-          {{ t(`eval.tasks.qualStatus.${qualification}`) }}
-        </ElTag>
-        <ElTag type="info">{{ t("eval.tasks.pendingCount", { count: pendingCount }) }}</ElTag>
-        <ElTag type="success">{{ t("eval.tasks.sessionCount", { count: sessionCount }) }}</ElTag>
-        <ElSelect
-          v-model="selectedRoundId"
-          clearable
-          :placeholder="t('eval.tasks.allRounds')"
-          style="width: 200px"
-        >
-          <ElOption v-for="r in rounds" :key="r.id" :label="r.name" :value="r.id" />
-        </ElSelect>
         <ElButton
-          v-if="qualification === 'required' || qualification === 'suspended'"
-          type="primary"
+          :type="qualification === 'required' || qualification === 'suspended' ? 'primary' : 'default'"
+          data-test="tasks-exam-entry"
           @click="router.push('/eval/exam')"
         >
-          {{ t("eval.tasks.goExam") }}
+          {{
+            qualification === "required" || qualification === "suspended"
+              ? t("eval.tasks.goExam")
+              : t("eval.tasks.examEntry")
+          }}
         </ElButton>
       </template>
     </PageHeader>
 
-    <div v-if="qualification === 'required'" class="tasks-state-card" data-test="tasks-exam-required">
+    <div class="tasks-toolbar">
+      <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+        <span class="sl-field__label">{{ t("eval.tasks.roundFilter") }}</span>
+        <ElSelect
+          v-model="selectedRoundId"
+          clearable
+          :placeholder="t('eval.tasks.allRounds')"
+          style="width: 240px"
+        >
+          <ElOption v-for="r in rounds" :key="r.id" :label="r.name" :value="r.id" />
+        </ElSelect>
+      </div>
+      <ElTag v-if="currentTask?.round_name" size="small" type="info">
+        {{ currentTask.round_name }}
+      </ElTag>
+    </div>
+
+    <div v-if="qualification === 'required'" class="sl-card" data-test="tasks-exam-required">
       <EmptyState
         :title="t('eval.tasks.examRequiredTitle')"
         :description="t('eval.tasks.examRequiredDesc')"
@@ -148,7 +165,7 @@ onMounted(async () => {
       </EmptyState>
     </div>
 
-    <div v-else-if="qualification === 'suspended'" class="tasks-state-card" data-test="tasks-suspended">
+    <div v-else-if="qualification === 'suspended'" class="sl-card sl-stack" data-test="tasks-suspended">
       <ElAlert
         type="error"
         :title="t('eval.tasks.suspendedTitle')"
@@ -156,7 +173,7 @@ onMounted(async () => {
         show-icon
         :closable="false"
       />
-      <div style="margin-top: 16px">
+      <div>
         <ElButton type="primary" @click="router.push('/eval/exam')">
           {{ t("eval.tasks.retakeExam") }}
         </ElButton>
@@ -164,9 +181,6 @@ onMounted(async () => {
     </div>
 
     <div v-else-if="currentTask" v-loading="loading">
-      <div v-if="currentTask.round_name" class="tasks-round-meta">
-        <ElTag size="small" type="info">{{ currentTask.round_name }}</ElTag>
-      </div>
       <GradingWorkbenchCard
         :query-text="currentTask.query.text"
         :product="currentTask.product"
@@ -177,7 +191,7 @@ onMounted(async () => {
       />
     </div>
 
-    <div v-else-if="!loading" class="tasks-state-card" data-test="tasks-empty">
+    <div v-else-if="!loading" class="sl-card" data-test="tasks-empty">
       <EmptyState :title="t('eval.tasks.emptyTitle')" :description="t('eval.tasks.emptyDesc')">
         <ElButton @click="router.push('/eval/rounds')">
           {{ t("eval.tasks.goRounds") }}
@@ -188,13 +202,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.tasks-state-card {
-  background: var(--vq-surface);
-  border: 1px solid var(--vq-border);
-  border-radius: var(--vq-radius-md);
-  padding: 28px;
-}
-.tasks-round-meta {
-  margin-bottom: 10px;
+.tasks-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 </style>

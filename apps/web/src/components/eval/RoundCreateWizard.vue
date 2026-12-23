@@ -81,6 +81,7 @@ const querySets = ref<QuerySet[]>([]);
 const selectedQuerySetId = ref("");
 const selectedQuerySetDetail = ref<QuerySetDetailResponse | null>(null);
 const querySetLoading = ref(false);
+const importFileInput = ref<HTMLInputElement | null>(null);
 
 const parseResult = computed<{ queries: ReturnType<typeof parseQueryBatch>; error: boolean }>(() => {
   try {
@@ -185,6 +186,10 @@ function applySample() {
   queryInputTab.value = "manual";
 }
 
+function triggerImportFile() {
+  importFileInput.value?.click();
+}
+
 function onImportFile(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -195,6 +200,7 @@ function onImportFile(event: Event) {
     queryInputTab.value = "manual";
   };
   reader.readAsText(file);
+  input.value = "";
 }
 
 function resetForm() {
@@ -377,13 +383,14 @@ async function submit() {
           </div>
         </div>
 
-        <ElInput
-          v-model="name"
-          :placeholder="t('eval.roundWizard.namePlaceholder')"
-          data-test="wizard-name"
-        >
-          <template #prepend>{{ t("eval.roundWizard.name") }}</template>
-        </ElInput>
+        <div class="sl-field">
+          <span class="sl-field__label">{{ t("eval.roundWizard.name") }}</span>
+          <ElInput
+            v-model="name"
+            :placeholder="t('eval.roundWizard.namePlaceholder')"
+            data-test="wizard-name"
+          />
+        </div>
 
         <ElTabs v-model="queryInputTab">
           <ElTabPane :label="t('eval.roundsExt.wizardQuerySetTab')" name="query_set">
@@ -434,10 +441,16 @@ async function submit() {
           <ElTabPane :label="t('eval.roundsExt.wizardManualTab')" name="manual">
             <div class="sl-stack">
               <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
-                <label class="sl-button sl-button--secondary sl-button--sm" style="cursor: pointer">
+                <ElButton size="small" @click="triggerImportFile">
                   {{ t("eval.roundsExt.wizardImportResults") }}
-                  <input type="file" accept=".csv,.jsonl,.json,.txt" style="display: none" @change="onImportFile" />
-                </label>
+                </ElButton>
+                <input
+                  ref="importFileInput"
+                  type="file"
+                  accept=".csv,.jsonl,.json,.txt"
+                  style="display: none"
+                  @change="onImportFile"
+                />
                 <ElButton size="small" data-test="wizard-preset-sample" @click="applySample">
                   {{ t("eval.roundWizard.presetSample") }}
                 </ElButton>
@@ -571,9 +584,9 @@ async function submit() {
   gap: 12px;
 }
 .rw-preview-card {
-  border: 1px solid var(--vq-border);
-  background: var(--vq-surface-muted);
-  border-radius: var(--vq-radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  border-radius: var(--radius-sm);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -598,23 +611,36 @@ async function submit() {
 .rw-mode-card {
   text-align: left;
   padding: 12px 14px;
-  border-radius: var(--vq-radius-sm);
-  border: 1px solid var(--vq-border);
-  background: var(--vq-surface);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
   cursor: pointer;
+  transition: border-color var(--motion), background-color var(--motion), box-shadow var(--motion);
+}
+.rw-mode-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-raised);
+}
+.rw-mode-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 .rw-mode-card.is-active {
-  border-color: var(--vq-accent);
-  background: var(--vq-accent-soft);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.rw-mode-card.is-active .rw-mode-title {
+  color: var(--accent-on-tint);
 }
 .rw-mode-title {
   font-weight: 600;
-  color: var(--vq-ink);
+  color: var(--text);
 }
 .rw-mode-code {
   font-size: 12px;
-  color: var(--vq-ink-muted);
-  font-family: var(--vq-font-mono);
+  color: var(--text-faint);
+  font-family: var(--font-mono);
   margin-top: 2px;
 }
 .rw-switch-row {
@@ -623,12 +649,13 @@ async function submit() {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--vq-border);
-  border-radius: var(--vq-radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  border-radius: var(--radius-sm);
 }
 .rw-switch-label {
   font-size: 13px;
   font-weight: 600;
-  color: var(--vq-ink);
+  color: var(--text);
 }
 </style>

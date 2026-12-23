@@ -14,7 +14,7 @@ import {
 } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import {
   evalApi,
   platformApi,
@@ -36,6 +36,7 @@ import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
+const router = useRouter();
 const projectStore = useProjectStore();
 
 const gatesState = useAsyncData(
@@ -46,7 +47,7 @@ const gatesState = useAsyncData(
   [] as EvalGateRun[],
 );
 
-const explainerOpen = ref(true);
+const explainerOpen = ref(false);
 const rawJsonOpen = ref(false);
 const dialogVisible = ref(false);
 const saving = ref(false);
@@ -125,6 +126,14 @@ watch(
   () => projectStore.activeProjectId,
   () => {
     void gatesState.run();
+  },
+);
+
+watch(
+  () => form.rulesetId,
+  (nextRulesetId) => {
+    const firstRel = releases.value.find((rel) => rel.ruleset_id === nextRulesetId);
+    form.rulesetVersion = firstRel ? firstRel.ruleset_version : "";
   },
 );
 
@@ -334,7 +343,12 @@ onBeforeUnmount(stopPolling);
 
     <div class="gates-explainer" data-test="gates-explainer-banner">
       <div class="gates-explainer-head">
-        <strong>{{ t("eval.gates.explainerTitle") }}</strong>
+        <div class="gates-explainer-title-wrap">
+          <strong>{{ t("eval.gates.explainerTitle") }}</strong>
+          <span v-if="!explainerOpen" class="gates-explainer-summary">
+            {{ t("eval.gates.explainerSummary") }}
+          </span>
+        </div>
         <ElButton link type="primary" @click="explainerOpen = !explainerOpen">
           {{ explainerOpen ? t("eval.gates.explainerCollapse") : t("eval.gates.explainerExpand") }}
         </ElButton>
@@ -565,27 +579,28 @@ onBeforeUnmount(stopPolling);
         </header>
 
         <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
-          <RouterLink
+          <ElButton
             v-if="activeGate.baseline_round_id"
-            class="sl-button sl-button--secondary sl-button--sm"
-            :to="`/eval/rounds/${activeGate.baseline_round_id}`"
+            size="small"
+            @click="router.push(`/eval/rounds/${activeGate.baseline_round_id}`)"
           >
-            {{ t("eval.gates.kpis.baselineNdcg") }}
-          </RouterLink>
-          <RouterLink
+            {{ t("eval.gates.viewBaselineRound") }}
+          </ElButton>
+          <ElButton
             v-if="activeGate.candidate_round_id"
-            class="sl-button sl-button--secondary sl-button--sm"
-            :to="`/eval/rounds/${activeGate.candidate_round_id}`"
+            size="small"
+            @click="router.push(`/eval/rounds/${activeGate.candidate_round_id}`)"
           >
-            {{ t("eval.gates.kpis.candidateNdcg") }}
-          </RouterLink>
-          <RouterLink
+            {{ t("eval.gates.viewCandidateRound") }}
+          </ElButton>
+          <ElButton
             v-if="activeGate.candidate_round_id && activeGate.status !== 'completed'"
-            class="sl-button sl-button--primary sl-button--sm"
-            :to="`/eval/tasks?round_id=${activeGate.candidate_round_id}`"
+            size="small"
+            type="primary"
+            @click="router.push(`/eval/tasks?round_id=${activeGate.candidate_round_id}`)"
           >
             {{ t("eval.gates.goToTasks") }}
-          </RouterLink>
+          </ElButton>
         </div>
 
         <ElAlert
@@ -687,20 +702,32 @@ onBeforeUnmount(stopPolling);
 
 <style scoped>
 .gates-explainer {
-  border: 1px solid var(--vq-border);
-  background: var(--vq-surface-muted);
-  border-radius: var(--vq-radius-md);
-  padding: 12px 16px;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  border-radius: var(--radius-md);
+  padding: 10px 16px;
 }
 .gates-explainer-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+}
+.gates-explainer-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.gates-explainer-summary {
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 .gates-explainer-body {
   margin-top: 8px;
   font-size: 13px;
-  color: var(--vq-ink-secondary);
+  color: var(--text-muted);
   line-height: 1.55;
 }
 .gates-explainer-body p {

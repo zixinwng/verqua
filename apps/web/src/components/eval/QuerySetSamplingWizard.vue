@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
+  ElAlert,
   ElButton,
   ElDialog,
   ElForm,
@@ -29,6 +30,8 @@ import {
 const props = defineProps<{
   modelValue: boolean;
   projectId: string;
+  projectName?: string;
+  libraryTotal?: number;
   categories?: string[];
   queryTypes?: string[];
 }>();
@@ -36,6 +39,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "update:modelValue", value: boolean): void;
   (e: "created", payload: { id: string; name: string }): void;
+  (e: "go-import"): void;
 }>();
 
 const { t } = useI18n();
@@ -43,6 +47,7 @@ const { t } = useI18n();
 const step = ref(0);
 const previewing = ref(false);
 const creating = ref(false);
+const previewError = ref("");
 const preview = ref<SamplingPreviewResult | null>(null);
 
 const form = reactive({
@@ -52,8 +57,8 @@ const form = reactive({
   size: 10,
   seed: 42,
   filterQ: "",
-  filterCategory: "",
-  filterQueryType: "",
+  filterCategories: [] as string[],
+  filterQueryTypes: [] as string[],
   minPv: undefined as number | undefined,
   maxPv: undefined as number | undefined,
   stratifyMode: "auto_quantile" as "auto_quantile" | "manual",
@@ -62,12 +67,93 @@ const form = reactive({
   quotas: { head: 2, mid: 2, tail: 2 } as Record<string, number>,
 });
 
+const DEFAULT_QUOTAS = () => ({ head: 2, mid: 2, tail: 2 });
+
+function resetWizard() {
+  step.value = 0;
+  form.name = "";
+  form.description = "";
+  form.method = "stratified";
+  form.size = 10;
+  form.seed = 42;
+  form.filterQ = "";
+  form.filterCategories = [];
+  form.filterQueryTypes = [];
+  form.minPv = undefined;
+  form.maxPv = undefined;
+  form.stratifyMode = "auto_quantile";
+  form.manualHeadMin = 2000;
+  form.manualMidMin = 500;
+  form.quotas = DEFAULT_QUOTAS();
+  preview.value = null;
+  previewError.value = "";
+}
+
+const hasActiveFilters = computed(() =>
+  Boolean(
+    form.filterQ.trim() ||
+      form.filterCategories.length > 0 ||
+      form.filterQueryTypes.length > 0 ||
+      typeof form.minPv === "number" ||
+      typeof form.maxPv === "number",
+  ),
+);
+
+const activeFilterChips = computed<string[]>(() => {
+  const chips: string[] = [];
+  if (form.filterQ.trim()) {
+    chips.push(t("eval.querySetsExt.sampling.filterChipQ", { value: form.filterQ.trim() }));
+  }
+  if (form.filterCategories.length > 0) {
+    chips.push(
+      t("eval.querySetsExt.sampling.filterChipCategory", {
+        value: form.filterCategories.join("、"),
+      }),
+    );
+  }
+  if (form.filterQueryTypes.length > 0) {
+    chips.push(
+      t("eval.querySetsExt.sampling.filterChipType", {
+        value: form.filterQueryTypes.join("、"),
+      }),
+    );
+  }
+  if (typeof form.minPv === "number") {
+    chips.push(t("eval.querySetsExt.sampling.filterChipMinPv", { value: form.minPv }));
+  }
+  if (typeof form.maxPv === "number") {
+    chips.push(t("eval.querySetsExt.sampling.filterChipMaxPv", { value: form.maxPv }));
+  }
+  return chips;
+});
+
+async function clearFiltersAndRetry() {
+  form.filterQ = "";
+  form.filterCategories = [];
+  form.filterQueryTypes = [];
+  form.minPv = undefined;
+  form.maxPv = undefined;
+  if (form.method === "stratified") {
+    const entries = Object.values(form.quotas);
+    if (entries.length === 0 || entries.every((v) => !Number.isFinite(Number(v)) || Number(v) <= 0)) {
+      form.quotas = DEFAULT_QUOTAS();
+    }
+  }
+  await runPreview();
+}
+
+watch(
+  () => props.projectId,
+  () => {
+    resetWizard();
+  },
+);
+
 watch(
   () => props.modelValue,
   (open) => {
     if (open) {
-      step.value = 0;
-      preview.value = null;
+      resetWizard();
     }
   },
 );
@@ -81,8 +167,8 @@ const canGoNext = computed(() => {
 function buildSpec(): SamplingSpec {
   const filters: NonNullable<SamplingSpec["filters"]> = {};
   if (form.filterQ.trim()) filters.q = form.filterQ.trim();
-  if (form.filterCategory) filters.category = form.filterCategory;
-  if (form.filterQueryType) filters.query_type = form.filterQueryType;
+  if (form.filterCategories.length > 0) filters.category = [...form.filterCategories];
+  if (form.filterQueryTypes.length > 0) filters.query_type = [...form.filterQueryTypes];
   if (typeof form.minPv === "number") filters.min_pv = form.minPv;
   if (typeof form.maxPv === "number") filters.max_pv = form.maxPv;
 
@@ -92,44 +178,60 @@ function buildSpec(): SamplingSpec {
     ...(Object.keys(filters).length > 0 ? { filters } : {}),
   };
   if (form.method === "stratified") {
+    const safeQuotas: Record<string, number> = {};
+    for (const [k, v] of Object.entries(form.quotas)) {
+      const n = Number(v);
+      safeQuotas[k] = Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
+    }
+    const safeHeadMin = Number.isFinite(form.manualHeadMin) ? form.manualHeadMin : 2000;
+    const safeMidMin = Number.isFinite(form.manualMidMin) ? form.manualMidMin : 500;
     spec.strata = {
       mode: form.stratifyMode,
-      quota: { ...form.quotas },
+      quota: safeQuotas,
       ...(form.stratifyMode === "manual"
         ? {
             boundaries: [
-              { key: "head", min_freq: form.manualHeadMin },
-              { key: "mid", min_freq: form.manualMidMin },
+              { key: "head", min_freq: safeHeadMin },
+              { key: "mid", min_freq: safeMidMin },
               { key: "tail", min_freq: 0 },
             ],
           }
         : {}),
     };
   } else {
-    spec.size = form.size;
+    spec.size = Math.max(1, Math.trunc(Number(form.size) || 1));
   }
   return spec;
+}
+
+function onQuotaChange() {
+  if (previewing.value) return;
+  void runPreview();
 }
 
 async function runPreview() {
   if (!props.projectId) return;
   previewing.value = true;
+  previewError.value = "";
   try {
     const res = await evalApi.previewQuerySetSampling(props.projectId, buildSpec());
     preview.value = res;
     if (form.method === "stratified") {
       const nextQuotas: Record<string, number> = {};
+      let changed = Object.keys(form.quotas).length !== res.stats.strata.length;
       for (const s of res.stats.strata) {
-        const current = form.quotas[s.key];
-        nextQuotas[s.key] =
-          typeof current === "number" ? Math.min(current, s.population) : Math.min(2, s.population);
+        const nextVal = Math.max(0, Math.min(s.quota, s.population));
+        nextQuotas[s.key] = nextVal;
+        if (form.quotas[s.key] !== nextVal) changed = true;
       }
-      form.quotas = nextQuotas;
+      if (changed) form.quotas = nextQuotas;
     }
   } catch (err) {
-    ElMessage.error(
-      err instanceof Error ? err.message : t("eval.querySetsExt.sampling.previewFailed"),
-    );
+    preview.value = null;
+    const message =
+      err instanceof Error ? err.message : t("eval.querySetsExt.sampling.previewFailed");
+    previewError.value = message;
+    ElMessage.error(message);
   } finally {
     previewing.value = false;
   }
@@ -137,6 +239,12 @@ async function runPreview() {
 
 async function nextStep() {
   if (step.value === 1) {
+    if (form.method === "stratified") {
+      const entries = Object.values(form.quotas);
+      if (entries.length === 0 || entries.every((v) => !Number.isFinite(Number(v)) || Number(v) <= 0)) {
+        form.quotas = DEFAULT_QUOTAS();
+      }
+    }
     step.value = 2;
     await runPreview();
     return;
@@ -185,28 +293,82 @@ async function submit() {
     </ElSteps>
 
     <div v-if="step === 0" class="qssw-body">
+      <ElAlert
+        v-if="props.libraryTotal === 0"
+        type="warning"
+        :title="t('eval.querySetsExt.sampling.emptyLibraryHint', { project: props.projectName || props.projectId })"
+        show-icon
+        :closable="false"
+        style="margin-bottom: 14px"
+        data-test="sampling-empty-library-alert"
+      >
+        <ElButton size="small" type="primary" plain style="margin-top: 8px" @click="emit('go-import')">
+          {{ t("eval.querySetsExt.sampling.goImportBtn") }}
+        </ElButton>
+      </ElAlert>
+      <ElAlert
+        v-else-if="typeof props.libraryTotal === 'number' && props.libraryTotal > 0"
+        type="info"
+        :title="t('eval.querySetsExt.sampling.libraryCountHint', { project: props.projectName || props.projectId, count: props.libraryTotal })"
+        show-icon
+        :closable="false"
+        style="margin-bottom: 14px"
+      />
       <ElForm label-position="top">
-        <ElFormItem :label="t('eval.querySetsExt.librarySearch')">
-          <ElInput v-model="form.filterQ" clearable />
+        <ElFormItem :label="t('eval.querySetsExt.sampling.filterQueryLabel')">
+          <ElInput
+            v-model="form.filterQ"
+            clearable
+            autocomplete="off"
+            :placeholder="t('eval.querySetsExt.sampling.searchFilterPlaceholder')"
+          />
         </ElFormItem>
         <div class="qssw-two-col">
           <ElFormItem :label="t('eval.querySetsExt.libraryCategory')">
-            <ElSelect v-model="form.filterCategory" clearable style="width: 100%">
+            <ElSelect
+              v-model="form.filterCategories"
+              multiple
+              clearable
+              collapse-tags
+              collapse-tags-tooltip
+              :placeholder="t('eval.querySetsExt.sampling.unlimitedPlaceholder')"
+              style="width: 100%"
+            >
               <ElOption v-for="c in categories ?? []" :key="c" :label="c" :value="c" />
             </ElSelect>
           </ElFormItem>
           <ElFormItem :label="t('eval.querySetsExt.libraryType')">
-            <ElSelect v-model="form.filterQueryType" clearable style="width: 100%">
+            <ElSelect
+              v-model="form.filterQueryTypes"
+              multiple
+              clearable
+              collapse-tags
+              collapse-tags-tooltip
+              :placeholder="t('eval.querySetsExt.sampling.unlimitedPlaceholder')"
+              style="width: 100%"
+            >
               <ElOption v-for="qt in queryTypes ?? []" :key="qt" :label="qt" :value="qt" />
             </ElSelect>
           </ElFormItem>
         </div>
         <div class="qssw-two-col">
           <ElFormItem :label="t('eval.querySetsExt.libraryMinPv')">
-            <ElInputNumber v-model="form.minPv" :min="0" style="width: 100%" />
+            <ElInputNumber
+              v-model="form.minPv"
+              :min="0"
+              :value-on-clear="null"
+              :placeholder="t('eval.querySetsExt.sampling.unlimitedPlaceholder')"
+              style="width: 100%"
+            />
           </ElFormItem>
           <ElFormItem :label="t('eval.querySetsExt.libraryMaxPv')">
-            <ElInputNumber v-model="form.maxPv" :min="0" style="width: 100%" />
+            <ElInputNumber
+              v-model="form.maxPv"
+              :min="0"
+              :value-on-clear="null"
+              :placeholder="t('eval.querySetsExt.sampling.unlimitedPlaceholder')"
+              style="width: 100%"
+            />
           </ElFormItem>
         </div>
       </ElForm>
@@ -275,6 +437,25 @@ async function submit() {
         </ElButton>
       </div>
 
+      <div v-if="activeFilterChips.length > 0" class="qssw-active-filters" data-test="sampling-active-filters">
+        <span class="qssw-active-filters__label">{{ t("eval.querySetsExt.sampling.activeFiltersLabel") }}</span>
+        <ElTag v-for="chip in activeFilterChips" :key="chip" size="small" type="info">
+          {{ chip }}
+        </ElTag>
+        <ElButton link type="primary" size="small" @click="clearFiltersAndRetry">
+          {{ t("eval.querySetsExt.sampling.clearFiltersBtn") }}
+        </ElButton>
+      </div>
+
+      <ElAlert
+        v-if="previewError"
+        type="error"
+        :title="previewError"
+        show-icon
+        :closable="false"
+        style="margin-top: 12px"
+      />
+
       <ElTable
         v-if="preview && preview.stats.strata.length > 0"
         :data="preview.stats.strata"
@@ -291,11 +472,50 @@ async function submit() {
               :min="0"
               :max="row.population"
               size="small"
+              @change="onQuotaChange"
             />
             <span v-else>{{ row.quota }}</span>
           </template>
         </ElTableColumn>
       </ElTable>
+
+      <ElAlert
+        v-if="!previewError && preview && preview.estimated_size === 0"
+        type="warning"
+        :title="
+          preview.stats.frameSize === 0
+            ? hasActiveFilters
+              ? t('eval.querySetsExt.sampling.emptyFilterHint')
+              : t('eval.querySetsExt.sampling.emptyLibraryHint', { project: props.projectName || props.projectId })
+            : t('eval.querySetsExt.sampling.zeroQuotaHint', { count: preview.stats.frameSize })
+        "
+        show-icon
+        :closable="false"
+        style="margin-top: 12px"
+        data-test="sampling-zero-alert"
+      >
+        <ElButton
+          v-if="preview.stats.frameSize === 0 && !hasActiveFilters"
+          size="small"
+          type="primary"
+          plain
+          style="margin-top: 8px"
+          @click="emit('go-import')"
+        >
+          {{ t("eval.querySetsExt.sampling.goImportBtn") }}
+        </ElButton>
+        <ElButton
+          v-else-if="preview.stats.frameSize === 0 && hasActiveFilters"
+          size="small"
+          type="primary"
+          plain
+          style="margin-top: 8px"
+          data-test="sampling-clear-filters-btn"
+          @click="clearFiltersAndRetry"
+        >
+          {{ t("eval.querySetsExt.sampling.clearFiltersBtn") }}
+        </ElButton>
+      </ElAlert>
 
       <ElTable
         v-if="preview && preview.preview_items.length > 0"
@@ -348,6 +568,20 @@ async function submit() {
 .qssw-steps {
   margin-bottom: 18px;
 }
+.qssw-steps :deep(.el-step__title) {
+  white-space: nowrap;
+}
+.qssw-active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.qssw-active-filters__label {
+  font-size: 12px;
+  color: var(--text-faint);
+}
 .qssw-body {
   min-height: 240px;
 }
@@ -364,25 +598,38 @@ async function submit() {
 .qssw-method-card {
   text-align: left;
   padding: 14px;
-  border-radius: var(--vq-radius-md);
-  border: 1px solid var(--vq-border);
-  background: var(--vq-surface);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  transition: border-color var(--motion), background-color var(--motion), box-shadow var(--motion);
+}
+.qssw-method-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-raised);
+}
+.qssw-method-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 .qssw-method-card.is-active {
-  border-color: var(--vq-accent);
-  background: var(--vq-accent-soft);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.qssw-method-card.is-active .qssw-method-title {
+  color: var(--accent-on-tint);
 }
 .qssw-method-title {
   font-weight: 600;
-  color: var(--vq-ink);
+  color: var(--text);
 }
 .qssw-method-desc {
   font-size: 12px;
-  color: var(--vq-ink-muted);
+  color: var(--text-faint);
   line-height: 1.45;
 }
 .qssw-stats-row {

@@ -105,29 +105,37 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="vq-page" data-test="eval-arbitration-page">
+  <div class="sl-stack" data-test="eval-arbitration-page">
     <PageHeader :title="t('eval.arbitration.title')" :subtitle="t('eval.arbitration.subtitle')">
-      <template #actions>
-        <ElTag type="warning">{{ t("eval.arbitration.pendingCount", { count: pendingCount }) }}</ElTag>
-        <ElTag type="success">{{ t("eval.arbitration.sessionCount", { count: sessionCount }) }}</ElTag>
+      <template #meta>
+        <div class="sl-inline" style="flex-wrap: wrap">
+          <ElTag type="warning">{{ t("eval.arbitration.pendingCount", { count: pendingCount }) }}</ElTag>
+          <ElTag type="success">{{ t("eval.arbitration.sessionCount", { count: sessionCount }) }}</ElTag>
+        </div>
+      </template>
+    </PageHeader>
+
+    <div class="arb-toolbar">
+      <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+        <span class="sl-field__label">{{ t("eval.arbitration.roundFilter") }}</span>
         <ElSelect
           v-model="selectedRoundId"
           clearable
           :placeholder="t('eval.arbitration.allRounds')"
-          style="width: 200px"
+          style="width: 240px"
         >
           <ElOption v-for="r in rounds" :key="r.id" :label="r.name" :value="r.id" />
         </ElSelect>
-      </template>
-    </PageHeader>
-
-    <div v-if="currentCase" v-loading="loading">
-      <div class="arb-meta-row">
+      </div>
+      <div v-if="currentCase" class="sl-inline" style="gap: 6px; flex-wrap: wrap">
         <ElTag size="small" type="info">{{ currentCase.round_name }}</ElTag>
         <ElTag size="small" type="warning">
           {{ t(`eval.arbitration.disagreementTypes.${currentCase.disagreement_type}`) }}
         </ElTag>
       </div>
+    </div>
+
+    <div v-if="currentCase" v-loading="loading">
       <GradingWorkbenchCard
         :query-text="currentCase.query.text"
         :product="currentCase.product"
@@ -163,7 +171,7 @@ onMounted(async () => {
       </GradingWorkbenchCard>
     </div>
 
-    <div v-else-if="!loading" class="arb-empty-card" data-test="arbitration-empty">
+    <div v-else-if="!loading" class="sl-card" data-test="arbitration-empty">
       <EmptyState
         :title="t('eval.arbitration.emptyTitle')"
         :description="t('eval.arbitration.emptyDesc')"
@@ -177,10 +185,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.arb-meta-row {
+.arb-toolbar {
   display: flex;
-  gap: 8px;
-  margin-bottom: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .arb-ballots {
   display: grid;
@@ -189,9 +199,9 @@ onMounted(async () => {
   margin-top: 8px;
 }
 .arb-ballot-card {
-  border: 1px solid var(--vq-border);
-  background: var(--vq-surface-muted);
-  border-radius: var(--vq-radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -205,11 +215,11 @@ onMounted(async () => {
 .arb-ballot-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--vq-ink-secondary);
+  color: var(--text-muted);
 }
 .arb-ballot-reason {
   font-size: 12px;
-  color: var(--vq-ink);
+  color: var(--text);
   line-height: 1.45;
 }
 .arb-ballot-tags {
@@ -217,10 +227,9 @@ onMounted(async () => {
   flex-wrap: wrap;
   gap: 4px;
 }
-.arb-empty-card {
-  background: var(--vq-surface);
-  border: 1px solid var(--vq-border);
-  border-radius: var(--vq-radius-md);
-  padding: 28px;
+@media (max-width: 720px) {
+  .arb-ballots {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

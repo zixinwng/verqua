@@ -93,4 +93,116 @@ describe("deterministic query set sampling", () => {
     expect(pps.sampled).toHaveLength(4);
     expect(pps.sampled.every((s) => (s.daily_pv ?? 0) > 0)).toBe(true);
   });
+
+  it("clamps oversized stratified quotas and returns empty frame gracefully in preview mode", async () => {
+    const env = await createEvalTestEnv();
+    cleanup = env.close;
+    await importProjectQueries(env.db, env.tenantId, env.projectId, {
+      queries: [
+        { query: "single_a", category: "rare", daily_pv: 500 },
+        { query: "single_b", category: "rare", daily_pv: 100 },
+      ],
+    });
+
+    // Preview clamps quota to actual stratum population instead of throwing 400
+    const clampedPreview = await previewQuerySetSampling(env.db, env.tenantId, env.projectId, {
+      method: "stratified",
+      seed: 42,
+      filters: { category: "rare" },
+      strata: { mode: "auto_quantile", quota: { head: 2, mid: 2, tail: 2 } },
+    });
+    expect(clampedPreview.stats.frameSize).toBe(2);
+    expect(clampedPreview.estimated_size).toBe(2);
+    expect(clampedPreview.stats.strata.find((s) => s.key === "head")).toMatchObject({
+      population: 1,
+      quota: 1,
+    });
+    expect(clampedPreview.normalized_spec.strata?.quota?.head).toBe(1);
+
+    // Draw still rejects quota_exceeds_population
+    await expect(
+      drawQuerySetSample(env.db, env.tenantId, env.projectId, {
+        method: "stratified",
+        seed: 42,
+        filters: { category: "rare" },
+        strata: { mode: "auto_quantile", quota: { head: 2, mid: 2, tail: 2 } },
+      }),
+    ).rejects.toMatchObject({ code: "quota_exceeds_population" });
+
+    // Empty filter frame returns 0-size preview instead of throwing 400
+    const emptyPreview = await previewQuerySetSampling(env.db, env.tenantId, env.projectId, {
+      method: "stratified",
+      seed: 42,
+      filters: { category: "nonexistent" },
+      strata: { mode: "auto_quantile", quota: { head: 2, mid: 2, tail: 2 } },
+    });
+    expect(emptyPreview.stats.frameSize).toBe(0);
+    expect(emptyPreview.estimated_size).toBe(0);
+    expect(emptyPreview.stats.strata).toEqual([]);
+
+    // Draw still rejects empty_frame
+    await expect(
+      drawQuerySetSample(env.db, env.tenantId, env.projectId, {
+        method: "stratified",
+        seed: 42,
+        filters: { category: "nonexistent" },
+        strata: { mode: "auto_quantile", quota: { head: 2, mid: 2, tail: 2 } },
+      }),
+    ).rejects.toMatchObject({ code: "empty_frame" });
+
+    // PPS with no positive PV returns 0-size preview instead of throwing 400
+    await importProjectQueries(env.db, env.tenantId, env.projectId, {
+      queries: [{ query: "no_pv", category: "zero_pv", daily_pv: null }],
+    });
+    const ppsEmptyPreview = await previewQuerySetSampling(env.db, env.tenantId, env.projectId, {
+      method: "pps",
+      size: 5,
+      seed: 1,
+      filters: { category: "zero_pv" },
+    });
+    expect(ppsEmptyPreview.stats.frameSize).toBe(1);
+    expect(ppsEmptyPreview.stats.excludedNullFrequency).toBe(1);
+    expect(ppsEmptyPreview.estimated_size).toBe(0);
+    await expect(
+      drawQuerySetSample(env.db, env.tenantId, env.projectId, {
+        method: "pps",
+        size: 5,
+        seed: 1,
+        filters: { category: "zero_pv" },
+      }),
+    ).rejects.toMatchObject({ code: "empty_frame" });
+
+    // Empty quotas object in preview mode auto-populates default per-stratum quota
+    const defaultQuotaPreview = await previewQuerySetSampling(env.db, env.tenantId, env.projectId, {
+      method: "stratified",
+      seed: 42,
+      strata: { mode: "auto_quantile", quota: {} },
+    });
+    expect(defaultQuotaPreview.stats.frameSize).toBe(3);
+    expect(defaultQuotaPreview.estimated_size).toBeGreaterThan(0);
+
+    // Multi-select category and query_type filters
+    await importProjectQueries(env.db, env.tenantId, env.projectId, {
+      queries: [
+        { query: "cat_b_1", category: "cat_b", query_type: "brand", daily_pv: 300 },
+        { query: "cat_c_1", category: "cat_c", query_type: "head", daily_pv: 400 },
+        { query: "cat_d_1", category: "cat_d", query_type: "tail", daily_pv: 200 },
+      ],
+    });
+    const multiFilterPreview = await previewQuerySetSampling(env.db, env.tenantId, env.projectId, {
+      method: "stratified",
+      seed: 42,
+      filters: { category: ["cat_b", "cat_c"], query_type: ["brand", "head"] },
+      strata: { mode: "auto_quantile", quota: {} },
+    });
+    expect(multiFilterPreview.stats.frameSize).toBe(2);
+    expect(multiFilterPreview.estimated_size).toBe(2);
+    const multiFilterDraw = await drawQuerySetSample(env.db, env.tenantId, env.projectId, {
+      method: "random",
+      size: 5,
+      seed: 7,
+      filters: { category: ["rare", "cat_b"] },
+    });
+    expect(multiFilterDraw.stats.frameSize).toBe(3);
+  });
 });
