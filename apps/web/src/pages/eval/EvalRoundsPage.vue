@@ -11,7 +11,7 @@ import {
 } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink, useRoute } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import { evalApi, type EvalRound } from "../../api/client";
 import RoundCreateWizard from "../../components/eval/RoundCreateWizard.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
@@ -25,6 +25,7 @@ import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
 const projectStore = useProjectStore();
 
 const roundsState = useAsyncData(
@@ -227,29 +228,31 @@ onMounted(loadAll);
       <ElTableColumn :label="t('eval.rounds.colCreatedAt')" width="160">
         <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
       </ElTableColumn>
-      <ElTableColumn :label="t('eval.rounds.colActions')" width="250">
+      <ElTableColumn :label="t('eval.rounds.colActions')" min-width="260">
         <template #default="{ row }">
-          <div class="sl-inline" style="gap: 6px; flex-wrap: nowrap">
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
-              :to="`/eval/rounds/${row.id}`"
+          <div class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+            <ElButton
+              size="small"
               :data-test="`round-detail-${row.id}`"
+              @click="router.push(`/eval/rounds/${row.id}`)"
             >
               {{ t("eval.rounds.viewDetail") }}
-            </RouterLink>
-            <RouterLink
+            </ElButton>
+            <ElButton
               v-if="row.status !== 'done'"
-              class="sl-button sl-button--secondary sl-button--sm"
-              :to="`/eval/tasks?round_id=${row.id}`"
+              size="small"
+              type="primary"
+              plain
+              @click="router.push(`/eval/tasks?round_id=${row.id}`)"
             >
               {{ t("eval.roundsExt.goTasks") }}
-            </RouterLink>
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
-              :to="`/eval/arbitration?round_id=${row.id}`"
+            </ElButton>
+            <ElButton
+              size="small"
+              @click="router.push(`/eval/arbitration?round_id=${row.id}`)"
             >
               {{ t("eval.roundsExt.goArbitration") }}
-            </RouterLink>
+            </ElButton>
           </div>
         </template>
       </ElTableColumn>
@@ -284,16 +287,16 @@ onMounted(loadAll);
 }
 .rounds-name {
   font-weight: 600;
-  color: var(--vq-ink);
+  color: var(--text);
 }
 .rounds-sub {
   font-size: 12px;
-  color: var(--vq-ink-muted);
+  color: var(--text-faint);
   margin-top: 2px;
 }
 .rounds-progress {
-  font-family: var(--vq-font-mono);
+  font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--vq-ink-secondary);
+  color: var(--text-muted);
 }
 </style>

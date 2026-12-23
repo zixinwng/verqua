@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { ElButton, ElMessage, ElProgress, ElTag } from "element-plus";
+import { ElAlert, ElButton, ElMessage, ElProgress, ElTag } from "element-plus";
 import {
   evalApi,
   type EvalExamBatchResult,
@@ -12,6 +12,7 @@ import {
 import GradingWorkbenchCard from "../../components/eval/GradingWorkbenchCard.vue";
 import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
+import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 
 const { t } = useI18n();
@@ -102,11 +103,17 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="vq-page" data-test="eval-exam-page">
-    <PageHeader :title="t('eval.exam.title')" :subtitle="t('eval.exam.subtitle')" />
+  <div class="sl-stack" data-test="eval-exam-page">
+    <PageHeader :title="t('eval.exam.title')" :subtitle="t('eval.exam.subtitle')">
+      <template #actions>
+        <ElButton data-test="exam-back-tasks" @click="router.push('/eval/tasks')">
+          {{ t("eval.exam.backToTasks") }}
+        </ElButton>
+      </template>
+    </PageHeader>
 
     <div v-loading="loading">
-      <div v-if="status && status.standard_pool_size === 0" class="exam-card" data-test="exam-empty-pool">
+      <div v-if="status && status.standard_pool_size === 0" class="sl-card" data-test="exam-empty-pool">
         <EmptyState
           :title="t('eval.exam.emptyPoolTitle')"
           :description="t('eval.exam.emptyPoolDesc')"
@@ -133,7 +140,7 @@ onMounted(async () => {
         />
       </div>
 
-      <div v-else-if="result" class="exam-card" data-test="exam-result-phase">
+      <div v-else-if="result" class="sl-card" data-test="exam-result-phase">
         <div class="exam-result-head">
           <ElTag :type="result.passed ? 'success' : 'danger'" size="large">
             {{ result.passed ? t("eval.exam.passedTitle") : t("eval.exam.failedTitle") }}
@@ -159,22 +166,24 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div v-else-if="status" class="exam-card" data-test="exam-intro-phase">
+      <div v-else-if="status" class="sl-card sl-stack" data-test="exam-intro-phase">
+        <ElAlert
+          v-if="status.qualification?.status === 'qualified'"
+          type="success"
+          :title="t('eval.exam.qualifiedNotice')"
+          show-icon
+          :closable="false"
+        />
         <div class="exam-stats">
-          <div class="exam-stat">
-            <div class="exam-stat-label">{{ t("eval.exam.poolSize") }}</div>
-            <div class="exam-stat-value">{{ status.standard_pool_size }}</div>
-          </div>
-          <div class="exam-stat">
-            <div class="exam-stat-label">{{ t("eval.exam.examSize") }}</div>
-            <div class="exam-stat-value">{{ status.exam_size }}</div>
-          </div>
-          <div class="exam-stat">
-            <div class="exam-stat-label">{{ t("eval.exam.passScore") }}</div>
-            <div class="exam-stat-value">{{ Math.round(status.exam_pass_score * 100) }}%</div>
-          </div>
+          <MetricTile :label="t('eval.exam.poolSize')" :value="status.standard_pool_size" tone="info" />
+          <MetricTile :label="t('eval.exam.examSize')" :value="status.exam_size" tone="accent" />
+          <MetricTile
+            :label="t('eval.exam.passScore')"
+            :value="`${Math.round(status.exam_pass_score * 100)}%`"
+            tone="success"
+          />
         </div>
-        <div style="margin-top: 20px">
+        <div>
           <ElButton type="primary" size="large" data-test="exam-start-btn" @click="startExam">
             {{ t("eval.exam.startBtn") }}
           </ElButton>
@@ -185,12 +194,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.exam-card {
-  background: var(--vq-surface);
-  border: 1px solid var(--vq-border);
-  border-radius: var(--vq-radius-md);
-  padding: 28px;
-}
 .exam-progress-bar {
   display: flex;
   align-items: center;
@@ -199,30 +202,13 @@ onMounted(async () => {
 }
 .exam-progress-label {
   font-size: 13px;
-  color: var(--vq-ink-secondary);
+  color: var(--text-muted);
   white-space: nowrap;
 }
 .exam-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-}
-.exam-stat {
-  background: var(--vq-surface-muted);
-  border: 1px solid var(--vq-border);
-  border-radius: var(--vq-radius-sm);
-  padding: 16px;
-}
-.exam-stat-label {
-  font-size: 12px;
-  color: var(--vq-ink-muted);
-}
-.exam-stat-value {
-  font-size: 24px;
-  font-weight: 700;
-  font-family: var(--vq-font-mono);
-  margin-top: 6px;
-  color: var(--vq-ink);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
 }
 .exam-result-head {
   display: flex;
@@ -232,10 +218,15 @@ onMounted(async () => {
 }
 .exam-result-score {
   font-size: 16px;
-  color: var(--vq-ink);
+  color: var(--text);
 }
 .exam-result-actions {
   display: flex;
   gap: 10px;
+}
+@media (max-width: 720px) {
+  .exam-stats {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

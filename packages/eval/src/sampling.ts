@@ -6,8 +6,8 @@ import type { EvalQueryLibraryRow } from "./queries.js";
 export type SamplingMethod = "random" | "stratified" | "pps";
 
 export interface SamplingFilters {
-  category?: string;
-  query_type?: string;
+  category?: string | string[];
+  query_type?: string | string[];
   q?: string;
   min_pv?: number;
   max_pv?: number;
@@ -76,6 +76,24 @@ function shuffle<T>(items: T[], rng: () => number): T[] {
   return arr;
 }
 
+function normalizeMultiFilter(value: string | string[] | undefined): string[] {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 async function loadFrame(
   db: PlatformDatabase,
   tenantId: string,
@@ -87,13 +105,21 @@ async function loadFrame(
 
   const clauses = ["tenant_id = ?", "project_id = ?"];
   const params: unknown[] = [tenantId, project.id];
-  if (filters.category && filters.category.trim() !== "") {
+  const categories = normalizeMultiFilter(filters.category);
+  if (categories.length === 1) {
     clauses.push("category = ?");
-    params.push(filters.category.trim());
+    params.push(categories[0]);
+  } else if (categories.length > 1) {
+    clauses.push(`category IN (${categories.map(() => "?").join(", ")})`);
+    params.push(...categories);
   }
-  if (filters.query_type && filters.query_type.trim() !== "") {
+  const queryTypes = normalizeMultiFilter(filters.query_type);
+  if (queryTypes.length === 1) {
     clauses.push("query_type = ?");
-    params.push(filters.query_type.trim());
+    params.push(queryTypes[0]);
+  } else if (queryTypes.length > 1) {
+    clauses.push(`query_type IN (${queryTypes.map(() => "?").join(", ")})`);
+    params.push(...queryTypes);
   }
   if (filters.q && filters.q.trim() !== "") {
     clauses.push("LOWER(text) LIKE ?");
@@ -219,14 +245,26 @@ async function runSampling(
       ? Math.trunc(rawSpec.seed)
       : Math.floor(Math.random() * 2 ** 31);
   const frame = await loadFrame(db, tenantId, projectId, rawSpec.filters);
-  if (frame.length === 0) {
-    throw new EvalError(400, "empty_frame", "no queries match the sampling filters");
-  }
   const rng = createRng(seed);
   const normalizedSpec: SamplingSpec & { seed: number } = {
     ...rawSpec,
     seed,
   };
+  if (frame.length === 0) {
+    if (enforceNonEmptyDraw) {
+      throw new EvalError(400, "empty_frame", "no queries match the sampling filters");
+    }
+    return {
+      stats: {
+        frameSize: 0,
+        excludedNullFrequency: 0,
+        strata: [],
+      },
+      estimated_size: 0,
+      sampled: [],
+      normalized_spec: normalizedSpec,
+    };
+  }
 
   if (rawSpec.method === "random") {
     const requestedSize = Number(rawSpec.size ?? 0);
@@ -263,7 +301,19 @@ async function runSampling(
     const eligible = frame.filter((row) => row.daily_pv !== null && row.daily_pv > 0);
     const excluded = frame.length - eligible.length;
     if (eligible.length === 0) {
-      throw new EvalError(400, "empty_frame", "no queries have positive daily_pv for PPS sampling");
+      if (enforceNonEmptyDraw) {
+        throw new EvalError(400, "empty_frame", "no queries have positive daily_pv for PPS sampling");
+      }
+      return {
+        stats: {
+          frameSize: frame.length,
+          excludedNullFrequency: excluded,
+          strata: [{ key: "pps", population: 0, quota: 0 }],
+        },
+        estimated_size: 0,
+        sampled: [],
+        normalized_spec: normalizedSpec,
+      };
     }
     const drawCount = Math.min(requestedSize, eligible.length);
     const totalWeight = eligible.reduce((sum, row) => sum + (row.daily_pv ?? 0), 0);
@@ -312,22 +362,34 @@ async function runSampling(
   const quotas = strataConfig.quota ?? {};
 
   const strataStats: Array<{ key: string; population: number; quota: number }> = [];
+  const clampedQuotas: Record<string, number> = {};
+  const hasExplicitQuotas = Object.keys(quotas).length > 0;
   let totalQuota = 0;
   const sampled: SampledQueryItem[] = [];
 
   for (const [key, list] of assigned.buckets.entries()) {
     const rawQ = quotas[key];
-    const q = typeof rawQ === "number" && Number.isFinite(rawQ) ? Math.trunc(rawQ) : 0;
+    let q = hasExplicitQuotas
+      ? typeof rawQ === "number" && Number.isFinite(rawQ)
+        ? Math.trunc(rawQ)
+        : 0
+      : !enforceNonEmptyDraw
+        ? Math.min(2, list.length)
+        : 0;
     if (q < 0) {
       throw new EvalError(400, "invalid_spec", `negative quota for stratum ${key}`);
     }
     if (q > list.length) {
-      throw new EvalError(
-        400,
-        "quota_exceeds_population",
-        `quota ${q} exceeds population ${list.length} for stratum ${key}`,
-      );
+      if (enforceNonEmptyDraw) {
+        throw new EvalError(
+          400,
+          "quota_exceeds_population",
+          `quota ${q} exceeds population ${list.length} for stratum ${key}`,
+        );
+      }
+      q = list.length;
     }
+    clampedQuotas[key] = q;
     strataStats.push({ key, population: list.length, quota: q });
     totalQuota += q;
     if (q > 0) {
@@ -359,7 +421,13 @@ async function runSampling(
     },
     estimated_size: totalQuota,
     sampled,
-    normalized_spec: normalizedSpec,
+    normalized_spec: {
+      ...normalizedSpec,
+      strata: {
+        ...strataConfig,
+        quota: clampedQuotas,
+      },
+    },
   };
 }
 

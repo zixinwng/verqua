@@ -256,8 +256,8 @@ export interface EvalQueryLibraryItem {
 export type SamplingMethod = "random" | "stratified" | "pps";
 
 export interface SamplingFilters {
-  category?: string;
-  query_type?: string;
+  category?: string | string[];
+  query_type?: string | string[];
   q?: string;
   min_pv?: number;
   max_pv?: number;

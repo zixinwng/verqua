@@ -90,4 +90,31 @@ describe("two-level navigation (top nav + sidebar)", () => {
     expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 离线评测");
     expect(wrapper.find('[data-test="sidebar-next-step"]').exists()).toBe(false);
   });
+
+  it("renders an SVG icon for every sidebar navigation item across all modules", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview");
+
+    const paths = [
+      "/overview",
+      "/eval/rounds",
+      "/cases/clusters",
+      "/rules/rulesets",
+      "/experiments/list",
+      "/admin/modules",
+    ];
+    for (const path of paths) {
+      await ctx.router.push(path);
+      await flushPromises();
+      const links = wrapper.findAll(".sl-nav__link");
+      expect(links.length, path).toBeGreaterThan(0);
+      for (const link of links) {
+        expect(
+          link.find(".sl-nav__icon svg").exists(),
+          `missing icon for ${path} -> ${link.text()}`,
+        ).toBe(true);
+      }
+    }
+  });
 });
