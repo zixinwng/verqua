@@ -14,7 +14,7 @@ import {
 } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink, useRoute } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   evalApi,
   type EvalAiInsights,
@@ -54,6 +54,7 @@ type QueryWithItems = EvalQuery & { items: EvalItem[] };
 
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
 const roundId = computed(() => String(route.params.id ?? ""));
 
 const detail = ref<EvalRoundDetail | null>(null);
@@ -400,10 +401,10 @@ async function startRatingRound() {
   startingRound.value = true;
   try {
     await evalApi.startRound(roundId.value);
-    ElMessage.success(t("eval.roundDetail.completeDone"));
+    ElMessage.success(t("eval.roundsExt.startRatingDone"));
     await loadDetail();
   } catch {
-    ElMessage.error(t("eval.roundDetail.completeFailed"));
+    ElMessage.error(t("eval.roundsExt.startRatingFailed"));
   } finally {
     startingRound.value = false;
   }
@@ -416,7 +417,7 @@ async function triggerResample() {
     ElMessage.success(t("eval.roundsExt.resampleDone", { count: res.created }));
     await loadQcSummary();
   } catch {
-    ElMessage.error(t("eval.roundDetail.qc.loadFailed"));
+    ElMessage.error(t("eval.roundsExt.resampleFailed"));
   } finally {
     resampling.value = false;
   }
@@ -431,7 +432,7 @@ async function unsuspend(userId: string) {
     ElMessage.success(t("eval.roundsExt.unsuspended"));
     await loadQcSummary();
   } catch {
-    ElMessage.error(t("eval.roundDetail.qc.loadFailed"));
+    ElMessage.error(t("eval.roundsExt.unsuspendFailed"));
   } finally {
     unsuspendingUser.value = null;
   }
@@ -806,36 +807,38 @@ onBeforeUnmount(stopPolling);
         </div>
       </template>
       <template #actions>
-        <div class="sl-inline" style="flex-wrap: wrap">
-          <RouterLink class="sl-button sl-button--ghost sl-button--sm" to="/eval/rounds">
+        <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+          <ElButton size="small" text @click="router.push('/eval/rounds')">
             {{ t("eval.roundDetail.backList") }}
-          </RouterLink>
+          </ElButton>
           <ElButton
             v-if="detail?.round.status === 'draft'"
+            size="small"
             :loading="startingRound"
             data-test="round-start-rating"
             @click="startRatingRound"
           >
             {{ t("eval.roundsExt.startRating") }}
           </ElButton>
-          <RouterLink
+          <ElButton
             v-if="detail && detail.round.status !== 'done'"
-            class="sl-button sl-button--secondary sl-button--sm"
-            :to="`/eval/tasks?round_id=${roundId}`"
+            size="small"
             data-test="round-go-tasks"
+            @click="router.push(`/eval/tasks?round_id=${roundId}`)"
           >
             {{ t("eval.roundsExt.goTasks") }}
-          </RouterLink>
-          <RouterLink
-            v-if="detail"
-            class="sl-button sl-button--secondary sl-button--sm"
-            :to="`/eval/arbitration?round_id=${roundId}`"
-            data-test="round-go-arbitration"
-          >
-            {{ t("eval.roundsExt.goArbitration") }}
-          </RouterLink>
+          </ElButton>
           <ElButton
             v-if="detail"
+            size="small"
+            data-test="round-go-arbitration"
+            @click="router.push(`/eval/arbitration?round_id=${roundId}`)"
+          >
+            {{ t("eval.roundsExt.goArbitration") }}
+          </ElButton>
+          <ElButton
+            v-if="detail"
+            size="small"
             :loading="resampling"
             data-test="round-resample"
             @click="triggerResample"
@@ -843,6 +846,7 @@ onBeforeUnmount(stopPolling);
             {{ t("eval.roundsExt.resampleBtn") }}
           </ElButton>
           <ElButton
+            size="small"
             :loading="preannotating"
             data-test="round-preannotate"
             @click="runPreannotate"
@@ -850,6 +854,7 @@ onBeforeUnmount(stopPolling);
             {{ preannotating ? t("eval.roundDetail.preannotating") : t("eval.roundDetail.preannotate") }}
           </ElButton>
           <ElButton
+            size="small"
             type="primary"
             :loading="completing"
             data-test="round-complete"
@@ -1431,32 +1436,27 @@ onBeforeUnmount(stopPolling);
                     {{ row.human_reason ?? "—" }} / {{ row.qc_reason ?? "—" }}
                   </template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('eval.roundDetail.qc.colArbitration')" min-width="340">
+                <ElTableColumn :label="t('eval.roundDetail.qc.colArbitration')" min-width="320">
                   <template #default="{ row }">
                     <div class="sl-stack" style="gap: 6px">
-                      <div class="sl-inline" style="flex-wrap: wrap">
+                      <div class="sl-inline" style="gap: 6px; flex-wrap: nowrap">
                         <select
                           v-model="qcGrades[row.item_row_id]"
                           class="sl-select"
+                          style="width: 72px; flex: 0 0 auto"
                           :data-test="`qc-arbitrate-grade-${row.item_row_id}`"
                         >
                           <option v-for="grade in gradeOptions" :key="grade" :value="String(grade)">
                             {{ grade }}
                           </option>
                         </select>
-                        <input
-                          v-model="qcReasons[row.item_row_id]"
-                          class="sl-input"
-                          :placeholder="t('eval.roundDetail.qc.arbitrateReasonPlaceholder')"
-                          :data-test="`qc-arbitrate-reason-${row.item_row_id}`"
-                        />
                         <ElSelect
                           v-if="availableSymptomTags.length > 0"
                           v-model="qcSymptomTags[row.item_row_id]"
                           multiple
                           collapse-tags
                           size="small"
-                          style="width: 170px"
+                          style="flex: 1 1 auto; min-width: 140px"
                           :placeholder="t('eval.workbench.symptomTitle')"
                         >
                           <ElOption
@@ -1466,6 +1466,15 @@ onBeforeUnmount(stopPolling);
                             :label="tag.label"
                           />
                         </ElSelect>
+                      </div>
+                      <div class="sl-inline" style="gap: 6px; flex-wrap: nowrap">
+                        <input
+                          v-model="qcReasons[row.item_row_id]"
+                          class="sl-input"
+                          style="flex: 1 1 auto; min-width: 140px"
+                          :placeholder="t('eval.roundDetail.qc.arbitrateReasonPlaceholder')"
+                          :data-test="`qc-arbitrate-reason-${row.item_row_id}`"
+                        />
                         <ElButton
                           type="primary"
                           size="small"

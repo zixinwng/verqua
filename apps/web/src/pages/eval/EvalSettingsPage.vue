@@ -401,18 +401,30 @@ onMounted(async () => {
 }
 .settings-chip {
   padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--vq-border);
-  background: var(--vq-surface);
-  color: var(--vq-ink-secondary);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text-muted);
   font-size: 12px;
-  font-family: var(--vq-font-mono);
+  font-family: var(--font-mono);
   cursor: pointer;
+  transition: border-color var(--motion), background-color var(--motion), color var(--motion),
+    box-shadow var(--motion);
+}
+.settings-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--surface-raised);
+}
+.settings-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 .settings-chip.is-selected {
-  border-color: var(--vq-accent);
-  background: var(--vq-accent-soft);
-  color: var(--vq-accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
   font-weight: 600;
 }
 .settings-add-row {

@@ -201,9 +201,27 @@ describe("query sets page", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/eval/query-sets");
     expect(wrapper.find("h1").text()).toBe("查询集");
+    expect(wrapper.find('[data-test="query-set-name"]').exists()).toBe(false);
 
-    await wrapper.find('[data-test="query-set-name"]').setValue("核心回归集");
-    await wrapper.find('[data-test="query-set-kind"]').setValue("regression");
+    await wrapper.find('[data-test="open-manual-create"]').trigger("click");
+    await flushPromises();
+
+    const nameInput =
+      wrapper.find('[data-test="query-set-name"]').element as HTMLElement;
+    const realNameInput =
+      nameInput.tagName === "INPUT"
+        ? wrapper.find('[data-test="query-set-name"]')
+        : wrapper.find('[data-test="query-set-name"] input');
+    await realNameInput.setValue("核心回归集");
+
+    const kindComponent = wrapper.findComponent('[data-test="query-set-kind"]');
+    if (kindComponent.exists()) {
+      kindComponent.vm.$emit("update:modelValue", "regression");
+      await flushPromises();
+    } else {
+      await wrapper.find('[data-test="query-set-kind"]').setValue("regression");
+    }
+
     await wrapper.find('[data-test="query-set-create"]').trigger("click");
     await flushPromises();
     expect(createdBody).toMatchObject({
@@ -212,7 +230,12 @@ describe("query sets page", () => {
     });
     expect(wrapper.text()).toContain("核心回归集");
 
-    await wrapper.find('[data-test="query-set-items-input"]').setValue("蓝牙耳机\n降噪耳机,数码,120");
+    const itemsInput = wrapper.find('[data-test="query-set-items-input"]');
+    const realItemsInput =
+      itemsInput.element.tagName === "TEXTAREA"
+        ? itemsInput
+        : itemsInput.find("textarea");
+    await realItemsInput.setValue("蓝牙耳机\n降噪耳机,数码,120");
     await wrapper.find('[data-test="query-set-items-submit"]').trigger("click");
     await flushPromises();
     expect(importBody).toMatchObject({

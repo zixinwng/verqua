@@ -271,6 +271,99 @@ describe("offline eval workbenches, exam & sampling wizard", () => {
     ).toBe(true);
   });
 
+  it("sends no filters and recovers default quotas when stepping through sampling wizard unfiltered", async () => {
+    const previewSpecs: Array<Record<string, unknown>> = [];
+    installFetchMock((url, init) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectItem] } };
+      if (url.startsWith("/api/platform/query-sets")) return { body: { items: [] } };
+      if (url.startsWith("/api/eval/projects/proj-1/queries")) {
+        return {
+          body: {
+            items: [{ id: "q-1", project_id: "proj-1", text: "蓝牙音箱", query_hash: "h1", category: "数码", query_type: "head", daily_pv: 4000, created_at: "2026-12-15T08:00:00.000Z" }],
+            total: 1,
+            categories: ["数码"],
+            query_types: ["head"],
+          },
+        };
+      }
+      if (url === "/api/eval/projects/proj-1/query-sets/preview" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { spec: Record<string, unknown> };
+        previewSpecs.push(body.spec);
+        return {
+          body: {
+            stats: { frameSize: 1, excludedNullFrequency: 0, strata: [{ key: "head", population: 1, quota: 1 }] },
+            estimated_size: 1,
+            preview_items: [{ query_id: "q-1", query: "蓝牙音箱", category: "数码", daily_pv: 4000, stratum: "head", inclusion_prob: 1 }],
+            spec: body.spec,
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/eval/query-sets");
+    await flushPromises();
+
+    await wrapper.find('[data-test="open-sampling-wizard"]').trigger("click");
+    await flushPromises();
+    const findInDialog = (sel: string) =>
+      (wrapper.find(sel).exists() ? wrapper.find(sel).element : document.body.querySelector(sel)) as HTMLElement | null;
+    const nextBtn = () => findInDialog('[data-test="sampling-next-btn"]') as HTMLButtonElement | null;
+    expect(nextBtn()).not.toBeNull();
+    // Step 0 -> Step 1
+    nextBtn()!.click();
+    await flushPromises();
+    // Step 1 -> Step 2 (triggers preview)
+    nextBtn()!.click();
+    await flushPromises();
+
+    expect(previewSpecs).toHaveLength(1);
+    expect(previewSpecs[0]?.filters).toBeUndefined();
+    expect(nextBtn()!.disabled).toBe(false);
+    expect(findInDialog('[data-test="sampling-zero-alert"]')).toBeNull();
+  });
+
+  it("shows empty-library guidance instead of filter mismatch when project library has 0 queries", async () => {
+    installFetchMock((url, init) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectItem] } };
+      if (url.startsWith("/api/platform/query-sets")) return { body: { items: [] } };
+      if (url.startsWith("/api/eval/projects/proj-1/queries")) {
+        return { body: { items: [], total: 0, categories: [], query_types: [] } };
+      }
+      if (url === "/api/eval/projects/proj-1/query-sets/preview" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { spec: Record<string, unknown> };
+        return {
+          body: {
+            stats: { frameSize: 0, excludedNullFrequency: 0, strata: [] },
+            estimated_size: 0,
+            preview_items: [],
+            spec: body.spec,
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/eval/query-sets");
+    await flushPromises();
+
+    await wrapper.find('[data-test="open-sampling-wizard"]').trigger("click");
+    await flushPromises();
+    const findInDialog = (sel: string) =>
+      (wrapper.find(sel).exists() ? wrapper.find(sel).element : document.body.querySelector(sel)) as HTMLElement | null;
+    expect(findInDialog('[data-test="sampling-empty-library-alert"]')).not.toBeNull();
+    const nextBtn = () => findInDialog('[data-test="sampling-next-btn"]') as HTMLButtonElement | null;
+    nextBtn()!.click();
+    await flushPromises();
+    nextBtn()!.click();
+    await flushPromises();
+
+    const zeroAlert = findInDialog('[data-test="sampling-zero-alert"]');
+    expect(zeroAlert?.textContent ?? "").toContain("项目查询库暂无查询");
+  });
+
   it("parses JSONL and preserves items arrays in parseQueryBatch", () => {
     const jsonl = [
       JSON.stringify({ query: "降噪耳机", category: "数码", daily_pv: 1200, items: [{ item_id: "s1", title: "耳机A", rank: 1 }] }),
