@@ -3,6 +3,8 @@ import {
   requireAuth,
   requireModule,
   requireScope,
+  resolveProjectRole,
+  resolveTenantProject,
   type PlatformEnv,
 } from "@verqua/platform";
 import { RulesError, isRulesError } from "./errors.js";
@@ -90,7 +92,43 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       ...(deps.llmClient ? { llmClient: deps.llmClient } : {}),
       ...(deps.now ? { now: deps.now } : {}),
       ...(deps.adapter ? { adapter: deps.adapter } : {}),
+      ...(deps.adapterResolver ? { adapterResolver: deps.adapterResolver } : {}),
+      ...(deps.autopilotPorts ? { autopilotPorts: deps.autopilotPorts } : {}),
     });
+
+  async function assertProjectEditor(c: Context<PlatformEnv>, projectKey?: string | null) {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    const project = await resolveTenantProject(deps.db, tenant.id, projectKey ?? undefined);
+    if (!project) {
+      throw new RulesError(404, "project_not_found", "Project not found");
+    }
+    if (actor.type === "user") {
+      const userId = actor.userId ?? actor.id;
+      const role = await resolveProjectRole(
+        deps.db,
+        tenant.id,
+        project.id,
+        userId,
+        actor.role ?? null,
+      );
+      if (role !== "project_admin" && role !== "editor") {
+        throw new RulesError(403, "forbidden", "Project editor role is required");
+      }
+    }
+    return project;
+  }
+
+  async function assertRunEditor(c: Context<PlatformEnv>) {
+    const tenant = c.get("tenant");
+    const row = await deps.db.get<{ project_id: string }>(
+      "SELECT project_id FROM rule_autopilot_runs WHERE id = ? AND tenant_id = ? AND kind = 'run'",
+      [c.req.param("id"), tenant.id],
+    );
+    if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
+    await assertProjectEditor(c, row.project_id);
+    return row.project_id;
+  }
 
   app.use(
     "*",
@@ -882,10 +920,57 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
 
   /* ----------------------------- Autopilot ---------------------------- */
 
+  app.get("/autopilot/settings", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await resolveTenantProject(
+      deps.db,
+      tenant.id,
+      c.req.query("project_id") ?? undefined,
+    );
+    if (!project) throw new RulesError(404, "project_not_found", "Project not found");
+    return c.json(await service.getAutopilotSettings(tenant.id, project.id));
+  });
+
+  app.patch("/autopilot/settings", async (c) => {
+    const body = await readJson(c);
+    const project = await assertProjectEditor(
+      c,
+      typeof body.project_id === "string" ? body.project_id : undefined,
+    );
+    return c.json(
+      await service.updateAutopilotSettings(tenantIdOf(c), {
+        project_id: project.id,
+        mode: body.mode,
+        actor_id: actorIdOf(c),
+      }),
+    );
+  });
+
+  app.post("/autopilot/patrol", async (c) => {
+    const body = await readJson(c);
+    const project = await assertProjectEditor(
+      c,
+      typeof body.project_id === "string" ? body.project_id : undefined,
+    );
+    const clusterIds = Array.isArray(body.cluster_ids)
+      ? body.cluster_ids.filter((value): value is string => typeof value === "string")
+      : undefined;
+    return c.json(
+      await service.patrolAutopilot(tenantIdOf(c), {
+        project_id: project.id,
+        ...(clusterIds && clusterIds.length > 0 ? { cluster_ids: clusterIds } : {}),
+        actor_id: actorIdOf(c),
+      }),
+    );
+  });
+
   app.post("/autopilot/runs", async (c) => {
     const body = await readJson(c);
+    const projectId =
+      typeof body.project_id === "string" ? body.project_id : undefined;
+    if (projectId) await assertProjectEditor(c, projectId);
     const run = await service.startAutopilot(tenantIdOf(c), {
-      ...(typeof body.project_id === "string" ? { project_id: body.project_id } : {}),
+      ...(projectId ? { project_id: projectId } : {}),
       ...(typeof body.ruleset_id === "string" ? { ruleset_id: body.ruleset_id } : {}),
       ...(typeof body.suggestion_id === "string" ? { suggestion_id: body.suggestion_id } : {}),
       ...(typeof body.source_cluster_id === "string"
@@ -895,6 +980,12 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
         ? { source_case_id: body.source_case_id }
         : {}),
       ...(typeof body.query === "string" ? { query: body.query } : {}),
+      ...(typeof body.query_set_id === "string" ? { query_set_id: body.query_set_id } : {}),
+      ...(typeof body.mode === "string" ? { mode: body.mode } : {}),
+      ...(typeof body.force_rule === "boolean" ? { force_rule: body.force_rule } : {}),
+      ...(typeof body.force_fallback === "boolean"
+        ? { force_fallback: body.force_fallback }
+        : {}),
       ...(body.cluster_context &&
       typeof body.cluster_context === "object" &&
       !Array.isArray(body.cluster_context)
@@ -940,8 +1031,108 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   });
 
   app.post("/autopilot/runs/:id/cancel", async (c) => {
+    await assertRunEditor(c);
     const run = await service.cancelAutopilotRun(tenantIdOf(c), c.req.param("id"));
     return c.json(run);
+  });
+
+  app.post("/autopilot/runs/:id/adopt", async (c) => {
+    await assertRunEditor(c);
+    const body = await readJson(c);
+    const run = await service.adoptAutopilotRun(tenantIdOf(c), c.req.param("id"), {
+      ...(typeof body.ruleset_id === "string" ? { ruleset_id: body.ruleset_id } : {}),
+      ...(Array.isArray(body.accepted_indexes)
+        ? {
+            accepted_indexes: body.accepted_indexes.filter(
+              (value): value is number => typeof value === "number" && Number.isInteger(value),
+            ),
+          }
+        : {}),
+      ...(typeof body.request_gate === "boolean" ? { request_gate: body.request_gate } : {}),
+      actor_id: actorIdOf(c),
+    });
+    return c.json(run);
+  });
+
+  app.post("/autopilot/runs/:id/tune", async (c) => {
+    await assertRunEditor(c);
+    const body = await readJson(c);
+    const rules = Array.isArray(body.rules)
+      ? body.rules
+          .filter((entry): entry is Record<string, unknown> => isRecord(entry))
+          .map((entry) => ({
+            index: Number(entry.index),
+            ...(typeof entry.enabled === "boolean" ? { enabled: entry.enabled } : {}),
+            ...(typeof entry.priority === "number" ? { priority: entry.priority } : {}),
+            ...(isRecord(entry.match)
+              ? {
+                  match: {
+                    ...(typeof entry.match.mode === "string" ? { mode: entry.match.mode } : {}),
+                    ...(typeof entry.match.pattern === "string"
+                      ? { pattern: entry.match.pattern }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(isRecord(entry.payload) ? { payload: entry.payload } : {}),
+          }))
+      : [];
+    const run = await service.tuneAutopilotRun(tenantIdOf(c), c.req.param("id"), {
+      rules,
+      actor_id: actorIdOf(c),
+    });
+    return c.json(run);
+  });
+
+  app.post("/autopilot/runs/:id/dismiss", async (c) => {
+    await assertRunEditor(c);
+    const body = await c.req.json().catch(() => ({}));
+    const record = isRecord(body) ? body : {};
+    const run = await service.dismissAutopilotRun(tenantIdOf(c), c.req.param("id"), {
+      ...(typeof record.reason === "string" ? { reason: record.reason } : {}),
+      actor_id: actorIdOf(c),
+    });
+    return c.json(run);
+  });
+
+  app.post("/autopilot/runs/:id/submit-approval", async (c) => {
+    await assertRunEditor(c);
+    return c.json(
+      await service.submitAutopilotApproval(tenantIdOf(c), c.req.param("id"), {
+        actor_id: actorIdOf(c),
+      }),
+    );
+  });
+
+  app.post("/autopilot/runs/:id/experiment-link", async (c) => {
+    await assertRunEditor(c);
+    const body = await readJson(c);
+    return c.json(
+      await service.linkAutopilotExperiment(tenantIdOf(c), c.req.param("id"), {
+        ...(typeof body.experiment_id === "string" ? { experiment_id: body.experiment_id } : {}),
+        ...(typeof body.project_id === "string" ? { project_id: body.project_id } : {}),
+        actor_id: actorIdOf(c),
+      }),
+    );
+  });
+
+  app.post("/autopilot/runs/:id/triage", async (c) => {
+    await assertRunEditor(c);
+    const body = await readJson(c);
+    const action =
+      body.action === "generate_brief" || body.action === "temporary_rule"
+        ? body.action
+        : undefined;
+    if (!action) {
+      throw new RulesError(422, "invalid_params", "action must be generate_brief or temporary_rule");
+    }
+    return c.json(
+      await service.triageAutopilotRun(tenantIdOf(c), c.req.param("id"), {
+        action,
+        ...(typeof body.note === "string" ? { note: body.note } : {}),
+        actor_id: actorIdOf(c),
+      }),
+    );
   });
 
   /* ------------------------------ Delivery ---------------------------- */

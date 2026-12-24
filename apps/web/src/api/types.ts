@@ -975,12 +975,52 @@ export interface AppliedRulesetInfo {
   binding_order: number;
 }
 
+export interface SerpRuleHit {
+  rule_id: string;
+  type: string;
+  match_mode: string;
+  match_pattern: string;
+  priority: number;
+  scope: "query" | "item" | "warning";
+}
+
+export interface SerpItemDiff {
+  item_id: string;
+  title: string;
+  category: string;
+  brand: string;
+  shop_id: string;
+  price: number;
+  image_url: string;
+  before_rank: number | null;
+  after_rank: number | null;
+  movement: "up" | "down" | "new" | "same" | "blocked";
+  rank_delta: number | null;
+  before_score: number | null;
+  after_score: number | null;
+  score_delta: number | null;
+  matched_rules: SerpRuleHit[];
+}
+
+export interface SerpQueryDiff {
+  query: string;
+  effective_query: string;
+  expanded_queries: string[];
+  items: SerpItemDiff[];
+  blocked_items: SerpItemDiff[];
+  matched_rules: SerpRuleHit[];
+  conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
+  warnings: Array<Record<string, unknown>>;
+  policy_blocked: boolean;
+}
+
 export interface SandboxPreviewResult {
   ruleset: Record<string, unknown>;
   blocklist: RuleBlocklistEnvelope;
   conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
   result: SandboxResult;
   before_items?: Array<Record<string, unknown>>;
+  serp_diff?: SerpQueryDiff;
   applied_rulesets?: AppliedRulesetInfo[];
   connector?: { id: string; name: string; type: string };
 }
@@ -1233,6 +1273,101 @@ export interface RuleSuggestion {
   created_at: string;
 }
 
+export interface AutopilotClusterContext {
+  cluster_id: string;
+  title?: string;
+  status?: string;
+  signal_bucket?: string;
+  root_cause_category?: string | null;
+  root_cause_summary?: string | null;
+  confidence?: number | null;
+  recommendation?: string | null;
+  affected_pv?: number;
+  case_count?: number;
+  representative_queries?: Array<{
+    query: string;
+    case_id?: string | null;
+    query_hash?: string | null;
+    affected_pv?: number | null;
+  }>;
+  query_set_id?: string | null;
+  linked_ruleset_version?: string | null;
+  linked_experiment_id?: string | null;
+}
+
+export interface AutopilotTriageBrief {
+  brief_id: string;
+  run_id: string;
+  project_id: string;
+  cluster_id: string | null;
+  track: "rules" | "model" | "engineering";
+  root_cause_category: string | null;
+  root_cause_summary: string | null;
+  title: string;
+  summary: string;
+  problem_patterns: string[];
+  affected_pv: number;
+  case_count: number;
+  representative_queries: string[];
+  evidence: Array<{ label: string; detail: string }>;
+  recommended_actions: string[];
+  temporary_mitigation: boolean;
+  source: "llm" | "heuristic";
+  model?: string;
+  generated_at: string;
+  generated_by: string;
+}
+
+export interface AutopilotTriage {
+  track?: "rules" | "model" | "engineering";
+  original_track?: "rules" | "model" | "engineering";
+  root_cause_category?: string | null;
+  temporary?: boolean;
+  decision?: string;
+  decision_note?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  reason?: string;
+  brief?: AutopilotTriageBrief | null;
+  brief_sync?: {
+    status: "pending" | "synced" | "skipped" | "failed";
+    event_id?: string;
+    synced_at?: string;
+  } | null;
+  brief_warning?: string;
+  approval_submitted_at?: string | null;
+  approval_submitted_by?: string | null;
+  approval_mode?: string;
+  experiment_linked_at?: string | null;
+}
+
+export interface AutopilotDecisionContext {
+  release_status: string | null;
+  gate_verdict: string | null;
+  gate_run_id: string | null;
+  approval: {
+    status: string | null;
+    requested_at: string | null;
+    decided_at: string | null;
+    approver_id: string | null;
+    link: string;
+  } | null;
+  experiment: {
+    eligible: boolean;
+    blocked_reason: "approval_required" | "ruleset_missing" | null;
+    ruleset_version: string | null;
+    cluster_id: string | null;
+    query_set_id: string | null;
+    pipeline: { profile: string; version: string };
+    link: string | null;
+  };
+  links: {
+    releases: string;
+    clusters: string | null;
+    experiment: string | null;
+  };
+}
+
 export interface AutopilotRun {
   run_id: string;
   ruleset_id: string | null;
@@ -1255,9 +1390,37 @@ export interface AutopilotRun {
   gate_run_id: string | null;
   experiment_id: string | null;
   error: Record<string, unknown> | null;
+  triage?: AutopilotTriage | null;
+  cluster_context?: AutopilotClusterContext | null;
+  suggestion?: RuleSuggestion | null;
+  decision_context?: AutopilotDecisionContext | null;
   created_by: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface AutopilotSettingsDto {
+  project_id: string;
+  mode: "suggest" | "semi_auto" | "guarded_auto";
+  last_patrol_at: string | null;
+  last_patrol_summary: Record<string, unknown> | null;
+  llm_available: boolean;
+  updated_at: string | null;
+}
+
+export interface AutopilotPatrolResult {
+  project_id: string;
+  mode: string;
+  last_patrol_at: string;
+  summary: {
+    scanned: number;
+    created: number;
+    skipped_existing: number;
+    skipped_needs_attribution: number;
+    by_track: { rules: number; model: number; engineering: number };
+    run_ids: string[];
+  };
+  runs: AutopilotRun[];
 }
 
 export interface DeliveryRulesetSummary {
@@ -2175,4 +2338,119 @@ export interface QueryMetricsItem {
 
 export interface QueryMetricsResult {
   items: QueryMetricsItem[];
+}
+
+export interface ProjectMetricsSnapshot {
+  known: boolean;
+  pv: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  zero_results: number | null;
+  ctr: number | null;
+  cvr: number | null;
+  zero_result_rate: number | null;
+  p95_latency_ms: number | null;
+  latency_known: boolean;
+  latency_samples: number;
+  sources: string[];
+  updated_at: string | null;
+}
+
+export interface ProjectMetricDelta {
+  absolute: number | null;
+  percent: number | null;
+}
+
+export interface ProjectMetricsSummaryResult {
+  window: { from: string; to: string; days: number; granularity: "day" };
+  previous_window: { from: string; to: string; days: number; granularity: "day" };
+  known: boolean;
+  metrics_known: boolean;
+  latency_known: boolean;
+  current: ProjectMetricsSnapshot;
+  previous: ProjectMetricsSnapshot | null;
+  deltas: {
+    pv: ProjectMetricDelta;
+    ctr: ProjectMetricDelta;
+    cvr: ProjectMetricDelta;
+    zero_result_rate: ProjectMetricDelta;
+    p95_latency_ms: ProjectMetricDelta;
+  };
+  sources: string[];
+  updated_at: string | null;
+  reason?: "no_data" | "metrics_unavailable";
+}
+
+export interface OverviewFunnelStage {
+  key:
+    | "pending_governance"
+    | "attributed_pending"
+    | "gate_or_approval"
+    | "experiments_running"
+    | "closed_recent";
+  count: number;
+  route: string;
+  recovered_pv?: number;
+  breakdown?: Record<string, number>;
+}
+
+export interface OverviewActiveExperiment {
+  experiment_id: string;
+  name: string;
+  status: string;
+  traffic_pct: number;
+  range_start: number;
+  range_end: number;
+  core_lift: {
+    metric: "ctr" | "cvr";
+    relative_lift: number | null;
+    significant: boolean;
+    direction: string;
+  } | null;
+  guardrail_status: "ok" | "warning" | "critical";
+  guardrail_open_alerts: number;
+}
+
+export interface OverviewInboxItem {
+  key:
+    | "pending_approvals"
+    | "autopilot"
+    | "alerts"
+    | "attributions"
+    | "eval_arbitration"
+    | "eval_manual_review";
+  count: number;
+  route: string;
+  tone: "danger" | "warning" | "accent" | "neutral";
+  breakdown?: Record<string, number>;
+  links?: Array<{ key: string; to: string; count: number }>;
+  context?: Record<string, unknown>;
+}
+
+export interface OverviewResponse {
+  project_id: string | null;
+  scope: "project" | "all";
+  generated_at: string;
+  window: { from: string; to: string; days: number; granularity: "day" };
+  modules: { eval: boolean; cases: boolean; rules: boolean; experiments: boolean };
+  health: {
+    telemetry: ProjectMetricsSummaryResult;
+    offline_eval: {
+      enabled: boolean;
+      known: boolean;
+      latest_ndcg: number | null;
+      baseline_ndcg: number | null;
+      ndcg_delta: number | null;
+      gate_run_id: string | null;
+      gate_status: string | null;
+      verdict: string | null;
+      created_at: string | null;
+      tone: "success" | "danger" | "warning" | "neutral";
+    };
+  };
+  funnel: { stages: OverviewFunnelStage[] };
+  active_experiments: OverviewActiveExperiment[];
+  inbox: { items: OverviewInboxItem[]; total: number };
+  degraded_sections: string[];
+  llm_available: boolean;
 }

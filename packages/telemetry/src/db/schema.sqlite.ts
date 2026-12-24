@@ -45,6 +45,7 @@ export const telEvents = sqliteTable(
     rank: integer("rank"),
     itemId: text("item_id"),
     dwellMs: integer("dwell_ms"),
+    latencyMs: real("latency_ms"),
     value: real("value"),
     experimentId: text("experiment_id"),
     variantKey: text("variant_key"),

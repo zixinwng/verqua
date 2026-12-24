@@ -64,6 +64,11 @@ export const AUTOPILOT_STATUSES = [
   "awaiting_adoption",
   "version_created",
   "waiting_gate",
+  "gate_passed",
+  "model_track_recommended",
+  "model_brief_created",
+  "experiment_created",
+  "dismissed",
   "completed",
   "generation_failed",
   "validation_failed",
@@ -72,6 +77,9 @@ export const AUTOPILOT_STATUSES = [
   "gate_failed",
   "cancelled",
 ] as const;
+
+export const AUTOPILOT_MODES = ["suggest", "semi_auto", "guarded_auto"] as const;
+export type AutopilotMode = (typeof AUTOPILOT_MODES)[number];
 export type AutopilotStatus = (typeof AUTOPILOT_STATUSES)[number];
 
 export const AUTOPILOT_STEPS = [

@@ -14,6 +14,166 @@ afterEach(() => {
 });
 
 function fixtureHandler(url: string) {
+  if (url.startsWith("/api/overview")) {
+    return {
+      body: {
+        project_id: "proj_demo_main",
+        scope: "project",
+        generated_at: "2026-12-24T12:00:00.000Z",
+        window: {
+          from: "2026-12-18T00:00:00.000Z",
+          to: "2026-12-25T00:00:00.000Z",
+          days: 7,
+          granularity: "day",
+        },
+        modules: { eval: true, cases: true, rules: true, experiments: true },
+        health: {
+          telemetry: {
+            window: {
+              from: "2026-12-18T00:00:00.000Z",
+              to: "2026-12-25T00:00:00.000Z",
+              days: 7,
+              granularity: "day",
+            },
+            previous_window: {
+              from: "2026-12-11T00:00:00.000Z",
+              to: "2026-12-18T00:00:00.000Z",
+              days: 7,
+              granularity: "day",
+            },
+            known: true,
+            metrics_known: true,
+            latency_known: true,
+            current: {
+              known: true,
+              pv: 1200,
+              clicks: 120,
+              conversions: 12,
+              zero_results: 48,
+              ctr: 0.1,
+              cvr: 0.01,
+              zero_result_rate: 0.04,
+              p95_latency_ms: 320,
+              latency_known: true,
+              latency_samples: 20,
+              sources: ["embedded"],
+              updated_at: "2026-12-24T12:00:00.000Z",
+            },
+            previous: {
+              known: true,
+              pv: 1000,
+              clicks: 90,
+              conversions: 8,
+              zero_results: 50,
+              ctr: 0.09,
+              cvr: 0.008,
+              zero_result_rate: 0.05,
+              p95_latency_ms: 350,
+              latency_known: true,
+              latency_samples: 18,
+              sources: ["embedded"],
+              updated_at: "2026-12-17T12:00:00.000Z",
+            },
+            deltas: {
+              pv: { absolute: 200, percent: 0.2 },
+              ctr: { absolute: 0.01, percent: 0.1111 },
+              cvr: { absolute: 0.002, percent: 0.25 },
+              zero_result_rate: { absolute: -0.01, percent: -0.2 },
+              p95_latency_ms: { absolute: -30, percent: -0.0857 },
+            },
+            sources: ["embedded"],
+            updated_at: "2026-12-24T12:00:00.000Z",
+          },
+          offline_eval: {
+            enabled: true,
+            known: true,
+            latest_ndcg: 0.842,
+            baseline_ndcg: 0.79,
+            ndcg_delta: 0.052,
+            gate_run_id: "gate-1",
+            gate_status: "completed",
+            verdict: "pass",
+            created_at: "2026-12-15T08:00:00.000Z",
+            tone: "success",
+          },
+        },
+        funnel: {
+          stages: [
+            {
+              key: "pending_governance",
+              count: 1,
+              route: "/cases/clusters?queue=pending_attribution",
+            },
+          ],
+        },
+        active_experiments: [
+          {
+            experiment_id: "exp-1",
+            name: "同义词实验",
+            status: "running",
+            traffic_pct: 25,
+            range_start: 0,
+            range_end: 2500,
+            core_lift: {
+              metric: "ctr",
+              relative_lift: 0.12,
+              significant: true,
+              direction: "positive",
+            },
+            guardrail_status: "warning",
+            guardrail_open_alerts: 1,
+          },
+        ],
+        inbox: {
+          items: [
+            {
+              key: "pending_approvals",
+              count: 0,
+              route: "/rules/releases?status=pending_approval",
+              tone: "neutral",
+              breakdown: { ruleset_releases: 0, pipeline_releases: 0, change_requests: 0 },
+              links: [],
+            },
+            {
+              key: "autopilot",
+              count: 0,
+              route: "/overview/autopilot",
+              tone: "neutral",
+            },
+            {
+              key: "alerts",
+              count: 1,
+              route: "/experiments/exp-1",
+              tone: "danger",
+              context: { first_experiment_id: "exp-1" },
+            },
+            {
+              key: "attributions",
+              count: 1,
+              route: "/cases/clusters/cluster-1",
+              tone: "warning",
+              context: { first_cluster_id: "cluster-1" },
+            },
+            {
+              key: "eval_arbitration",
+              count: 0,
+              route: "/eval/arbitration",
+              tone: "neutral",
+            },
+            {
+              key: "eval_manual_review",
+              count: 0,
+              route: "/eval/tasks",
+              tone: "neutral",
+            },
+          ],
+          total: 2,
+        },
+        degraded_sections: [],
+        llm_available: false,
+      },
+    };
+  }
   if (url.startsWith("/api/eval/gates")) {
     return {
       body: {
@@ -200,23 +360,29 @@ function fixtureHandler(url: string) {
 }
 
 describe("core pages render", () => {
-  it("renders overview with live KPI counts", async () => {
+  it("renders overview command center with telemetry health, funnel and inbox", async () => {
     installFetchMock(fixtureHandler);
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/overview");
+    await flushPromises();
 
     expect(wrapper.find('[data-test="overview-page"]').exists()).toBe(true);
     expect(wrapper.find("h1").text()).toBe("健康度总览");
-    expect(wrapper.find('[data-test="kpi-open-cases"]').text()).toContain("1");
-    expect(wrapper.find('[data-test="kpi-active-rulesets"]').text()).toContain("1");
-    expect(wrapper.find('[data-test="kpi-running-experiments"]').text()).toContain("1");
+    expect(wrapper.find('[data-test="overview-health-strip"]').text()).toContain("1,200");
+    expect(wrapper.find('[data-test="health-pv"]').text()).toContain("+200");
+    expect(wrapper.find('[data-test="health-p95-latency"]').text()).toContain("320 ms");
     expect(wrapper.find('[data-test="kpi-eval"]').text()).toContain("0.842");
+    expect(wrapper.find('[data-test="overview-loop-funnel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="funnel-stage-pending_governance"]').text()).toContain("1");
+    expect(wrapper.find('[data-test="overview-active-experiments"]').text()).toContain("同义词实验");
+    expect(wrapper.find('[data-test="active-experiment-exp-1"]').attributes("href")).toBe(
+      "/experiments/exp-1",
+    );
     expect(wrapper.find('[data-test="ai-action-inbox"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="inbox-attributions"]').text()).toContain("1");
     expect(wrapper.find('[data-test="inbox-alerts"]').text()).toContain("1");
-    expect(wrapper.find('[data-test="inbox-recent-runs"]').text()).toContain("run-1");
     expect(wrapper.find('[data-test="overview-next-action"]').text()).toContain("处理 1 条线上护栏告警");
-    expect(wrapper.find('[data-test="overview-next-action-cta"]').attributes("href")).toBe("/experiments/guardrails");
+    expect(wrapper.find('[data-test="overview-next-action-cta"]').attributes("href")).toBe("/experiments/exp-1");
   });
 
   it("renders clear next-action state on overview when no pending items exist", async () => {
@@ -265,6 +431,129 @@ describe("core pages render", () => {
       "/api/rules/sandbox/preview",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("renders shared SERP diff panel from sandbox serp_diff and legacy preview data", async () => {
+    let previewMode: "serp_diff" | "legacy" = "serp_diff";
+    const baseResult = {
+      effective_query: "蓝牙耳机 无线",
+      expanded_queries: ["主动降噪耳机"],
+      items: [
+        {
+          item_id: "sku_up",
+          title: "上升商品",
+          category: "耳机",
+          price: 199,
+          score: 0.8,
+          rank: 1,
+        },
+      ],
+      total: 1,
+      blocked_item_ids: [],
+      warnings: [],
+    };
+    const serpDiff = {
+      query: "蓝牙耳机",
+      effective_query: "蓝牙耳机 无线",
+      expanded_queries: ["主动降噪耳机"],
+      items: [
+        {
+          item_id: "sku_up",
+          title: "上升商品",
+          category: "耳机",
+          brand: "声学",
+          shop_id: "shop_1",
+          price: 199,
+          image_url: "",
+          before_rank: 2,
+          after_rank: 1,
+          movement: "up",
+          rank_delta: 1,
+          before_score: 0.4,
+          after_score: 0.8,
+          score_delta: 0.4,
+          matched_rules: [
+            {
+              rule_id: "rul_boost",
+              type: "boost",
+              match_mode: "exact",
+              match_pattern: "蓝牙耳机",
+              priority: 10,
+              scope: "item",
+            },
+          ],
+        },
+      ],
+      blocked_items: [],
+      matched_rules: [],
+      conflicts: { blocking: [], warnings: [], conflicts: [] },
+      warnings: [],
+      policy_blocked: false,
+    };
+    installFetchMock((url, init) => {
+      if (url === "/api/rules/sandbox/preview" && init.method === "POST") {
+        if (previewMode === "serp_diff") {
+          return {
+            body: {
+              ruleset: { rules: [], blocklist_version: "gb-v1" },
+              blocklist: {
+                schema_version: "2.0",
+                blocklist_version: "gb-v1",
+                compiled_at: "2026-12-16T00:00:00.000Z",
+                blocked_queries: [],
+                blocked_items: [],
+                blocked_categories: [],
+                blocked_shops: [],
+              },
+              conflicts: { blocking: [], warnings: [], conflicts: [] },
+              result: baseResult,
+              before_items: [{ item_id: "sku_up", title: "上升商品", rank: 2, score: 0.4 }],
+              serp_diff: serpDiff,
+            },
+          };
+        }
+        return {
+          body: {
+            ruleset: { rules: [], blocklist_version: "gb-v1" },
+            blocklist: {
+              schema_version: "2.0",
+              blocklist_version: "gb-v1",
+              compiled_at: "2026-12-16T00:00:00.000Z",
+              blocked_queries: [],
+              blocked_items: [],
+              blocked_categories: [],
+              blocked_shops: [],
+            },
+            conflicts: { blocking: [], warnings: [], conflicts: [] },
+            result: baseResult,
+            before_items: [{ item_id: "sku_up", title: "上升商品", rank: 2, score: 0.4 }],
+          },
+        };
+      }
+      return fixtureHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/rules/sandbox");
+    await wrapper.find('[data-test="sandbox-query"]').setValue("蓝牙耳机");
+    await wrapper.find('[data-test="sandbox-run"]').trigger("click");
+    await flushPromises();
+
+    const result = wrapper.find('[data-test="sandbox-result"]');
+    expect(result.find(".diff-panel").exists()).toBe(true);
+    expect(result.text()).toContain("上升商品");
+    expect(result.text()).toContain("规则前");
+    expect(result.text()).toContain("规则后");
+    expect(result.text()).toContain("↑1");
+    expect(result.text()).toContain("加权提升");
+
+    previewMode = "legacy";
+    await wrapper.find('[data-test="sandbox-run"]').trigger("click");
+    await flushPromises();
+    const legacy = wrapper.find('[data-test="sandbox-result"]');
+    expect(legacy.find(".diff-panel").exists()).toBe(true);
+    expect(legacy.text()).toContain("上升商品");
+    expect(legacy.text()).toContain("↑1");
+    expect(legacy.text()).toContain("生效查询: 蓝牙耳机 无线");
   });
 
   it("renders module switches for all four business modules", async () => {

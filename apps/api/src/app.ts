@@ -7,16 +7,23 @@ import {
   DomainEventBus,
   createPlatformRoutes,
   createProjectAdapterResolver,
+  ensureClusterQuerySet,
   type EncryptionKeyInput,
   type LlmClient,
   type PlatformDatabase,
   type PlatformEnv,
 } from "@verqua/platform";
-import { RulesService, createRulesRoutes } from "@verqua/rules";
+import {
+  RulesService,
+  createRulesRoutes,
+  type AutopilotClusterContext,
+  type AutopilotPorts,
+} from "@verqua/rules";
 import { TelemetryService, createTelemetryRoutes } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
 import { createCaseAutoDiagnoser } from "./auto-diagnosis.js";
 import { buildPipelineOverview } from "./pipeline-overview.js";
+import { registerOverviewRoutes } from "./overview-command-center.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -83,15 +90,108 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       ...(deps.now ? { now: deps.now } : {}),
     });
 
+  const toClusterContext = async (
+    tenantId: string,
+    cluster: {
+      cluster_id: string;
+      title: string;
+      status: string;
+      signal_bucket: string;
+      root_cause_category: string | null;
+      root_cause_summary: string | null;
+      confidence: number | null;
+      recommendation: string | null;
+      affected_pv: number;
+      case_count: number;
+      representative_queries: Array<{
+        case_id: string;
+        query: string;
+        query_hash: string;
+        affected_pv: number;
+      }>;
+      linked_ruleset_version: string | null;
+      linked_experiment_id: string | null;
+      project_id: string;
+    },
+  ): Promise<AutopilotClusterContext> => {
+    const querySetId = await ensureClusterQuerySet(deps.db, {
+      tenantId,
+      projectId: cluster.project_id,
+      clusterId: cluster.cluster_id,
+      name: `${cluster.title} 代表查询`,
+      queries: cluster.representative_queries.map((entry) => ({
+        query: entry.query,
+        daily_pv: entry.affected_pv,
+      })),
+    }).catch(() => null);
+    return {
+      cluster_id: cluster.cluster_id,
+      title: cluster.title,
+      status: cluster.status,
+      signal_bucket: cluster.signal_bucket,
+      root_cause_category: cluster.root_cause_category,
+      root_cause_summary: cluster.root_cause_summary,
+      confidence: cluster.confidence,
+      recommendation: cluster.recommendation,
+      affected_pv: cluster.affected_pv,
+      case_count: cluster.case_count,
+      representative_queries: cluster.representative_queries.map((entry) => ({
+        query: entry.query,
+        case_id: entry.case_id,
+        query_hash: entry.query_hash,
+        affected_pv: entry.affected_pv,
+      })),
+      ...(querySetId ? { query_set_id: querySetId } : {}),
+      linked_ruleset_version: cluster.linked_ruleset_version,
+      linked_experiment_id: cluster.linked_experiment_id,
+    };
+  };
+
+  const autopilotPorts: AutopilotPorts = {
+    getCluster: async (tenantId, projectId, clusterId) => {
+      try {
+        const cluster = await casesService.getCluster(tenantId, clusterId);
+        if (cluster.project_id !== projectId) return null;
+        return await toClusterContext(tenantId, cluster);
+      } catch {
+        return null;
+      }
+    },
+    listActiveClusters: async (tenantId, projectId) => {
+      const clusters = await casesService.listClusters(tenantId, {
+        project_id: projectId,
+        status: "open,attributed,fixing",
+        sort: "affected_pv_desc",
+        limit: 200,
+      });
+      const out: AutopilotClusterContext[] = [];
+      for (const cluster of clusters) {
+        out.push(await toClusterContext(tenantId, cluster));
+      }
+      return out;
+    },
+    validateExperiment: async (tenantId, projectId, experimentId) => {
+      const row = await deps.db.get<{ id: string }>(
+        "SELECT id FROM exp_experiments WHERE id = ? AND tenant_id = ? AND project_id = ?",
+        [experimentId, tenantId, projectId],
+      );
+      return Boolean(row);
+    },
+  };
+
   const rulesService =
     deps.services?.rules ??
     new RulesService({
       db: deps.db,
       eventBus: bus,
       adapterResolver,
+      autopilotPorts,
       ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
+  if (deps.services?.rules) {
+    rulesService.runtime.autopilotPorts = autopilotPorts;
+  }
 
   const telemetryService =
     deps.services?.telemetry ??
@@ -174,6 +274,8 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     eventBus: bus,
     service: rulesService,
+    autopilotPorts,
+    adapterResolver,
     pipelineOverview: (tenantId, projectId) =>
       buildPipelineOverview({
         db: deps.db,
@@ -337,6 +439,16 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.now ? { now: deps.now } : {}),
     adapterResolver,
     rulesService,
+  });
+
+  registerOverviewRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    telemetryService,
+    casesService,
+    rulesService,
+    changeRequests,
+    ...(deps.now ? { now: deps.now } : {}),
   });
 
   for (const prefix of ["/v1", "/api"] as const) {

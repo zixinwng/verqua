@@ -13,6 +13,7 @@ export * from "./organize.js";
 export * from "./import-eval.js";
 export * from "./auto-diagnose.js";
 export * from "./overview.js";
+export * from "./funnel.js";
 export * from "./service.js";
 export * from "./routes.js";
 export const packageName = "@verqua/cases" as const;

@@ -6,7 +6,13 @@ import type {
   EncryptionKeyInput,
   PlatformDatabase,
 } from "@verqua/platform";
-import type { MetricGranularity, QueryMetricsInput, QueryMetricsResult } from "@verqua/shared";
+import type {
+  MetricGranularity,
+  ProjectMetricsSummaryResult,
+  ProjectMetricsWindowInput,
+  QueryMetricsInput,
+  QueryMetricsResult,
+} from "@verqua/shared";
 import { TEL_CHANGE_KINDS } from "./db/schema.shared.js";
 import { TelemetryError } from "./errors.js";
 import { ingestTelemetryEvents, pruneTelemetryEvents, type IngestEnvelopeResult } from "./ingest.js";
@@ -17,6 +23,7 @@ import {
   revokeIngestKey,
 } from "./keys.js";
 import { queryQueryMetrics } from "./metrics.js";
+import { getProjectMetricsSummary } from "./overview.js";
 import {
   isRecord,
   safeJson,
@@ -121,6 +128,12 @@ export class TelemetryService {
 
   getQueryMetrics(input: QueryMetricsInput): Promise<QueryMetricsResult> {
     return queryQueryMetrics(this.runtime, input);
+  }
+
+  getProjectMetricsSummary(
+    input: ProjectMetricsWindowInput,
+  ): Promise<ProjectMetricsSummaryResult> {
+    return getProjectMetricsSummary(this.runtime, input);
   }
 
   listSources(tenantId: string, projectId?: string): Promise<TelemetrySourceDto[]> {

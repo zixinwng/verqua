@@ -26,6 +26,25 @@ export interface ExperimentAlert {
   updated_at: string;
 }
 
+export async function listProjectAlerts(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId?: string,
+): Promise<ExperimentAlert[]> {
+  const clauses = ["tenant_id = ?"];
+  const params: unknown[] = [tenantId];
+  if (projectId) {
+    clauses.push("project_id = ?");
+    params.push(projectId);
+  }
+  const rows = await db.all<RawAlertRow>(
+    `SELECT id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
+     FROM exp_alerts WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC`,
+    params,
+  );
+  return rows.map(serializeAlert);
+}
+
 interface RawAlertRow {
   id: string;
   tenant_id: string;

@@ -33,6 +33,8 @@ export interface GenerateSuggestionInput {
   anomalies?: string[];
   idempotency_key?: string;
   actor_id?: string;
+  force_fallback?: boolean;
+  temporary?: boolean;
 }
 
 function extractRepresentativeQuery(clusterContext?: Record<string, unknown>): string | undefined {
@@ -197,7 +199,10 @@ export async function generateSuggestion(
   let model = "deterministic-v1";
 
   const client = runtime.llmClient ?? null;
-  if (client) {
+  if (input.force_fallback) {
+    warnings.push("temporary_mitigation:rule_fallback");
+  }
+  if (client && !input.force_fallback) {
     const attempt = await tryGenerateStructured<unknown>(client, {
       system: SYSTEM_PROMPT,
       user: JSON.stringify({
@@ -231,6 +236,13 @@ export async function generateSuggestion(
   }
   if (rules.length === 0) {
     rules = [buildFallbackRule(input, query, category)];
+  }
+  if (input.temporary) {
+    rules = rules.map((rule, index) => ({
+      ...rule,
+      index,
+      reason: `临时兜底：${rule.reason}`,
+    }));
   }
 
   const project = await resolveRulesProject(runtime.db, tenantId, input.project_id);

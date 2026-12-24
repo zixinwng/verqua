@@ -45,6 +45,7 @@ describe("wave 6d rules closed-loop helpers", () => {
       source_cluster_id: "clu_wave6d",
       query: "降噪耳机",
       request_gate: true,
+      mode: "semi_auto",
       actor_id: OWNER_ID,
     });
     expect(run.status).toBe("waiting_gate");

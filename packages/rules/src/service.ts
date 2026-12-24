@@ -55,14 +55,27 @@ import {
   type BlocklistImpactResult,
 } from "./governance.js";
 import {
+  adoptAutopilotRun,
   advanceAutopilotRun,
   cancelAutopilotRun,
+  dismissAutopilotRun,
   getAutopilotRun,
+  linkAutopilotExperiment,
   listAutopilotRuns,
   resumeAutopilot,
   startAutopilot,
+  submitAutopilotApproval,
+  tuneAutopilotRun,
+  type AdoptAutopilotInput,
   type StartAutopilotInput,
+  type TuneRulePatch,
 } from "./autopilot/pipeline.js";
+import {
+  getAutopilotSettings,
+  updateAutopilotSettings,
+} from "./autopilot/settings.js";
+import { patrolAutopilot } from "./autopilot/patrol.js";
+import { triageAutopilotRun } from "./autopilot/triage.js";
 import type { ReleaseStatus } from "./db/schema.shared.js";
 
 export interface RulesRouteDeps extends RulesRuntime {
@@ -285,6 +298,68 @@ export class RulesService {
 
   cancelAutopilotRun(tenantId: string, runId: string) {
     return cancelAutopilotRun(this.runtime, tenantId, runId);
+  }
+
+  getAutopilotSettings(tenantId: string, projectId?: string) {
+    return getAutopilotSettings(this.runtime, tenantId, projectId);
+  }
+
+  updateAutopilotSettings(
+    tenantId: string,
+    input: { project_id?: string; mode: unknown; actor_id?: string },
+  ) {
+    return updateAutopilotSettings(this.runtime, tenantId, input);
+  }
+
+  patrolAutopilot(
+    tenantId: string,
+    input: { project_id?: string; cluster_ids?: string[]; actor_id?: string },
+  ) {
+    return patrolAutopilot(this.runtime, tenantId, input);
+  }
+
+  adoptAutopilotRun(tenantId: string, runId: string, input: AdoptAutopilotInput = {}) {
+    return adoptAutopilotRun(this.runtime, tenantId, runId, input);
+  }
+
+  tuneAutopilotRun(
+    tenantId: string,
+    runId: string,
+    input: { rules: TuneRulePatch[]; actor_id?: string },
+  ) {
+    return tuneAutopilotRun(this.runtime, tenantId, runId, input);
+  }
+
+  dismissAutopilotRun(
+    tenantId: string,
+    runId: string,
+    input: { reason?: string; actor_id?: string },
+  ) {
+    return dismissAutopilotRun(this.runtime, tenantId, runId, input);
+  }
+
+  submitAutopilotApproval(
+    tenantId: string,
+    runId: string,
+    input: { actor_id?: string } = {},
+  ) {
+    return submitAutopilotApproval(this.runtime, tenantId, runId, input);
+  }
+
+  linkAutopilotExperiment(
+    tenantId: string,
+    runId: string,
+    input: { experiment_id?: string; project_id?: string; actor_id?: string },
+  ) {
+    return linkAutopilotExperiment(this.runtime, tenantId, runId, input);
+  }
+
+  triageAutopilotRun(
+    tenantId: string,
+    runId: string,
+    input: { action: "generate_brief" | "temporary_rule"; note?: string; actor_id?: string },
+  ) {
+    return triageAutopilotRun(this.runtime, tenantId, runId, input);
   }
 
   deliveryRuleset(tenantId: string, version: string) {

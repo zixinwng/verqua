@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS "rule_autopilot_runs" (
   "gate_run_id" text,
   "experiment_id" text,
   "error_json" text,
+  "triage_json" text,
   "idempotency_key" text,
   "created_by" text NOT NULL,
   "created_at" text NOT NULL,
@@ -203,6 +204,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile
 CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile_order_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "profile_id", "priority_order");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_ruleset_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "ruleset_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "rule_autopilot_settings" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "mode" text NOT NULL DEFAULT 'suggest',
+  "last_patrol_at" text,
+  "last_patrol_summary_json" text,
+  "updated_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "rule_autopilot_settings_tenant_project_unique" ON "rule_autopilot_settings" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rule_autopilot_settings_tenant_project_idx" ON "rule_autopilot_settings" ("tenant_id", "project_id");
 `;
 
 export const RULES_PG_SQL = `CREATE TABLE IF NOT EXISTS "rule_sets" (
@@ -333,6 +350,7 @@ CREATE TABLE IF NOT EXISTS "rule_autopilot_runs" (
   "gate_run_id" text,
   "experiment_id" text,
   "error_json" text,
+  "triage_json" text,
   "idempotency_key" text,
   "created_by" text NOT NULL,
   "created_at" text NOT NULL,
@@ -406,6 +424,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile
 CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile_order_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "profile_id", "priority_order");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_ruleset_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "ruleset_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "rule_autopilot_settings" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "mode" text NOT NULL DEFAULT 'suggest',
+  "last_patrol_at" text,
+  "last_patrol_summary_json" text,
+  "updated_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "rule_autopilot_settings_tenant_project_unique" ON "rule_autopilot_settings" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rule_autopilot_settings_tenant_project_idx" ON "rule_autopilot_settings" ("tenant_id", "project_id");
 `;
 
 export const RULES_MIGRATION_SQL: Record<Dialect, string> = {

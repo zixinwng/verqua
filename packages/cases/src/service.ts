@@ -23,10 +23,16 @@ import {
   type ClusterListFilters,
 } from "./clustering.js";
 import {
+  handleAutopilotTriageBrief,
   handleEvalRoundCompleted,
   handleExperimentConcluded,
   handleRulesetEvent,
 } from "./events.js";
+import {
+  getCasesLoopFunnel,
+  type CasesLoopFunnel,
+} from "./funnel.js";
+import { AUTOPILOT_TRIAGE_BRIEF_EVENT } from "@verqua/shared";
 import {
   inClause,
   runtimeNow,
@@ -87,6 +93,11 @@ export class CasesService {
       bus.on(
         "experiments.concluded",
         (event) => handleExperimentConcluded(this.runtime, event).catch(() => undefined),
+        "cases",
+      ),
+      bus.on(
+        AUTOPILOT_TRIAGE_BRIEF_EVENT,
+        (event) => handleAutopilotTriageBrief(this.runtime, event).catch(() => undefined),
         "cases",
       ),
     );
@@ -240,6 +251,14 @@ export class CasesService {
 
   listClusters(tenantId: string, filters: ClusterListFilters = {}): Promise<ClusterDto[]> {
     return listClusters(this.runtime, tenantId, filters);
+  }
+
+  getLoopFunnel(
+    tenantId: string,
+    projectId: string,
+    options: { days?: number; now?: Date } = {},
+  ): Promise<CasesLoopFunnel> {
+    return getCasesLoopFunnel(this.runtime, tenantId, projectId, options);
   }
 
   getCluster(tenantId: string, clusterId: string): Promise<ClusterDto> {

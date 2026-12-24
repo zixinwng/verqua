@@ -172,9 +172,9 @@ export async function ingestTelemetryEvents(
         `INSERT INTO tel_events (
            id, tenant_id, project_id, event_id, event_name, occurred_at, received_at,
            unit_id, session_id, query, query_hash, trace_id, result_count, rank, item_id,
-           dwell_ms, value, experiment_id, variant_key, ruleset_version,
+           dwell_ms, latency_ms, value, experiment_id, variant_key, ruleset_version,
            props_json, context_json, sample_weight, source
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (tenant_id, project_id, event_id) DO NOTHING`,
         [
           randomId("tev"),
@@ -193,6 +193,7 @@ export async function ingestTelemetryEvents(
           event.rank ?? null,
           event.item_id ?? null,
           event.dwell_ms ?? null,
+          event.latency_ms ?? null,
           event.value ?? null,
           event.experiment_id ?? null,
           event.variant_key ?? null,

@@ -5,7 +5,9 @@ import type {
   ChangePasswordResponse,
   AssignmentResolveResponse,
   AuditLog,
+  AutopilotPatrolResult,
   AutopilotRun,
+  AutopilotSettingsDto,
   CaseAttribution,
   CaseCluster,
   CaseHistoryEvent,
@@ -59,6 +61,8 @@ import type {
   LoginResponse,
   MeResponse,
   OutboundWebhook,
+  OverviewResponse,
+  ProjectMetricsSummaryResult,
   EligibleOptionsResponse,
   PipelineCatalogResponse,
   PipelineDefinition,
@@ -1564,6 +1568,94 @@ export const rulesApi = {
       method: "POST",
     });
   },
+  getAutopilotSettings(query: { project_id?: string } = {}) {
+    return apiRequest<AutopilotSettingsDto>("/api/rules/autopilot/settings", { query });
+  },
+  updateAutopilotSettings(body: {
+    project_id?: string;
+    mode: AutopilotSettingsDto["mode"];
+  }) {
+    return apiRequest<AutopilotSettingsDto>("/api/rules/autopilot/settings", {
+      method: "PATCH",
+      body,
+    });
+  },
+  patrolAutopilot(body: { project_id?: string; cluster_ids?: string[] } = {}) {
+    return apiRequest<AutopilotPatrolResult>("/api/rules/autopilot/patrol", {
+      method: "POST",
+      body,
+    });
+  },
+  adoptAutopilotRun(
+    id: string,
+    body: {
+      ruleset_id?: string;
+      accepted_indexes?: number[];
+      request_gate?: boolean;
+    } = {},
+  ) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/adopt`, {
+      method: "POST",
+      body,
+    });
+  },
+  tuneAutopilotRun(
+    id: string,
+    body: {
+      rules: Array<{
+        index: number;
+        enabled?: boolean;
+        priority?: number;
+        match?: { mode?: string; pattern?: string };
+        payload?: Record<string, unknown>;
+      }>;
+    },
+  ) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/tune`, {
+      method: "POST",
+      body,
+    });
+  },
+  dismissAutopilotRun(id: string, body: { reason: string }) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/dismiss`, {
+      method: "POST",
+      body,
+    });
+  },
+  submitAutopilotApproval(id: string) {
+    return apiRequest<{
+      run: AutopilotRun;
+      release: {
+        ruleset_version: string;
+        status: string;
+        gate_verdict: string | null;
+        gate_run_id: string | null;
+      } | null;
+      approval: Record<string, unknown> | null;
+      links: { releases: string };
+    }>(`/api/rules/autopilot/runs/${seg(id)}/submit-approval`, {
+      method: "POST",
+      body: {},
+    });
+  },
+  triageAutopilotRun(
+    id: string,
+    body: { action: "generate_brief" | "temporary_rule"; note?: string },
+  ) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/triage`, {
+      method: "POST",
+      body,
+    });
+  },
+  linkAutopilotExperiment(
+    id: string,
+    body: { experiment_id: string; project_id?: string },
+  ) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/experiment-link`, {
+      method: "POST",
+      body,
+    });
+  },
   async listDeliveryRulesets(query: { status?: string } = {}) {
     return unwrapItems<DeliveryRulesetSummary>(
       await apiRequest("/api/rules/delivery/rulesets", { query }),
@@ -1690,6 +1782,17 @@ export const telemetryApi = {
     granularity: MetricGranularity;
   }) {
     return apiRequest<QueryMetricsResult>("/api/telemetry/metrics/queries", { query });
+  },
+  getMetricsOverview(query: { project_id: string; days?: number; env?: string }) {
+    return apiRequest<ProjectMetricsSummaryResult>("/api/telemetry/metrics/overview", {
+      query,
+    });
+  },
+};
+
+export const overviewApi = {
+  getOverview(query: { project_id?: string; scope?: "project" | "all"; days?: number } = {}) {
+    return apiRequest<OverviewResponse>("/api/overview", { query });
   },
 };
 

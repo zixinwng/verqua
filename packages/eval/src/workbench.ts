@@ -681,6 +681,34 @@ export async function findProjectDisagreements(
   return out;
 }
 
+export interface EvalPendingCounts {
+  arbitration_pending: number;
+  manual_review_pending: number;
+}
+
+/**
+ * Side-effect free pending work counts for the overview inbox. Never creates
+ * golden assignments or mutates any eval state.
+ */
+export async function getEvalPendingCounts(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId: string,
+  userId?: string | null,
+): Promise<EvalPendingCounts> {
+  const disagreements = await findProjectDisagreements(db, tenantId, projectId);
+  const regular = await loadPendingRegularItems(
+    db,
+    tenantId,
+    projectId,
+    userId ?? "__anonymous__",
+  );
+  return {
+    arbitration_pending: disagreements.length,
+    manual_review_pending: regular.length,
+  };
+}
+
 export async function getNextArbitrationCase(
   db: PlatformDatabase,
   tenantId: string,

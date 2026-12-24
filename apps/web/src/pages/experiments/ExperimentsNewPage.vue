@@ -4,9 +4,11 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import {
+  casesApi,
   experimentsApi,
   platformApi,
   rulesApi,
+  type CaseCluster,
   type EligibleOptionsResponse,
   type ExperimentLayer,
   type ExperimentPlanResult,
@@ -14,6 +16,7 @@ import {
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
+import { useTenantStore } from "../../stores/tenant";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AppInput from "../../ui-kit/AppInput.vue";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
@@ -116,6 +119,7 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
+const tenantStore = useTenantStore();
 
 const ASSIGNMENT_UNITS = ["user", "session", "query", "request"] as const;
 
@@ -123,6 +127,46 @@ const routeRulesetVersion =
   typeof route.query.ruleset_version === "string" ? route.query.ruleset_version : "";
 const routeClusterId =
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
+const routeQuerySetId =
+  typeof route.query.query_set_id === "string" ? route.query.query_set_id : "";
+const routeAutopilotRunId =
+  typeof route.query.autopilot_run_id === "string" ? route.query.autopilot_run_id : "";
+const clusterContext = ref<CaseCluster | null>(null);
+const loadedQuerySet = ref<QuerySet | null>(null);
+const loadedQuerySetName = ref("");
+const loadedQuerySetCount = ref<number | null>(null);
+
+async function loadClusterContext() {
+  if (!routeClusterId || !tenantStore.isModuleEnabled("cases")) return;
+  try {
+    clusterContext.value = await casesApi.getCluster(routeClusterId);
+  } catch {
+    clusterContext.value = null;
+  }
+}
+
+async function loadRouteQuerySet() {
+  if (!routeQuerySetId) return;
+  try {
+    const detail = await platformApi.getQuerySet(routeQuerySetId);
+    loadedQuerySet.value = detail.item;
+    loadedQuerySetName.value = detail.item.name;
+    loadedQuerySetCount.value = detail.items.length;
+    selectedQuerySetId.value = detail.item.id;
+    querySetText.value = prettyJson({
+      query_set_id: detail.item.id,
+      name: detail.item.name,
+      version: detail.item.version,
+      queries: detail.items.map((item) => ({
+        query: item.query,
+        ...(item.category ? { category: item.category } : {}),
+        ...(item.daily_pv !== null ? { daily_pv: item.daily_pv } : {}),
+      })),
+    });
+  } catch {
+    loadedQuerySetName.value = routeQuerySetId;
+  }
+}
 
 function parseImportedQuerySet(): unknown | null {
   const raw = typeof route.query.query_set === "string" ? route.query.query_set : "";
@@ -231,6 +275,13 @@ const querySets = ref<QuerySet[]>([]);
 const selectedQuerySetId = ref("");
 const querySetImporting = ref(false);
 const eligibleOptions = ref<EligibleOptionsResponse>({ pipelines: [], rulesets: [] });
+const querySetOptions = computed<QuerySet[]>(() => {
+  if (!loadedQuerySet.value) return querySets.value;
+  if (querySets.value.some((entry) => entry.id === loadedQuerySet.value?.id)) {
+    return querySets.value;
+  }
+  return [loadedQuerySet.value, ...querySets.value];
+});
 const routePipelineProfile =
   typeof route.query.pipeline_profile === "string" ? route.query.pipeline_profile : "";
 const routePipelineVersion =
@@ -541,7 +592,17 @@ async function createExperiment() {
       }),
     };
     if (rulesetVersion.value.trim()) payload.ruleset_version = rulesetVersion.value.trim();
-    await experimentsApi.createExperiment(payload);
+    const created = await experimentsApi.createExperiment(payload);
+    if (routeAutopilotRunId && created?.id) {
+      try {
+        await rulesApi.linkAutopilotExperiment(routeAutopilotRunId, {
+          experiment_id: created.id,
+          ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+        });
+      } catch {
+        // Linking is best-effort; experiment creation has already succeeded.
+      }
+    }
     await router.push("/experiments/list");
   } catch {
     createError.value = t("experiments.new.createFailed");
@@ -604,9 +665,13 @@ onMounted(async () => {
   void layersState.run();
   void loadQuerySets();
   void loadEligibleOptions();
+  if (routeRulesetVersion && variants.value[1]) {
+    variants.value[1].ruleset_version = routeRulesetVersion;
+  }
   if (routePipelineProfile && routePipelineVersion && variants.value[1]) {
     variants.value[1].pipelineProfile = `${routePipelineProfile}::${routePipelineVersion}`;
   }
+  await Promise.all([loadClusterContext(), loadRouteQuerySet()]);
 });
 </script>
 
@@ -621,18 +686,46 @@ onMounted(async () => {
     <div class="sl-workspace">
       <div class="sl-workspace__main">
     <section v-if="routeClusterId" class="sl-card sl-stack" data-test="experiment-cluster-context">
-      <span class="sl-field__hint">{{ t("experiments.new.clusterContext", { id: routeClusterId }) }}</span>
+      <template v-if="clusterContext">
+        <strong>{{ clusterContext.title }}</strong>
+        <span class="sl-field__hint">
+          {{
+            joinWithSeparator([
+              t("experiments.new.clusterResolved", {
+                pv: clusterContext.affected_pv,
+                count: clusterContext.case_count,
+              }),
+              routeClusterId,
+            ])
+          }}
+        </span>
+      </template>
+      <span v-else class="sl-field__hint">{{ t("experiments.new.clusterContext", { id: routeClusterId }) }}</span>
     </section>
 
-    <section v-if="initialQuerySet" class="sl-card sl-stack" data-test="experiment-query-set">
+    <section
+      v-if="initialQuerySet || routeQuerySetId"
+      class="sl-card sl-stack"
+      data-test="experiment-query-set"
+    >
       <h2 class="sl-card__title">{{ t("experiments.new.querySetTitle") }}</h2>
       <p class="sl-card__description">
-        {{ t("experiments.new.querySetLoaded", { count: importedQueryCount }) }}
+        {{
+          loadedQuerySetName
+            ? t("experiments.new.querySetResolved", {
+                name: loadedQuerySetName,
+                count: loadedQuerySetCount ?? queryTags.length,
+              })
+            : t("experiments.new.querySetLoaded", { count: importedQueryCount })
+        }}
       </p>
       <div v-if="queryTags.length > 0" class="sl-toolbar">
         <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
       </div>
-      <pre class="sl-textarea">{{ prettyJson(initialQuerySet) }}</pre>
+      <details v-if="querySetText.trim()" data-test="experiment-query-set-raw">
+        <summary class="sl-field__hint">{{ t("experiments.new.querySetRawData") }}</summary>
+        <pre class="sl-textarea" style="margin-top: 6px">{{ querySetText }}</pre>
+      </details>
     </section>
 
     <section class="sl-card sl-stack">
@@ -883,7 +976,7 @@ onMounted(async () => {
           @change="importQuerySet"
         >
           <option value="">{{ t("experimentsNewExtra.querySetImportPlaceholder") }}</option>
-          <option v-for="set in querySets" :key="set.id" :value="set.id">
+          <option v-for="set in querySetOptions" :key="set.id" :value="set.id">
             {{ joinWithSeparator([set.name, `v${set.version} (${set.kind})`]) }}
           </option>
         </select>
@@ -894,7 +987,7 @@ onMounted(async () => {
           v-model="querySetText"
           class="sl-textarea"
           :placeholder="t('experiments.new.querySetPlaceholder')"
-          data-test="experiment-query-set"
+          data-test="experiment-query-set-text"
         />
         <span v-if="!parsedQuerySet.ok" class="sl-form-error">{{ t("experiments.new.querySetInvalid") }}</span>
       </label>
