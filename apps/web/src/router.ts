@@ -386,6 +386,23 @@ export function createVerquaRouter(history: RouterHistory = createWebHistory()):
   return router;
 }
 
+export interface LandingPathOptions {
+  role: string;
+  evalEnabled: boolean;
+  redirect?: string | null;
+}
+
+export function resolveLandingPath(options: LandingPathOptions): string {
+  const redirect = typeof options.redirect === "string" ? options.redirect.trim() : "";
+  if (redirect.startsWith("/") && !redirect.startsWith("//")) {
+    return redirect;
+  }
+  if (options.role === "annotator" && options.evalEnabled) {
+    return "/eval/tasks";
+  }
+  return "/overview";
+}
+
 export function moduleLabelKey(module: string): string {
   return `modules.${module}.name`;
 }

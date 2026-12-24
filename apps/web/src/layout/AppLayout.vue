@@ -10,10 +10,12 @@ import {
   SwitchButton,
   TrendCharts,
 } from "@element-plus/icons-vue";
-import { ElIcon } from "element-plus";
+import { ElButton, ElDialog, ElIcon, ElMessage, ElTag } from "element-plus";
 import { computed, onMounted, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
+import { ApiError } from "../api/client";
+import LocaleToggle from "../components/LocaleToggle.vue";
 import AppShell from "../ui-kit/AppShell.vue";
 import { useAuthStore } from "../stores/auth";
 import { useProjectStore } from "../stores/project";
@@ -43,6 +45,15 @@ const auth = useAuthStore();
 const tenant = useTenantStore();
 const projectStore = useProjectStore();
 const themeDark = ref(false);
+const accountDialogOpen = ref(false);
+const accountLoading = ref(false);
+const accountLoadError = ref("");
+const passwordCurrent = ref("");
+const passwordNew = ref("");
+const passwordConfirm = ref("");
+const passwordError = ref("");
+const passwordSuccess = ref("");
+const passwordSubmitting = ref(false);
 
 const visibleTopNav = computed(() =>
   TOP_NAV.filter(
@@ -94,6 +105,83 @@ function toggleTheme() {
     // storage unavailable
   }
 }
+
+function roleLabel(role: string | undefined): string {
+  if (!role) return "—";
+  const key = `account.roles.${role}`;
+  const translated = t(key);
+  return translated === key ? role : translated;
+}
+
+async function openAccountDialog() {
+  accountDialogOpen.value = true;
+  accountLoadError.value = "";
+  passwordError.value = "";
+  passwordSuccess.value = "";
+  accountLoading.value = true;
+  try {
+    const ok = await auth.fetchMe();
+    if (!ok) accountLoadError.value = t("account.projectRolesLoadFailed");
+  } finally {
+    accountLoading.value = false;
+  }
+}
+
+function resetPasswordForm() {
+  passwordCurrent.value = "";
+  passwordNew.value = "";
+  passwordConfirm.value = "";
+  passwordError.value = "";
+  passwordSuccess.value = "";
+}
+
+async function submitPasswordChange() {
+  passwordError.value = "";
+  passwordSuccess.value = "";
+  if (!passwordCurrent.value) {
+    passwordError.value = t("account.currentRequired");
+    return;
+  }
+  if (!passwordNew.value) {
+    passwordError.value = t("account.newRequired");
+    return;
+  }
+  if (!passwordConfirm.value) {
+    passwordError.value = t("account.confirmRequired");
+    return;
+  }
+  if (passwordNew.value !== passwordConfirm.value) {
+    passwordError.value = t("account.passwordMismatch");
+    return;
+  }
+  passwordSubmitting.value = true;
+  try {
+    await auth.changePassword(passwordCurrent.value, passwordNew.value);
+    passwordCurrent.value = "";
+    passwordNew.value = "";
+    passwordConfirm.value = "";
+    passwordSuccess.value = t("account.passwordChanged");
+    ElMessage.success(t("account.passwordChanged"));
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.code === "invalid_current_password") {
+        passwordError.value = t("account.invalidCurrentPassword");
+      } else if (error.code === "weak_password") {
+        passwordError.value = t("account.weakPassword");
+      } else {
+        passwordError.value = t("account.passwordChangeFailed");
+      }
+    } else {
+      passwordError.value = t("account.passwordChangeFailed");
+    }
+  } finally {
+    passwordSubmitting.value = false;
+  }
+}
+
+watch(accountDialogOpen, (open) => {
+  if (!open) resetPasswordForm();
+});
 
 const DETAIL_LIST_REDIRECTS: Record<string, string> = {
   "eval-round-detail": "/eval/rounds",
@@ -202,6 +290,7 @@ onMounted(() => {
         {{ tenant.tenantName }}
       </span>
       <span class="sl-header__divider" aria-hidden="true" />
+      <LocaleToggle />
       <button
         type="button"
         class="sl-button sl-button--icon"
@@ -218,10 +307,19 @@ onMounted(() => {
     </template>
 
     <template #header-user>
-      <span v-if="displayUser" class="sl-header__id length-chip" data-test="user-name">
+      <button
+        v-if="displayUser"
+        type="button"
+        class="sl-header__id sl-user-trigger length-chip"
+        :title="t('layout.openAccount')"
+        :aria-label="t('layout.openAccount')"
+        aria-haspopup="dialog"
+        data-test="user-name"
+        @click="openAccountDialog"
+      >
         <span class="sl-avatar" aria-hidden="true">{{ userInitial }}</span>
         <span class="length-chip">{{ displayUser }}</span>
-      </span>
+      </button>
       <button
         type="button"
         class="sl-button sl-button--ghost sl-button--sm"
@@ -250,5 +348,247 @@ onMounted(() => {
     </template>
 
     <router-view />
+
+    <ElDialog
+      v-model="accountDialogOpen"
+      :title="t('account.title')"
+      width="620px"
+      data-test="account-dialog"
+    >
+      <div class="sl-stack" data-test="account-dialog-body">
+        <p class="account-dialog__subtitle">{{ t("account.subtitle") }}</p>
+
+        <section class="account-dialog__section" data-test="account-profile">
+          <h3 class="sl-card__title">{{ t("account.profileSection") }}</h3>
+          <dl class="account-meta">
+            <div class="account-meta__row">
+              <dt>{{ t("account.name") }}</dt>
+              <dd data-test="account-name">{{ auth.user?.name || "—" }}</dd>
+            </div>
+            <div class="account-meta__row">
+              <dt>{{ t("account.email") }}</dt>
+              <dd data-test="account-email">{{ auth.user?.email || "—" }}</dd>
+            </div>
+            <div class="account-meta__row">
+              <dt>{{ t("account.tenantRole") }}</dt>
+              <dd>
+                <ElTag size="small" type="info" data-test="account-tenant-role">
+                  {{ roleLabel(auth.role) }}
+                </ElTag>
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="account-dialog__section" data-test="account-projects">
+          <h3 class="sl-card__title">{{ t("account.projectSection") }}</h3>
+          <p v-if="accountLoading" class="sl-field__hint">{{ t("common.loading") }}</p>
+          <p
+            v-if="accountLoadError"
+            class="sl-form-error"
+            role="alert"
+            data-test="account-load-error"
+          >
+            {{ accountLoadError }}
+          </p>
+          <p
+            v-if="!accountLoading && auth.projectRoles.length === 0"
+            class="sl-field__hint"
+            data-test="account-project-roles-empty"
+          >
+            {{ t("account.projectRolesEmpty") }}
+          </p>
+          <div v-else class="account-project-list" data-test="account-project-roles">
+            <div class="account-project-list__head">
+              <span>{{ t("account.projectColumn") }}</span>
+              <span>{{ t("account.roleColumn") }}</span>
+            </div>
+            <div
+              v-for="item in auth.projectRoles"
+              :key="item.project_id"
+              class="account-project-list__row"
+              :data-test="`account-project-${item.project_id}`"
+            >
+              <div class="account-project-list__project">
+                <strong>{{ item.project_name }}</strong>
+                <span class="sl-field__hint">{{ item.project_slug }}</span>
+              </div>
+              <ElTag size="small" type="info">{{ roleLabel(item.role) }}</ElTag>
+            </div>
+          </div>
+        </section>
+
+        <section class="account-dialog__section" data-test="account-password">
+          <h3 class="sl-card__title">{{ t("account.passwordSection") }}</h3>
+          <p class="sl-field__hint">{{ t("account.passwordHint") }}</p>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("account.currentPassword") }}</span>
+            <input
+              v-model="passwordCurrent"
+              class="sl-input"
+              type="password"
+              name="current_password"
+              autocomplete="current-password"
+              :placeholder="t('account.currentPasswordPlaceholder')"
+              data-test="account-current-password"
+            />
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("account.newPassword") }}</span>
+            <input
+              v-model="passwordNew"
+              class="sl-input"
+              type="password"
+              name="new_password"
+              autocomplete="new-password"
+              :placeholder="t('account.newPasswordPlaceholder')"
+              data-test="account-new-password"
+            />
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("account.confirmPassword") }}</span>
+            <input
+              v-model="passwordConfirm"
+              class="sl-input"
+              type="password"
+              name="confirm_password"
+              autocomplete="new-password"
+              :placeholder="t('account.confirmPasswordPlaceholder')"
+              data-test="account-confirm-password"
+            />
+          </label>
+          <p
+            v-if="passwordError"
+            class="sl-form-error"
+            role="alert"
+            data-test="account-password-error"
+          >
+            {{ passwordError }}
+          </p>
+          <p
+            v-if="passwordSuccess"
+            class="sl-form-success"
+            role="status"
+            data-test="account-password-success"
+          >
+            {{ passwordSuccess }}
+          </p>
+          <div class="sl-inline">
+            <ElButton
+              type="primary"
+              :loading="passwordSubmitting"
+              data-test="account-password-submit"
+              @click="submitPasswordChange"
+            >
+              {{
+                passwordSubmitting
+                  ? t("account.changingPassword")
+                  : t("account.changePassword")
+              }}
+            </ElButton>
+            <ElButton data-test="account-close" @click="accountDialogOpen = false">
+              {{ t("account.close") }}
+            </ElButton>
+          </div>
+        </section>
+      </div>
+    </ElDialog>
   </AppShell>
 </template>
+
+<style scoped>
+.sl-user-trigger {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.sl-user-trigger:hover {
+  color: var(--text);
+}
+
+.account-dialog__subtitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.account-dialog__section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.account-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.account-meta__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+}
+
+.account-meta__row dt {
+  color: var(--text-muted);
+}
+
+.account-meta__row dd {
+  margin: 0;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.account-project-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.account-project-list__head,
+.account-project-list__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 12px;
+}
+
+.account-project-list__head {
+  background: var(--surface-raised);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.account-project-list__row {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.account-project-list__project {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sl-form-success {
+  margin: 0;
+  font-size: 12px;
+  color: var(--success-on-tint);
+}
+</style>

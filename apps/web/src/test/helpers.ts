@@ -6,6 +6,7 @@ import { createI18n } from "vue-i18n";
 import { createMemoryHistory, type Router } from "vue-router";
 import App from "../App.vue";
 import { ALL_MODULES, type EnabledModule } from "../api/client";
+import enUS from "../locales/en-US";
 import zhCN from "../locales/zh-CN";
 import { createVerquaRouter } from "../router";
 import { useAuthStore } from "../stores/auth";
@@ -58,7 +59,7 @@ export function createTestApp(options: TestAppOptions = {}): TestAppContext {
     legacy: false,
     locale: "zh-CN",
     fallbackLocale: "zh-CN",
-    messages: { "zh-CN": zhCN },
+    messages: { "zh-CN": zhCN, "en-US": enUS },
   });
   return { pinia, router, i18n, auth, tenant };
 }
@@ -102,6 +103,7 @@ export const defaultMockHandler = (url: string): MockRoute => {
         auth: { type: "session", userId: "u1", id: "u1", role: "admin" },
         user: { id: "u1", email: "admin@example.com", name: "管理员" },
         tenant: { id: "tenant-1", slug: "demo", name: "演示租户", enabled_modules: [...ALL_MODULES] },
+        project_roles: [],
       },
     };
   }

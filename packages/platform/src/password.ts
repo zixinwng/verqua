@@ -5,6 +5,32 @@ const KEY_LENGTH_BYTES = 32;
 const SALT_BYTES = 16;
 const DIGEST = "SHA-256";
 
+export type PasswordStrengthResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: "too_short" | "too_long" | "missing_letter" | "missing_number";
+    };
+
+export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_MAX_LENGTH = 128;
+
+export function validatePasswordStrength(password: string): PasswordStrengthResult {
+  if (password.length < PASSWORD_MIN_LENGTH) {
+    return { ok: false, reason: "too_short" };
+  }
+  if (password.length > PASSWORD_MAX_LENGTH) {
+    return { ok: false, reason: "too_long" };
+  }
+  if (!/[A-Za-z]/.test(password)) {
+    return { ok: false, reason: "missing_letter" };
+  }
+  if (!/[0-9]/.test(password)) {
+    return { ok: false, reason: "missing_number" };
+  }
+  return { ok: true };
+}
+
 export async function hashPassword(password: string, iterations = ITERATIONS): Promise<string> {
   const salt = randomBytes(SALT_BYTES);
   const key = await crypto.subtle.importKey(

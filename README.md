@@ -43,6 +43,20 @@ pnpm dev:fullstack
 - **规则集 / 管线发布审批（`/rules/releases`）**：要求审批人与提交人不是同一账号。自我审批会返回 `409 dual_approval_required`。体验方式：在浏览器 A 用 `admin@verqua.dev` 登录，在管线详情或「发布与审批」中提交版本审批；再打开一个无痕窗口/另一浏览器，用 `reviewer@verqua.dev` 登录并批准该版本（或反过来由 reviewer 提交、admin 审批）。
 - **生产变更审批（`/admin/approvals`）**：仅 `owner` / `admin`（或对应项目管理员）可批准、拒绝或执行；AI、自动化、API Token 与系统身份不能审批，单名人工管理员确认即可。批准后可点击「执行」应用变更（执行端幂等）。`reviewer@verqua.dev`（`editor`）无法访问该页面。
 
+## 个人设置、角色落地与中英文切换
+
+- **账号设置与自助改密**：点击顶栏用户名（登录后任意角色的「账号设置」弹窗）可查看姓名、邮箱、当前租户角色与各搜索项目的有效项目级角色，并可修改登录密码。后端 `GET /api/platform/auth/me` 返回 `project_roles`（`owner`/`admin` 隐式为 `project_admin`，显式项目成员角色优先，其余按租户角色映射）；`POST /api/platform/auth/change-password` 校验当前密码及新密码强度（8–128 位且同时包含字母和数字），更新密码哈希、记录审计并返回轮换后的会话 Token。API Token 不能调用改密接口；当前密码错误返回 `400 invalid_current_password`，不会清掉登录态。
+
+```bash
+curl -s http://127.0.0.1:8790/api/platform/auth/change-password \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"current_password":"verqua123","new_password":"NewPass123"}'
+```
+
+- **按角色默认落地**：登录后若没有显式内部 `redirect` 参数，`annotator`（标注员）且租户启用了 `eval` 模块时默认进入 `/eval/tasks`（人工标注工作台）；`owner` / `admin` / `editor` / `viewer` 以及未启用 `eval` 的租户仍默认进入 `/overview`。显式内部跳转（如 `?redirect=/cases/items`）始终优先，外部地址（`https://...`、`//...`）会被忽略。
+- **中英文切换**：控制台顶栏、登录页与首页均提供语言切换按钮（`LocaleToggle`，`data-test="locale-toggle"`），可在简体中文与英文间切换，选择保存到 `localStorage` 的 `verqua-locale` 键并同步 `<html lang>`；默认 `zh-CN`。`apps/web/src/locales/en-US.ts` 覆盖 `zh-CN.ts` 全量键与插值占位符，`apps/web/src/i18n.test.ts` 校验键集合一致、占位符一致且英文包不残留中文。后续若新增界面文案，必须同时补充 `zh-CN.ts` 与 `en-US.ts`。
+
 ## 搜索引擎连接器配置
 
 在控制台进入「系统设置 → 连接器」（`/admin/connectors`）。新建/编辑连接器使用结构化表单，按 `type` 动态显示字段，并在新建时切换类型自动填充默认模板；勾选「高级 JSON 模式」可直接编辑原始配置 JSON 与密钥 JSON，保存时会保留未知自定义字段。

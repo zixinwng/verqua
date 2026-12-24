@@ -241,6 +241,39 @@ keeping their domain boundaries explicit.
   (7801), api (8790) and web Vite (5173), prints URLs/accounts and cleans up
   children on SIGINT/SIGTERM. Specs: `web-console/telemetry-and-autopilot`
   and `web-console/admin-forms-and-onboarding`.
+- Account self-service, role-aware landing & bilingual console:
+  - Platform auth adds `POST /auth/change-password` for user sessions:
+    `{ current_password, new_password }`; verifies the current password
+    (`400 invalid_current_password`, intentionally not 401), enforces
+    8–128 chars with at least one ASCII letter and one digit
+    (`400 weak_password` + `reason`), updates `users.password_hash`, audits
+    `user.password_changed`, and returns a rotated `vqsess.` session token
+    (`{ ok, token, token_type, expires_in }`). API tokens receive
+    `403 { error: "forbidden", reason: "user_session_required" }`; session tokens are
+    stateless so prior tokens remain valid until their own expiry.
+  - `GET /auth/me` includes `project_roles: Array<{ project_id,
+    project_slug, project_name, role }>` for user sessions, covering every
+    tenant project via `resolveProjectRole` precedence (owner/admin implicit
+    `project_admin`, explicit `project_memberships` override, otherwise
+    tenant-role mapping); API-token actors receive `project_roles: []`.
+  - Web `useAuthStore` mirrors `projectRoles` and rotates the persisted token
+    after `changePassword`; clicking the header username
+    (`data-test="user-name"`) opens a centered account `ElDialog` with
+    identity, tenant role, project permission list and password form
+    (`account.*` keys).
+  - `resolveLandingPath` in `apps/web/src/router.ts` sends `annotator` users
+    to `/eval/tasks` when the tenant has `eval` enabled and no explicit
+    internal `redirect` is present; all other roles/configurations land on
+    `/overview`; external redirects (`//...`, `https://...`) are ignored.
+  - Web localization: `src/i18n.ts` registers `zh-CN` + `en-US`, persists the
+    locale under `localStorage["verqua-locale"]`, updates
+    `document.documentElement.lang`, and defaults to `zh-CN`;
+    `components/LocaleToggle.vue` (`data-test="locale-toggle"`) appears in the
+    console header, login page and landing page. `locales/en-US.ts` must
+    mirror every `zh-CN.ts` key and interpolation placeholder (enforced by
+    `src/i18n.test.ts`, including no residual CJK in en-US); parallel branches
+    adding zh-CN keys must add matching en-US translations. Specs:
+    `account-self-service` and `web-console/account-and-i18n`.
 
 ### Agent ecosystem (MCP / CLI)
 

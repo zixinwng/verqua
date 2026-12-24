@@ -1,6 +1,8 @@
 import type {
   ApiToken,
   AssignmentConfigEnvelope,
+  ChangePasswordBody,
+  ChangePasswordResponse,
   AssignmentResolveResponse,
   AuditLog,
   AutopilotRun,
@@ -214,6 +216,12 @@ export const platformApi = {
   },
   me() {
     return apiRequest<MeResponse>("/api/platform/auth/me");
+  },
+  changePassword(body: ChangePasswordBody) {
+    return apiRequest<ChangePasswordResponse>("/api/platform/auth/change-password", {
+      method: "POST",
+      body,
+    });
   },
   getTenant() {
     return apiRequest<Tenant>("/api/platform/tenant");

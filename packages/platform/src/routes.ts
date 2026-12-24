@@ -9,12 +9,12 @@ import {
 } from "./crypto.js";
 import type { PlatformDatabase } from "./db/database.js";
 import { randomId } from "./ids.js";
-import { verifyPassword } from "./password.js";
+import { hashPassword, validatePasswordStrength, verifyPassword } from "./password.js";
 import { signSessionToken, SESSION_TTL_SECONDS } from "./session.js";
 import { generateApiToken, parseTokenScopes } from "./tokens.js";
 import { resolveTenantProject, serializeProject } from "./projects.js";
 import { mountQuerySetRoutes } from "./query-sets.js";
-import { mountRbacRoutes } from "./rbac.js";
+import { mountRbacRoutes, resolveProjectRole } from "./rbac.js";
 import { mountGatewayRoutes } from "./gateways.js";
 import {
   ChangeRequestService,
@@ -246,16 +246,95 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     });
   });
 
-  app.get("/auth/me", auth, (c) => {
+  app.post("/auth/change-password", auth, async (c) => {
+    const actor = c.get("auth");
+    if (actor.type !== "user") {
+      return c.json({ error: "forbidden", reason: "user_session_required" }, 403);
+    }
+    const userId = actor.userId ?? actor.id;
+    if (!actor.role) return c.json({ error: "unauthorized" }, 401);
+    const body = await readJsonObject(c);
+    if (!body || !isNonEmptyString(body.current_password)) {
+      return c.json({ error: "invalid_request", field: "current_password" }, 400);
+    }
+    if (!isNonEmptyString(body.new_password)) {
+      return c.json({ error: "invalid_request", field: "new_password" }, 400);
+    }
+    const currentPassword = body.current_password;
+    const newPassword = body.new_password;
+    const user = await db.get<{ id: string; password_hash: string }>(
+      "SELECT id, password_hash FROM users WHERE id = ?",
+      [userId],
+    );
+    if (!user) return c.json({ error: "unauthorized" }, 401);
+    if (!(await verifyPassword(currentPassword, user.password_hash))) {
+      return c.json({ error: "invalid_current_password" }, 400);
+    }
+    const strength = validatePasswordStrength(newPassword);
+    if (!strength.ok) {
+      return c.json({ error: "weak_password", reason: strength.reason }, 400);
+    }
+    const passwordHash = await hashPassword(newPassword);
+    await db.run("UPDATE users SET password_hash = ? WHERE id = ?", [passwordHash, userId]);
+    await audit(c, "user.password_changed", "user", userId);
+
+    const tenant = c.get("tenant");
+    const ttlSeconds = deps.sessionTtlSeconds ?? SESSION_TTL_SECONDS;
+    const token = signSessionToken(
+      { userId, tenantId: tenant.id, role: actor.role },
+      deps.sessionSecret,
+      { ttlSeconds, now: now() },
+    );
+    return c.json({
+      ok: true,
+      token,
+      token_type: "bearer",
+      expires_in: ttlSeconds,
+    });
+  });
+
+  app.get("/auth/me", auth, async (c) => {
     const actor = c.get("auth");
     const user = c.get("user");
     const tenant = c.get("tenant");
+    let projectRoles: Array<{
+      project_id: string;
+      project_slug: string;
+      project_name: string;
+      role: string;
+    }> = [];
+    if (user && actor.type === "user") {
+      const projects = await db.all<{ id: string; slug: string; name: string }>(
+        `SELECT id, slug, name FROM projects
+         WHERE tenant_id = ?
+         ORDER BY is_default DESC, created_at ASC, id ASC`,
+        [tenant.id],
+      );
+      const resolved = await Promise.all(
+        projects.map(async (project) => ({
+          project_id: project.id,
+          project_slug: project.slug,
+          project_name: project.name,
+          role: await resolveProjectRole(
+            db,
+            tenant.id,
+            project.id,
+            user.id,
+            actor.role ?? null,
+          ),
+        })),
+      );
+      projectRoles = resolved.filter(
+        (item): item is typeof item & { role: string } => item.role !== null,
+      );
+    }
     return c.json({
       auth: actor,
       user: user
         ? { id: user.id, email: user.email, name: user.name, created_at: user.created_at }
         : null,
       tenant: serializeTenant(tenant),
+      project_roles: projectRoles,
     });
   });
 

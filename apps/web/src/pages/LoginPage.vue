@@ -5,6 +5,8 @@ import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "../api/client";
+import LocaleToggle from "../components/LocaleToggle.vue";
+import { resolveLandingPath } from "../router";
 import AppButton from "../ui-kit/AppButton.vue";
 import AppInput from "../ui-kit/AppInput.vue";
 import { useAuthStore } from "../stores/auth";
@@ -45,8 +47,13 @@ function translateError(error: unknown): string {
 async function loginWith(emailValue: string, passwordValue: string, tenantValue?: string) {
   const nextTenant = await auth.login(emailValue, passwordValue, tenantValue);
   tenant.applyTenant(nextTenant);
-  const redirect = typeof route.query.redirect === "string" ? route.query.redirect : "/overview";
-  await router.push(redirect);
+  const redirect = typeof route.query.redirect === "string" ? route.query.redirect : null;
+  const target = resolveLandingPath({
+    role: auth.role,
+    evalEnabled: nextTenant.enabled_modules.includes("eval"),
+    redirect,
+  });
+  await router.push(target);
 }
 
 async function submit() {
@@ -95,10 +102,13 @@ function goHome() {
             <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
             <span>{{ t("layout.brand") }}</span>
           </a>
-          <button type="button" class="sl-button sl-button--ghost sl-button--sm" @click="goHome">
-            <ElIcon :size="14" aria-hidden="true"><ArrowLeft /></ElIcon>
-            {{ t("login.panelBackHome") }}
-          </button>
+          <div class="login-main__actions">
+            <LocaleToggle />
+            <button type="button" class="sl-button sl-button--ghost sl-button--sm" @click="goHome">
+              <ElIcon :size="14" aria-hidden="true"><ArrowLeft /></ElIcon>
+              {{ t("login.panelBackHome") }}
+            </button>
+          </div>
         </div>
 
         <form class="login-form" @submit.prevent="submit">
@@ -225,6 +235,12 @@ function goHome() {
 
 .login-brand {
   font-size: 18px;
+}
+
+.login-main__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .login-form {
