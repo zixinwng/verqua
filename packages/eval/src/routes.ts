@@ -4,6 +4,7 @@ import {
   createSampledQuerySet,
   requireAuth,
   requireModule,
+  resolveProjectRole,
   resolveTenantProject,
   type DomainEventBus,
   type EncryptionKeyInput,
@@ -67,6 +68,15 @@ import {
   importProjectQueries,
   listProjectQueries,
 } from "./queries.js";
+import { getQuerySetProfile } from "./query-set-profile.js";
+import {
+  bulkPromoteGoldLabels,
+  listStandardBankCandidates,
+  lookupProductMetadata,
+  parseCandidateSourceFilter,
+  parseGradeFilter,
+  promoteStandardBankCandidates,
+} from "./standard-bank.js";
 import {
   drawQuerySetSample,
   previewQuerySetSampling,
@@ -332,6 +342,24 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
   const app = new Hono<PlatformEnv>();
   app.use("*", requireAuth({ db: deps.db, sessionSecret: deps.sessionSecret, now: deps.now }));
   app.use("*", requireModule("eval"));
+
+  const actorCanArbitrate = async (
+    c: Context<PlatformEnv>,
+    projectId: string,
+  ): Promise<boolean> => {
+    const actor = c.get("auth");
+    if (actor.type !== "user") return false;
+    const tenant = c.get("tenant");
+    const userId = actor.userId ?? actor.id;
+    const role = await resolveProjectRole(
+      deps.db,
+      tenant.id,
+      projectId,
+      userId,
+      actor.role ?? null,
+    );
+    return role === "project_admin";
+  };
 
   if (deps.registerEvents !== false && deps.bus) {
     registerEvalEventHandlers(deps.bus, deps);
@@ -982,6 +1010,131 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     return c.json({ id: labelId, deleted: true });
   });
 
+  app.post("/projects/:id/gold-labels/bulk-promote", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const result = await bulkPromoteGoldLabels(deps.db, tenant.id, project.id, body.ids, {
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json(result);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  /* ------------------- Standard bank workflows ----------------------- */
+
+  app.get("/projects/:id/standard-bank/candidates", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const roundId = c.req.query("round_id") ?? "";
+    if (!roundId.trim()) {
+      return c.json({ error: "invalid_request", field: "round_id" }, 400);
+    }
+    const sources = parseCandidateSourceFilter(
+      c.req.query("source") ?? c.req.query("sources"),
+    );
+    const grades = parseGradeFilter(c.req.query("grade") ?? c.req.query("grades"));
+    const tagParam = c.req.query("has_symptom_tags");
+    const hasSymptomTags =
+      tagParam === "true" || tagParam === "1"
+        ? true
+        : tagParam === "false" || tagParam === "0"
+          ? false
+          : undefined;
+    try {
+      return c.json(
+        await listStandardBankCandidates(deps.db, tenant.id, project.id, {
+          roundId,
+          ...(sources.length > 0 ? { sources } : {}),
+          ...(grades.length > 0 ? { grades } : {}),
+          ...(hasSymptomTags !== undefined ? { hasSymptomTags } : {}),
+          ...(c.req.query("q") ? { q: c.req.query("q")! } : {}),
+        }),
+      );
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/projects/:id/standard-bank/promote", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const result = await promoteStandardBankCandidates(
+        deps.db,
+        tenant.id,
+        project.id,
+        body,
+        deps.now ? { now: deps.now() } : {},
+      );
+      return c.json(result, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.get("/projects/:id/products/lookup", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const itemId = c.req.query("item_id") ?? "";
+    if (!itemId.trim()) {
+      return c.json({ error: "invalid_request", field: "item_id" }, 400);
+    }
+    try {
+      const found = await lookupProductMetadata(
+        deps.db,
+        tenant.id,
+        project.id,
+        itemId,
+        c.req.query("query"),
+      );
+      if (found.found) return c.json(found);
+      if (deps.adapterResolver) {
+        try {
+          const resolved = await deps.adapterResolver.resolve({
+            tenantId: tenant.id,
+            projectId: project.id,
+          });
+          const items = resolved.adapter.fetchByIds
+            ? await resolved.adapter.fetchByIds([itemId.trim()])
+            : [];
+          const first = items[0];
+          if (first) {
+            return c.json({
+              found: true,
+              source: "connector",
+              item_id: first.item_id,
+              title: first.title ?? first.item_id,
+              category: first.category ?? null,
+              image_url: first.image_url ?? null,
+              price:
+                first.price === undefined || first.price === null
+                  ? null
+                  : String(first.price),
+              attrs: first.attributes ?? null,
+              query: c.req.query("query") ?? null,
+            });
+          }
+        } catch {
+          // Ignore connector lookup failures and return an explicit not-found.
+        }
+      }
+      return c.json(found);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
   /* ---------------- Telemetry-generated Query Sets ---------------- */
 
   const handleTelemetryQuerySet = async (c: Context, create: boolean) => {
@@ -1085,6 +1238,24 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
   app.post("/projects/:id/query-sets/telemetry", (c) =>
     handleTelemetryQuerySet(c, true),
   );
+
+  app.get("/projects/:id/query-sets/:querySetId/profile", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    try {
+      return c.json(
+        await getQuerySetProfile(
+          deps.db,
+          tenant.id,
+          project.id,
+          c.req.param("querySetId"),
+        ),
+      );
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
 
   /* ------------------- Project Query Library & Sampling --------------- */
 
@@ -1218,6 +1389,7 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
           tenant.id,
           project.id,
           actor.userId ?? actor.id,
+          { canArbitrate: await actorCanArbitrate(c, project.id) },
         ),
       );
     } catch (error) {
@@ -1321,10 +1493,12 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
   app.get("/projects/:id/arbitration/next", async (c) => {
     const tenant = c.get("tenant");
     const actor = c.get("auth");
-    const isAdmin = actor.role === "owner" || actor.role === "admin";
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
     try {
+      const isAdmin = await actorCanArbitrate(c, project.id);
       return c.json(
-        await getNextArbitrationCase(deps.db, tenant.id, c.req.param("id"), actor.userId ?? actor.id, {
+        await getNextArbitrationCase(deps.db, tenant.id, project.id, actor.userId ?? actor.id, {
           ...(c.req.query("round_id") ? { roundId: c.req.query("round_id")! } : {}),
           isAdmin,
         }),

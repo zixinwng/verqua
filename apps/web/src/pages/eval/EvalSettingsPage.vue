@@ -11,6 +11,8 @@ import {
   ElSelect,
   ElSlider,
   ElSwitch,
+  ElTabPane,
+  ElTabs,
   ElTag,
 } from "element-plus";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
@@ -34,7 +36,55 @@ const route = useRoute();
 const projectStore = useProjectStore();
 
 const PRESET_FINGERPRINT_FIELDS = ["title", "category", "image_url", "price", "attrs", "item_id"];
+const SETTINGS_TABS = ["scoring", "prompt", "quality", "reuse"] as const;
+type SettingsTab = (typeof SETTINGS_TABS)[number];
+type QcPresetKey = "light" | "standard" | "strict";
 
+const QC_PRESETS: Record<QcPresetKey, Partial<EvalQcConfig>> = {
+  light: {
+    kappa_threshold: 0.5,
+    require_exam: false,
+    exam_size: 5,
+    exam_pass_score: 0.6,
+    golden_mix_ratio: 0.05,
+    breaker_consecutive_wrong: 4,
+    breaker_window_size: 30,
+    breaker_min_accuracy: 0.6,
+    breaker_action: "alert",
+  },
+  standard: {
+    kappa_threshold: 0.6,
+    require_exam: true,
+    exam_size: 10,
+    exam_pass_score: 0.8,
+    golden_mix_ratio: 0.05,
+    breaker_consecutive_wrong: 2,
+    breaker_window_size: 20,
+    breaker_min_accuracy: 0.7,
+    breaker_action: "suspend",
+  },
+  strict: {
+    kappa_threshold: 0.75,
+    require_exam: true,
+    exam_size: 20,
+    exam_pass_score: 0.85,
+    golden_mix_ratio: 0.1,
+    breaker_consecutive_wrong: 1,
+    breaker_window_size: 10,
+    breaker_min_accuracy: 0.8,
+    breaker_action: "suspend",
+  },
+};
+
+function resolveInitialTab(): SettingsTab {
+  const tab = typeof route.query.tab === "string" ? route.query.tab : "";
+  if ((SETTINGS_TABS as readonly string[]).includes(tab)) return tab as SettingsTab;
+  if (route.query.focus === "prompt") return "prompt";
+  return "scoring";
+}
+
+const activeTab = ref<SettingsTab>(resolveInitialTab());
+const savedSnapshot = ref("");
 const loading = ref(false);
 const loadError = ref("");
 const saving = ref(false);
@@ -85,6 +135,44 @@ const scalePreview = computed(() =>
     value: idx,
     label: t(`eval.workbench.gradeLabels.g${idx}`),
   })),
+);
+
+const activeQcPreset = computed<QcPresetKey | "custom">(() => {
+  for (const key of ["light", "standard", "strict"] as const) {
+    const preset = QC_PRESETS[key];
+    const matches = (Object.keys(preset) as Array<keyof EvalQcConfig>).every(
+      (field) => form.qcConfig[field] === preset[field],
+    );
+    if (matches) return key;
+  }
+  return "custom";
+});
+
+function applyQcPreset(key: QcPresetKey) {
+  form.qcConfig = { ...form.qcConfig, ...QC_PRESETS[key] };
+  ElMessage.success(
+    t("ux.eval.settings.qcPresetApplied", {
+      preset: t(`ux.eval.settings.qcPresets.${key}`),
+    }),
+  );
+}
+
+function serializeForm(): string {
+  return JSON.stringify({
+    scoringGuidelines: form.scoringGuidelines,
+    llmPrompt: form.llmPrompt,
+    gradingLevels: form.gradingLevels,
+    qcRatio: form.qcRatio,
+    fingerprintFields: [...form.fingerprintFields],
+    symptomEnabled: form.symptomEnabled,
+    requireBelowGrade: form.requireBelowGrade,
+    symptomTags: form.symptomTags.map((tag) => ({ key: tag.key, label: tag.label })),
+    qcConfig: { ...form.qcConfig },
+  });
+}
+
+const isDirty = computed(
+  () => savedSnapshot.value !== "" && serializeForm() !== savedSnapshot.value,
 );
 
 function toggleFingerprintField(field: string) {
@@ -156,7 +244,9 @@ async function loadConfig() {
     if (config.qc_config) {
       form.qcConfig = { ...form.qcConfig, ...config.qc_config };
     }
+    savedSnapshot.value = serializeForm();
     if (route.query.focus === "prompt") {
+      activeTab.value = "prompt";
       promptHighlight.value = true;
       await nextTick();
       if (typeof promptSectionRef.value?.scrollIntoView === "function") {
@@ -225,6 +315,7 @@ async function save() {
     });
     promptVersion.value = updated.prompt_version ?? promptVersion.value;
     lockedPrompt.value = updated.locked_prompt ?? lockedPrompt.value;
+    savedSnapshot.value = serializeForm();
     ElMessage.success(t("eval.settings.saveSucceeded"));
   } catch {
     formError.value = t("eval.settings.saveFailed");
@@ -260,6 +351,25 @@ onMounted(async () => {
           data-test="eval-settings-project-badge"
         />
       </template>
+      <template #actions>
+        <span
+          v-if="isDirty"
+          class="settings-unsaved"
+          role="status"
+          data-test="eval-settings-unsaved"
+        >
+          {{ t("ux.eval.settings.unsaved") }}
+        </span>
+        <ElButton
+          type="primary"
+          :loading="saving"
+          :disabled="loading || !projectStore.activeProjectId"
+          data-test="eval-settings-submit"
+          @click="save"
+        >
+          {{ saving ? t("common.saving") : t("eval.settings.saveAction") }}
+        </ElButton>
+      </template>
     </PageHeader>
 
     <EmptyState
@@ -277,251 +387,302 @@ onMounted(async () => {
     />
 
     <div v-else class="sl-stack" data-test="eval-settings-form">
-      <section class="sl-card sl-stack">
-        <div class="settings-two-col">
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settings.formLevels") }}</span>
-            <ElRadioGroup v-model="form.gradingLevels" data-test="eval-settings-levels">
-              <ElRadioButton :value="2">2</ElRadioButton>
-              <ElRadioButton :value="3">3</ElRadioButton>
-              <ElRadioButton :value="4">4</ElRadioButton>
-              <ElRadioButton :value="5">5</ElRadioButton>
-            </ElRadioGroup>
-            <div class="settings-scale-preview">
-              <ElTag v-for="item in scalePreview" :key="item.value" size="small" type="info">
-                {{ item.value }} · {{ item.label }}
-              </ElTag>
-            </div>
-          </div>
+      <ElTabs v-model="activeTab" data-test="eval-settings-tabs">
+        <ElTabPane :label="t('ux.eval.settings.tabs.scoring')" name="scoring">
+          <div class="sl-stack">
+            <p class="sl-field__hint">{{ t("ux.eval.settings.tabDesc.scoring") }}</p>
+            <section class="sl-card sl-stack">
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.settings.formLevels") }}</span>
+                <ElRadioGroup v-model="form.gradingLevels" data-test="eval-settings-levels">
+                  <ElRadioButton :value="2">2</ElRadioButton>
+                  <ElRadioButton :value="3">3</ElRadioButton>
+                  <ElRadioButton :value="4">4</ElRadioButton>
+                  <ElRadioButton :value="5">5</ElRadioButton>
+                </ElRadioGroup>
+                <div class="settings-scale-preview">
+                  <ElTag v-for="item in scalePreview" :key="item.value" size="small" type="info">
+                    {{ item.value }} · {{ item.label }}
+                  </ElTag>
+                </div>
+              </div>
+            </section>
 
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settings.formQcRatio") }} ({{ form.qcRatio }})</span>
-            <ElSlider
-              v-model="form.qcRatio"
-              :min="0"
-              :max="1"
-              :step="0.05"
-              show-input
-              data-test="eval-settings-qc"
-            />
-          </div>
-        </div>
+            <section class="sl-card sl-stack" data-test="eval-settings-symptom-section">
+              <div class="settings-card-head">
+                <span class="sl-card__title">{{ t("eval.settings.formSymptomTags") }}</span>
+                <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+                  <ElButton size="small" @click="applyEcommercePreset">
+                    {{ t("eval.settingsExt.symptomPresetEcommerce") }}
+                  </ElButton>
+                  <ElButton size="small" @click="applyContentPreset">
+                    {{ t("eval.settingsExt.symptomPresetContent") }}
+                  </ElButton>
+                  <ElSwitch v-model="form.symptomEnabled" data-test="eval-settings-symptom-enabled" />
+                </div>
+              </div>
 
-        <div class="sl-field">
-          <span class="sl-field__label">{{ t("eval.settings.formFingerprint") }}</span>
-          <div class="settings-chip-row" data-test="eval-settings-fingerprint">
-            <button
-              v-for="field in allFingerprintOptions"
-              :key="field"
-              type="button"
-              class="settings-chip"
-              :class="{ 'is-selected': form.fingerprintFields.includes(field) }"
-              :data-test="`fp-chip-${field}`"
-              @click="toggleFingerprintField(field)"
+              <div class="sl-field" style="max-width: 240px">
+                <span class="sl-field__label">{{ t("eval.settingsExt.requireBelowGrade") }}</span>
+                <ElSelect v-model="form.requireBelowGrade" style="width: 100%">
+                  <ElOption v-for="item in scalePreview" :key="item.value" :value="item.value" :label="`${item.value} · ${item.label}`" />
+                </ElSelect>
+              </div>
+
+              <div class="settings-tag-rows">
+                <div v-for="(tag, idx) in form.symptomTags" :key="idx" class="settings-tag-row">
+                  <ElInput v-model="tag.key" :placeholder="t('eval.settingsExt.symptomKeyPlaceholder')" />
+                  <ElInput v-model="tag.label" :placeholder="t('eval.settingsExt.symptomLabelPlaceholder')" />
+                  <ElButton type="danger" plain size="small" @click="removeSymptomRow(idx)">
+                    {{ t("common.delete") }}
+                  </ElButton>
+                </div>
+                <div>
+                  <ElButton size="small" data-test="add-symptom-tag-row" @click="addSymptomRow">
+                    {{ t("eval.settingsExt.symptomAddRow") }}
+                  </ElButton>
+                </div>
+              </div>
+            </section>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane :label="t('ux.eval.settings.tabs.prompt')" name="prompt">
+          <div class="sl-stack">
+            <p class="sl-field__hint">{{ t("ux.eval.settings.tabDesc.prompt") }}</p>
+            <section
+              id="eval-settings-prompt"
+              ref="promptSectionRef"
+              class="sl-card sl-stack"
+              :class="{ 'is-highlight': promptHighlight }"
+              data-test="eval-settings-prompt-section"
             >
-              {{ field }}
-            </button>
-          </div>
-          <div class="settings-add-row">
-            <ElInput
-              v-model="customFieldInput"
-              :placeholder="t('eval.settingsExt.fingerprintPlaceholder')"
-              style="max-width: 240px"
-              @keyup.enter="addCustomFingerprintField"
-            />
-            <ElButton size="small" @click="addCustomFingerprintField">
-              {{ t("eval.settingsExt.addField") }}
-            </ElButton>
-          </div>
-        </div>
-      </section>
+              <div class="settings-card-head">
+                <span class="sl-card__title">{{ t("eval.settingsExt.promptTitle") }}</span>
+                <ElTag size="small" type="info" data-test="eval-settings-prompt-version">
+                  {{ t("eval.settingsExt.promptVersionLabel") }}: {{ promptVersion || "—" }}
+                </ElTag>
+              </div>
 
-      <section class="sl-card sl-stack" data-test="eval-settings-symptom-section">
-        <div class="settings-card-head">
-          <span class="sl-card__title">{{ t("eval.settings.formSymptomTags") }}</span>
-          <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
-            <ElButton size="small" @click="applyEcommercePreset">
-              {{ t("eval.settingsExt.symptomPresetEcommerce") }}
-            </ElButton>
-            <ElButton size="small" @click="applyContentPreset">
-              {{ t("eval.settingsExt.symptomPresetContent") }}
-            </ElButton>
-            <ElSwitch v-model="form.symptomEnabled" data-test="eval-settings-symptom-enabled" />
-          </div>
-        </div>
-
-        <div class="sl-field" style="max-width: 240px">
-          <span class="sl-field__label">{{ t("eval.settingsExt.requireBelowGrade") }}</span>
-          <ElSelect v-model="form.requireBelowGrade" style="width: 100%">
-            <ElOption v-for="item in scalePreview" :key="item.value" :value="item.value" :label="`${item.value} · ${item.label}`" />
-          </ElSelect>
-        </div>
-
-        <div class="settings-tag-rows">
-          <div v-for="(tag, idx) in form.symptomTags" :key="idx" class="settings-tag-row">
-            <ElInput v-model="tag.key" :placeholder="t('eval.settingsExt.symptomKeyPlaceholder')" />
-            <ElInput v-model="tag.label" :placeholder="t('eval.settingsExt.symptomLabelPlaceholder')" />
-            <ElButton type="danger" plain size="small" @click="removeSymptomRow(idx)">
-              {{ t("common.delete") }}
-            </ElButton>
-          </div>
-          <div>
-            <ElButton size="small" data-test="add-symptom-tag-row" @click="addSymptomRow">
-              {{ t("eval.settingsExt.symptomAddRow") }}
-            </ElButton>
-          </div>
-        </div>
-      </section>
-
-      <section class="sl-card sl-stack" data-test="eval-settings-qc-section">
-        <div class="settings-card-head">
-          <span class="sl-card__title">{{ t("eval.settingsExt.qcTitle") }}</span>
-          <div class="sl-inline" style="gap: 8px">
-            <span>{{ t("eval.settingsExt.qcRequireExam") }}</span>
-            <ElSwitch v-model="form.qcConfig.require_exam" data-test="qc-require-exam" />
-          </div>
-        </div>
-
-        <div class="settings-three-col">
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settingsExt.qcExamSize") }}</span>
-            <ElInputNumber v-model="form.qcConfig.exam_size" :min="1" :max="100" style="width: 100%" />
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settingsExt.qcExamPassScore") }}</span>
-            <ElInputNumber v-model="form.qcConfig.exam_pass_score" :min="0" :max="1" :step="0.05" style="width: 100%" />
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settingsExt.qcGoldenMixRatio") }}</span>
-            <ElInputNumber v-model="form.qcConfig.golden_mix_ratio" :min="0" :max="1" :step="0.05" style="width: 100%" />
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settingsExt.qcKappaThreshold") }}</span>
-            <ElInputNumber v-model="form.qcConfig.kappa_threshold" :min="0" :max="1" :step="0.05" style="width: 100%" />
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerConsecutive") }}</span>
-            <ElInputNumber v-model="form.qcConfig.breaker_consecutive_wrong" :min="1" :max="50" style="width: 100%" />
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerWindow") }}</span>
-            <ElInputNumber v-model="form.qcConfig.breaker_window_size" :min="1" :max="500" style="width: 100%" />
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerMinAcc") }}</span>
-            <ElInputNumber v-model="form.qcConfig.breaker_min_accuracy" :min="0" :max="1" :step="0.05" style="width: 100%" />
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerAction") }}</span>
-            <ElSelect v-model="form.qcConfig.breaker_action" style="width: 100%">
-              <ElOption value="suspend" :label="t('eval.settingsExt.qcBreakerSuspend')" />
-              <ElOption value="alert" :label="t('eval.settingsExt.qcBreakerAlert')" />
-            </ElSelect>
-          </div>
-        </div>
-      </section>
-
-      <section
-        id="eval-settings-prompt"
-        ref="promptSectionRef"
-        class="sl-card sl-stack"
-        :class="{ 'is-highlight': promptHighlight }"
-        data-test="eval-settings-prompt-section"
-      >
-        <div class="settings-card-head">
-          <span class="sl-card__title">{{ t("eval.settingsExt.promptTitle") }}</span>
-          <ElTag size="small" type="info" data-test="eval-settings-prompt-version">
-            {{ t("eval.settingsExt.promptVersionLabel") }}: {{ promptVersion || "—" }}
-          </ElTag>
-        </div>
-
-        <div
-          v-if="fromCalibration"
-          class="sl-banner sl-banner--info sl-inline"
-          style="flex-wrap: wrap"
-          data-test="eval-settings-calibration-context"
-        >
-          <span>
-            {{
-              calibrationRunId
-                ? t("eval.settingsExt.calibrationContext", { id: calibrationRunId })
-                : t("eval.settingsExt.calibrationContextNoId")
-            }}
-          </span>
-          <RouterLink to="/eval/calibration" data-test="eval-settings-back-calibration">
-            {{ t("eval.settingsExt.backToCalibration") }}
-          </RouterLink>
-        </div>
-
-        <div class="sl-field">
-          <span class="sl-field__label">{{ t("eval.settingsExt.scoringGuidelinesLabel") }}</span>
-          <ElInput
-            v-model="form.scoringGuidelines"
-            type="textarea"
-            :rows="3"
-            :placeholder="t('eval.settingsExt.scoringGuidelinesPlaceholder')"
-            data-test="eval-settings-guidelines"
-          />
-          <span class="sl-field__hint">{{ t("eval.settingsExt.scoringGuidelinesHint") }}</span>
-        </div>
-
-        <div class="sl-field">
-          <span class="sl-field__label">{{ t("eval.settingsExt.llmPromptLabel") }}</span>
-          <ElInput
-            v-model="form.llmPrompt"
-            type="textarea"
-            :rows="4"
-            :placeholder="t('eval.settingsExt.llmPromptPlaceholder')"
-            data-test="eval-settings-llm-prompt"
-          />
-          <span class="sl-field__hint">{{ t("eval.settingsExt.llmPromptHint") }}</span>
-        </div>
-
-        <div class="sl-surface-muted sl-stack" data-test="eval-settings-lock-status">
-          <template v-if="lockedPrompt">
-            <strong>{{ t("eval.settingsExt.lockedTitle") }}</strong>
-            <span class="sl-field__hint">
-              {{
-                t("eval.settingsExt.lockedSummary", {
-                  version: lockedPrompt.prompt_version,
-                  model: lockedPrompt.model,
-                  kappa: lockedPrompt.kappa.toFixed(3),
-                })
-              }}
-            </span>
-            <div class="sl-inline">
-              <ElButton
-                size="small"
-                type="danger"
-                plain
-                data-test="eval-settings-unlock-prompt"
-                @click="openUnlockDialog"
+              <div
+                v-if="fromCalibration"
+                class="sl-banner sl-banner--info sl-inline"
+                style="flex-wrap: wrap"
+                data-test="eval-settings-calibration-context"
               >
-                {{ t("eval.settingsExt.unlockAction") }}
-              </ElButton>
-            </div>
-          </template>
-          <template v-else>
-            <strong>{{ t("eval.settingsExt.unlockedTitle") }}</strong>
-            <span class="sl-field__hint">{{ t("eval.settingsExt.unlockedHint") }}</span>
-            <RouterLink to="/eval/calibration">{{ t("eval.settingsExt.goCalibration") }}</RouterLink>
-          </template>
-        </div>
-      </section>
+                <span>
+                  {{
+                    calibrationRunId
+                      ? t("eval.settingsExt.calibrationContext", { id: calibrationRunId })
+                      : t("eval.settingsExt.calibrationContextNoId")
+                  }}
+                </span>
+                <RouterLink to="/eval/calibration" data-test="eval-settings-back-calibration">
+                  {{ t("eval.settingsExt.backToCalibration") }}
+                </RouterLink>
+              </div>
+
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.settingsExt.scoringGuidelinesLabel") }}</span>
+                <ElInput
+                  v-model="form.scoringGuidelines"
+                  type="textarea"
+                  :rows="3"
+                  :placeholder="t('eval.settingsExt.scoringGuidelinesPlaceholder')"
+                  data-test="eval-settings-guidelines"
+                />
+                <span class="sl-field__hint">{{ t("eval.settingsExt.scoringGuidelinesHint") }}</span>
+              </div>
+
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.settingsExt.llmPromptLabel") }}</span>
+                <ElInput
+                  v-model="form.llmPrompt"
+                  type="textarea"
+                  :rows="4"
+                  :placeholder="t('eval.settingsExt.llmPromptPlaceholder')"
+                  data-test="eval-settings-llm-prompt"
+                />
+                <span class="sl-field__hint">{{ t("eval.settingsExt.llmPromptHint") }}</span>
+              </div>
+
+              <div class="sl-surface-muted sl-stack" data-test="eval-settings-lock-status">
+                <template v-if="lockedPrompt">
+                  <strong>{{ t("eval.settingsExt.lockedTitle") }}</strong>
+                  <span class="sl-field__hint">
+                    {{
+                      t("eval.settingsExt.lockedSummary", {
+                        version: lockedPrompt.prompt_version,
+                        model: lockedPrompt.model,
+                        kappa: lockedPrompt.kappa.toFixed(3),
+                      })
+                    }}
+                  </span>
+                  <div class="sl-inline">
+                    <ElButton
+                      size="small"
+                      type="danger"
+                      plain
+                      data-test="eval-settings-unlock-prompt"
+                      @click="openUnlockDialog"
+                    >
+                      {{ t("eval.settingsExt.unlockAction") }}
+                    </ElButton>
+                  </div>
+                </template>
+                <template v-else>
+                  <strong>{{ t("eval.settingsExt.unlockedTitle") }}</strong>
+                  <span class="sl-field__hint">{{ t("eval.settingsExt.unlockedHint") }}</span>
+                  <RouterLink to="/eval/calibration">{{ t("eval.settingsExt.goCalibration") }}</RouterLink>
+                </template>
+              </div>
+            </section>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane :label="t('ux.eval.settings.tabs.quality')" name="quality">
+          <div class="sl-stack">
+            <p class="sl-field__hint">{{ t("ux.eval.settings.tabDesc.quality") }}</p>
+            <section class="sl-card sl-stack" data-test="eval-settings-qc-section">
+              <div class="settings-card-head">
+                <span class="sl-card__title">{{ t("eval.settingsExt.qcTitle") }}</span>
+                <div class="sl-inline" style="gap: 8px">
+                  <span>{{ t("eval.settingsExt.qcRequireExam") }}</span>
+                  <ElSwitch v-model="form.qcConfig.require_exam" data-test="qc-require-exam" />
+                </div>
+              </div>
+
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("ux.eval.settings.qcPresetLabel") }}</span>
+                <div class="settings-preset-row" data-test="eval-settings-qc-presets">
+                  <button
+                    v-for="presetKey in (['light', 'standard', 'strict'] as const)"
+                    :key="presetKey"
+                    type="button"
+                    class="settings-chip"
+                    :class="{ 'is-selected': activeQcPreset === presetKey }"
+                    :data-test="`eval-settings-qc-preset-${presetKey}`"
+                    @click="applyQcPreset(presetKey)"
+                  >
+                    {{ t(`ux.eval.settings.qcPresets.${presetKey}`) }}
+                  </button>
+                </div>
+                <span class="sl-field__hint">
+                  {{
+                    activeQcPreset === "custom"
+                      ? t("ux.eval.settings.tabDesc.quality")
+                      : t(`ux.eval.settings.qcPresetHints.${activeQcPreset}`)
+                  }}
+                </span>
+              </div>
+
+              <span class="sl-field__hint">{{ t("ux.eval.settings.qcFieldHints.requireExam") }}</span>
+
+              <div class="settings-three-col">
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.settingsExt.qcExamSize") }}</span>
+                  <ElInputNumber v-model="form.qcConfig.exam_size" :min="1" :max="100" style="width: 100%" data-test="qc-exam-size" />
+                  <span class="sl-field__hint">{{ t("ux.eval.settings.qcFieldHints.examSize") }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.settingsExt.qcExamPassScore") }}</span>
+                  <ElInputNumber v-model="form.qcConfig.exam_pass_score" :min="0" :max="1" :step="0.05" style="width: 100%" data-test="qc-exam-pass-score" />
+                  <span class="sl-field__hint">{{ t("ux.eval.settings.qcFieldHints.examPassScore") }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.settingsExt.qcGoldenMixRatio") }}</span>
+                  <ElInputNumber v-model="form.qcConfig.golden_mix_ratio" :min="0" :max="1" :step="0.05" style="width: 100%" data-test="qc-golden-mix-ratio" />
+                  <span class="sl-field__hint">{{ t("ux.eval.settings.qcFieldHints.goldenMixRatio") }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.settingsExt.qcKappaThreshold") }}</span>
+                  <ElInputNumber v-model="form.qcConfig.kappa_threshold" :min="0" :max="1" :step="0.05" style="width: 100%" data-test="qc-kappa-threshold" />
+                  <span class="sl-field__hint">{{ t("ux.eval.settings.qcFieldHints.kappaThreshold") }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerConsecutive") }}</span>
+                  <ElInputNumber v-model="form.qcConfig.breaker_consecutive_wrong" :min="1" :max="50" style="width: 100%" data-test="qc-breaker-consecutive" />
+                  <span class="sl-field__hint">{{ t("ux.eval.settings.qcFieldHints.breakerConsecutive") }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerWindow") }}</span>
+                  <ElInputNumber v-model="form.qcConfig.breaker_window_size" :min="1" :max="500" style="width: 100%" data-test="qc-breaker-window" />
+                  <span class="sl-field__hint">{{ t("ux.eval.settings.qcFieldHints.breakerWindow") }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerMinAcc") }}</span>
+                  <ElInputNumber v-model="form.qcConfig.breaker_min_accuracy" :min="0" :max="1" :step="0.05" style="width: 100%" data-test="qc-breaker-min-accuracy" />
+                  <span class="sl-field__hint">{{ t("ux.eval.settings.qcFieldHints.breakerMinAcc") }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerAction") }}</span>
+                  <ElSelect v-model="form.qcConfig.breaker_action" style="width: 100%" data-test="qc-breaker-action">
+                    <ElOption value="suspend" :label="t('eval.settingsExt.qcBreakerSuspend')" />
+                    <ElOption value="alert" :label="t('eval.settingsExt.qcBreakerAlert')" />
+                  </ElSelect>
+                  <span class="sl-field__hint">{{ t("ux.eval.settings.qcFieldHints.breakerAction") }}</span>
+                </div>
+              </div>
+            </section>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane :label="t('ux.eval.settings.tabs.reuse')" name="reuse">
+          <div class="sl-stack">
+            <p class="sl-field__hint">{{ t("ux.eval.settings.tabDesc.reuse") }}</p>
+            <section class="sl-card sl-stack" data-test="eval-settings-reuse-section">
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.settings.formFingerprint") }}</span>
+                <span class="sl-field__hint">{{ t("ux.eval.settings.reuseHints.fingerprint") }}</span>
+                <div class="settings-chip-row" data-test="eval-settings-fingerprint">
+                  <button
+                    v-for="field in allFingerprintOptions"
+                    :key="field"
+                    type="button"
+                    class="settings-chip"
+                    :class="{ 'is-selected': form.fingerprintFields.includes(field) }"
+                    :data-test="`fp-chip-${field}`"
+                    @click="toggleFingerprintField(field)"
+                  >
+                    {{ field }}
+                  </button>
+                </div>
+                <div class="settings-add-row">
+                  <ElInput
+                    v-model="customFieldInput"
+                    :placeholder="t('eval.settingsExt.fingerprintPlaceholder')"
+                    style="max-width: 240px"
+                    @keyup.enter="addCustomFingerprintField"
+                  />
+                  <ElButton size="small" @click="addCustomFingerprintField">
+                    {{ t("eval.settingsExt.addField") }}
+                  </ElButton>
+                </div>
+                <span class="sl-field__hint" data-test="eval-settings-fingerprint-count">
+                  {{ t("ux.eval.settings.fingerprintSelected", { count: form.fingerprintFields.length }) }}
+                </span>
+              </div>
+
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.settings.formQcRatio") }} ({{ form.qcRatio }})</span>
+                <span class="sl-field__hint">{{ t("ux.eval.settings.reuseHints.qcRatio") }}</span>
+                <ElSlider
+                  v-model="form.qcRatio"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  show-input
+                  data-test="eval-settings-qc"
+                />
+              </div>
+            </section>
+          </div>
+        </ElTabPane>
+      </ElTabs>
 
       <p v-if="formError" class="sl-form-error" role="alert" data-test="eval-settings-error">
         {{ formError }}
       </p>
-      <div class="sl-inline">
-        <ElButton
-          type="primary"
-          :loading="saving"
-          data-test="eval-settings-submit"
-          @click="save"
-        >
-          {{ saving ? t("common.saving") : t("eval.settings.saveAction") }}
-        </ElButton>
-      </div>
     </div>
 
     <ElDialog
@@ -604,6 +765,18 @@ onMounted(async () => {
   display: flex;
   gap: 8px;
   margin-top: 8px;
+}
+.settings-unsaved {
+  font-size: 12px;
+  color: var(--warning-deep);
+  background: var(--warning-soft);
+  border-radius: var(--radius-full);
+  padding: 2px 10px;
+}
+.settings-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .settings-card-head {
   display: flex;

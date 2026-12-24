@@ -755,6 +755,7 @@ export interface WorkbenchSummary {
   pending_tasks: number;
   pending_arbitrations: number;
   total_pending: number;
+  can_arbitrate: boolean;
 }
 
 /**
@@ -766,7 +767,7 @@ export async function getWorkbenchSummary(
   tenantId: string,
   projectId: string,
   userId: string,
-  options: { roundId?: string } = {},
+  options: { roundId?: string; canArbitrate?: boolean } = {},
 ): Promise<WorkbenchSummary> {
   const project = await getProject(db, tenantId, projectId);
   if (!project) throw new EvalError(404, "project_not_found");
@@ -809,5 +810,6 @@ export async function getWorkbenchSummary(
     pending_tasks: pendingTasks,
     pending_arbitrations: pendingArbitrations,
     total_pending: pendingTasks + pendingArbitrations,
+    can_arbitrate: Boolean(options.canArbitrate),
   };
 }

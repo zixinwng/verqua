@@ -95,6 +95,16 @@ const libraryImportVisible = ref(false);
 const libraryImportText = ref("");
 const libraryImporting = ref(false);
 
+interface SamplingInitialFilters {
+  q?: string;
+  category?: string | string[];
+  query_type?: string | string[];
+  min_pv?: number;
+  max_pv?: number;
+}
+
+const samplingInitialFilters = ref<SamplingInitialFilters | undefined>(undefined);
+
 const projectId = computed(() => projectStore.activeProjectId);
 
 const filteredActiveItems = computed(() => {
@@ -350,6 +360,21 @@ async function removeLibraryItem(item: EvalQueryLibraryItem) {
   }
 }
 
+function openSamplingWizard(filters?: SamplingInitialFilters) {
+  samplingInitialFilters.value = filters;
+  samplingVisible.value = true;
+}
+
+function openFilteredSampling() {
+  openSamplingWizard({
+    q: libraryFilters.q.trim() || undefined,
+    category: libraryFilters.category || undefined,
+    query_type: libraryFilters.query_type || undefined,
+    ...(typeof libraryFilters.min_pv === "number" ? { min_pv: libraryFilters.min_pv } : {}),
+    ...(typeof libraryFilters.max_pv === "number" ? { max_pv: libraryFilters.max_pv } : {}),
+  });
+}
+
 async function onSampleCreated(payload: { id: string }) {
   activeTab.value = "sets";
   await loadSets();
@@ -392,18 +417,28 @@ watch(projectId, () => {
       :subtitle="t('querySets.subtitle')"
     >
       <template #actions>
-        <ElButton data-test="open-telemetry-query-set" @click="telemetryVisible = true">
-          {{ t("eval.querySetsExt.createFromTelemetry") }}
-        </ElButton>
-        <ElButton data-test="open-manual-create" @click="openManualCreate">
-          {{ t("eval.querySetsExt.createManual") }}
-        </ElButton>
+        <template v-if="activeTab === 'sets'">
+          <ElButton
+            type="primary"
+            data-test="open-sampling-wizard"
+            @click="openSamplingWizard()"
+          >
+            {{ t("ux.eval.querySets.sampleFromLibrary") }}
+          </ElButton>
+          <ElButton data-test="open-telemetry-query-set" @click="telemetryVisible = true">
+            {{ t("ux.eval.querySets.telemetry") }}
+          </ElButton>
+          <ElButton data-test="open-manual-create" @click="openManualCreate">
+            {{ t("ux.eval.querySets.manual") }}
+          </ElButton>
+        </template>
         <ElButton
+          v-else
           type="primary"
-          data-test="open-sampling-wizard"
-          @click="samplingVisible = true"
+          data-test="open-library-import"
+          @click="libraryImportVisible = true"
         >
-          {{ t("eval.querySetsExt.createSampled") }}
+          {{ t("ux.eval.querySets.importLibrary") }}
         </ElButton>
       </template>
     </PageHeader>
@@ -475,6 +510,7 @@ watch(projectId, () => {
               clearable
               :placeholder="t('eval.querySetsExt.librarySearch')"
               style="width: 200px"
+              data-test="library-filter-search"
               @keyup.enter="searchLibrary"
             />
             <ElSelect
@@ -482,6 +518,7 @@ watch(projectId, () => {
               clearable
               :placeholder="t('eval.querySetsExt.libraryCategory')"
               style="width: 150px"
+              data-test="library-filter-category"
             >
               <ElOption v-for="c in libraryCategories" :key="c" :label="c" :value="c" />
             </ElSelect>
@@ -490,16 +527,19 @@ watch(projectId, () => {
               clearable
               :placeholder="t('eval.querySetsExt.libraryType')"
               style="width: 130px"
+              data-test="library-filter-type"
             >
               <ElOption v-for="qt in libraryTypes" :key="qt" :label="qt" :value="qt" />
             </ElSelect>
-            <ElInputNumber v-model="libraryFilters.min_pv" :min="0" :placeholder="t('eval.querySetsExt.libraryMinPv')" />
+            <ElInputNumber v-model="libraryFilters.min_pv" :min="0" :placeholder="t('eval.querySetsExt.libraryMinPv')" data-test="library-filter-min-pv" />
             <ElButton @click="searchLibrary">{{ t("common.search") }}</ElButton>
-            <ElButton type="primary" plain @click="libraryImportVisible = true">
-              {{ t("eval.querySetsExt.libraryImport") }}
-            </ElButton>
-            <ElButton type="primary" @click="samplingVisible = true">
-              {{ t("eval.querySetsExt.librarySampleFrom") }}
+            <ElButton
+              plain
+              :title="t('ux.eval.querySets.contextualHint')"
+              data-test="sample-filtered-library"
+              @click="openFilteredSampling"
+            >
+              {{ t("ux.eval.querySets.sampleFiltered") }}
             </ElButton>
           </div>
 
@@ -670,8 +710,9 @@ watch(projectId, () => {
 
     <ElDialog
       v-model="libraryImportVisible"
-      :title="t('eval.querySetsExt.libraryImport')"
+      :title="t('ux.eval.querySets.importLibrary')"
       width="600px"
+      data-test="library-import-dialog"
     >
       <div class="sl-stack">
         <p class="sl-card__description">{{ t("eval.querySetsExt.libraryImportHint") }}</p>
@@ -709,6 +750,7 @@ watch(projectId, () => {
       :library-total="libraryTotal"
       :categories="libraryCategories"
       :query-types="libraryTypes"
+      :initial-filters="samplingInitialFilters"
       @created="onSampleCreated"
       @go-import="handleGoImportFromSampling"
     />

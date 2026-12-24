@@ -1,5 +1,6 @@
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { canAccessArbitration, effectiveProjectRole } from "./navigation";
 import {
   createTestApp,
   defaultMockHandler,
@@ -53,7 +54,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const wrapper = await mountAt(ctx, "/overview");
 
     const expectations: Array<[string, string[]]> = [
-      ["/eval/rounds", ["评测轮次", "标注与仲裁", "回归门禁"]],
+      ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "回归门禁"]],
       ["/cases/overview", ["问题概览", "发现问题", "问题簇"]],
       ["/rules/pipeline", ["管线总览", "规则集管理", "沙箱测试", "发布与审批", "全局黑名单"]],
       ["/experiments/list", ["实验列表", "实验层管理", "AI 建实验向导", "护栏与结题"]],
@@ -132,5 +133,79 @@ describe("two-level navigation (top nav + sidebar)", () => {
         ).toBe(true);
       }
     }
+  });
+
+  it("splits rating and arbitration into separate admin sidebar items with independent badges", async () => {
+    installFetchMock((url) => {
+      if (url === "/api/eval/projects/proj_demo_main/workbench/summary") {
+        return {
+          body: {
+            project_id: "proj_demo_main",
+            pending_tasks: 4,
+            pending_arbitrations: 2,
+            total_pending: 6,
+            can_arbitrate: true,
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp({ role: "admin" });
+    const wrapper = await mountAt(ctx, "/eval/rounds");
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="nav-item-eval-tasks"]').text()).toContain("标注台");
+    expect(wrapper.find('[data-test="nav-item-eval-arbitration"]').text()).toContain("仲裁台");
+    expect(wrapper.find('[data-test="nav-badge-eval-tasks"]').text()).toBe("4");
+    expect(wrapper.find('[data-test="nav-badge-eval-arbitration"]').text()).toBe("2");
+
+    await ctx.router.push("/eval/arbitration");
+    await flushPromises();
+    expect(wrapper.find('[data-test="nav-item-eval-arbitration"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="eval-workbench-tabs"]').exists()).toBe(false);
+  });
+
+  it("hides arbitration from annotators and blocks direct /eval/arbitration access", async () => {
+    installFetchMock((url) => {
+      if (url === "/api/eval/projects/proj_demo_main/workbench/summary") {
+        return {
+          body: {
+            project_id: "proj_demo_main",
+            pending_tasks: 3,
+            pending_arbitrations: 5,
+            total_pending: 8,
+            can_arbitrate: false,
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp({ role: "annotator" });
+    const wrapper = await mountAt(ctx, "/eval/tasks");
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="nav-item-eval-tasks"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-item-eval-arbitration"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-badge-eval-tasks"]').text()).toBe("3");
+    expect(wrapper.text()).not.toContain("仲裁台");
+
+    await ctx.router.push("/eval/arbitration");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/eval/tasks");
+  });
+
+  it("resolves effective project roles and arbitration capability", () => {
+    const roles = [
+      { project_id: "p1", project_slug: "p1", project_name: "P1", role: "project_admin" as const },
+      { project_id: "p2", project_slug: "p2", project_name: "P2", role: "annotator" as const },
+    ];
+    expect(effectiveProjectRole("owner", [], "p1")).toBe("project_admin");
+    expect(effectiveProjectRole("editor", roles, "p1")).toBe("project_admin");
+    expect(effectiveProjectRole("editor", roles, "p2")).toBe("annotator");
+    expect(canAccessArbitration("admin", [], "p1")).toBe(true);
+    expect(canAccessArbitration("editor", roles, "p1")).toBe(true);
+    expect(canAccessArbitration("editor", roles, "p2")).toBe(false);
+    expect(canAccessArbitration("annotator", [], "p1")).toBe(false);
+    expect(canAccessArbitration("viewer", roles, "p2")).toBe(false);
   });
 });

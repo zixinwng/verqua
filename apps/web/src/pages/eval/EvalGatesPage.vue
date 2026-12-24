@@ -38,6 +38,37 @@ const { t } = useI18n();
 const router = useRouter();
 const projectStore = useProjectStore();
 
+type ThresholdPresetKey = "loose" | "standard" | "strict";
+
+const THRESHOLD_PRESETS: Record<
+  ThresholdPresetKey,
+  {
+    maxNdcgDrop: number;
+    maxSingleQueryDrop: number;
+    maxZeroResultIncrease: number;
+    minImprovedRatio: number;
+  }
+> = {
+  loose: {
+    maxNdcgDrop: 0.05,
+    maxSingleQueryDrop: 0.2,
+    maxZeroResultIncrease: 0.1,
+    minImprovedRatio: 0.4,
+  },
+  standard: {
+    maxNdcgDrop: 0.02,
+    maxSingleQueryDrop: 0.1,
+    maxZeroResultIncrease: 0.05,
+    minImprovedRatio: 0.6,
+  },
+  strict: {
+    maxNdcgDrop: 0.01,
+    maxSingleQueryDrop: 0.05,
+    maxZeroResultIncrease: 0.02,
+    minImprovedRatio: 0.8,
+  },
+};
+
 const gatesState = useAsyncData(
   () =>
     evalApi.listGates(
@@ -46,7 +77,7 @@ const gatesState = useAsyncData(
   [] as EvalGateRun[],
 );
 
-const explainerOpen = ref(false);
+const thresholdPreset = ref<ThresholdPresetKey | "custom">("standard");
 const dialogVisible = ref(false);
 const saving = ref(false);
 const formError = ref("");
@@ -159,6 +190,19 @@ function openGateDetail(row: unknown) {
   });
 }
 
+function applyThresholdPreset(preset: ThresholdPresetKey) {
+  thresholdPreset.value = preset;
+  const values = THRESHOLD_PRESETS[preset];
+  form.maxNdcgDrop = values.maxNdcgDrop;
+  form.maxSingleQueryDrop = values.maxSingleQueryDrop;
+  form.maxZeroResultIncrease = values.maxZeroResultIncrease;
+  form.minImprovedRatio = values.minImprovedRatio;
+}
+
+function markCustomThresholds() {
+  thresholdPreset.value = "custom";
+}
+
 async function openCreate() {
   form.mode = "fast_llm";
   form.baselineRoundId = "";
@@ -167,6 +211,7 @@ async function openCreate() {
   form.querySetId = "";
   form.env = "primary";
   form.topK = 10;
+  applyThresholdPreset("standard");
   formError.value = "";
   dialogVisible.value = true;
   const pid = projectStore.activeProjectId;
@@ -263,22 +308,34 @@ onMounted(loadAll);
       </template>
     </PageHeader>
 
-    <div class="gates-explainer" data-test="gates-explainer-banner">
-      <div class="gates-explainer-head">
-        <div class="gates-explainer-title-wrap">
-          <strong>{{ t("eval.gates.explainerTitle") }}</strong>
-          <span v-if="!explainerOpen" class="gates-explainer-summary">
-            {{ t("eval.gates.explainerSummary") }}
-          </span>
-        </div>
-        <ElButton link type="primary" @click="explainerOpen = !explainerOpen">
-          {{ explainerOpen ? t("eval.gates.explainerCollapse") : t("eval.gates.explainerExpand") }}
-        </ElButton>
-      </div>
-      <div v-if="explainerOpen" class="gates-explainer-body">
-        <p>{{ t("eval.gates.explainerBody") }}</p>
-        <p class="sl-field__hint">{{ t("eval.gates.explainerTrigger") }}</p>
-      </div>
+    <div class="gates-guide" data-test="gates-explainer-banner">
+      <strong class="gates-guide__title">{{ t("ux.eval.gates.guideTitle") }}</strong>
+      <ol class="gates-guide__steps">
+        <li data-test="gates-guide-step-1">
+          <span class="gates-guide__index">1</span>
+          <span>{{ t("ux.eval.gates.guideStep1") }}</span>
+        </li>
+        <li class="gates-guide__arrow" aria-hidden="true">→</li>
+        <li data-test="gates-guide-step-2">
+          <span class="gates-guide__index">2</span>
+          <span>{{ t("ux.eval.gates.guideStep2") }}</span>
+        </li>
+        <li class="gates-guide__arrow" aria-hidden="true">→</li>
+        <li data-test="gates-guide-step-3">
+          <span class="gates-guide__index">3</span>
+          <span>{{ t("ux.eval.gates.guideStep3") }}</span>
+        </li>
+      </ol>
+      <p class="gates-guide__path sl-field__hint">
+        {{ t("ux.eval.gates.guidePrimaryPath") }}
+        <RouterLink to="/rules/releases" data-test="gates-guide-releases-link">
+          {{ t("ux.eval.gates.guideReleasesLink") }}
+        </RouterLink>
+        ·
+        <RouterLink to="/overview/autopilot" data-test="gates-guide-autopilot-link">
+          {{ t("ux.eval.gates.guideAutopilotLink") }}
+        </RouterLink>
+      </p>
     </div>
 
     <ErrorState
@@ -342,7 +399,7 @@ onMounted(loadAll);
     <ElDialog
       v-model="dialogVisible"
       :title="t('eval.gates.form.title')"
-      width="680px"
+      width="820px"
       :close-on-click-modal="false"
       data-test="gate-create-dialog"
     >
@@ -428,14 +485,31 @@ onMounted(loadAll);
           :step="2"
           test-id="gate-section-method"
         >
+          <div class="gate-mode-cards" data-test="gate-form-mode">
+            <button
+              type="button"
+              class="gate-mode-card"
+              :class="{ 'is-active': form.mode === 'fast_llm' }"
+              data-test="gate-mode-fast_llm"
+              @click="form.mode = 'fast_llm'"
+            >
+              <strong>{{ t("ux.eval.gates.mode.fast_llm.title") }}</strong>
+              <span class="gate-mode-card__desc">{{ t("ux.eval.gates.mode.fast_llm.desc") }}</span>
+              <span class="gate-mode-card__chip">{{ t("ux.eval.gates.mode.fast_llm.accuracy") }}</span>
+            </button>
+            <button
+              type="button"
+              class="gate-mode-card"
+              :class="{ 'is-active': form.mode === 'hybrid_async' }"
+              data-test="gate-mode-hybrid_async"
+              @click="form.mode = 'hybrid_async'"
+            >
+              <strong>{{ t("ux.eval.gates.mode.hybrid_async.title") }}</strong>
+              <span class="gate-mode-card__desc">{{ t("ux.eval.gates.mode.hybrid_async.desc") }}</span>
+              <span class="gate-mode-card__chip">{{ t("ux.eval.gates.mode.hybrid_async.accuracy") }}</span>
+            </button>
+          </div>
           <div class="sl-form-grid sl-form-grid--two">
-            <div class="sl-field">
-              <span class="sl-field__label">{{ t("eval.gates.form.mode") }}</span>
-              <ElSelect v-model="form.mode" style="width: 100%" data-test="gate-form-mode">
-                <ElOption value="fast_llm" :label="modeLabel('fast_llm')" />
-                <ElOption value="hybrid_async" :label="modeLabel('hybrid_async')" />
-              </ElSelect>
-            </div>
             <div class="sl-field">
               <span class="sl-field__label">{{ t("eval.gates.envLabel") }}</span>
               <ElSelect v-model="form.env" style="width: 100%">
@@ -459,6 +533,7 @@ onMounted(loadAll);
               >
                 <ElOption v-for="round in baselineRounds" :key="round.id" :value="round.id" :label="round.name" />
               </ElSelect>
+              <span class="sl-field__hint">{{ t("ux.eval.gates.baselineHint") }}</span>
             </div>
           </div>
         </FormSection>
@@ -469,24 +544,91 @@ onMounted(loadAll);
           :step="3"
           test-id="gate-section-thresholds"
         >
-          <div class="sl-form-grid sl-form-grid--two">
-            <div class="sl-field">
-              <span class="sl-field__label">{{ t("eval.gates.thresholdMaxNdcgDrop") }}</span>
-              <ElInputNumber v-model="form.maxNdcgDrop" :min="0" :max="1" :step="0.01" style="width: 100%" />
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("ux.eval.gates.thresholdsPresetLabel") }}</span>
+            <div class="gate-preset-row" data-test="gate-threshold-presets">
+              <button
+                v-for="preset in (['loose', 'standard', 'strict'] as const)"
+                :key="preset"
+                type="button"
+                class="gate-preset-btn"
+                :class="{ 'is-active': thresholdPreset === preset }"
+                :data-test="`gate-threshold-preset-${preset}`"
+                @click="applyThresholdPreset(preset)"
+              >
+                {{ t(`ux.eval.gates.presets.${preset}`) }}
+              </button>
             </div>
-            <div class="sl-field">
-              <span class="sl-field__label">{{ t("eval.gates.thresholdMaxSingleDrop") }}</span>
-              <ElInputNumber v-model="form.maxSingleQueryDrop" :min="0" :max="1" :step="0.05" style="width: 100%" />
-            </div>
-            <div class="sl-field">
-              <span class="sl-field__label">{{ t("eval.gates.thresholdMaxZeroRate") }}</span>
-              <ElInputNumber v-model="form.maxZeroResultIncrease" :min="0" :max="1" :step="0.01" style="width: 100%" />
-            </div>
-            <div class="sl-field">
-              <span class="sl-field__label">{{ t("eval.gates.thresholdMinImproved") }}</span>
-              <ElInputNumber v-model="form.minImprovedRatio" :min="0" :max="1" :step="0.05" style="width: 100%" />
-            </div>
+            <span class="sl-field__hint">
+              {{
+                thresholdPreset === "custom"
+                  ? t("ux.eval.gates.presets.custom")
+                  : t(`ux.eval.gates.presetHints.${thresholdPreset}`)
+              }}
+            </span>
           </div>
+          <details class="gate-threshold-advanced" data-test="gate-threshold-advanced">
+            <summary>
+              {{ t("ux.eval.gates.advancedThresholds") }}
+              <span class="sl-field__hint">
+                {{ t(`ux.eval.gates.presets.${thresholdPreset}`) }}
+              </span>
+            </summary>
+            <div class="sl-form-grid sl-form-grid--two">
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.gates.thresholdMaxNdcgDrop") }}</span>
+                <ElInputNumber
+                  v-model="form.maxNdcgDrop"
+                  :min="0"
+                  :max="1"
+                  :step="0.01"
+                  style="width: 100%"
+                  data-test="gate-threshold-max-ndcg-drop"
+                  @change="markCustomThresholds"
+                />
+                <span class="sl-field__hint">{{ t("ux.eval.gates.thresholdHints.maxNdcgDrop") }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.gates.thresholdMaxSingleDrop") }}</span>
+                <ElInputNumber
+                  v-model="form.maxSingleQueryDrop"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  style="width: 100%"
+                  data-test="gate-threshold-max-single-drop"
+                  @change="markCustomThresholds"
+                />
+                <span class="sl-field__hint">{{ t("ux.eval.gates.thresholdHints.maxSingleDrop") }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.gates.thresholdMaxZeroRate") }}</span>
+                <ElInputNumber
+                  v-model="form.maxZeroResultIncrease"
+                  :min="0"
+                  :max="1"
+                  :step="0.01"
+                  style="width: 100%"
+                  data-test="gate-threshold-max-zero-rate"
+                  @change="markCustomThresholds"
+                />
+                <span class="sl-field__hint">{{ t("ux.eval.gates.thresholdHints.maxZeroRate") }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.gates.thresholdMinImproved") }}</span>
+                <ElInputNumber
+                  v-model="form.minImprovedRatio"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  style="width: 100%"
+                  data-test="gate-threshold-min-improved"
+                  @change="markCustomThresholds"
+                />
+                <span class="sl-field__hint">{{ t("ux.eval.gates.thresholdHints.minImproved") }}</span>
+              </div>
+            </div>
+          </details>
         </FormSection>
 
         <p v-if="formError" class="sl-form-error" role="alert" data-test="gate-form-error">
@@ -509,36 +651,141 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
-.gates-explainer {
+.gates-guide {
   border: 1px solid var(--line);
   background: var(--surface-raised);
   border-radius: var(--radius-md);
-  padding: 10px 16px;
-}
-.gates-explainer-head {
+  padding: 12px 16px;
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 8px;
+}
+.gates-guide__title {
+  font-size: 13px;
+  color: var(--text);
+}
+.gates-guide__steps {
+  display: flex;
   align-items: center;
-  gap: 12px;
-}
-.gates-explainer-title-wrap {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
   flex-wrap: wrap;
-  min-width: 0;
-}
-.gates-explainer-summary {
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   font-size: 12.5px;
   color: var(--text-muted);
 }
-.gates-explainer-body {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--text-muted);
-  line-height: 1.55;
+.gates-guide__steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
-.gates-explainer-body p {
-  margin: 0 0 4px;
+.gates-guide__index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+  font-size: 11px;
+  font-weight: 600;
+}
+.gates-guide__arrow {
+  color: var(--text-faint);
+}
+.gates-guide__path {
+  margin: 0;
+}
+.gate-mode-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.gate-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color var(--motion), background-color var(--motion), box-shadow var(--motion);
+}
+.gate-mode-card:hover {
+  border-color: var(--accent);
+}
+.gate-mode-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.gate-mode-card.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.gate-mode-card__desc {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.gate-mode-card__chip {
+  align-self: flex-start;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  padding: 2px 8px;
+  background: var(--surface-raised);
+}
+.gate-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gate-preset-btn {
+  padding: 5px 14px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.gate-preset-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.gate-preset-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+  font-weight: 600;
+}
+.gate-threshold-advanced {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  background: var(--surface-muted);
+}
+.gate-threshold-advanced > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gate-threshold-advanced[open] > summary {
+  margin-bottom: 10px;
+}
+@media (max-width: 720px) {
+  .gate-mode-cards {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
