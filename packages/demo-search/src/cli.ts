@@ -6,7 +6,7 @@ const server = await startDemoSearchServer({ port: Number.isFinite(port) ? port 
 
 process.stdout.write(
   [
-    `demo-search listening on ${server.url} (catalog demo-v1)`,
+    `demo-search listening on ${server.url} (catalog demo-v2)`,
     `  curl -s ${server.url}/v1/search -H 'content-type: application/json' -d '{"query":"iphone16pro","top_k":3}'`,
     `  curl -s ${server.url}/v1/search -H 'content-type: application/json' -d '{"query":"防晒冰袖男"}'`,
     `  curl -s ${server.url}/healthz`,

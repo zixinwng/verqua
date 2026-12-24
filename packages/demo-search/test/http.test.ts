@@ -21,7 +21,7 @@ describe("demo-search HTTP server", () => {
     const response = await fetch(`${base}/healthz`);
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ status: "ok", catalog_version: "demo-v1" });
+    expect(await response.json()).toMatchObject({ status: "ok", catalog_version: "demo-v2" });
   });
 
   it("serves searches over POST /v1/search", async () => {
@@ -74,7 +74,7 @@ describe("demo-search HTTP server", () => {
     const response = await fetch(`${base}/v1/stats`);
     const payload = (await response.json()) as { total: number; catalog_version: string };
 
-    expect(payload.catalog_version).toBe("demo-v1");
+    expect(payload.catalog_version).toBe("demo-v2");
     expect(payload.total).toBeGreaterThanOrEqual(200);
   });
 

@@ -12,7 +12,9 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
@@ -22,6 +24,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "@verqua/cases": "workspace:*",
+    "@verqua/demo-search": "workspace:*",
     "@verqua/eval": "workspace:*",
     "@verqua/experiments": "workspace:*",
     "@verqua/platform": "workspace:*",

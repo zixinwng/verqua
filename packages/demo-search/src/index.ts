@@ -1,7 +1,11 @@
 export {
   DEMO_CATALOG_VERSION,
+  DEMO_SKUS,
+  findDemoProductsByKeyword,
   getDemoCatalog,
+  getDemoProduct,
   type DemoProduct,
+  type DemoShopType,
 } from "./catalog.js";
 export {
   createDemoSearchEngine,

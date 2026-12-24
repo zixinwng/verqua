@@ -1,9 +1,17 @@
+import { DEMO_SKUS, getDemoCatalog } from "@verqua/demo-search";
+import { computeExperimentReport } from "@verqua/experiments";
 import { describe, expect, it } from "vitest";
 import { createApi } from "../src/index.js";
 import { seedDemoData, seedDemoTenant } from "../src/seed.js";
 import { TEST_ENCRYPTION_KEY, TEST_SESSION_SECRET } from "./helpers.js";
 
-async function count(db: { get<T>(sql: string, params?: readonly unknown[]): Promise<T | undefined> }, table: string, tenantId: string) {
+const ANCHOR = new Date("2026-12-15T08:00:00.000Z");
+
+async function count(
+  db: { get<T>(sql: string, params?: readonly unknown[]): Promise<T | undefined> },
+  table: string,
+  tenantId: string,
+) {
   const row = await db.get<{ total: number | string }>(
     `SELECT COUNT(*) AS total FROM ${table} WHERE tenant_id = ?`,
     [tenantId],
@@ -11,179 +19,374 @@ async function count(db: { get<T>(sql: string, params?: readonly unknown[]): Pro
   return Number(row?.total ?? 0);
 }
 
-async function snapshotCounts(db: Awaited<ReturnType<typeof createApi>>["db"], tenantId: string) {
-  const tables = [
-    "projects",
-    "eval_project_configs",
-    "eval_rounds",
-    "eval_queries",
-    "eval_items",
-    "eval_judgments",
-    "eval_gold_labels",
-    "eval_gate_runs",
-    "case_clusters",
-    "case_items",
-    "case_attributions",
-    "case_history_events",
-    "rule_sets",
-    "rule_items",
-    "rule_releases",
-    "rule_approvals",
-    "rule_blocklist_entries",
-    "rule_autopilot_runs",
-    "exp_layers",
-    "exp_experiments",
-    "exp_events",
-    "exp_alerts",
-  ];
+const SNAPSHOT_TABLES = [
+  "tenants",
+  "users",
+  "memberships",
+  "project_memberships",
+  "projects",
+  "connectors",
+  "gateway_nodes",
+  "api_tokens",
+  "outbound_webhooks",
+  "webhook_deliveries",
+  "change_requests",
+  "audit_logs",
+  "tel_ingest_keys",
+  "tel_events",
+  "tel_query_metrics_hourly",
+  "tel_query_metrics_daily",
+  "tel_metrics_sources",
+  "tel_metrics_sync_runs",
+  "eval_project_configs",
+  "eval_rounds",
+  "eval_queries",
+  "query_sets",
+  "query_set_items",
+  "eval_items",
+  "eval_judgments",
+  "eval_gold_labels",
+  "eval_calibration_runs",
+  "eval_rater_qualifications",
+  "eval_exam_attempts",
+  "eval_golden_results",
+  "eval_resample_tasks",
+  "eval_gate_runs",
+  "case_clusters",
+  "case_items",
+  "case_attributions",
+  "case_history_events",
+  "rule_sets",
+  "rule_items",
+  "rule_releases",
+  "rule_approvals",
+  "rule_blocklist_entries",
+  "rule_autopilot_settings",
+  "rule_autopilot_runs",
+  "rule_pipeline_profiles",
+  "rule_pipeline_versions",
+  "rule_pipeline_ruleset_bindings",
+  "exp_layers",
+  "exp_experiments",
+  "exp_events",
+  "exp_alerts",
+  "exp_lifecycle_events",
+  "exp_conclusions",
+] as const;
+
+async function snapshotCounts(
+  db: Awaited<ReturnType<typeof createApi>>["db"],
+) {
   const counts: Record<string, number> = {};
-  for (const table of tables) counts[table] = await count(db, table, tenantId);
-  const variants = await db.get<{ total: number | string }>(
-    `SELECT COUNT(*) AS total FROM exp_variants v
-     INNER JOIN exp_experiments e ON e.id = v.experiment_id
-     WHERE e.tenant_id = ?`,
-    [tenantId],
-  );
-  counts.exp_variants = Number(variants?.total ?? 0);
+  for (const table of SNAPSHOT_TABLES) {
+    const row = await db.get<{ total: number | string }>(
+      `SELECT COUNT(*) AS total FROM ${table}`,
+    );
+    counts[table] = Number(row?.total ?? 0);
+  }
   return counts;
 }
 
-describe("Wave 6B rich idempotent demo business seed", () => {
-  it("populates all four business modules with rich linked demo data", async () => {
+async function login(
+  app: Awaited<ReturnType<typeof createApi>>["app"],
+  email: string,
+  password = "verqua123",
+) {
+  const res = await app.request("/api/platform/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password, tenant_slug: "demo" }),
+  });
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { token: string };
+  return { authorization: `Bearer ${body.token}` };
+}
+
+function collectSkuStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") {
+    if (/^sku_[a-z0-9_]+$/u.test(value)) out.push(value);
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) collectSkuStrings(entry, out);
+    return out;
+  }
+  if (value && typeof value === "object") {
+    for (const entry of Object.values(value)) collectSkuStrings(entry, out);
+    return out;
+  }
+  return out;
+}
+
+describe("Demo v2 rich idempotent seed", () => {
+  it("populates all modules with catalog-linked 14-day deterministic data", async () => {
     const api = await createApi({
       sqlite: ":memory:",
       sessionSecret: TEST_SESSION_SECRET,
       encryptionKey: TEST_ENCRYPTION_KEY,
+      now: () => new Date(ANCHOR),
     });
     try {
-      const result = await seedDemoTenant(api.db, {
-        now: () => new Date("2026-12-15T08:00:00.000Z"),
-      });
+      const startedAt = Date.now();
+      const result = await seedDemoTenant(api.db, { now: () => new Date(ANCHOR) });
+      const seedDurationMs = Date.now() - startedAt;
       expect(result.seeded).toBe(true);
+      expect(seedDurationMs).toBeLessThan(1000);
       const tenantId = result.tenantId;
 
-      // Eval
-      const project = await api.db.get<{
-        name: string;
-        slug: string;
-      }>(
-        "SELECT name, slug FROM projects WHERE tenant_id = ? AND id = 'proj_demo_main'",
-        [tenantId],
-      );
-      expect(project).toMatchObject({ name: "主搜", slug: "main-search" });
-      const evalConfig = await api.db.get<{
-        grading_levels: number;
-        symptom_tags_config: string;
-      }>(
-        "SELECT grading_levels, symptom_tags_config FROM eval_project_configs WHERE tenant_id = ? AND project_id = 'proj_demo_main'",
-        [tenantId],
-      );
-      expect(evalConfig?.grading_levels).toBe(4);
-      expect(JSON.parse(evalConfig!.symptom_tags_config)).toMatchObject({
-        enabled: true,
-        require_below_grade: 2,
-      });
-      expect(JSON.parse(evalConfig!.symptom_tags_config).tags.length).toBeGreaterThan(0);
+      /* Platform ------------------------------------------------------ */
+      const userCount = await api.db.get<{ total: number | string }>("SELECT COUNT(*) AS total FROM users");
+      expect(Number(userCount?.total)).toBe(4);
+      expect(await count(api.db, "project_memberships", tenantId)).toBe(3);
+      expect(await count(api.db, "gateway_nodes", tenantId)).toBe(3);
+      expect(await count(api.db, "api_tokens", tenantId)).toBe(2);
+      expect(await count(api.db, "outbound_webhooks", tenantId)).toBe(1);
+      expect(await count(api.db, "webhook_deliveries", tenantId)).toBe(3);
+      expect(await count(api.db, "change_requests", tenantId)).toBe(3);
+      expect(await count(api.db, "audit_logs", tenantId)).toBe(18);
+      expect(await api.db.all("SELECT id FROM llm_providers")).toEqual([]);
 
-      const rounds = await api.db.all<{ name: string; status: string; completed_at: string | null }>(
-        "SELECT name, status, completed_at FROM eval_rounds WHERE tenant_id = ? ORDER BY name ASC",
-        [tenantId],
+      const changeStatuses = await api.db.all<{ status: string; kind: string }>(
+        "SELECT status, kind FROM change_requests ORDER BY status ASC",
       );
-      expect(rounds.map((row) => row.name)).toEqual([
-        "v1-基线评测",
-        "v2-规则优化评测",
-        "v3-日常巡检待标",
+      expect(changeStatuses.map((row) => row.status).sort()).toEqual([
+        "applied",
+        "pending",
+        "rejected",
       ]);
-      expect(rounds.filter((row) => row.status === "done" && row.completed_at)).toHaveLength(2);
-      expect(rounds.find((row) => row.name === "v3-日常巡检待标")?.status).toBe("rating");
+      expect(changeStatuses.find((row) => row.status === "pending")?.kind).toBe(
+        "telemetry.source.activate",
+      );
 
-      const queries = await api.db.all<{ text: string }>(
-        "SELECT text FROM eval_queries WHERE tenant_id = ? ORDER BY text ASC",
+      const auditRange = await api.db.get<{ days: number | string; total: number | string }>(
+        `SELECT COUNT(DISTINCT substr(created_at, 1, 10)) AS days, COUNT(*) AS total
+         FROM audit_logs WHERE tenant_id = ?`,
         [tenantId],
       );
-      expect(queries).toHaveLength(18);
-      for (const coreText of ["咖啡机", "儿童防晒衣", "户外露营灯", "机械键盘", "无线降噪耳机"]) {
-        expect(queries.map((row) => row.text)).toContain(coreText);
-      }
-      expect(await count(api.db, "eval_items", tenantId)).toBeGreaterThanOrEqual(24);
-      expect(await count(api.db, "eval_judgments", tenantId)).toBeGreaterThanOrEqual(22);
-      expect(await count(api.db, "eval_gold_labels", tenantId)).toBe(15);
-      const standardLabels = await api.db.get<{ total: number | string }>(
+      expect(Number(auditRange?.days)).toBe(14);
+      expect(Number(auditRange?.total)).toBe(18);
+
+      const webhook = await api.db.get<{ enabled: number | boolean; events: string }>(
+        "SELECT enabled, events FROM outbound_webhooks WHERE tenant_id = ?",
+        [tenantId],
+      );
+      expect(Boolean(webhook?.enabled)).toBe(false);
+      expect(JSON.parse(webhook!.events)).toEqual([
+        "experiment.guardrail_breached",
+        "eval.gate_failed",
+      ]);
+
+      const adminHeaders = await login(api.app, "admin@verqua.dev");
+      const gatewaysRes = await api.app.request("/api/platform/gateways", {
+        headers: adminHeaders,
+      });
+      expect(gatewaysRes.status).toBe(200);
+      const gatewaysBody = (await gatewaysRes.json()) as {
+        items: Array<{ node_id: string; status: string }>;
+      };
+      expect(gatewaysBody.items).toHaveLength(3);
+      expect(
+        gatewaysBody.items.filter((item) => item.status === "online").map((item) => item.node_id).sort(),
+      ).toEqual(["gw-prod-cn-east-1", "gw-prod-cn-east-2"]);
+      expect(gatewaysBody.items.find((item) => item.node_id === "gw-staging-01")?.status).toBe(
+        "stale",
+      );
+
+      /* Telemetry ----------------------------------------------------- */
+      expect(await count(api.db, "tel_ingest_keys", tenantId)).toBe(3);
+      expect(await count(api.db, "tel_metrics_sources", tenantId)).toBe(2);
+      expect(await count(api.db, "tel_metrics_sync_runs", tenantId)).toBe(5);
+      expect(await count(api.db, "tel_query_metrics_daily", tenantId)).toBe(392);
+      expect(await count(api.db, "tel_query_metrics_hourly", tenantId)).toBe(480);
+      const telEvents = await count(api.db, "tel_events", tenantId);
+      expect(telEvents).toBeGreaterThanOrEqual(1800);
+      expect(telEvents).toBeLessThanOrEqual(2400);
+
+      const eventNames = await api.db.all<{ event_name: string }>(
+        "SELECT DISTINCT event_name FROM tel_events WHERE tenant_id = ? ORDER BY event_name ASC",
+        [tenantId],
+      );
+      expect(eventNames.map((row) => row.event_name)).toEqual([
+        "click",
+        "conversion",
+        "feedback",
+        "impression",
+        "search",
+        "zero_result",
+      ]);
+      const eventUnits = await api.db.get<{ total: number | string; projects: number | string }>(
+        `SELECT COUNT(DISTINCT unit_id) AS total, COUNT(DISTINCT project_id) AS projects
+         FROM tel_events WHERE tenant_id = ?`,
+        [tenantId],
+      );
+      expect(Number(eventUnits?.total)).toBeGreaterThanOrEqual(200);
+      expect(Number(eventUnits?.projects)).toBe(2);
+
+      const dailyDays = await api.db.get<{ total: number | string; spans: number | string; lo: string; hi: string }>(
+        `SELECT COUNT(*) AS total, COUNT(DISTINCT bucket_start) AS spans,
+                MIN(bucket_start) AS lo, MAX(bucket_start) AS hi
+         FROM tel_query_metrics_daily WHERE tenant_id = ?`,
+        [tenantId],
+      );
+      expect(Number(dailyDays?.spans)).toBe(14);
+      expect(Date.parse(dailyDays!.hi) - Date.parse(dailyDays!.lo)).toBeGreaterThanOrEqual(13 * 86_400_000);
+
+      const dailyRes = await api.app.request(
+        `/api/telemetry/metrics/queries?project_id=proj_demo_main&query=${encodeURIComponent("iphone16pro")}` +
+          `&from=${encodeURIComponent("2026-12-01T00:00:00.000Z")}` +
+          `&to=${encodeURIComponent("2026-12-16T00:00:00.000Z")}&granularity=day`,
+        { headers: adminHeaders },
+      );
+      expect(dailyRes.status).toBe(200);
+      const dailyBody = (await dailyRes.json()) as {
+        items: Array<{
+          known: boolean;
+          buckets: Array<{ zero_result_rate: number; ctr: number; pv: number }>;
+          provenance: { sources: string[] };
+        }>;
+      };
+      expect(dailyBody.items[0]?.known).toBe(true);
+      expect(dailyBody.items[0]?.buckets).toHaveLength(14);
+      expect(dailyBody.items[0]?.buckets[0]!.zero_result_rate).toBeGreaterThan(0.25);
+      expect(dailyBody.items[0]?.buckets[13]!.zero_result_rate).toBeLessThan(0.05);
+      expect(dailyBody.items[0]?.buckets[13]!.ctr).toBeGreaterThan(
+        dailyBody.items[0]?.buckets[0]!.ctr,
+      );
+      expect(dailyBody.items[0]?.provenance.sources).toEqual(["embedded"]);
+
+      const hourlyRes = await api.app.request(
+        `/api/telemetry/metrics/queries?project_id=proj_demo_main&query=${encodeURIComponent("无线降噪耳机")}` +
+          `&from=${encodeURIComponent("2026-12-13T09:00:00.000Z")}` +
+          `&to=${encodeURIComponent("2026-12-15T09:00:00.000Z")}&granularity=hour`,
+        { headers: adminHeaders },
+      );
+      const hourlyBody = (await hourlyRes.json()) as {
+        items: Array<{ known: boolean; buckets: unknown[] }>;
+      };
+      expect(hourlyBody.items[0]?.known).toBe(true);
+      expect(hourlyBody.items[0]?.buckets.length).toBeGreaterThanOrEqual(40);
+
+      /* Eval ---------------------------------------------------------- */
+      expect(await count(api.db, "eval_queries", tenantId)).toBe(30);
+      const mainQueryCount = await api.db.get<{ total: number | string }>(
+        "SELECT COUNT(*) AS total FROM eval_queries WHERE tenant_id = ? AND project_id = 'proj_demo_main'",
+        [tenantId],
+      );
+      expect(Number(mainQueryCount?.total)).toBe(24);
+      const mainQueryTypes = await api.db.all<{ query_type: string; total: number | string }>(
+        `SELECT query_type, COUNT(*) AS total FROM eval_queries
+         WHERE tenant_id = ? AND project_id = 'proj_demo_main'
+         GROUP BY query_type ORDER BY query_type ASC`,
+        [tenantId],
+      );
+      expect(
+        Object.fromEntries(mainQueryTypes.map((row) => [row.query_type, Number(row.total)])),
+      ).toEqual({ brand: 4, category: 3, head: 8, mid: 6, tail: 3 });
+
+      expect(await count(api.db, "query_sets", tenantId)).toBe(3);
+      expect(await count(api.db, "query_set_items", tenantId)).toBe(24);
+      expect(await count(api.db, "eval_rounds", tenantId)).toBe(4);
+      expect(await count(api.db, "eval_items", tenantId)).toBe(108);
+      expect(await count(api.db, "eval_judgments", tenantId)).toBe(108);
+      expect(await count(api.db, "eval_gold_labels", tenantId)).toBe(50);
+      const standardCount = await api.db.get<{ total: number | string }>(
         "SELECT COUNT(*) AS total FROM eval_gold_labels WHERE tenant_id = ? AND is_standard = ?",
         [tenantId, 1],
       );
-      expect(Number(standardLabels?.total ?? 0)).toBe(5);
-      const demoQuerySet = await api.db.get<{ id: string }>(
-        "SELECT id FROM query_sets WHERE tenant_id = ? AND id = 'qs_demo_main'",
+      expect(Number(standardCount?.total)).toBe(10);
+      expect(await count(api.db, "eval_calibration_runs", tenantId)).toBe(2);
+      const calibrations = await api.db.all<{ kappa: number; ece: number; status: string }>(
+        "SELECT kappa, ece, status FROM eval_calibration_runs WHERE tenant_id = ? ORDER BY created_at ASC",
         [tenantId],
       );
-      expect(demoQuerySet?.id).toBe("qs_demo_main");
-      const qualified = await api.db.get<{ status: string }>(
-        "SELECT status FROM eval_rater_qualifications WHERE tenant_id = ? AND project_id = 'proj_demo_main' LIMIT 1",
-        [tenantId],
-      );
-      expect(qualified?.status).toBe("qualified");
-      const llmJudgment = await api.db.get<{
-        source: string;
-        reason: string | null;
-        confidence: number | null;
-        symptom_tags: string;
-      }>(
-        `SELECT source, reason, confidence, symptom_tags FROM eval_judgments
-         WHERE tenant_id = ? AND source = 'llm' AND symptom_tags <> '[]' LIMIT 1`,
-        [tenantId],
-      );
-      expect(llmJudgment?.reason).toBeTruthy();
-      expect(llmJudgment?.confidence).toBeGreaterThan(0.5);
-      expect(JSON.parse(llmJudgment!.symptom_tags).length).toBeGreaterThan(0);
+      expect(calibrations.map((row) => row.status)).toEqual(["completed", "completed"]);
+      expect(calibrations[1]!.kappa).toBeGreaterThan(calibrations[0]!.kappa);
+      expect(calibrations[1]!.ece).toBeLessThan(calibrations[0]!.ece);
 
-      const gate = await api.db.get<{
-        project_id: string;
-        status: string;
-        verdict: string | null;
-        baseline_round_id: string | null;
-        candidate_round_id: string | null;
-        metrics: string | null;
-      }>(
-        "SELECT project_id, status, verdict, baseline_round_id, candidate_round_id, metrics FROM eval_gate_runs WHERE tenant_id = ?",
+      expect(await count(api.db, "eval_rater_qualifications", tenantId)).toBe(2);
+      expect(await count(api.db, "eval_exam_attempts", tenantId)).toBe(10);
+      const qcStats = await api.db.get<{ served: number | string; correct: number | string }>(
+        `SELECT COUNT(*) AS served,
+                SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END) AS correct
+         FROM eval_golden_results
+         WHERE tenant_id = ? AND project_id = 'proj_demo_main' AND context = 'in_task'`,
         [tenantId],
       );
-      expect(gate).toMatchObject({ status: "completed", verdict: "pass" });
-      expect(gate?.baseline_round_id).toBeTruthy();
-      expect(gate?.candidate_round_id).toBeTruthy();
-      expect(JSON.parse(gate!.metrics!)).toMatchObject({
-        k: 10,
-        target_improved_ratio: expect.any(Number),
-      });
+      expect(Number(qcStats?.served)).toBe(20);
+      expect(Number(qcStats?.correct)).toBe(18);
 
-      // Cases
-      const clusters = await api.db.all<{
-        id: string;
-        title: string;
-        root_cause_category: string | null;
-        root_cause_summary: string | null;
-        confidence: number | null;
-        recommendation: string | null;
-        case_count: number;
-      }>(
-        `SELECT id, title, root_cause_category, root_cause_summary, confidence, recommendation, case_count
-         FROM case_clusters WHERE tenant_id = ? AND project_id = 'proj_demo_main' ORDER BY title ASC`,
+      const activeItemCounts = await api.db.get<{ total: number | string; judged: number | string }>(
+        `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN EXISTS (
+                  SELECT 1 FROM eval_judgments j WHERE j.tenant_id = i.tenant_id AND j.round_id = i.round_id AND j.item_row_id = i.id
+                ) THEN 1 ELSE 0 END) AS judged
+         FROM eval_items i WHERE i.tenant_id = ? AND i.round_id = 'evr_demo_active'`,
         [tenantId],
       );
-      expect(clusters).toHaveLength(3);
-      expect(clusters.map((row) => row.title).sort()).toEqual(
-        ["零结果/同义词缺失", "品牌词召回不全", "相关性排序偏差"].sort(),
+      expect(Number(activeItemCounts?.total)).toBe(16);
+      expect(Number(activeItemCounts?.judged)).toBe(8);
+      const disagreements = await api.db.get<{ total: number | string }>(
+        `SELECT COUNT(*) AS total FROM (
+           SELECT item_row_id FROM eval_judgments
+           WHERE tenant_id = ? AND round_id = 'evr_demo_active' AND source = 'human'
+           GROUP BY item_row_id HAVING COUNT(*) >= 2 AND MAX(grade) - MIN(grade) >= 2
+         )`,
+        [tenantId],
       );
-      for (const cluster of clusters) {
-        expect(cluster.root_cause_category).toBeTruthy();
-        expect(cluster.root_cause_summary).toBeTruthy();
-        expect(cluster.confidence).toBeGreaterThan(0);
-        expect(cluster.recommendation).toBeTruthy();
-        expect(cluster.case_count).toBeGreaterThan(0);
-      }
-      const cases = await count(api.db, "case_items", tenantId);
-      expect(cases).toBeGreaterThanOrEqual(6);
-      expect(await count(api.db, "case_attributions", tenantId)).toBe(3);
+      expect(Number(disagreements?.total)).toBe(3);
+
+      const resample = await api.db.all<{ status: string; total: number | string }>(
+        "SELECT status, COUNT(*) AS total FROM eval_resample_tasks WHERE tenant_id = ? GROUP BY status ORDER BY status",
+        [tenantId],
+      );
+      expect(
+        Object.fromEntries(resample.map((row) => [row.status, Number(row.total)])),
+      ).toEqual({ pending: 2, submitted: 2 });
+
+      const gates = await api.db.all<{ id: string; verdict: string; metrics: string; regressed_queries: string }>(
+        "SELECT id, verdict, metrics, regressed_queries FROM eval_gate_runs WHERE tenant_id = ? ORDER BY created_at DESC",
+        [tenantId],
+      );
+      expect(gates).toHaveLength(3);
+      expect(gates[0]).toMatchObject({ id: "gate_demo_v2_retry_pass", verdict: "pass" });
+      expect(JSON.parse(gates[0]!.metrics)).toMatchObject({ candidate_ndcg: 0.842 });
+      const failedGate = gates.find((gate) => gate.verdict === "fail");
+      expect(failedGate?.id).toBe("gate_demo_v2_fail");
+      expect(JSON.parse(failedGate!.regressed_queries)).toHaveLength(2);
+
+      /* Cases --------------------------------------------------------- */
+      expect(await count(api.db, "case_clusters", tenantId)).toBe(9);
+      expect(await count(api.db, "case_items", tenantId)).toBe(22);
+      expect(await count(api.db, "case_attributions", tenantId)).toBe(11);
+      expect(await count(api.db, "case_history_events", tenantId)).toBeGreaterThanOrEqual(25);
+
+      const clusterStatuses = await api.db.all<{ status: string }>(
+        "SELECT DISTINCT status FROM case_clusters WHERE tenant_id = ?",
+        [tenantId],
+      );
+      expect(new Set(clusterStatuses.map((row) => row.status))).toEqual(
+        new Set(["open", "attributed", "fixing", "verified", "closed"]),
+      );
+      const clusterBuckets = await api.db.all<{ signal_bucket: string }>(
+        "SELECT DISTINCT signal_bucket FROM case_clusters WHERE tenant_id = ?",
+        [tenantId],
+      );
+      expect(clusterBuckets.map((row) => row.signal_bucket)).toContain("policy_risk");
+      const caseSources = await api.db.all<{ source: string }>(
+        "SELECT DISTINCT source FROM case_items WHERE tenant_id = ?",
+        [tenantId],
+      );
+      expect(new Set(caseSources.map((row) => row.source))).toEqual(
+        new Set(["queryjudge", "online_signal", "feedback", "gateway_zero_result"]),
+      );
+      const caseProjects = await api.db.all<{ project_id: string; total: number | string }>(
+        "SELECT project_id, COUNT(*) AS total FROM case_items WHERE tenant_id = ? GROUP BY project_id ORDER BY project_id",
+        [tenantId],
+      );
+      expect(
+        Object.fromEntries(caseProjects.map((row) => [row.project_id, Number(row.total)])),
+      ).toEqual({ proj_demo_main: 18, proj_demo_shop: 4 });
+
       const mergeSuggestion = await api.db.get<{ payload_json: string }>(
         `SELECT payload_json FROM case_history_events
          WHERE tenant_id = ? AND payload_json LIKE '%ai_merge_suggestion%' LIMIT 1`,
@@ -194,155 +397,394 @@ describe("Wave 6B rich idempotent demo business seed", () => {
         status: "pending",
       });
 
-      // Rules
-      const ruleset = await api.db.get<{
-        id: string;
-        slug: string;
-        name: string;
-        active_ruleset_version: string | null;
-      }>(
-        "SELECT id, slug, name, active_ruleset_version FROM rule_sets WHERE tenant_id = ? AND slug = 'main'",
-        [tenantId],
+      const casesOverviewRes = await api.app.request(
+        "/api/cases/overview?project_id=proj_demo_main&days=7",
+        { headers: adminHeaders },
       );
-      expect(ruleset).toMatchObject({
-        slug: "main",
-        name: "主搜核心规则集",
-        active_ruleset_version: "rp-main-search-main-v1",
-      });
-      const rules = await api.db.all<{ type: string }>(
-        "SELECT type FROM rule_items WHERE tenant_id = ? ORDER BY type ASC",
-        [tenantId],
-      );
-      expect(rules).toHaveLength(4);
-      expect(new Set(rules.map((row) => row.type))).toEqual(
-        new Set(["synonym", "boost", "pin", "block"]),
-      );
-      const releases = await api.db.all<{
-        ruleset_version: string;
-        status: string;
-        compiled_payload_json: string;
-      }>(
-        `SELECT ruleset_version, status, compiled_payload_json FROM rule_releases
-         WHERE tenant_id = ? ORDER BY ruleset_version ASC`,
-        [tenantId],
-      );
-      expect(releases).toHaveLength(2);
-      expect(releases[0]).toMatchObject({ ruleset_version: "rp-main-search-main-v1", status: "active" });
-      expect(["draft", "pending_gate", "pending_approval"]).toContain(releases[1]?.status);
-      expect(releases[1]?.ruleset_version).toBe("rp-main-search-main-v2");
-      expect(JSON.parse(releases[0]!.compiled_payload_json)).toMatchObject({
-        ruleset_version: "rp-main-search-main-v1",
-      });
-      expect(await count(api.db, "rule_blocklist_entries", tenantId)).toBe(3);
-      const suggestion = await api.db.get<{ id: string; rules_json: string; status: string }>(
-        `SELECT id, rules_json, status FROM rule_autopilot_runs
-         WHERE tenant_id = ? AND kind = 'suggestion' LIMIT 1`,
-        [tenantId],
-      );
-      expect(suggestion?.status).toBe("ready");
-      expect(JSON.parse(suggestion!.rules_json).length).toBeGreaterThan(0);
-      const run = await api.db.get<{ id: string; status: string; steps_json: string }>(
-        `SELECT id, status, steps_json FROM rule_autopilot_runs
-         WHERE tenant_id = ? AND kind = 'run' LIMIT 1`,
-        [tenantId],
-      );
-      expect(run?.id).toBeTruthy();
-      expect(JSON.parse(run!.steps_json).length).toBeGreaterThan(0);
+      expect(casesOverviewRes.status).toBe(200);
+      const casesOverview = (await casesOverviewRes.json()) as {
+        kpis: { live_metrics_clusters: number; live_metrics_coverage: number };
+        type_distribution: Array<{ signal_bucket: string; cluster_count: number }>;
+        status_progress: Array<{ status: string; cluster_count: number }>;
+      };
+      expect(casesOverview.kpis.live_metrics_clusters).toBeGreaterThan(0);
+      expect(casesOverview.kpis.live_metrics_coverage).toBeGreaterThan(0);
+      expect(
+        casesOverview.type_distribution.find((entry) => entry.signal_bucket === "policy_risk")
+          ?.cluster_count,
+      ).toBe(1);
+      expect(casesOverview.status_progress.every((entry) => entry.cluster_count > 0)).toBe(true);
 
-      // Experiments
-      const layer = await api.db.get<{ id: string; name: string }>(
-        "SELECT id, name FROM exp_layers WHERE tenant_id = ? AND name = 'main_search_layer'",
+      const clusterRes = await api.app.request(
+        "/api/cases/clusters?project_id=proj_demo_main",
+        { headers: adminHeaders },
+      );
+      const clusterBody = (await clusterRes.json()) as {
+        total: number;
+        queue_counts: Record<string, number>;
+      };
+      expect(clusterBody.total).toBe(7);
+      expect(clusterBody.queue_counts.pending_attribution).toBe(2);
+      expect(clusterBody.queue_counts.merge_suggestion).toBe(2);
+      expect(clusterBody.queue_counts.handoff_sent).toBe(4);
+      expect(clusterBody.queue_counts.to_verify).toBe(3);
+
+      /* Rules / pipelines / autopilot --------------------------------- */
+      expect(await count(api.db, "rule_sets", tenantId)).toBe(2);
+      expect(await count(api.db, "rule_items", tenantId)).toBe(13);
+      expect(await count(api.db, "rule_releases", tenantId)).toBe(4);
+      expect(await count(api.db, "rule_approvals", tenantId)).toBe(3);
+      expect(await count(api.db, "rule_blocklist_entries", tenantId)).toBe(4);
+      expect(await count(api.db, "rule_pipeline_profiles", tenantId)).toBe(2);
+      expect(await count(api.db, "rule_pipeline_versions", tenantId)).toBe(4);
+      expect(await count(api.db, "rule_pipeline_ruleset_bindings", tenantId)).toBe(2);
+      expect(await count(api.db, "rule_autopilot_runs", tenantId)).toBe(5);
+
+      const mainRuleTypes = await api.db.all<{ type: string; group_name: string | null }>(
+        "SELECT type, group_name FROM rule_items WHERE tenant_id = ? AND ruleset_id = 'rs_demo_main'",
         [tenantId],
       );
-      expect(layer?.name).toBe("main_search_layer");
-      const experiment = await api.db.get<{
-        id: string;
-        status: string;
-        guardrail_zero_result_max: number | null;
-      }>(
-        "SELECT id, status, guardrail_zero_result_max FROM exp_experiments WHERE tenant_id = ?",
+      expect(mainRuleTypes).toHaveLength(10);
+      expect(new Set(mainRuleTypes.map((row) => row.type))).toEqual(
+        new Set(["rewrite", "synonym", "fallback", "boost", "bury", "pin", "block"]),
+      );
+      expect(new Set(mainRuleTypes.map((row) => row.group_name))).toEqual(
+        new Set(["同义词与改写", "排序调优", "兜底与安全"]),
+      );
+      const keyboardBoost = await api.db.get<{ conditions_json: string }>(
+        "SELECT conditions_json FROM rule_items WHERE id = 'rul_demo_boost_keyboard'",
+      );
+      expect(JSON.parse(keyboardBoost!.conditions_json)).toEqual({
+        device: ["mobile", "desktop"],
+      });
+      const headphonePin = await api.db.get<{ starts_at: string | null; expires_at: string | null }>(
+        "SELECT starts_at, expires_at FROM rule_items WHERE id = 'rul_demo_pin_headphone'",
+      );
+      expect(headphonePin?.starts_at).toBeTruthy();
+      expect(headphonePin?.expires_at).toBeTruthy();
+
+      const releases = await api.db.all<{ ruleset_version: string; status: string; conflict_summary_json: string }>(
+        "SELECT ruleset_version, status, conflict_summary_json FROM rule_releases WHERE tenant_id = ? ORDER BY ruleset_version",
         [tenantId],
       );
-      expect(experiment?.status).toBe("running");
-      expect(experiment?.guardrail_zero_result_max).toBeGreaterThan(0);
-      const variants = await api.db.all<{
+      expect(
+        Object.fromEntries(releases.map((row) => [row.ruleset_version, row.status])),
+      ).toEqual({
+        "rp-main-search-main-v1": "active",
+        "rp-main-search-main-v2": "pending_approval",
+        "rp-main-search-main-v3": "draft",
+        "rp-shop-search-default-v1": "active",
+      });
+      const v3Release = releases.find((row) => row.ruleset_version === "rp-main-search-main-v3");
+      const v3Conflicts = JSON.parse(v3Release!.conflict_summary_json) as {
+        warnings: Array<{ code: string; rule_ids: string[] }>;
+      };
+      expect(v3Conflicts.warnings.some((entry) => entry.code === "pin_globally_blocked")).toBe(true);
+
+      const pendingApproval = await api.db.get<{ status: string; requested_by: string; approver_id: string | null }>(
+        "SELECT status, requested_by, approver_id FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = 'rp-main-search-main-v2'",
+        [tenantId],
+      );
+      expect(pendingApproval?.status).toBe("pending");
+      expect(pendingApproval?.approver_id).toBeNull();
+
+      const pipelines = await api.db.all<{ id: string; slug: string; active_version: string; draft_definition_json: string }>(
+        "SELECT id, slug, active_version, draft_definition_json FROM rule_pipeline_profiles WHERE tenant_id = ? ORDER BY slug",
+        [tenantId],
+      );
+      expect(pipelines.map((row) => row.slug)).toEqual(["fast-lexical", "semantic-rerank"]);
+      expect(pipelines.find((row) => row.slug === "fast-lexical")?.active_version).toBe(
+        "pl-fast-lexical-v1",
+      );
+      const pipelineVersions = await api.db.all<{ pipeline_version: string; status: string }>(
+        "SELECT pipeline_version, status FROM rule_pipeline_versions WHERE tenant_id = ? ORDER BY pipeline_version",
+        [tenantId],
+      );
+      expect(
+        Object.fromEntries(pipelineVersions.map((row) => [row.pipeline_version, row.status])),
+      ).toEqual({
+        "pl-fast-lexical-v1": "active",
+        "pl-semantic-rerank-v1": "active",
+        "pl-semantic-rerank-v2": "pending_approval",
+        "pl-semantic-rerank-v3": "draft",
+      });
+
+      const suggestionsRes = await api.app.request(
+        "/api/rules/ai/suggestions?project_id=proj_demo_main",
+        { headers: adminHeaders },
+      );
+      expect(suggestionsRes.status).toBe(200);
+      const suggestionsBody = (await suggestionsRes.json()) as {
+        items: Array<{ id: string; status: string; rules: unknown[] }>;
+      };
+      expect(suggestionsBody.items).toHaveLength(2);
+      expect(suggestionsBody.items.every((item) => item.status === "ready")).toBe(true);
+      expect(suggestionsBody.items.every((item) => item.rules.length > 0)).toBe(true);
+
+      const runs = await api.db.all<{ id: string; status: string; steps_json: string }>(
+        "SELECT id, status, steps_json FROM rule_autopilot_runs WHERE tenant_id = ? AND kind = 'run' ORDER BY id",
+        [tenantId],
+      );
+      expect(Object.fromEntries(runs.map((row) => [row.id, row.status]))).toEqual({
+        run_demo_done: "completed",
+        run_demo_failed: "gate_failed",
+        run_demo_waiting: "waiting_gate",
+      });
+
+      /* Experiments --------------------------------------------------- */
+      expect(await count(api.db, "exp_layers", tenantId)).toBe(4);
+      expect(await count(api.db, "exp_experiments", tenantId)).toBe(5);
+      const variantCount = await api.db.get<{ total: number | string }>(
+        `SELECT COUNT(*) AS total FROM exp_variants v
+         INNER JOIN exp_experiments e ON e.id = v.experiment_id
+         WHERE e.tenant_id = ?`,
+        [tenantId],
+      );
+      expect(Number(variantCount?.total)).toBe(10);
+      expect(await count(api.db, "exp_alerts", tenantId)).toBe(1);
+      expect(await count(api.db, "exp_conclusions", tenantId)).toBe(1);
+      expect(await count(api.db, "exp_lifecycle_events", tenantId)).toBe(6);
+      expect(await count(api.db, "exp_events", tenantId)).toBeGreaterThan(5000);
+
+      const rankReport = await computeExperimentReport(
+        api.db,
+        tenantId,
+        "exp_demo_search_rank",
+        ANCHOR,
+      );
+      expect(rankReport?.status).toBe("running");
+      expect(rankReport?.daily_series.length).toBeGreaterThanOrEqual(10);
+      const ctrTreatment = rankReport?.ctr.variants.find((variant) => variant.variant_key === "v2");
+      expect(ctrTreatment?.significance).toBe("significant_positive");
+      expect(ctrTreatment?.p_value).toBeLessThan(0.05);
+      expect(ctrTreatment?.relative_lift).toBeGreaterThan(0.25);
+      const cvrTreatment = rankReport?.conversion_rate.variants.find(
+        (variant) => variant.variant_key === "v2",
+      );
+      expect(cvrTreatment?.significance).toBe("significant_positive");
+      expect(cvrTreatment?.p_value).toBeLessThan(0.05);
+      expect(rankReport?.srm.p_value).toBeGreaterThan(0.3);
+      expect(rankReport?.srm.breached).toBe(false);
+      expect(rankReport?.guardrails.breached).toBe(false);
+      expect(rankReport?.segment_breakdown).toHaveLength(6);
+      expect(
+        rankReport?.variants.find((variant) => variant.variant_key === "v2")?.rewrite_rate,
+      ).toBeGreaterThan(0);
+      expect(
+        rankReport?.variants.find((variant) => variant.variant_key === "control")?.p95_latency_ms,
+      ).toBeLessThanOrEqual(50);
+      expect(rankReport?.suggested_conclusion.type).toBe("rollout");
+
+      const rerankReport = await computeExperimentReport(
+        api.db,
+        tenantId,
+        "exp_demo_rerank_guardrail",
+        ANCHOR,
+      );
+      expect(rerankReport?.guardrails.breached).toBe(true);
+      expect(rerankReport?.guardrails.breached_types).toContain("zero_result");
+      expect(rerankReport?.guardrail_zero_result?.breached).toBe(true);
+      expect(rerankReport?.guardrail_zero_result?.breaching_variants).toContain("rerank_v2");
+      expect(rerankReport?.alerts.some((alert) => alert.status === "open" && alert.severity === "critical")).toBe(
+        true,
+      );
+      expect(rerankReport?.suggested_conclusion.type).toBe("rollback");
+
+      const synonymReport = await computeExperimentReport(
+        api.db,
+        tenantId,
+        "exp_demo_synonym_v1",
+        ANCHOR,
+      );
+      expect(synonymReport?.status).toBe("concluded");
+      expect(synonymReport?.daily_series.length).toBeGreaterThanOrEqual(7);
+      const conclusion = await api.db.get<{
+        decision: string;
         variant_key: string;
-        is_control: number | boolean;
-        ruleset_version: string | null;
+        human_confirmed: number | boolean;
+        evidence: string;
       }>(
-        `SELECT variant_key, is_control, ruleset_version FROM exp_variants
-         WHERE experiment_id = ? ORDER BY variant_key ASC`,
-        [experiment!.id],
+        "SELECT decision, variant_key, human_confirmed, evidence FROM exp_conclusions WHERE experiment_id = 'exp_demo_synonym_v1'",
       );
-      expect(variants).toHaveLength(2);
-      expect(variants.find((row) => Boolean(row.is_control))?.variant_key).toBe("control");
-      expect(variants.find((row) => row.variant_key === "v2")?.ruleset_version).toBe(
-        "rp-main-search-main-v2",
+      expect(conclusion).toMatchObject({ decision: "rollout", variant_key: "v1" });
+      expect(Boolean(conclusion?.human_confirmed)).toBe(true);
+      expect(JSON.parse(conclusion!.evidence)).toMatchObject({
+        cluster_ids: ["clu_demo_phone_case", "clu_demo_zero_sleeve"],
+      });
+
+      const mobileReport = await computeExperimentReport(
+        api.db,
+        tenantId,
+        "exp_demo_mobile_boost",
+        ANCHOR,
       );
-      const eventNames = await api.db.all<{ event_name: string }>(
-        "SELECT DISTINCT event_name FROM exp_events WHERE tenant_id = ? ORDER BY event_name ASC",
+      expect(mobileReport?.status).toBe("paused");
+      expect(mobileReport?.daily_series.length).toBeGreaterThanOrEqual(4);
+      expect(
+        mobileReport?.ctr.variants.find((variant) => !variant.is_control)?.significance,
+      ).toBe("not_significant");
+      const shopReport = await computeExperimentReport(
+        api.db,
+        tenantId,
+        "exp_demo_shop_flagship",
+        ANCHOR,
+      );
+      expect(shopReport?.status).toBe("draft");
+      expect(shopReport?.summary.exposures).toBe(0);
+
+      const alertRes = await api.app.request("/api/experiments/alerts?project_id=proj_demo_main", {
+        headers: adminHeaders,
+      });
+      expect(alertRes.status).toBe(200);
+      const alertBody = (await alertRes.json()) as {
+        items: Array<{ alert_type: string; severity: string; status: string; suggested_conclusion: string }>;
+      };
+      expect(alertBody.items).toEqual([
+        expect.objectContaining({
+          alert_type: "zero_result_guardrail",
+          severity: "critical",
+          status: "open",
+          suggested_conclusion: "rollback",
+        }),
+      ]);
+
+      /* SKU cross-consistency ----------------------------------------- */
+      const catalogIds = new Set(getDemoCatalog().map((product) => product.item_id));
+      const referenced = new Set<string>();
+      for (const id of Object.values(DEMO_SKUS)) {
+        expect(catalogIds.has(id), `DEMO_SKUS ${id}`).toBe(true);
+        referenced.add(id);
+      }
+      const referencedQueries: Array<{ sql: string; column: string }> = [
+        { sql: "SELECT item_id AS value FROM eval_items WHERE tenant_id = ?", column: "item_id" },
+        { sql: "SELECT item_id AS value FROM eval_gold_labels WHERE tenant_id = ?", column: "item_id" },
+        { sql: "SELECT item_id AS value FROM exp_events WHERE tenant_id = ? AND item_id IS NOT NULL", column: "item_id" },
+        { sql: "SELECT item_id AS value FROM tel_events WHERE tenant_id = ? AND item_id IS NOT NULL", column: "item_id" },
+      ];
+      for (const query of referencedQueries) {
+        const rows = await api.db.all<{ value: string }>(query.sql, [tenantId]);
+        for (const row of rows) {
+          expect(catalogIds.has(row.value), `${query.column} ${row.value}`).toBe(true);
+          referenced.add(row.value);
+        }
+      }
+      const snapshotRows = await api.db.all<{ snapshot_items_json: string }>(
+        "SELECT snapshot_items_json FROM case_items WHERE tenant_id = ?",
         [tenantId],
       );
-      expect(eventNames.map((row) => row.event_name)).toEqual([
-        "click",
-        "conversion",
-        "exposure",
-        "zero_result",
-      ]);
-      const alerts = await count(api.db, "exp_alerts", tenantId);
-      expect(alerts).toBe(1);
+      for (const row of snapshotRows) {
+        const snapshot = JSON.parse(row.snapshot_items_json) as Array<{ item_id?: string }>;
+        expect(snapshot.length).toBeGreaterThan(0);
+        for (const item of snapshot) {
+          expect(item.item_id && catalogIds.has(item.item_id), `snapshot ${item.item_id}`).toBe(true);
+          if (item.item_id) referenced.add(item.item_id);
+        }
+      }
+      const payloadRows = await api.db.all<{ payload_json: string }>(
+        "SELECT payload_json FROM rule_items WHERE tenant_id = ?",
+        [tenantId],
+      );
+      for (const row of payloadRows) {
+        for (const id of collectSkuStrings(JSON.parse(row.payload_json))) {
+          expect(catalogIds.has(id), `rule payload ${id}`).toBe(true);
+          referenced.add(id);
+        }
+      }
+      const suggestionRows = await api.db.all<{ rules_json: string }>(
+        "SELECT rules_json FROM rule_autopilot_runs WHERE tenant_id = ?",
+        [tenantId],
+      );
+      for (const row of suggestionRows) {
+        for (const id of collectSkuStrings(JSON.parse(row.rules_json))) {
+          expect(catalogIds.has(id), `autopilot rule ${id}`).toBe(true);
+          referenced.add(id);
+        }
+      }
+      expect(referenced.size).toBeGreaterThan(20);
 
-      // API surfaces return the seeded data for the demo tenant.
-      const login = await api.app.request("/api/platform/auth/login", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          email: "admin@verqua.dev",
-          password: "verqua123",
-          tenant_slug: "demo",
-        }),
-      });
-      expect(login.status).toBe(200);
-      const { token } = (await login.json()) as { token: string };
-      const headers = { authorization: `Bearer ${token}` };
+      /* API surfaces return the seeded data --------------------------- */
       const [projectsRes, clustersRes, rulesetsRes, experimentsRes] = await Promise.all([
-        api.app.request("/api/platform/projects", { headers }),
-        api.app.request("/api/cases/clusters", { headers }),
-        api.app.request("/api/rules/rulesets", { headers }),
-        api.app.request("/api/experiments/experiments", { headers }),
+        api.app.request("/api/platform/projects", { headers: adminHeaders }),
+        api.app.request("/api/cases/clusters", { headers: adminHeaders }),
+        api.app.request("/api/rules/rulesets", { headers: adminHeaders }),
+        api.app.request("/api/experiments/experiments", { headers: adminHeaders }),
       ]);
       expect(((await projectsRes.json()) as { items: unknown[] }).items).toHaveLength(2);
-      expect(((await clustersRes.json()) as { items: unknown[] }).items).toHaveLength(4);
+      expect(((await clustersRes.json()) as { items: unknown[] }).items).toHaveLength(9);
       expect(((await rulesetsRes.json()) as { items: unknown[] }).items).toHaveLength(2);
-      expect(((await experimentsRes.json()) as { items: unknown[] }).items).toHaveLength(1);
+      expect(((await experimentsRes.json()) as { items: unknown[] }).items).toHaveLength(5);
     } finally {
       await api.close();
     }
   });
 
-  it("is idempotent on a second call and never duplicates rows", async () => {
+  it("is strictly idempotent on second call and keeps all table counts unchanged", async () => {
     const api = await createApi({
       sqlite: ":memory:",
       sessionSecret: TEST_SESSION_SECRET,
       encryptionKey: TEST_ENCRYPTION_KEY,
+      now: () => new Date(ANCHOR),
     });
     try {
-      const first = await seedDemoData(api.db, {
-        now: () => new Date("2026-12-15T08:00:00.000Z"),
-      });
+      const first = await seedDemoData(api.db, { now: () => new Date(ANCHOR) });
       expect(first.seeded).toBe(true);
-      const before = await snapshotCounts(api.db, first.tenantId);
+      const before = await snapshotCounts(api.db);
       for (const [table, value] of Object.entries(before)) {
         expect(value, table).toBeGreaterThan(0);
       }
 
-      const second = await seedDemoData(api.db);
+      const second = await seedDemoData(api.db, { now: () => new Date(ANCHOR) });
       expect(second.seeded).toBe(false);
       expect(second.tenantId).toBe(first.tenantId);
-      const after = await snapshotCounts(api.db, first.tenantId);
+      const after = await snapshotCounts(api.db);
       expect(after).toEqual(before);
     } finally {
       await api.close();
+    }
+  });
+
+  it("produces deterministic seed output for the same anchor", async () => {
+    const apiA = await createApi({
+      sqlite: ":memory:",
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+      now: () => new Date(ANCHOR),
+    });
+    const apiB = await createApi({
+      sqlite: ":memory:",
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+      now: () => new Date(ANCHOR),
+    });
+    try {
+      const resA = await seedDemoData(apiA.db, { now: () => new Date(ANCHOR) });
+      const resB = await seedDemoData(apiB.db, { now: () => new Date(ANCHOR) });
+      expect(await snapshotCounts(apiA.db)).toEqual(await snapshotCounts(apiB.db));
+      const reportA = await computeExperimentReport(
+        apiA.db,
+        resA.tenantId,
+        "exp_demo_search_rank",
+        ANCHOR,
+      );
+      const reportB = await computeExperimentReport(
+        apiB.db,
+        resB.tenantId,
+        "exp_demo_search_rank",
+        ANCHOR,
+      );
+      expect(reportA?.ctr).toEqual(reportB?.ctr);
+      expect(reportA?.conversion_rate).toEqual(reportB?.conversion_rate);
+      expect(reportA?.daily_series).toEqual(reportB?.daily_series);
+      const dailyA = await apiA.db.all<{ id: string; pv: number; updated_at: string }>(
+        "SELECT id, pv, updated_at FROM tel_query_metrics_daily ORDER BY id ASC LIMIT 50",
+      );
+      const dailyB = await apiB.db.all<{ id: string; pv: number; updated_at: string }>(
+        "SELECT id, pv, updated_at FROM tel_query_metrics_daily ORDER BY id ASC LIMIT 50",
+      );
+      expect(dailyA).toEqual(dailyB);
+    } finally {
+      await apiA.close();
+      await apiB.close();
     }
   });
 });

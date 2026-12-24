@@ -72,7 +72,7 @@ describe("demo search engine", () => {
   it("reports catalog statistics", () => {
     const stats = engine.stats();
 
-    expect(stats.catalog_version).toBe("demo-v1");
+    expect(stats.catalog_version).toBe("demo-v2");
     expect(stats.total).toBe(getDemoCatalog().length);
     expect(stats.categories.find((entry) => entry.category === "手机")).toBeDefined();
   });

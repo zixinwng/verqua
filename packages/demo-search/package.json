@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Built-in demo search engine with a seeded 214-item catalog and HTTP server.",
+  "description": "Built-in demo search engine with a seeded 396-item catalog and HTTP server.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

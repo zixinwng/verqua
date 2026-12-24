@@ -27,6 +27,7 @@ const SIGNAL_BUCKETS: readonly ClusterSignalBucket[] = [
   "low_ctr",
   "feedback",
   "mixed",
+  "policy_risk",
 ];
 
 const STATUS_ORDER: readonly ClusterStatus[] = [

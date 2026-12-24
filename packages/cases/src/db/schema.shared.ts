@@ -3,6 +3,7 @@ export const CASE_SOURCES = [
   "queryjudge",
   "online_signal",
   "feedback",
+  "gateway_zero_result",
   "csv_import",
 ] as const;
 export type CaseSource = (typeof CASE_SOURCES)[number];
@@ -45,6 +46,7 @@ export const CLUSTER_SIGNAL_BUCKETS = [
   "low_ctr",
   "feedback",
   "mixed",
+  "policy_risk",
 ] as const;
 export type ClusterSignalBucket = (typeof CLUSTER_SIGNAL_BUCKETS)[number];
 

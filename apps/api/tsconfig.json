@@ -1,20 +1,44 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2022", "DOM"],
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
     "rootDir": "src",
     "outDir": "dist",
     "tsBuildInfoFile": "dist/.tsbuildinfo"
   },
-  "include": ["src/**/*.ts"],
+  "include": [
+    "src/**/*.ts"
+  ],
   "references": [
-    { "path": "../../packages/shared" },
-    { "path": "../../packages/platform" },
-    { "path": "../../packages/telemetry" },
-    { "path": "../../packages/eval" },
-    { "path": "../../packages/cases" },
-    { "path": "../../packages/runtime" },
-    { "path": "../../packages/rules" },
-    { "path": "../../packages/experiments" }
+    {
+      "path": "../../packages/demo-search"
+    },
+    {
+      "path": "../../packages/shared"
+    },
+    {
+      "path": "../../packages/platform"
+    },
+    {
+      "path": "../../packages/telemetry"
+    },
+    {
+      "path": "../../packages/eval"
+    },
+    {
+      "path": "../../packages/cases"
+    },
+    {
+      "path": "../../packages/runtime"
+    },
+    {
+      "path": "../../packages/rules"
+    },
+    {
+      "path": "../../packages/experiments"
+    }
   ]
 }

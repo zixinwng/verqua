@@ -93,7 +93,7 @@ describe("Offline eval optimization API integration", () => {
       });
       expect(listRes.status).toBe(200);
       const listBody = (await listRes.json()) as { items: unknown[]; total: number };
-      expect(listBody.total).toBe(18);
+      expect(listBody.total).toBe(24);
 
       const importRes = await api.app.request("/api/eval/projects/proj_demo_main/queries/import", {
         method: "POST",
@@ -160,7 +160,7 @@ describe("Offline eval optimization API integration", () => {
       );
       expect(stdRes.status).toBe(200);
       const stdBody = (await stdRes.json()) as { items: Array<{ is_standard: boolean; rationale: string }> };
-      expect(stdBody.items).toHaveLength(5);
+      expect(stdBody.items).toHaveLength(10);
       expect(stdBody.items.every((row) => row.is_standard)).toBe(true);
 
       const reuseRes = await api.app.request(
@@ -169,7 +169,7 @@ describe("Offline eval optimization API integration", () => {
       );
       expect(reuseRes.status).toBe(200);
       const reuseBody = (await reuseRes.json()) as { items: Array<{ is_standard: boolean }> };
-      expect(reuseBody.items).toHaveLength(10);
+      expect(reuseBody.items).toHaveLength(40);
       expect(reuseBody.items.every((row) => !row.is_standard)).toBe(true);
 
       // 4. Reviewer is unqualified → tasks/next returns required → starts & answers exam
@@ -270,7 +270,7 @@ describe("Offline eval optimization API integration", () => {
       };
       expect(calBody.passed).toBe(true);
       expect(calBody.kappa).toBeGreaterThanOrEqual(0.99);
-      expect(calBody.items).toHaveLength(5);
+      expect(calBody.items).toHaveLength(10);
 
       // 7. Regression gate auto-replays query_set_id via demo connector + ruleset release
       const gateRes = await api.app.request("/api/eval/projects/proj_demo_main/gates", {

@@ -111,6 +111,8 @@ export interface SandboxPreviewInput {
   providers?: ProviderRegistry;
   applied_rulesets?: AppliedRulesetInfo[];
   rule_provenance?: Record<string, RuleProvenance>;
+  /** Optional device/category context for conditional rules; sandbox defaults to desktop. */
+  user_context?: Record<string, unknown>;
   now?: Date;
 }
 
@@ -226,6 +228,7 @@ export async function previewRuleset(
     request: {
       query: input.query,
       top_k: topK,
+      user_context: input.user_context ?? { device: "desktop" },
     },
     ruleset: ruleset as SandboxCompiledRulesetEnvelope,
     blocklist,
