@@ -16,18 +16,32 @@ import {
   type CaseAutoDiagnoseResult,
   type CaseBatchEvalResult,
   type CaseCluster,
-  type CaseItem,
-  type CaseListPage,
 } from "../../api/client";
+import {
+  uxCasesApi,
+  type UxCaseItem,
+  type UxCaseListPage,
+} from "../../api/ux/cases";
 import LlmFallbackBanner from "../../components/LlmFallbackBanner.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
+import { useTimeWindow } from "../../composables/useTimeWindow";
 import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
+import TimeWindowBadge from "../../ui-kit/TimeWindowBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import {
+  formatPercent,
+  formatPv as formatPvValue,
+  formatScore,
+  pvSourceLabel,
+  resolvedWindowLabel,
+} from "../../utils/casesUx";
 import { formatTime } from "../../utils/format";
+import { normalizeTimeWindowDays } from "../../utils/timeWindow";
 import CaseDetailDialog from "./CaseDetailDialog.vue";
 import CasesImportDialog from "./CasesImportDialog.vue";
 import CasesTelemetryScanDialog from "./CasesTelemetryScanDialog.vue";
@@ -49,6 +63,18 @@ const STATUSES = [
 const SIGNAL_TYPES = ["zero_result", "low_relevance", "low_ctr", "feedback", "other"] as const;
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 
+const WINDOW_PRESETS = [7, 14, 30, 90] as const;
+const {
+  days,
+  presets: windowPresets,
+  setDays,
+  presetLabel,
+  windowLabel,
+} = useTimeWindow({
+  initial: normalizeTimeWindowDays(route.query.days, WINDOW_PRESETS),
+  presets: WINDOW_PRESETS,
+});
+
 const pageSize = 10;
 const filters = reactive({
   status: typeof route.query.status === "string" ? route.query.status : "",
@@ -59,25 +85,29 @@ const filters = reactive({
 });
 const page = ref(1);
 
-const emptyPage: CaseListPage = { items: [], total: 0, limit: pageSize, offset: 0 };
+const emptyPage: UxCaseListPage = { items: [], total: 0, limit: pageSize, offset: 0 };
 
 const state = useAsyncData(
   () =>
-    casesApi.listCasesPage({
+    uxCasesApi.listCases({
       ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
       ...(filters.status ? { status: filters.status } : {}),
       ...(filters.cluster_id.trim() ? { cluster_id: filters.cluster_id.trim() } : {}),
       ...(filters.search.trim() ? { search: filters.search.trim() } : {}),
       ...(filters.signal_type ? { signal_type: filters.signal_type } : {}),
       ...(filters.severity ? { severity: filters.severity } : {}),
+      days: days.value,
       limit: pageSize,
       offset: (page.value - 1) * pageSize,
     }),
   emptyPage,
 );
 
-const rows = computed<CaseItem[]>(() => state.data.value.items ?? []);
+const rows = computed<UxCaseItem[]>(() => state.data.value.items ?? []);
 const total = computed(() => state.data.value.total ?? 0);
+const activeWindowLabel = computed(() =>
+  resolvedWindowLabel(t, state.data.value.window, days.value),
+);
 
 const clustersState = useAsyncData(
   () =>
@@ -119,12 +149,12 @@ watch(
   },
 );
 
-const selectedRows = ref<CaseItem[]>([]);
+const selectedRows = ref<UxCaseItem[]>([]);
 const selectedIds = computed(() => selectedRows.value.map((row) => row.id));
 const tableRef = ref<{ clearSelection: () => void } | null>(null);
 const evalEnabled = computed(() => tenantStore.isModuleEnabled("eval"));
 
-function onSelectionChange(selection: CaseItem[]) {
+function onSelectionChange(selection: UxCaseItem[]) {
   selectedRows.value = selection;
 }
 
@@ -153,7 +183,7 @@ const addForm = reactive({
 const detailVisible = ref(false);
 const detailLoading = ref(false);
 const detailError = ref("");
-const selectedCase = ref<CaseItem | null>(null);
+const selectedCase = ref<UxCaseItem | null>(null);
 const organizing = ref(false);
 const casesImportVisible = ref(route.query.import === "1");
 const scanVisible = ref(false);
@@ -351,8 +381,38 @@ async function submitBatchEval() {
 }
 
 function formatPv(value: unknown): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  return new Intl.NumberFormat("en-US").format(Math.round(value));
+  return formatPvValue(value);
+}
+
+function displayPv(row: UxCaseItem): number {
+  if (typeof row.pv === "number" && Number.isFinite(row.pv)) return row.pv;
+  return Number(row.affected_pv ?? 0);
+}
+
+function rowPvSource(row: UxCaseItem): "live" | "stored" {
+  return row.pv_source === "live" ? "live" : "stored";
+}
+
+function onlineMetrics(row: UxCaseItem) {
+  if (row.metrics) return row.metrics;
+  const metadata = row.metadata;
+  if (metadata && typeof metadata === "object" && !Array.isArray(metadata)) {
+    const raw = (metadata as Record<string, unknown>).metrics;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return raw as {
+        known: boolean;
+        ctr: number | null;
+        cvr: number | null;
+        zero_result_rate: number | null;
+        sources: string[];
+      };
+    }
+  }
+  return null;
+}
+
+function offlineMetrics(row: UxCaseItem) {
+  return row.offline_metrics ?? null;
 }
 
 function statusLabel(status: unknown): string {
@@ -450,21 +510,35 @@ async function submitAdd() {
   }
 }
 
-async function openDetail(row: unknown, _column?: unknown, event?: MouseEvent) {
-  const target = event?.target as HTMLElement | null;
-  if (target?.closest("input,button,a,.el-checkbox")) return;
-  const item = row as CaseItem;
-  if (!item || !item.id) return;
-  selectedCase.value = item;
-  detailVisible.value = true;
+async function loadDetail(caseId: string) {
   detailError.value = "";
   detailLoading.value = true;
   try {
-    selectedCase.value = await casesApi.getCase(item.id);
+    selectedCase.value = await uxCasesApi.getCase(
+      caseId,
+      days.value !== 7 ? { days: days.value } : {},
+    );
   } catch {
     detailError.value = t("cases.items.detailLoadFailed");
   } finally {
     detailLoading.value = false;
+  }
+}
+
+async function openDetail(row: unknown, _column?: unknown, event?: MouseEvent) {
+  const target = event?.target as HTMLElement | null;
+  if (target?.closest("input,button,a,.el-checkbox")) return;
+  const item = row as UxCaseItem;
+  if (!item || !item.id) return;
+  selectedCase.value = item;
+  detailVisible.value = true;
+  await loadDetail(item.id);
+}
+
+async function onCaseDiscoveryCreated() {
+  await reloadAll();
+  if (detailVisible.value && selectedCase.value?.id) {
+    await loadDetail(selectedCase.value.id);
   }
 }
 
@@ -490,6 +564,15 @@ watch(
   },
 );
 
+watch(days, () => {
+  page.value = 1;
+  clearSelection();
+  void state.run();
+  if (detailVisible.value && selectedCase.value?.id) {
+    void loadDetail(selectedCase.value.id);
+  }
+});
+
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
   if (!tenantStore.loaded) await tenantStore.load();
@@ -505,29 +588,41 @@ onMounted(async () => {
       :subtitle="t('cases.items.subtitle')"
     >
       <template #actions>
-        <ElButton data-test="cases-scan-open" @click="openScanDialog">
-          {{ t("cases.governance.scan.action") }}
-        </ElButton>
-        <ElButton
-          :loading="organizing"
-          data-test="cases-organize-button"
-          @click="runOrganize"
-        >
-          {{ organizing ? t("cases.items.organizing") : t("cases.items.organizeAction") }}
-        </ElButton>
-        <ElButton data-test="badcase-import-button" @click="openImportDialog">
-          {{ t("cases.items.importAction") }}
-        </ElButton>
-        <ElButton data-test="badcase-add-button" @click="openAddDialog">
-          {{ t("cases.items.addAction") }}
-        </ElButton>
-        <ElButton
-          type="primary"
-          data-test="badcase-smart-add-button"
-          @click="openSmartAddDialog"
-        >
-          {{ t("cases.items.smartAddAction") }}
-        </ElButton>
+        <div class="items-actions sl-inline sl-wrap" style="align-items: center; gap: 8px">
+          <TimeRangeFilter
+            :model-value="days"
+            :presets="windowPresets"
+            :format-preset="presetLabel"
+            :format-window="windowLabel"
+            :aria-label="t('ux.cases.items.windowAria')"
+            size="sm"
+            test-id="cases-items-window"
+            @update:model-value="setDays"
+          />
+          <ElButton data-test="cases-scan-open" @click="openScanDialog">
+            {{ t("cases.governance.scan.action") }}
+          </ElButton>
+          <ElButton
+            :loading="organizing"
+            data-test="cases-organize-button"
+            @click="runOrganize"
+          >
+            {{ organizing ? t("cases.items.organizing") : t("cases.items.organizeAction") }}
+          </ElButton>
+          <ElButton data-test="badcase-import-button" @click="openImportDialog">
+            {{ t("cases.items.importAction") }}
+          </ElButton>
+          <ElButton data-test="badcase-add-button" @click="openAddDialog">
+            {{ t("cases.items.addAction") }}
+          </ElButton>
+          <ElButton
+            type="primary"
+            data-test="badcase-smart-add-button"
+            @click="openSmartAddDialog"
+          >
+            {{ t("cases.items.smartAddAction") }}
+          </ElButton>
+        </div>
       </template>
     </PageHeader>
 
@@ -603,6 +698,13 @@ onMounted(async () => {
           </option>
         </select>
       </label>
+      <div class="sl-inline sl-wrap items-window-meta" data-test="cases-items-window-meta">
+        <TimeWindowBadge :label="activeWindowLabel" test-id="cases-items-window-badge" />
+        <span class="sl-field__hint">
+          {{ t("ux.cases.items.windowMeta", { window: activeWindowLabel }) }}
+        </span>
+        <span class="sl-field__hint">{{ t("ux.cases.items.windowHint") }}</span>
+      </div>
     </section>
 
     <section
@@ -641,75 +743,133 @@ onMounted(async () => {
       @retry="state.run"
     />
     <template v-else>
-      <ElTable
-        ref="tableRef"
-        :data="rows"
-        v-loading="state.loading.value"
-        row-key="id"
-        :empty-text="t('common.empty')"
-        data-test="cases-items-table"
-        style="width: 100%"
-        @selection-change="onSelectionChange"
-        @row-click="openDetail"
-      >
-        <ElTableColumn type="selection" width="48" />
-        <ElTableColumn :label="t('cases.items.colQuery')" min-width="200">
-          <template #default="{ row }">
-            <div class="sl-stack" style="gap: 2px">
-              <strong>{{ row.query }}</strong>
-              <span v-if="row.title && row.title !== row.query" class="sl-field__hint">
-                {{ row.title }}
+      <div class="cases-table-scroll">
+        <ElTable
+          ref="tableRef"
+          :data="rows"
+          v-loading="state.loading.value"
+          row-key="id"
+          :empty-text="t('common.empty')"
+          data-test="cases-items-table"
+          style="width: 100%"
+          @selection-change="onSelectionChange"
+          @row-click="openDetail"
+        >
+          <ElTableColumn type="selection" width="48" />
+          <ElTableColumn :label="t('cases.items.colQuery')" min-width="200">
+            <template #default="{ row }">
+              <div class="sl-stack" style="gap: 2px">
+                <strong>{{ row.query }}</strong>
+                <span v-if="row.title && row.title !== row.query" class="sl-field__hint">
+                  {{ row.title }}
+                </span>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('cases.items.colSignal')" width="104">
+            <template #default="{ row }">{{ signalLabel(row.signal_type) }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('cases.items.colSeverity')" width="96">
+            <template #default="{ row }">
+              <StatusBadge
+                :label="severityLabel(row.severity)"
+                :tone="severityTone(row.severity)"
+              />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            :label="t('ux.cases.items.colPv', { window: activeWindowLabel })"
+            min-width="154"
+          >
+            <template #default="{ row }">
+              <div class="sl-stack" style="gap: 2px">
+                <strong>{{ formatPv(displayPv(row as UxCaseItem)) }}</strong>
+                <span
+                  class="sl-window-badge"
+                  :class="{ 'sl-window-badge--snapshot': rowPvSource(row as UxCaseItem) === 'stored' }"
+                  :data-test="`case-pv-source-${row.id}`"
+                >
+                  {{ pvSourceLabel(t, rowPvSource(row as UxCaseItem)) }}
+                </span>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.cases.items.colCtr')" width="96">
+            <template #default="{ row }">
+              <span :data-test="`case-ctr-${row.id}`">
+                {{ onlineMetrics(row as UxCaseItem)?.known ? formatPercent(onlineMetrics(row as UxCaseItem)?.ctr) : "—" }}
               </span>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colSignal')" width="110">
-          <template #default="{ row }">{{ signalLabel(row.signal_type) }}</template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colSeverity')" width="100">
-          <template #default="{ row }">
-            <StatusBadge
-              :label="severityLabel(row.severity)"
-              :tone="severityTone(row.severity)"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colPv')" width="110">
-          <template #default="{ row }">{{ formatPv(row.affected_pv) }}</template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colCluster')" min-width="180">
-          <template #default="{ row }">
-            <RouterLink
-              v-if="row.cluster_id"
-              class="sl-link"
-              :to="`/cases/clusters/${row.cluster_id}`"
-              @click.stop
-            >
-              {{ clusterTitleMap[row.cluster_id] ?? row.cluster_id }}
-            </RouterLink>
-            <span v-else class="sl-field__hint">—</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colStatus')" width="110">
-          <template #default="{ row }">
-            <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colCreatedAt')" width="170">
-          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colActions')" width="110">
-          <template #default="{ row }">
-            <ElButton
-              size="small"
-              :data-test="`case-detail-${row.id}`"
-              @click.stop="openDetail(row)"
-            >
-              {{ t("cases.items.viewDetail") }}
-            </ElButton>
-          </template>
-        </ElTableColumn>
-      </ElTable>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.cases.items.colCvr')" width="96">
+            <template #default="{ row }">
+              <span :data-test="`case-cvr-${row.id}`">
+                {{ onlineMetrics(row as UxCaseItem)?.known ? formatPercent(onlineMetrics(row as UxCaseItem)?.cvr) : "—" }}
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.cases.items.colZeroRate')" width="112">
+            <template #default="{ row }">
+              <span :data-test="`case-zero-rate-${row.id}`">
+                {{ onlineMetrics(row as UxCaseItem)?.known ? formatPercent(onlineMetrics(row as UxCaseItem)?.zero_result_rate) : "—" }}
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.cases.items.colNdcg')" width="104">
+            <template #default="{ row }">
+              <span :data-test="`case-ndcg-${row.id}`">
+                {{ offlineMetrics(row as UxCaseItem)?.known ? formatScore(offlineMetrics(row as UxCaseItem)?.ndcg) : "—" }}
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.cases.items.colTopk')" width="110">
+            <template #default="{ row }">
+              <span :data-test="`case-topk-${row.id}`">
+                {{ offlineMetrics(row as UxCaseItem)?.known ? formatScore(offlineMetrics(row as UxCaseItem)?.topk_avg_score) : "—" }}
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.cases.items.colLowScore')" width="104">
+            <template #default="{ row }">
+              <span :data-test="`case-low-score-${row.id}`">
+                {{ offlineMetrics(row as UxCaseItem)?.known && offlineMetrics(row as UxCaseItem)?.low_score_count !== null ? offlineMetrics(row as UxCaseItem)?.low_score_count : "—" }}
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('cases.items.colCluster')" min-width="170">
+            <template #default="{ row }">
+              <RouterLink
+                v-if="row.cluster_id"
+                class="sl-link"
+                :to="`/cases/clusters/${row.cluster_id}`"
+                @click.stop
+              >
+                {{ clusterTitleMap[row.cluster_id] ?? row.cluster_id }}
+              </RouterLink>
+              <span v-else class="sl-field__hint">—</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('cases.items.colStatus')" width="104">
+            <template #default="{ row }">
+              <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('cases.items.colCreatedAt')" width="166">
+            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('cases.items.colActions')" width="104">
+            <template #default="{ row }">
+              <ElButton
+                size="small"
+                :data-test="`case-detail-${row.id}`"
+                @click.stop="openDetail(row)"
+              >
+                {{ t("cases.items.viewDetail") }}
+              </ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
+      </div>
 
       <ElPagination
         v-if="rows.length > 0 || page > 1"
@@ -986,8 +1146,12 @@ onMounted(async () => {
       :loading="detailLoading"
       :error="detailError"
       :cluster-title-map="clusterTitleMap"
+      :days="days"
+      :project-id="projectStore.activeProjectId || undefined"
       :has-prev="selectedIndex > 0"
       :has-next="selectedIndex >= 0 && selectedIndex < rows.length - 1"
+      @update:days="setDays"
+      @created="onCaseDiscoveryCreated"
       @prev="goPrevCase"
       @next="goNextCase"
     />
@@ -1011,5 +1175,20 @@ onMounted(async () => {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
+}
+.cases-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+.cases-table-scroll :deep(.el-table) {
+  min-width: 1780px;
+}
+.items-window-meta {
+  align-items: center;
+  gap: 8px;
+}
+.sl-wrap {
+  flex-wrap: wrap;
+  gap: 8px;
 }
 </style>

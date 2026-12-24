@@ -179,6 +179,13 @@ export function buildRoutes(): RouteRecordRaw[] {
           },
         },
         {
+          path: "cases/badcases",
+          name: "cases-badcases",
+          redirect: {
+            path: "/cases/items",
+          },
+        },
+        {
           path: "cases/import",
           name: "cases-import",
           redirect: {

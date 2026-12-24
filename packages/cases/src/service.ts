@@ -25,7 +25,10 @@ import {
   splitCluster,
   type ClusterListFilters,
   type ClusterPageResult,
+  type ClusterQueryOptions,
 } from "./clustering.js";
+import { computeCaseInsights } from "./case-insights.js";
+import { parseDaysParam, type MetricsWindow } from "./metrics.js";
 import {
   handleAutopilotTriageBrief,
   handleEvalRoundCompleted,
@@ -93,6 +96,13 @@ import {
   type TelemetryScanInput,
   type TelemetryScanResult,
 } from "./telemetry-scan.js";
+import {
+  createExpandedBadcases,
+  discoverSimilarBadcases,
+  type DiscoverSimilarInput,
+  type DiscoverSimilarResult,
+  type ExpandedBadcasesResult,
+} from "./query-expansion.js";
 import { escapeLikePattern } from "./filters.js";
 
 export interface CasesRouteDeps extends CasesRuntime {
@@ -113,6 +123,7 @@ export interface CaseListFilters {
   severity?: string;
   limit?: number;
   offset?: number;
+  days?: number;
 }
 
 export interface CasePageResult {
@@ -120,6 +131,7 @@ export interface CasePageResult {
   total: number;
   limit: number;
   offset: number;
+  window?: MetricsWindow;
 }
 
 export function buildCaseListFilters(
@@ -344,8 +356,13 @@ export class CasesService {
   async listCasesPage(
     tenantId: string,
     filters: CaseListFilters = {},
+    options: {
+      metricsReader?: CasesRouteDeps["metricsReader"];
+      now?: Date;
+    } = {},
   ): Promise<CasePageResult> {
     const { clauses, params } = buildCaseListFilters(tenantId, filters);
+    const days = parseDaysParam(filters.days);
     const limit = Math.min(Math.max(filters.limit ?? 100, 1), 500);
     const offset = Math.max(filters.offset ?? 0, 0);
     const countRow = await this.runtime.db.get<{ total: number | string }>(
@@ -359,21 +376,71 @@ export class CasesService {
        LIMIT ? OFFSET ?`,
       [...params, limit, offset],
     );
+    const insights = await computeCaseInsights(this.runtime, tenantId, rows, {
+      ...(options.metricsReader ? { metricsReader: options.metricsReader } : {}),
+      days,
+      ...(options.now ? { now: options.now } : {}),
+    });
     return {
-      items: rows.map(serializeCase),
+      items: rows.map((row) => {
+        const extras = insights.extras.get(row.id);
+        return serializeCase(
+          row,
+          extras
+            ? {
+                stored_affected_pv: extras.stored_affected_pv,
+                pv: extras.pv,
+                pv_source: extras.pv_source,
+                metrics: extras.metrics,
+                metrics_window: extras.metrics_window,
+                offline_metrics: extras.offline_metrics,
+                provenance: extras.provenance,
+              }
+            : {},
+        );
+      }),
       total: Number(countRow?.total ?? 0),
       limit,
       offset,
+      window: insights.window,
     };
   }
 
-  async getCase(tenantId: string, caseId: string): Promise<CaseDto> {
+  async getCase(
+    tenantId: string,
+    caseId: string,
+    options: {
+      metricsReader?: CasesRouteDeps["metricsReader"];
+      days?: number;
+      now?: Date;
+    } = {},
+  ): Promise<CaseDto> {
     const row = await this.runtime.db.get<CaseItemRow>(
       "SELECT * FROM case_items WHERE id = ? AND tenant_id = ?",
       [caseId, tenantId],
     );
     if (!row) throw new CasesError(404, "not_found", "Case not found");
-    return serializeCase(row);
+    const days = parseDaysParam(options.days);
+    const insights = await computeCaseInsights(this.runtime, tenantId, [row], {
+      ...(options.metricsReader ? { metricsReader: options.metricsReader } : {}),
+      days,
+      ...(options.now ? { now: options.now } : {}),
+    });
+    const extras = insights.extras.get(row.id);
+    return serializeCase(
+      row,
+      extras
+        ? {
+            stored_affected_pv: extras.stored_affected_pv,
+            pv: extras.pv,
+            pv_source: extras.pv_source,
+            metrics: extras.metrics,
+            metrics_window: extras.metrics_window,
+            offline_metrics: extras.offline_metrics,
+            provenance: extras.provenance,
+          }
+        : {},
+    );
   }
 
   async listClusterEvents(
@@ -410,12 +477,20 @@ export class CasesService {
     }));
   }
 
-  listClusters(tenantId: string, filters: ClusterListFilters = {}): Promise<ClusterDto[]> {
-    return listClusters(this.runtime, tenantId, filters);
+  listClusters(
+    tenantId: string,
+    filters: ClusterListFilters = {},
+    options: ClusterQueryOptions = {},
+  ): Promise<ClusterDto[]> {
+    return listClusters(this.runtime, tenantId, filters, options);
   }
 
-  listClustersPage(tenantId: string, filters: ClusterListFilters = {}): Promise<ClusterPageResult> {
-    return listClustersPage(this.runtime, tenantId, filters);
+  listClustersPage(
+    tenantId: string,
+    filters: ClusterListFilters = {},
+    options: ClusterQueryOptions = {},
+  ): Promise<ClusterPageResult> {
+    return listClustersPage(this.runtime, tenantId, filters, options);
   }
 
   getLoopFunnel(
@@ -426,8 +501,12 @@ export class CasesService {
     return getCasesLoopFunnel(this.runtime, tenantId, projectId, options);
   }
 
-  getCluster(tenantId: string, clusterId: string): Promise<ClusterDto> {
-    return getCluster(this.runtime, tenantId, clusterId);
+  getCluster(
+    tenantId: string,
+    clusterId: string,
+    options: ClusterQueryOptions & { days?: number } = {},
+  ): Promise<ClusterDto> {
+    return getCluster(this.runtime, tenantId, clusterId, options);
   }
 
   listMergeSuggestions(
@@ -536,6 +615,32 @@ export class CasesService {
 
   getClusterRouting(tenantId: string, clusterId: string) {
     return getClusterRouting(this.runtime, tenantId, clusterId);
+  }
+
+  discoverSimilarBadcases(
+    tenantId: string,
+    input: Omit<DiscoverSimilarInput, "tenantId" | "metricsReader" | "now">,
+    options: {
+      diagnoser?: CasesRouteDeps["autoDiagnosis"];
+      metricsReader?: CasesRouteDeps["metricsReader"];
+      now?: Date;
+    } = {},
+  ): Promise<DiscoverSimilarResult> {
+    return discoverSimilarBadcases(this.runtime, options.diagnoser, {
+      tenantId,
+      ...input,
+      ...(options.metricsReader ? { metricsReader: options.metricsReader } : {}),
+      ...(options.now ? { now: options.now } : {}),
+    });
+  }
+
+  createExpandedBadcases(
+    tenantId: string,
+    clusterId: string,
+    raw: unknown,
+    actor: CasesActor = { type: "system", id: "cases_expansion" },
+  ): Promise<ExpandedBadcasesResult> {
+    return createExpandedBadcases(this.runtime, tenantId, clusterId, raw, actor);
   }
 
   createClusterQuerySet(tenantId: string, clusterId: string, raw: unknown, actor?: CasesActor) {

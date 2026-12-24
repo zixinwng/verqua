@@ -1,4 +1,4 @@
-import type { MetricsReader, QueryMetricsItem } from "@verqua/shared";
+import type { MetricsReader } from "@verqua/shared";
 import type {
   ClusterRootCauseCategory,
   ClusterSignalBucket,
@@ -10,6 +10,19 @@ import {
   type CaseItemRow,
   type CasesRuntime,
 } from "./model.js";
+import {
+  computeClusterInsights,
+  type ClusterInsightExtras,
+} from "./cluster-insights.js";
+import {
+  emptyOnlineMetrics,
+  resolveMetricsWindow,
+  type ClusterOnlineMetrics,
+  type MetricsWindow,
+} from "./metrics.js";
+import type { ClusterOfflineAggregate } from "./offline-metrics.js";
+import type { AttributionMeta } from "./provenance.js";
+import type { ClusterStageInfo } from "./stage.js";
 
 export const OVERVIEW_SEVERITIES = ["low", "medium", "high", "critical"] as const;
 export type OverviewSeverity = (typeof OVERVIEW_SEVERITIES)[number];
@@ -38,30 +51,10 @@ const STATUS_ORDER: readonly ClusterStatus[] = [
   "closed",
 ];
 
-const DEFAULT_DAYS = 7;
-const MAX_DAYS = 90;
-const METRICS_BATCH_SIZE = 200;
 const TOP_CLUSTER_LIMIT = 12;
 
-export interface OverviewMetricsWindow {
-  from: string;
-  to: string;
-  days: number;
-  granularity: "day";
-}
-
-export interface OverviewClusterMetrics {
-  known: boolean;
-  coverage: number;
-  pv: number | null;
-  clicks: number | null;
-  conversions: number | null;
-  ctr: number | null;
-  cvr: number | null;
-  zero_result_rate: number | null;
-  sources: string[];
-  updated_at: string | null;
-}
+export type OverviewMetricsWindow = MetricsWindow;
+export type OverviewClusterMetrics = ClusterOnlineMetrics;
 
 export interface OverviewTypeDistribution {
   signal_bucket: ClusterSignalBucket;
@@ -106,6 +99,9 @@ export interface OverviewTopCluster {
   linked_ruleset_version: string | null;
   linked_experiment_id: string | null;
   updated_at: string;
+  offline_metrics?: ClusterOfflineAggregate;
+  stage?: ClusterStageInfo;
+  attribution_meta?: AttributionMeta;
 }
 
 export interface CasesOverviewKpis {
@@ -137,88 +133,6 @@ export interface CasesOverviewOptions {
   days?: number;
 }
 
-interface QueryMetricSummary {
-  pv: number;
-  clicks: number;
-  conversions: number;
-  zeroResults: number;
-  sources: string[];
-  updatedAt: string | null;
-}
-
-function dayWindow(days: number, now: Date): OverviewMetricsWindow {
-  const todayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const from = new Date(todayMs - (days - 1) * 24 * 60 * 60 * 1000).toISOString();
-  const to = new Date(todayMs + 24 * 60 * 60 * 1000).toISOString();
-  return { from, to, days, granularity: "day" };
-}
-
-function queryMetricSummary(item: QueryMetricsItem | undefined): QueryMetricSummary | null {
-  if (!item || !item.known || item.buckets.length === 0) return null;
-  const bySource = new Map<string, QueryMetricsItem["buckets"]>();
-  for (const bucket of item.buckets) {
-    const list = bySource.get(bucket.source) ?? [];
-    list.push(bucket);
-    bySource.set(bucket.source, list);
-  }
-  let bestSource = "";
-  let bestPv = -1;
-  for (const [source, buckets] of bySource) {
-    const pv = buckets.reduce((sum, bucket) => sum + bucket.pv, 0);
-    if (pv > bestPv || (pv === bestPv && source < bestSource)) {
-      bestPv = pv;
-      bestSource = source;
-    }
-  }
-  const buckets = bySource.get(bestSource) ?? [];
-  const updatedAt = buckets.reduce<string | null>(
-    (latest, bucket) =>
-      latest === null || bucket.updated_at > latest ? bucket.updated_at : latest,
-    null,
-  );
-  return {
-    pv: buckets.reduce((sum, bucket) => sum + bucket.pv, 0),
-    clicks: buckets.reduce((sum, bucket) => sum + bucket.clicks, 0),
-    conversions: buckets.reduce((sum, bucket) => sum + bucket.conversions, 0),
-    zeroResults: buckets.reduce((sum, bucket) => sum + bucket.zero_result_count, 0),
-    sources: [bestSource],
-    updatedAt,
-  };
-}
-
-async function loadQueryMetrics(
-  reader: MetricsReader | undefined,
-  input: {
-    tenantId: string;
-    projectId: string;
-    queryHashes: string[];
-    window: OverviewMetricsWindow;
-  },
-): Promise<Map<string, QueryMetricSummary>> {
-  const out = new Map<string, QueryMetricSummary>();
-  if (!reader || input.queryHashes.length === 0) return out;
-  for (let offset = 0; offset < input.queryHashes.length; offset += METRICS_BATCH_SIZE) {
-    const chunk = input.queryHashes.slice(offset, offset + METRICS_BATCH_SIZE);
-    try {
-      const result = await reader.getQueryMetrics({
-        tenantId: input.tenantId,
-        projectId: input.projectId,
-        queryHashes: chunk,
-        from: input.window.from,
-        to: input.window.to,
-        granularity: "day",
-      });
-      for (const item of result.items) {
-        const summary = queryMetricSummary(item);
-        if (summary) out.set(item.query_hash, summary);
-      }
-    } catch {
-      // Metrics unavailable: callers fall back to stored affected_pv.
-    }
-  }
-  return out;
-}
-
 function isValidSeverity(value: unknown): value is OverviewSeverity {
   return value === "low" || value === "medium" || value === "high" || value === "critical";
 }
@@ -241,79 +155,15 @@ function maxSeverity(left: OverviewSeverity, right: OverviewSeverity): OverviewS
   return SEVERITY_RANK[right] > SEVERITY_RANK[left] ? right : left;
 }
 
-function emptyMetrics(): OverviewClusterMetrics {
-  return {
-    known: false,
-    coverage: 0,
-    pv: null,
-    clicks: null,
-    conversions: null,
-    ctr: null,
-    cvr: null,
-    zero_result_rate: null,
-    sources: [],
-    updated_at: null,
-  };
-}
-
-function aggregateClusterMetrics(
-  queryHashes: string[],
-  queryMetrics: Map<string, QueryMetricSummary>,
-): OverviewClusterMetrics {
-  if (queryHashes.length === 0) return emptyMetrics();
-  let knownCount = 0;
-  let pv = 0;
-  let clicks = 0;
-  let conversions = 0;
-  let zeroResults = 0;
-  const sources = new Set<string>();
-  let updatedAt: string | null = null;
-  for (const hash of queryHashes) {
-    const summary = queryMetrics.get(hash);
-    if (!summary) continue;
-    knownCount += 1;
-    pv += summary.pv;
-    clicks += summary.clicks;
-    conversions += summary.conversions;
-    zeroResults += summary.zeroResults;
-    for (const source of summary.sources) sources.add(source);
-    if (summary.updatedAt && (!updatedAt || summary.updatedAt > updatedAt)) {
-      updatedAt = summary.updatedAt;
-    }
-  }
-  if (knownCount === 0) {
-    return {
-      ...emptyMetrics(),
-      coverage: 0,
-    };
-  }
-  return {
-    known: true,
-    coverage: knownCount / queryHashes.length,
-    pv,
-    clicks,
-    conversions,
-    ctr: pv > 0 ? clicks / pv : 0,
-    cvr: pv > 0 ? conversions / pv : 0,
-    zero_result_rate: pv > 0 ? zeroResults / pv : 0,
-    sources: [...sources].sort(),
-    updated_at: updatedAt,
-  };
-}
-
 export async function getCasesOverview(
   runtime: CasesRuntime,
   tenantId: string,
   projectId: string,
   options: CasesOverviewOptions = {},
 ): Promise<CasesOverviewResult> {
-  const daysRaw = options.days ?? DEFAULT_DAYS;
-  const days = Number.isFinite(daysRaw) ? Math.trunc(daysRaw) : DEFAULT_DAYS;
-  if (days < 1 || days > MAX_DAYS) {
-    throw new Error("days must be between 1 and 90");
-  }
   const now = runtime.now ? runtime.now() : new Date();
-  const window = dayWindow(days, now);
+  const window = resolveMetricsWindow(options.days, now);
+  const days = window.days;
 
   const clusters = await runtime.db.all<CaseClusterRow>(
     `SELECT * FROM case_clusters
@@ -336,15 +186,12 @@ export async function getCasesOverview(
     casesByCluster.set(row.cluster_id, list);
   }
 
-  const allQueryHashes = new Set<string>();
-  for (const row of cases) {
-    if (row.cluster_id && row.query_hash) allQueryHashes.add(row.query_hash);
-  }
-  const queryMetrics = await loadQueryMetrics(options.metricsReader, {
-    tenantId,
-    projectId,
-    queryHashes: [...allQueryHashes],
-    window,
+  // Share the exact live-PV window, source selection and offline/stage enrichment
+  // with the cluster list so both surfaces agree on PV values and ordering.
+  const insights = await computeClusterInsights(runtime, tenantId, clusters, {
+    ...(options.metricsReader ? { metricsReader: options.metricsReader } : {}),
+    days,
+    now,
   });
 
   interface EnrichedCluster {
@@ -357,14 +204,17 @@ export async function getCasesOverview(
     pvSource: "live" | "stored";
     caseCount: number;
     severity: OverviewSeverity;
+    extras: ClusterInsightExtras | undefined;
   }
 
   const enriched: EnrichedCluster[] = clusters.map((row) => {
     const members = casesByCluster.get(row.id) ?? [];
     const queryHashes = [...new Set(members.map((item) => item.query_hash).filter(Boolean))];
-    const metrics = aggregateClusterMetrics(queryHashes, queryMetrics);
+    const extras = insights.extras.get(row.id);
+    const metrics = extras?.metrics ?? emptyOnlineMetrics();
     const storedPv = Number(row.affected_pv ?? 0);
-    const pv = metrics.known && metrics.pv !== null ? metrics.pv : storedPv;
+    const pv = extras?.pv ?? storedPv;
+    const pvSource = extras?.pv_source ?? "stored";
     return {
       row,
       members,
@@ -372,12 +222,15 @@ export async function getCasesOverview(
       metrics,
       storedPv,
       pv,
-      pvSource: metrics.known ? "live" : "stored",
-      caseCount: members.length > 0 ? members.length : Number(row.case_count ?? 0),
+      pvSource,
+      caseCount:
+        extras?.resolved_case_count ??
+        (members.length > 0 ? members.length : Number(row.case_count ?? 0)),
       severity:
         row.severity_source === "human" && isValidSeverity(row.severity)
           ? (row.severity as OverviewSeverity)
           : severityOfMembers(members),
+      extras,
     };
   });
 
@@ -471,6 +324,13 @@ export async function getCasesOverview(
       linked_ruleset_version: entry.row.linked_ruleset_version,
       linked_experiment_id: entry.row.linked_experiment_id,
       updated_at: entry.row.updated_at,
+      ...(entry.extras?.stage ? { stage: entry.extras.stage } : {}),
+      ...(entry.extras?.offline_metrics
+        ? { offline_metrics: entry.extras.offline_metrics }
+        : {}),
+      ...(entry.extras?.attribution_meta
+        ? { attribution_meta: entry.extras.attribution_meta }
+        : {}),
     }));
 
   return {
