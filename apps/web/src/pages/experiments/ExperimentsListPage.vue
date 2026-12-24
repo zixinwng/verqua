@@ -18,7 +18,6 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { DataTableColumn, DataTableRow, StatusTone } from "../../ui-kit/types";
-import { formatTime } from "../../utils/format";
 import { joinWithSeparator } from "../../utils/separator";
 
 const { t } = useI18n();
@@ -72,20 +71,18 @@ const layerNames = computed(() => {
 
 const columns = computed<DataTableColumn[]>(() => [
   { key: "name", label: t("experiments.list.colName"), semantic: "name", width: "260px" },
-  { key: "status", label: t("experiments.list.colStatus"), semantic: "status", width: "112px" },
   {
-    key: "layer_name",
-    label: t("experiments.list.colLayer"),
-    semantic: "tag",
-    width: "168px",
-    ellipsis: true,
+    key: "status_guardrail",
+    label: t("ux.experiments.list.colStatusGuardrail"),
+    semantic: "status",
+    width: "176px",
   },
   {
-    key: "traffic",
-    label: t("experiments.list.colTraffic"),
-    semantic: "metric",
-    width: "152px",
-    mono: true,
+    key: "traffic_allocation",
+    label: t("ux.experiments.list.colTrafficAllocation"),
+    semantic: "tag",
+    width: "230px",
+    ellipsis: true,
   },
   {
     key: "policy_versions",
@@ -94,10 +91,10 @@ const columns = computed<DataTableColumn[]>(() => [
     width: "220px",
   },
   {
-    key: "running_days",
-    label: t("experiments.list.colRunningDays"),
-    semantic: "number",
-    width: "112px",
+    key: "runtime",
+    label: t("ux.experiments.list.colRuntime"),
+    semantic: "time",
+    width: "204px",
   },
   {
     key: "lift_preview",
@@ -106,22 +103,10 @@ const columns = computed<DataTableColumn[]>(() => [
     width: "220px",
   },
   {
-    key: "guardrail_health",
-    label: t("experiments.list.colGuardrailHealth"),
-    semantic: "status",
-    width: "120px",
-  },
-  {
     key: "decision",
     label: t("experiments.list.colDecision"),
     semantic: "status",
     width: "120px",
-  },
-  {
-    key: "created_at",
-    label: t("experiments.list.colCreatedAt"),
-    semantic: "time",
-    width: "172px",
   },
   {
     key: "actions",
@@ -131,6 +116,15 @@ const columns = computed<DataTableColumn[]>(() => [
     align: "right",
   },
 ]);
+
+function shortDate(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${month}-${day}`;
+}
 
 function formatTrafficRange(start: number, end: number): string {
   const pct = Number(((end - start) / 100).toFixed(2));
@@ -160,6 +154,14 @@ function fallbackPolicyVersions(item: Experiment): string[] {
   return versions;
 }
 
+function runtimeLabel(days: number | null | undefined, createdAt: unknown): string {
+  const date = shortDate(createdAt);
+  if (days === null || days === undefined) {
+    return t("ux.experiments.list.runtimeNotStarted", { date });
+  }
+  return t("ux.experiments.list.runtime", { days, date });
+}
+
 function toRows(items: Experiment[]): DataTableRow[] {
   const summaryMap = new Map(
     summariesState.data.value.map((summary) => [summary.experiment_id, summary]),
@@ -172,19 +174,18 @@ function toRows(items: Experiment[]): DataTableRow[] {
           ...summary.bound_policy_versions.pipeline_versions,
         ]
       : fallbackPolicyVersions(item);
+    const layerName = layerNames.value.get(item.layer_id) ?? item.layer_id ?? "—";
+    const traffic = formatTrafficRange(item.range_start, item.range_end);
     return {
       id: item.id,
       name: item.name ?? "—",
       status: item.status ?? "draft",
-      layer_id: item.layer_id,
-      layer_name: layerNames.value.get(item.layer_id) ?? item.layer_id ?? "—",
-      traffic: formatTrafficRange(item.range_start, item.range_end),
+      traffic_allocation: joinWithSeparator([layerName, traffic]),
       policy_versions: policyVersions,
-      running_days: summary?.running_days ?? null,
+      runtime: runtimeLabel(summary?.running_days, item.created_at),
       lift_preview: summary?.lift_preview ?? null,
       guardrail_health: summary?.guardrail_health ?? null,
       decision: item.decision ?? "",
-      created_at: item.created_at,
     };
   });
 }
@@ -341,8 +342,15 @@ onMounted(async () => {
           {{ row.name }}
         </RouterLink>
       </template>
-      <template #cell-status="{ value }">
-        <StatusBadge :label="statusLabel(value)" :tone="statusTone(value)" />
+      <template #cell-status_guardrail="{ row }">
+        <div class="sl-inline experiments-status-badges">
+          <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+          <StatusBadge
+            v-if="row.guardrail_health"
+            :label="guardrailHealthLabel(row.guardrail_health)"
+            :tone="guardrailHealthTone(row.guardrail_health)"
+          />
+        </div>
       </template>
       <template #cell-policy_versions="{ value }">
         <div v-if="Array.isArray(value) && value.length > 0" class="sl-inline experiments-policy-badges">
@@ -355,24 +363,10 @@ onMounted(async () => {
         </div>
         <span v-else>—</span>
       </template>
-      <template #cell-running_days="{ value }">
-        <span v-if="value !== null && value !== undefined">
-          {{ t("experiments.list.runningDays", { days: value }) }}
-        </span>
-        <span v-else>—</span>
-      </template>
       <template #cell-lift_preview="{ value, row }">
         <span :data-test="`experiment-lift-preview-${row.id}`">
           {{ formatLiftPreviewValue(value) }}
         </span>
-      </template>
-      <template #cell-guardrail_health="{ value }">
-        <StatusBadge
-          v-if="value"
-          :label="guardrailHealthLabel(value)"
-          :tone="guardrailHealthTone(value)"
-        />
-        <span v-else>—</span>
       </template>
       <template #cell-decision="{ value }">
         <StatusBadge
@@ -382,7 +376,6 @@ onMounted(async () => {
         />
         <span v-else>—</span>
       </template>
-      <template #cell-created_at="{ value }">{{ formatTime(value) }}</template>
       <template #cell-actions="{ row }">
         <div class="sl-inline experiments-actions">
           <AppButton
@@ -421,6 +414,12 @@ onMounted(async () => {
 
 .experiments-policy-badges {
   flex-wrap: wrap;
+}
+
+.experiments-status-badges {
+  flex-wrap: nowrap;
+  gap: 6px;
+  justify-content: flex-start;
 }
 
 .experiments-actions {

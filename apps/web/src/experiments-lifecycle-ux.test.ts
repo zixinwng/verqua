@@ -137,6 +137,11 @@ describe("experiments lifecycle UX", () => {
     );
     await flushPromises();
 
+    const dialogBody = wrapper.find('[data-test="experiment-new-dialog"]');
+    expect(dialogBody.exists()).toBe(true);
+    expect(dialogBody.element.closest(".el-dialog")?.getAttribute("style") ?? "").toContain(
+      "820px",
+    );
     expect((field(wrapper, "experiment-ruleset-version").element as HTMLInputElement).value).toBe(
       "rp-main-v1",
     );
@@ -182,6 +187,21 @@ describe("experiments lifecycle UX", () => {
     );
 
     await setField(wrapper, "experiment-name", "生命周期实验");
+    await click(wrapper, "experiment-mode-manual");
+    expect(
+      (wrapper.find('[data-test="experiment-wizard-panel-1"]').element as HTMLElement).style
+        .display,
+    ).not.toBe("none");
+    await click(wrapper, "experiment-wizard-next");
+    expect(
+      (wrapper.find('[data-test="experiment-wizard-panel-2"]').element as HTMLElement).style
+        .display,
+    ).not.toBe("none");
+    await click(wrapper, "experiment-wizard-next");
+    expect(
+      (wrapper.find('[data-test="experiment-wizard-panel-3"]').element as HTMLElement).style
+        .display,
+    ).not.toBe("none");
     await setField(wrapper, "experiment-guardrail-p95-latency-max", "500");
     await setField(wrapper, "experiment-guardrail-ctr-drop-pct", "10");
     await setField(wrapper, "experiment-guardrail-error-rate-pct", "2");
@@ -246,6 +266,8 @@ describe("experiments lifecycle UX", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/experiments/new");
     await flushPromises();
+    await click(wrapper, "experiment-mode-manual");
+    await click(wrapper, "experiment-wizard-step-3");
     await setField(wrapper, "experiment-name", "冲突实验");
     await click(wrapper, "experiment-create-button");
     await flushPromises();
@@ -741,12 +763,23 @@ describe("experiments lifecycle UX", () => {
     await flushPromises();
     const text = wrapper.text();
     expect(text).toContain("50% (0-5000)");
+    expect(text).toContain("默认实验层 · 50% (0-5000)");
     expect(text).toContain("rp-main-v1");
     expect(text).toContain("pl-alt-v2");
     expect(text).toContain("3 天");
+    expect(text).toContain("12-15 创建");
     expect(text).toContain("+50.00%");
     expect(text).toContain("显著正向");
     expect(text).toContain("严重");
+    const headers = wrapper.find('[data-test="experiments-list-table"]').findAll("thead th");
+    expect(headers).toHaveLength(8);
+    expect(headers[1].text()).toBe("状态与护栏");
+    expect(headers[2].text()).toBe("流量分配");
+    expect(headers[4].text()).toBe("运行时长");
+    const statusCell = wrapper.find('[data-test="data-row-exp-1"] td:nth-child(2)');
+    expect(statusCell.text()).toContain("运行中");
+    expect(statusCell.text()).toContain("严重");
+    expect(wrapper.find('[data-test="experiments-layer-filter"]').exists()).toBe(true);
   });
 
   it("filters guardrail alerts, acknowledges them and pauses linked experiments from a centered dialog", async () => {
