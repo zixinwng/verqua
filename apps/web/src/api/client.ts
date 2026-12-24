@@ -89,6 +89,13 @@ import type {
   QuerySetItem,
   QuerySetKind,
   WorkbenchDiagnosis,
+  CreatedIngestKeyResult,
+  IngestKeyDto,
+  MetricGranularity,
+  QueryMetricsResult,
+  TelemetryChangeRequestResult,
+  TelemetrySourceDto,
+  TelemetrySyncRunDto,
 } from "./types";
 
 export * from "./types";
@@ -1557,6 +1564,117 @@ export const rulesApi = {
   },
   getActiveDeliveryBlocklist() {
     return apiRequest<RuleBlocklistEnvelope>("/api/rules/delivery/blocklist/active");
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Telemetry API                                                       */
+/* ------------------------------------------------------------------ */
+
+export const telemetryApi = {
+  async listIngestKeys(query: { project_id?: string } = {}) {
+    return unwrapItems<IngestKeyDto>(
+      await apiRequest("/api/telemetry/ingest-keys", { query }),
+    );
+  },
+  createIngestKey(body: { project_id: string; name: string }) {
+    return apiRequest<CreatedIngestKeyResult>("/api/telemetry/ingest-keys", {
+      method: "POST",
+      body,
+    });
+  },
+  revokeIngestKey(id: string) {
+    return apiRequest<IngestKeyDto>(`/api/telemetry/ingest-keys/${seg(id)}`, {
+      method: "DELETE",
+    });
+  },
+  async listSources(query: { project_id?: string } = {}) {
+    return unwrapItems<TelemetrySourceDto>(
+      await apiRequest("/api/telemetry/sources", { query }),
+    );
+  },
+  getSource(id: string) {
+    return apiRequest<TelemetrySourceDto>(`/api/telemetry/sources/${seg(id)}`);
+  },
+  createSource(body: {
+    project_id: string;
+    name: string;
+    kind: string;
+    config: Record<string, unknown>;
+    secrets?: Record<string, unknown> | null;
+  }) {
+    return apiRequest<TelemetrySourceDto>("/api/telemetry/sources", {
+      method: "POST",
+      body,
+    });
+  },
+  updateSource(
+    id: string,
+    body: {
+      name?: string;
+      config?: Record<string, unknown>;
+      secrets?: Record<string, unknown> | null;
+    },
+  ) {
+    return apiRequest<TelemetrySourceDto>(`/api/telemetry/sources/${seg(id)}`, {
+      method: "PATCH",
+      body,
+    });
+  },
+  deleteSource(id: string) {
+    return apiRequest<{ id: string; deleted: boolean }>(
+      `/api/telemetry/sources/${seg(id)}`,
+      { method: "DELETE" },
+    );
+  },
+  async listSyncRuns(id: string) {
+    return unwrapItems<TelemetrySyncRunDto>(
+      await apiRequest(`/api/telemetry/sources/${seg(id)}/sync-runs`),
+    );
+  },
+  activateSource(id: string) {
+    return apiRequest<TelemetryChangeRequestResult>(
+      `/api/telemetry/sources/${seg(id)}/activate`,
+      { method: "POST", body: {} },
+    );
+  },
+  proposeSourceUpdate(
+    id: string,
+    body: {
+      name?: string;
+      config?: Record<string, unknown>;
+      secrets?: Record<string, unknown> | null;
+    },
+  ) {
+    return apiRequest<TelemetryChangeRequestResult>(
+      `/api/telemetry/sources/${seg(id)}/update`,
+      { method: "POST", body },
+    );
+  },
+  disableSource(id: string) {
+    return apiRequest<TelemetryChangeRequestResult>(
+      `/api/telemetry/sources/${seg(id)}/disable`,
+      { method: "POST", body: {} },
+    );
+  },
+  syncSource(
+    id: string,
+    body: { from: string; to: string; granularity: MetricGranularity },
+  ) {
+    return apiRequest<TelemetryChangeRequestResult>(
+      `/api/telemetry/sources/${seg(id)}/sync`,
+      { method: "POST", body },
+    );
+  },
+  getQueryMetrics(query: {
+    project_id: string;
+    query?: string;
+    query_hash?: string;
+    from: string;
+    to: string;
+    granularity: MetricGranularity;
+  }) {
+    return apiRequest<QueryMetricsResult>("/api/telemetry/metrics/queries", { query });
   },
 };
 

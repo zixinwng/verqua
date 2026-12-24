@@ -2030,3 +2030,95 @@ export interface BlocklistImpactResult {
   estimated_daily_pv: number;
   sample_queries: string[];
 }
+
+/* ------------------------------------------------------------------ */
+/* Telemetry                                                           */
+/* ------------------------------------------------------------------ */
+
+export interface IngestKeyDto {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  key_prefix: string;
+  created_by: string | null;
+  created_at: string;
+  revoked_at: string | null;
+}
+
+export interface CreatedIngestKeyResult {
+  key: string;
+  item: IngestKeyDto;
+}
+
+export type TelemetrySourceStatus = "draft" | "active" | "disabled";
+
+export interface TelemetrySourceDto {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  kind: string;
+  config: Record<string, unknown>;
+  has_secret: boolean;
+  status: TelemetrySourceStatus;
+  watermark: string | null;
+  last_sync_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TelemetrySyncRunDto {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  source_id: string;
+  change_request_id: string | null;
+  status: string;
+  window_from: string;
+  window_to: string;
+  granularity: MetricGranularity;
+  rows_upserted: number;
+  watermark: string | null;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface TelemetryChangeRequestResult {
+  change_request: ChangeRequest;
+}
+
+export type MetricGranularity = "hour" | "day";
+
+export interface QueryMetricsBucket {
+  bucket_start: string;
+  pv: number;
+  zero_result_count: number;
+  clicks: number;
+  conversions: number;
+  ctr: number;
+  cvr: number;
+  zero_result_rate: number;
+  source: string;
+  updated_at: string;
+}
+
+export interface QueryMetricsProvenance {
+  sources: string[];
+  updated_at: string | null;
+}
+
+export interface QueryMetricsItem {
+  query_hash: string;
+  query: string | null;
+  granularity: MetricGranularity;
+  known: boolean;
+  buckets: QueryMetricsBucket[];
+  provenance: QueryMetricsProvenance;
+}
+
+export interface QueryMetricsResult {
+  items: QueryMetricsItem[];
+}
