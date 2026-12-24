@@ -24,6 +24,7 @@ import {
   TOP_NAV,
   buildSidebarSections,
   canAccessAdmin,
+  canAccessArbitration,
   getLoopGuidance,
   isTopNavActive,
   resolveArea,
@@ -66,10 +67,28 @@ const visibleTopNav = computed(() =>
 const activeArea = computed(() => resolveArea(route.path));
 
 const workbenchBadge = ref(0);
+const pendingTasksBadge = ref(0);
+const pendingArbitrationsBadge = ref(0);
+const workbenchCanArbitrate = ref<boolean | null>(null);
+const canArbitrate = computed(
+  () =>
+    canAccessArbitration(
+      auth.role,
+      auth.projectRoles,
+      projectStore.activeProjectId || undefined,
+    ) || workbenchCanArbitrate.value === true,
+);
 const navSections = computed(() =>
-  buildSidebarSections(activeArea.value, (key) => t(key), {
-    evalWorkbench: workbenchBadge.value,
-  }),
+  buildSidebarSections(
+    activeArea.value,
+    (key) => t(key),
+    {
+      evalWorkbench: workbenchBadge.value,
+      evalTasks: pendingTasksBadge.value,
+      evalArbitration: pendingArbitrationsBadge.value,
+    },
+    { canArbitrate: canArbitrate.value },
+  ),
 );
 
 async function refreshWorkbenchBadge() {
@@ -79,14 +98,25 @@ async function refreshWorkbenchBadge() {
     !tenant.isModuleEnabled("eval")
   ) {
     workbenchBadge.value = 0;
+    pendingTasksBadge.value = 0;
+    pendingArbitrationsBadge.value = 0;
+    workbenchCanArbitrate.value = null;
     return;
   }
   try {
     const summary = await evalApi.getWorkbenchSummary(projectStore.activeProjectId);
     const total = Number(summary?.total_pending ?? 0);
     workbenchBadge.value = Number.isFinite(total) ? total : 0;
+    const tasks = Number(summary?.pending_tasks ?? 0);
+    const arbitrations = Number(summary?.pending_arbitrations ?? 0);
+    pendingTasksBadge.value = Number.isFinite(tasks) ? tasks : 0;
+    pendingArbitrationsBadge.value = Number.isFinite(arbitrations) ? arbitrations : 0;
+    workbenchCanArbitrate.value =
+      typeof summary?.can_arbitrate === "boolean" ? summary.can_arbitrate : null;
   } catch {
     workbenchBadge.value = 0;
+    pendingTasksBadge.value = 0;
+    pendingArbitrationsBadge.value = 0;
   }
 }
 

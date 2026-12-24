@@ -206,6 +206,13 @@ const comparisonTargetLabel = computed(() => {
       version: target.ruleset_version,
     });
   }
+  if (target.type === "combined") {
+    return t("ux.eval.comparison.summaryCombined", {
+      rulesetVersion: target.ruleset_version,
+      profile: target.pipeline.profile,
+      pipelineVersion: target.pipeline.version,
+    });
+  }
   return t("eval.roundDetail.comparisonPipeline", {
     profile: target.profile,
     version: target.version,

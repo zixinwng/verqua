@@ -13,6 +13,8 @@ export * from "./judge-prompt.js";
 export * from "./telemetry-query-sets.js";
 export * from "./queries.js";
 export * from "./sampling.js";
+export * from "./query-set-profile.js";
+export * from "./standard-bank.js";
 export * from "./gold-labels.js";
 export * from "./calibration.js";
 export * from "./exam.js";

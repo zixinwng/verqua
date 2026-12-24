@@ -24,10 +24,18 @@ import {
   platformApi,
   rulesApi,
   type EligibleOptionsResponse,
+  type EvalComparisonTarget,
   type LlmProvider,
   type QuerySet,
   type QuerySetDetailResponse,
 } from "../../api/client";
+import {
+  buildLocalQuerySetProfile,
+  evalUxApi,
+  isQuerySetProfile,
+  type QuerySetProfile,
+  type QuerySetProfileStratumKey,
+} from "../../api/ux/eval";
 import TelemetryQuerySetDialog from "./TelemetryQuerySetDialog.vue";
 import { useProjectStore } from "../../stores/project";
 import { parseQueryBatch } from "../../utils/evalMetrics";
@@ -59,6 +67,16 @@ const projectStore = useProjectStore();
 
 const MODES = ["llm_cascade", "llm_panel", "llm_human", "human"] as const;
 const STEP_KEYS = ["stepBasic", "stepMode", "stepReview"] as const;
+const MODE_ESTIMATES: Record<
+  (typeof MODES)[number],
+  { minutesPerQuery: number; cost: "low" | "medium" | "high" }
+> = {
+  llm_cascade: { minutesPerQuery: 0.06, cost: "low" },
+  llm_panel: { minutesPerQuery: 0.15, cost: "medium" },
+  llm_human: { minutesPerQuery: 0.25, cost: "high" },
+  human: { minutesPerQuery: 0.5, cost: "high" },
+};
+const LARGE_QUERY_SET_THRESHOLD = 500;
 
 const visible = computed({
   get: () => props.modelValue,
@@ -88,9 +106,9 @@ const importFileInput = ref<HTMLInputElement | null>(null);
 const telemetryVisible = ref(false);
 const clusterTitle = ref("");
 const eligibleOptions = ref<EligibleOptionsResponse>({ pipelines: [], rulesets: [] });
-const comparisonType = ref<"none" | "ruleset" | "pipeline">("none");
 const comparisonRulesetVersion = ref("");
 const comparisonPipelineKey = ref("");
+const querySetProfile = ref<QuerySetProfile | null>(null);
 
 const parseResult = computed<{ queries: ReturnType<typeof parseQueryBatch>; error: boolean }>(() => {
   try {
@@ -121,22 +139,73 @@ const comparisonPipelineOptions = computed(() =>
   })),
 );
 
-const comparisonSummary = computed(() => {
-  if (sourceMode.value !== "connector" || comparisonType.value === "none") return "";
-  if (comparisonType.value === "ruleset") {
-    return comparisonRulesetVersion.value
-      ? t("eval.roundWizard.comparisonSummaryRuleset", {
-          version: comparisonRulesetVersion.value,
-        })
-      : "";
+const selectedRulesetVersion = computed(() => (comparisonRulesetVersion.value ?? "").trim());
+const selectedPipelineKey = computed(() => (comparisonPipelineKey.value ?? "").trim());
+const comparisonJoint = computed(
+  () => Boolean(selectedRulesetVersion.value) && Boolean(selectedPipelineKey.value),
+);
+
+function buildComparisonTarget(): EvalComparisonTarget | undefined {
+  if (sourceMode.value !== "connector") return undefined;
+  const rulesetVersion = selectedRulesetVersion.value;
+  const pipelineKey = selectedPipelineKey.value;
+  if (!rulesetVersion && !pipelineKey) return undefined;
+  let rulesetPart: { ruleset_id?: string; ruleset_version: string } | null = null;
+  if (rulesetVersion) {
+    const matched = eligibleOptions.value.rulesets.find(
+      (entry) => entry.ruleset_version === rulesetVersion,
+    );
+    rulesetPart = {
+      ...(matched?.ruleset_id ? { ruleset_id: matched.ruleset_id } : {}),
+      ruleset_version: rulesetVersion,
+    };
   }
-  if (!comparisonPipelineKey.value) return "";
-  const [profile, version] = comparisonPipelineKey.value.split("::");
-  return t("eval.roundWizard.comparisonSummaryPipeline", {
-    profile: profile ?? "",
-    version: version ?? "",
+  let pipelinePart: { profile: string; version: string; profile_id?: string } | null = null;
+  if (pipelineKey) {
+    const [profile, version] = pipelineKey.split("::");
+    const matched = eligibleOptions.value.pipelines.find(
+      (entry) => `${entry.slug}::${entry.version}` === pipelineKey,
+    );
+    if (profile && version) {
+      pipelinePart = {
+        profile,
+        version,
+        ...(matched?.profile_id ? { profile_id: matched.profile_id } : {}),
+      };
+    }
+  }
+  if (rulesetPart && pipelinePart) {
+    return { type: "combined", ...rulesetPart, pipeline: pipelinePart };
+  }
+  if (rulesetPart) return { type: "ruleset", ...rulesetPart };
+  if (pipelinePart) return { type: "pipeline", ...pipelinePart };
+  return undefined;
+}
+
+const comparisonSummary = computed(() => {
+  const target = buildComparisonTarget();
+  if (!target) return "";
+  if (target.type === "combined") {
+    return t("ux.eval.comparison.summaryCombined", {
+      rulesetVersion: target.ruleset_version,
+      profile: target.pipeline.profile,
+      pipelineVersion: target.pipeline.version,
+    });
+  }
+  if (target.type === "ruleset") {
+    return t("ux.eval.comparison.summaryRuleset", { version: target.ruleset_version });
+  }
+  return t("ux.eval.comparison.summaryPipeline", {
+    profile: target.profile,
+    version: target.version,
   });
 });
+
+const envLabel = computed(() =>
+  env.value === "primary"
+    ? t("ux.eval.comparison.envPrimary")
+    : t("ux.eval.comparison.envStaging"),
+);
 
 const effectiveQueryCount = computed(() => {
   if (queryInputTab.value === "query_set" && selectedQuerySetDetail.value) {
@@ -144,6 +213,66 @@ const effectiveQueryCount = computed(() => {
   }
   return parseResult.value.queries.length;
 });
+
+const querySetProfileView = computed<QuerySetProfile | null>(() => {
+  if (queryInputTab.value !== "query_set") return null;
+  if (!selectedQuerySetDetail.value) return null;
+  if (querySetProfile.value) return querySetProfile.value;
+  return buildLocalQuerySetProfile(
+    selectedQuerySetDetail.value.item.id,
+    selectedQuerySetDetail.value.items,
+  );
+});
+
+const profileHasMissingFields = computed(() => {
+  const missing = querySetProfileView.value?.missing;
+  if (!missing) return false;
+  return missing.pv + missing.category + missing.stratum + missing.query_type > 0;
+});
+
+const visibleStrata = computed(() =>
+  (querySetProfileView.value?.strata ?? []).filter((entry) => entry.count > 0),
+);
+
+const profileSampleStrata = computed(() =>
+  (querySetProfileView.value?.strata ?? []).filter((entry) => entry.samples.length > 0),
+);
+
+const modeEstimate = computed(() => {
+  const count = querySetProfileView.value?.total_queries ?? 0;
+  const config = MODE_ESTIMATES[mode.value];
+  const minutes = Math.max(1, Math.round(count * config.minutesPerQuery));
+  const duration =
+    minutes >= 60
+      ? t("ux.eval.profile.durationHours", { hours: (minutes / 60).toFixed(1) })
+      : t("ux.eval.profile.durationMinutes", { minutes });
+  return { minutes, duration, cost: config.cost, count };
+});
+
+const isLargeQuerySet = computed(
+  () => (querySetProfileView.value?.total_queries ?? 0) > LARGE_QUERY_SET_THRESHOLD,
+);
+
+function formatPercent(ratio: number): string {
+  return `${(ratio * 100).toFixed(1)}%`;
+}
+
+function formatNumber(value: number): string {
+  return new Intl.NumberFormat("en-US").format(value);
+}
+
+function stratumLabel(key: QuerySetProfileStratumKey): string {
+  return t(`ux.eval.profile.strata.${key}`);
+}
+
+function queryTypeLabel(key: string): string {
+  const known = ["brand", "category", "attribute", "scenario", "unknown"].includes(key);
+  return known ? t(`ux.eval.profile.types.${key}`) : key;
+}
+
+function categoryLabel(key: string): string {
+  return key === "uncategorized" ? t("ux.eval.profile.uncategorized") : key;
+}
 
 const effectivePreviewQueries = computed(() => {
   if (queryInputTab.value === "query_set" && selectedQuerySetDetail.value) {
@@ -203,15 +332,30 @@ async function applyQuerySet() {
   const id = selectedQuerySetId.value;
   if (!id) {
     selectedQuerySetDetail.value = null;
+    querySetProfile.value = null;
     return;
   }
   querySetLoading.value = true;
+  querySetProfile.value = null;
   try {
     const detail = await platformApi.getQuerySet(id);
     selectedQuerySetDetail.value = detail;
     if (!name.value.trim()) name.value = detail.item.name;
+    if (projectId.value) {
+      try {
+        const profile = await evalUxApi.getQuerySetProfile(projectId.value, id);
+        querySetProfile.value = isQuerySetProfile(profile)
+          ? profile
+          : buildLocalQuerySetProfile(id, detail.items);
+      } catch {
+        querySetProfile.value = buildLocalQuerySetProfile(id, detail.items);
+      }
+    } else {
+      querySetProfile.value = buildLocalQuerySetProfile(id, detail.items);
+    }
   } catch {
     selectedQuerySetDetail.value = null;
+    querySetProfile.value = null;
     error.value = t("eval.roundWizard.parseError");
   } finally {
     querySetLoading.value = false;
@@ -273,7 +417,7 @@ function resetForm() {
   topK.value = 10;
   selectedQuerySetId.value = "";
   selectedQuerySetDetail.value = null;
-  comparisonType.value = "none";
+  querySetProfile.value = null;
   comparisonRulesetVersion.value = "";
   comparisonPipelineKey.value = "";
   clusterTitle.value = "";
@@ -314,7 +458,6 @@ watch(projectId, () => {
 
 watch(sourceMode, (mode) => {
   if (mode !== "connector") {
-    comparisonType.value = "none";
     comparisonRulesetVersion.value = "";
     comparisonPipelineKey.value = "";
   }
@@ -380,37 +523,7 @@ async function submit() {
     const config: Record<string, unknown> = {};
     if (llmProviderId.value) config.llm_config_id = llmProviderId.value;
     const useQuerySet = queryInputTab.value === "query_set" && Boolean(selectedQuerySetId.value);
-    let comparisonTarget:
-      | { type: "ruleset"; ruleset_id?: string; ruleset_version: string }
-      | { type: "pipeline"; profile: string; version: string; profile_id?: string }
-      | undefined;
-    if (sourceMode.value === "connector" && comparisonType.value === "ruleset" && comparisonRulesetVersion.value) {
-      const matched = eligibleOptions.value.rulesets.find(
-        (entry) => entry.ruleset_version === comparisonRulesetVersion.value,
-      );
-      comparisonTarget = {
-        type: "ruleset",
-        ...(matched?.ruleset_id ? { ruleset_id: matched.ruleset_id } : {}),
-        ruleset_version: comparisonRulesetVersion.value,
-      };
-    } else if (
-      sourceMode.value === "connector" &&
-      comparisonType.value === "pipeline" &&
-      comparisonPipelineKey.value
-    ) {
-      const [profile, version] = comparisonPipelineKey.value.split("::");
-      const matched = eligibleOptions.value.pipelines.find(
-        (entry) => `${entry.slug}::${entry.version}` === comparisonPipelineKey.value,
-      );
-      if (profile && version) {
-        comparisonTarget = {
-          type: "pipeline",
-          profile,
-          version,
-          ...(matched?.profile_id ? { profile_id: matched.profile_id } : {}),
-        };
-      }
-    }
+    const comparisonTarget = buildComparisonTarget();
     const detail = await evalApi.createRound(projectId.value, {
       name: name.value.trim(),
       mode: mode.value,
@@ -542,22 +655,158 @@ async function submit() {
                   <strong>{{ selectedQuerySetDetail.item.name }}</strong>
                   <ElTag size="small" type="info">
                     {{
-                      t("eval.roundsExt.wizardQuerySetPreview", {
-                        count: selectedQuerySetDetail.items.length,
+                      t("ux.eval.profile.badgeCount", {
+                        count: querySetProfileView?.total_queries ?? selectedQuerySetDetail.items.length,
                         method: t(`eval.querySetsExt.methods.${selectedQuerySetDetail.item.method ?? 'manual'}`),
                       })
                     }}
                   </ElTag>
                 </div>
-                <div class="rw-chip-list">
-                  <ElTag
-                    v-for="item in selectedQuerySetDetail.items.slice(0, 8)"
-                    :key="item.id"
-                    size="small"
-                    type="info"
+                <div
+                  v-if="querySetProfileView"
+                  class="rw-profile"
+                  data-test="wizard-qs-profile"
+                >
+                  <div class="rw-profile-stats">
+                    <div class="rw-profile-stat" data-test="qs-profile-total">
+                      <span class="rw-profile-stat__label">{{ t("ux.eval.profile.totalQueries") }}</span>
+                      <span class="rw-profile-stat__value">{{ formatNumber(querySetProfileView.total_queries) }}</span>
+                    </div>
+                    <div class="rw-profile-stat" data-test="qs-profile-pv">
+                      <span class="rw-profile-stat__label">{{ t("ux.eval.profile.totalDailyPv") }}</span>
+                      <span class="rw-profile-stat__value">{{ formatNumber(querySetProfileView.total_daily_pv) }}</span>
+                    </div>
+                    <div class="rw-profile-stat" data-test="qs-profile-share">
+                      <span class="rw-profile-stat__label">{{ t("ux.eval.profile.trafficShare") }}</span>
+                      <span class="rw-profile-stat__value">
+                        {{
+                          querySetProfileView.traffic_share === null
+                            ? "—"
+                            : formatPercent(querySetProfileView.traffic_share)
+                        }}
+                      </span>
+                    </div>
+                    <div class="rw-profile-stat" data-test="qs-profile-coverage">
+                      <span class="rw-profile-stat__label">{{ t("ux.eval.profile.pvCoverage") }}</span>
+                      <span class="rw-profile-stat__value">
+                        {{ formatPercent(querySetProfileView.pv_coverage_ratio) }}
+                      </span>
+                      <span class="rw-profile-stat__hint">
+                        {{
+                          t("ux.eval.profile.pvCoverageValue", {
+                            known: querySetProfileView.pv_known_count,
+                            total: querySetProfileView.total_queries,
+                          })
+                        }}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div
+                    v-if="isLargeQuerySet"
+                    class="rw-profile-warning"
+                    role="status"
+                    data-test="qs-profile-large-warning"
                   >
-                    {{ item.query }}
-                  </ElTag>
+                    {{
+                      t("ux.eval.profile.largeWarning", {
+                        count: querySetProfileView.total_queries,
+                        mode: modeLabel(mode),
+                        duration: modeEstimate.duration,
+                        cost: t(`ux.eval.profile.cost.${modeEstimate.cost}`),
+                      })
+                    }}
+                  </div>
+
+                  <div class="rw-profile-block" data-test="qs-profile-strata">
+                    <span class="rw-profile-label">{{ t("ux.eval.profile.strataTitle") }}</span>
+                    <div class="rw-profile-bar" aria-hidden="true">
+                      <span
+                        v-for="stratum in visibleStrata"
+                        :key="stratum.key"
+                        class="rw-profile-seg"
+                        :class="`is-${stratum.key}`"
+                        :style="{ width: `${Math.max(stratum.ratio * 100, 2)}%` }"
+                      />
+                    </div>
+                    <div class="rw-profile-legend">
+                      <span
+                        v-for="stratum in visibleStrata"
+                        :key="stratum.key"
+                        class="rw-profile-legend__item"
+                      >
+                        {{ stratumLabel(stratum.key) }}
+                        {{ formatPercent(stratum.ratio) }}（{{ stratum.count }}）
+                      </span>
+                    </div>
+                  </div>
+
+                  <div class="rw-profile-two-col">
+                    <div class="rw-profile-block" data-test="qs-profile-categories">
+                      <span class="rw-profile-label">{{ t("ux.eval.profile.categoryTitle") }}</span>
+                      <span
+                        v-if="querySetProfileView.categories.length === 0"
+                        class="sl-field__hint"
+                      >
+                        {{ t("ux.eval.profile.categoryEmpty") }}
+                      </span>
+                      <div
+                        v-for="bucket in querySetProfileView.categories"
+                        :key="bucket.key"
+                        class="rw-profile-row"
+                      >
+                        <span class="rw-profile-row__name">{{ categoryLabel(bucket.key) }}</span>
+                        <span class="rw-profile-row__value">
+                          {{ formatPercent(bucket.ratio) }}（{{ bucket.count }}）
+                        </span>
+                      </div>
+                    </div>
+                    <div class="rw-profile-block" data-test="qs-profile-types">
+                      <span class="rw-profile-label">{{ t("ux.eval.profile.typeTitle") }}</span>
+                      <div
+                        v-for="bucket in querySetProfileView.query_types"
+                        :key="bucket.key"
+                        class="rw-profile-row"
+                      >
+                        <span class="rw-profile-row__name">{{ queryTypeLabel(bucket.key) }}</span>
+                        <span class="rw-profile-row__value">
+                          {{ formatPercent(bucket.ratio) }}（{{ bucket.count }}）
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="rw-profile-block" data-test="qs-profile-samples">
+                    <span class="rw-profile-label">{{ t("ux.eval.profile.samplesTitle") }}</span>
+                    <span v-if="profileSampleStrata.length === 0" class="sl-field__hint">
+                      {{ t("ux.eval.profile.samplesEmpty") }}
+                    </span>
+                    <div
+                      v-for="stratum in profileSampleStrata"
+                      :key="stratum.key"
+                      class="rw-profile-sample-row"
+                    >
+                      <span class="rw-profile-sample-key">{{ stratumLabel(stratum.key) }}</span>
+                      <div class="rw-chip-list">
+                        <ElTag
+                          v-for="sample in stratum.samples"
+                          :key="sample"
+                          size="small"
+                          type="info"
+                        >
+                          {{ sample }}
+                        </ElTag>
+                      </div>
+                    </div>
+                  </div>
+
+                  <span
+                    v-if="profileHasMissingFields"
+                    class="sl-field__hint"
+                    data-test="qs-profile-missing-hint"
+                  >
+                    {{ t("ux.eval.profile.missingHint") }}
+                  </span>
                 </div>
               </div>
             </div>
@@ -649,53 +898,67 @@ async function submit() {
           data-test="wizard-comparison-section"
         >
           <div>
-            <h3 class="sl-card__title">{{ t("eval.roundWizard.comparisonTitle") }}</h3>
-            <p class="sl-card__description">{{ t("eval.roundWizard.comparisonHint") }}</p>
+            <h3 class="sl-card__title">{{ t("ux.eval.comparison.title") }}</h3>
+            <p class="sl-card__description">{{ t("ux.eval.comparison.hint") }}</p>
           </div>
-          <ElRadioGroup v-model="comparisonType" data-test="wizard-comparison-type">
-            <ElRadioButton value="none">{{ t("eval.roundWizard.comparisonNone") }}</ElRadioButton>
-            <ElRadioButton value="ruleset">{{ t("eval.roundWizard.comparisonRuleset") }}</ElRadioButton>
-            <ElRadioButton value="pipeline">{{ t("eval.roundWizard.comparisonPipeline") }}</ElRadioButton>
-          </ElRadioGroup>
-          <div v-if="comparisonType === 'ruleset'" class="sl-field">
-            <span class="sl-field__label">{{ t("eval.roundWizard.comparisonRulesetLabel") }}</span>
-            <ElSelect
-              v-model="comparisonRulesetVersion"
-              filterable
-              :placeholder="t('eval.roundWizard.comparisonRulesetPlaceholder')"
-              style="width: 100%"
-              data-test="wizard-comparison-ruleset"
-            >
-              <ElOption
-                v-for="opt in comparisonRulesetOptions"
-                :key="opt.value"
-                :value="opt.value"
-                :label="opt.label"
-              />
-            </ElSelect>
-            <span v-if="comparisonRulesetOptions.length === 0" class="sl-field__hint">
-              {{ t("eval.roundWizard.comparisonNoOptions") }}
+          <div class="rw-baseline-box" data-test="wizard-comparison-baseline">
+            <strong>{{ t("ux.eval.comparison.baselineTitle") }}</strong>
+            <span class="sl-field__hint">
+              {{ t("ux.eval.comparison.baselineDesc", { env: envLabel }) }}
             </span>
           </div>
-          <div v-if="comparisonType === 'pipeline'" class="sl-field">
-            <span class="sl-field__label">{{ t("eval.roundWizard.comparisonPipelineLabel") }}</span>
-            <ElSelect
-              v-model="comparisonPipelineKey"
-              filterable
-              :placeholder="t('eval.roundWizard.comparisonPipelinePlaceholder')"
-              style="width: 100%"
-              data-test="wizard-comparison-pipeline"
-            >
-              <ElOption
-                v-for="opt in comparisonPipelineOptions"
-                :key="opt.value"
-                :value="opt.value"
-                :label="opt.label"
-              />
-            </ElSelect>
-            <span v-if="comparisonPipelineOptions.length === 0" class="sl-field__hint">
-              {{ t("eval.roundWizard.comparisonNoOptions") }}
-            </span>
+          <div class="rw-two-col">
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("ux.eval.comparison.rulesetLabel") }}</span>
+              <ElSelect
+                v-model="comparisonRulesetVersion"
+                clearable
+                filterable
+                :placeholder="t('ux.eval.comparison.rulesetPlaceholder')"
+                style="width: 100%"
+                data-test="wizard-comparison-ruleset"
+              >
+                <ElOption
+                  v-for="opt in comparisonRulesetOptions"
+                  :key="opt.value"
+                  :value="opt.value"
+                  :label="opt.label"
+                />
+              </ElSelect>
+              <span v-if="comparisonRulesetOptions.length === 0" class="sl-field__hint">
+                {{ t("ux.eval.comparison.rulesetNoOptions") }}
+              </span>
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("ux.eval.comparison.pipelineLabel") }}</span>
+              <ElSelect
+                v-model="comparisonPipelineKey"
+                clearable
+                filterable
+                :placeholder="t('ux.eval.comparison.pipelinePlaceholder')"
+                style="width: 100%"
+                data-test="wizard-comparison-pipeline"
+              >
+                <ElOption
+                  v-for="opt in comparisonPipelineOptions"
+                  :key="opt.value"
+                  :value="opt.value"
+                  :label="opt.label"
+                />
+              </ElSelect>
+              <span v-if="comparisonPipelineOptions.length === 0" class="sl-field__hint">
+                {{ t("ux.eval.comparison.pipelineNoOptions") }}
+              </span>
+            </div>
+          </div>
+          <div
+            v-if="comparisonJoint"
+            class="rw-comparison-joint"
+            role="status"
+            data-test="wizard-comparison-joint-hint"
+          >
+            <ElTag size="small" type="warning">{{ t("ux.eval.comparison.jointBadge") }}</ElTag>
+            <span>{{ t("ux.eval.comparison.jointHint") }}</span>
           </div>
         </section>
 
@@ -721,8 +984,11 @@ async function submit() {
                 selectedProvider ? `${selectedProvider.name} · ${selectedProvider.model}` : "—"
               }}
             </span>
+            <span class="sl-field__hint" data-test="wizard-review-baseline">
+              {{ t("ux.eval.comparison.reviewBaseline") }}
+            </span>
             <span v-if="comparisonSummary" data-test="wizard-review-comparison">
-              {{ t("eval.roundWizard.comparisonReviewLabel") }}: {{ comparisonSummary }}
+              {{ t("ux.eval.comparison.reviewLabel") }}: {{ comparisonSummary }}
             </span>
           </div>
           <div class="rw-chip-list">
@@ -805,6 +1071,136 @@ async function submit() {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.rw-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rw-profile-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.rw-profile-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+.rw-profile-stat__label {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+.rw-profile-stat__value {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.rw-profile-stat__hint {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.rw-profile-warning {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning-deep);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.rw-profile-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rw-profile-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.rw-profile-bar {
+  display: flex;
+  height: 8px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+.rw-profile-seg {
+  height: 100%;
+}
+.rw-profile-seg.is-head {
+  background: var(--accent);
+}
+.rw-profile-seg.is-mid {
+  background: #6b8afd;
+}
+.rw-profile-seg.is-tail {
+  background: #b3c2f2;
+}
+.rw-profile-seg.is-zero_result {
+  background: var(--danger);
+}
+.rw-profile-seg.is-unknown {
+  background: var(--text-faint);
+}
+.rw-profile-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.rw-profile-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.rw-profile-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+.rw-profile-row__value {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.rw-profile-sample-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.rw-profile-sample-key {
+  flex: 0 0 64px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding-top: 2px;
+}
+.rw-baseline-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  font-size: 12.5px;
+}
+.rw-comparison-joint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning-deep);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 .rw-mode-grid {
   display: grid;

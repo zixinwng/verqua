@@ -103,24 +103,26 @@ export function createEvalComparisonReplay(deps: {
     }
 
     const target = input.target;
-    let rules: RuleSource[] = [];
-    let pipeline: PipelineDefinition | undefined;
-    let rulesetMeta: {
-      ruleset_id: string;
-      ruleset_slug: string;
-      ruleset_version: string;
-      status: string;
-    } | null = null;
-
-    if (target.type === "ruleset") {
+    const resolveRuleset = async (
+      rulesetVersion: string,
+      rulesetId?: string,
+    ): Promise<{
+      rules: RuleSource[];
+      meta: {
+        ruleset_id: string;
+        ruleset_slug: string;
+        ruleset_version: string;
+        status: string;
+      };
+    }> => {
       let release;
       try {
-        release = await deps.rulesService.getRelease(input.tenantId, target.ruleset_version);
+        release = await deps.rulesService.getRelease(input.tenantId, rulesetVersion);
       } catch {
         throw new EvalError(
           422,
           "ruleset_not_published",
-          `ruleset version ${target.ruleset_version} is not published`,
+          `ruleset version ${rulesetVersion} is not published`,
         );
       }
       if (release.project_id !== input.projectId) {
@@ -130,11 +132,7 @@ export function createEvalComparisonReplay(deps: {
           "ruleset version belongs to a different project",
         );
       }
-      if (
-        target.ruleset_id &&
-        release.ruleset_id &&
-        target.ruleset_id !== release.ruleset_id
-      ) {
+      if (rulesetId && release.ruleset_id && rulesetId !== release.ruleset_id) {
         throw new EvalError(
           422,
           "ruleset_not_published",
@@ -145,66 +143,92 @@ export function createEvalComparisonReplay(deps: {
         throw new EvalError(
           422,
           "ruleset_not_published",
-          `ruleset version ${target.ruleset_version} must be published_experiment or active (current: ${release.status})`,
+          `ruleset version ${rulesetVersion} must be published_experiment or active (current: ${release.status})`,
         );
       }
-      rules = compiledPayloadToRuleSources(release.compiled_payload);
-      rulesetMeta = {
-        ruleset_id: release.ruleset_id,
-        ruleset_slug: release.ruleset_slug,
-        ruleset_version: release.ruleset_version,
-        status: release.status ?? "draft",
+      return {
+        rules: compiledPayloadToRuleSources(release.compiled_payload),
+        meta: {
+          ruleset_id: release.ruleset_id,
+          ruleset_slug: release.ruleset_slug,
+          ruleset_version: release.ruleset_version,
+          status: release.status ?? "draft",
+        },
       };
-    } else {
+    };
+    const resolvePipeline = async (
+      profile: string,
+      version: string,
+    ): Promise<PipelineDefinition> => {
       const isDefaultPreset =
-        target.version === DEFAULT_PIPELINE_VERSION &&
-        (target.profile === DEFAULT_PIPELINE_ID || target.profile === "default");
-      if (isDefaultPreset) {
-        pipeline = DEFAULT_PIPELINE;
-        rules = await loadPipelineRules(deps.rulesService, input.tenantId, pipeline);
-      } else {
-        let row;
-        try {
-          row = await getPipelineVersionByVersion(
-            deps.rulesService.runtime,
-            input.tenantId,
-            target.version,
-          );
-        } catch {
-          throw new EvalError(
-            422,
-            "pipeline_not_published",
-            `pipeline version ${target.version} is not published`,
-          );
-        }
-        if (row.project_id !== input.projectId) {
-          throw new EvalError(
-            400,
-            "cross_project_operation_forbidden",
-            "pipeline version belongs to a different project",
-          );
-        }
-        if (row.status !== "published_experiment" && row.status !== "active") {
-          throw new EvalError(
-            422,
-            "pipeline_not_published",
-            `pipeline version ${target.version} must be published_experiment or active (current: ${row.status})`,
-          );
-        }
-        if (target.profile && row.slug !== target.profile) {
-          throw new EvalError(
-            422,
-            "pipeline_not_published",
-            `pipeline version ${target.version} does not match profile ${target.profile}`,
-          );
-        }
-        try {
-          pipeline = JSON.parse(row.definition_json) as PipelineDefinition;
-        } catch {
-          throw new EvalError(422, "pipeline_not_published", "corrupt pipeline definition");
-        }
-        rules = await loadPipelineRules(deps.rulesService, input.tenantId, pipeline);
+        version === DEFAULT_PIPELINE_VERSION &&
+        (profile === DEFAULT_PIPELINE_ID || profile === "default");
+      if (isDefaultPreset) return DEFAULT_PIPELINE;
+      let row;
+      try {
+        row = await getPipelineVersionByVersion(
+          deps.rulesService.runtime,
+          input.tenantId,
+          version,
+        );
+      } catch {
+        throw new EvalError(
+          422,
+          "pipeline_not_published",
+          `pipeline version ${version} is not published`,
+        );
       }
+      if (row.project_id !== input.projectId) {
+        throw new EvalError(
+          400,
+          "cross_project_operation_forbidden",
+          "pipeline version belongs to a different project",
+        );
+      }
+      if (row.status !== "published_experiment" && row.status !== "active") {
+        throw new EvalError(
+          422,
+          "pipeline_not_published",
+          `pipeline version ${version} must be published_experiment or active (current: ${row.status})`,
+        );
+      }
+      if (profile && row.slug !== profile) {
+        throw new EvalError(
+          422,
+          "pipeline_not_published",
+          `pipeline version ${version} does not match profile ${profile}`,
+        );
+      }
+      try {
+        return JSON.parse(row.definition_json) as PipelineDefinition;
+      } catch {
+        throw new EvalError(422, "pipeline_not_published", "corrupt pipeline definition");
+      }
+    };
+
+    let rules: RuleSource[] = [];
+    let pipeline: PipelineDefinition | undefined;
+    let rulesetMeta: {
+      ruleset_id: string;
+      ruleset_slug: string;
+      ruleset_version: string;
+      status: string;
+    } | null = null;
+
+    if (target.type === "ruleset") {
+      const resolved = await resolveRuleset(target.ruleset_version, target.ruleset_id);
+      rules = resolved.rules;
+      rulesetMeta = resolved.meta;
+    } else if (target.type === "pipeline") {
+      pipeline = await resolvePipeline(target.profile, target.version);
+      rules = await loadPipelineRules(deps.rulesService, input.tenantId, pipeline);
+    } else {
+      // Joint override: candidate pipeline structure + candidate ruleset payload.
+      // The ruleset's compiled rules take precedence over the pipeline's own bindings.
+      pipeline = await resolvePipeline(target.pipeline.profile, target.pipeline.version);
+      const resolved = await resolveRuleset(target.ruleset_version, target.ruleset_id);
+      rules = resolved.rules;
+      rulesetMeta = resolved.meta;
     }
 
     const out: Array<{ query: string; items: RoundInputItem[]; error?: string }> = [];

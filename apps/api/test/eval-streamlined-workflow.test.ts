@@ -299,6 +299,47 @@ describe("eval streamlined workflow API integration", () => {
         version: "pl-semantic-rerank-v1",
       });
 
+      const combinedRound = await api.app.request(
+        "/api/eval/projects/proj_demo_main/rounds",
+        postJson(
+          {
+            name: "联合离线对比",
+            source_mode: "connector",
+            top_k: 2,
+            queries: ["降噪耳机"],
+            comparison_target: {
+              type: "combined",
+              ruleset_id: "rs_demo_main",
+              ruleset_version: "rp-main-search-main-v1",
+              pipeline: {
+                profile: "semantic-rerank",
+                version: "pl-semantic-rerank-v1",
+              },
+            },
+          },
+          token,
+        ),
+      );
+      expect(combinedRound.status).toBe(201);
+      const combinedBody = (await combinedRound.json()) as {
+        queries: Array<{ items: Array<{ title: string }> }>;
+        comparison: {
+          baseline_round_id: string;
+          target: {
+            type: string;
+            ruleset_version?: string;
+            pipeline?: { profile?: string; version?: string };
+          };
+        };
+      };
+      expect(combinedBody.comparison.baseline_round_id).toBeTruthy();
+      expect(combinedBody.comparison.target).toMatchObject({
+        type: "combined",
+        ruleset_version: "rp-main-search-main-v1",
+        pipeline: { profile: "semantic-rerank", version: "pl-semantic-rerank-v1" },
+      });
+      expect(combinedBody.queries[0]!.items.length).toBeGreaterThan(0);
+
       const draftRound = await api.app.request(
         "/api/eval/projects/proj_demo_main/rounds",
         postJson(

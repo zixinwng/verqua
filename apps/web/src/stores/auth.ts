@@ -43,8 +43,8 @@ export const useAuthStore = defineStore("auth", () => {
     if (!token.value) return false;
     try {
       const res = await platformApi.me();
-      if (res.user) user.value = res.user;
-      role.value = res.auth.role ?? role.value;
+      if (!user.value && res.user) user.value = res.user;
+      if (!role.value) role.value = res.auth.role ?? role.value;
       projectRoles.value = res.project_roles ?? [];
       loaded.value = true;
       return true;

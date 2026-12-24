@@ -311,17 +311,26 @@ export interface EvalProject {
   updated_at: string;
 }
 
+export interface EvalComparisonPipelineTarget {
+  profile: string;
+  version: string;
+  profile_id?: string;
+}
+
 export type EvalComparisonTarget =
   | {
       type: "ruleset";
       ruleset_id?: string;
       ruleset_version: string;
     }
-  | {
+  | ({
       type: "pipeline";
-      profile: string;
-      version: string;
-      profile_id?: string;
+    } & EvalComparisonPipelineTarget)
+  | {
+      type: "combined";
+      ruleset_id?: string;
+      ruleset_version: string;
+      pipeline: EvalComparisonPipelineTarget;
     };
 
 export interface EvalRoundComparison {
@@ -533,6 +542,7 @@ export interface WorkbenchSummary {
   pending_tasks: number;
   pending_arbitrations: number;
   total_pending: number;
+  can_arbitrate?: boolean;
 }
 
 export const TELEMETRY_QUERY_SET_PRESETS = [

@@ -259,13 +259,17 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     expect(wrapper.find('[data-test="eval-settings-project-badge"]').text()).toContain("电商主搜相关性评测");
     expect(wrapper.find('[data-test="eval-projects-table"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="eval-project-create"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="eval-settings-tabs"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="eval-settings-qc-presets"]').exists()).toBe(true);
 
     // Toggle structured fingerprint chip & add structured symptom tag row
     await wrapper.find('[data-test="fp-chip-price"]').trigger("click");
     await wrapper.find('[data-test="add-symptom-tag-row"]').trigger("click");
     await flushPromises();
+    expect(wrapper.find('[data-test="eval-settings-unsaved"]').exists()).toBe(true);
     await wrapper.find('[data-test="eval-settings-submit"]').trigger("click");
     await flushPromises();
+    expect(wrapper.find('[data-test="eval-settings-unsaved"]').exists()).toBe(false);
 
     expect(patchedBody).toMatchObject({
       grading_levels: 4,
@@ -872,6 +876,15 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     expect(wrapper.text()).toContain("rp-main-v2");
 
     expect(wrapper.find('[data-test="gates-explainer-banner"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="gates-guide-step-1"]').text()).toContain("选待验收版本与核心回归词集");
+    expect(wrapper.find('[data-test="gates-guide-step-2"]').text()).toContain("自动对比线上基线与退化红线");
+    expect(wrapper.find('[data-test="gates-guide-step-3"]').text()).toContain("达标放行上线");
+    expect(wrapper.find('[data-test="gates-guide-releases-link"]').attributes("href")).toBe(
+      "/rules/releases",
+    );
+    expect(wrapper.find('[data-test="gates-guide-autopilot-link"]').attributes("href")).toBe(
+      "/overview/autopilot",
+    );
     expect(wrapper.find('[data-test="gates-project-filter"]').exists()).toBe(false);
     await wrapper.find('[data-test="gate-create"]').trigger("click");
     await flushPromises();
@@ -892,9 +905,32 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
       "gate-form-ruleset-version",
       "gate-form-mode",
       "gate-form-baseline",
+      "gate-mode-fast_llm",
+      "gate-mode-hybrid_async",
+      "gate-threshold-preset-loose",
+      "gate-threshold-preset-standard",
+      "gate-threshold-preset-strict",
     ]) {
       expect(wrapper.find(`[data-test="${testId}"]`).exists()).toBe(true);
     }
+    const advanced = wrapper.find('[data-test="gate-threshold-advanced"]');
+    expect(advanced.element.tagName).toBe("DETAILS");
+    expect(advanced.attributes("open")).toBeUndefined();
+    expect(wrapper.find('[data-test="gate-section-method"]').text()).toContain("留空则自动拉取当前线上环境作为对比基线");
+    expect(wrapper.find('[data-test="gate-section-thresholds"]').text()).toContain("整体 NDCG 最多允许下降 0.02");
+
+    // Strict preset updates all four hidden thresholds and mode cards select the mode.
+    await wrapper.find('[data-test="gate-threshold-preset-strict"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="gate-threshold-preset-strict"]').classes()).toContain("is-active");
+    await wrapper.find('[data-test="gate-mode-hybrid_async"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="gate-mode-hybrid_async"]').classes()).toContain("is-active");
+    // Switch back to fast_llm and standard preset before submit.
+    await wrapper.find('[data-test="gate-mode-fast_llm"]').trigger("click");
+    await flushPromises();
+    await wrapper.find('[data-test="gate-threshold-preset-standard"]').trigger("click");
+    await flushPromises();
     await wrapper.find('[data-test="gate-form-submit"]').trigger("click");
     await flushPromises();
 
@@ -904,6 +940,12 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
       query_set_id: "qs_1",
       env: "primary",
       top_k: 10,
+      thresholds: {
+        max_ndcg_drop: 0.02,
+        max_single_query_drop: 0.1,
+        max_zero_result_rate_increase: 0.05,
+        min_improved_target_queries_ratio: 0.6,
+      },
       source_ref: {
         ruleset_id: "rs_main",
         ruleset_version: "rp-main-v4",

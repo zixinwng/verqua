@@ -47,6 +47,7 @@ function translateError(error: unknown): string {
 async function loginWith(emailValue: string, passwordValue: string, tenantValue?: string) {
   const nextTenant = await auth.login(emailValue, passwordValue, tenantValue);
   tenant.applyTenant(nextTenant);
+  await auth.fetchMe().catch(() => false);
   const redirect = typeof route.query.redirect === "string" ? route.query.redirect : null;
   const target = resolveLandingPath({
     role: auth.role,
