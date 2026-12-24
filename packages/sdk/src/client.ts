@@ -54,7 +54,7 @@ export interface TelemetryBaseInput {
 }
 
 export interface TrackEventInput extends TelemetryBaseInput {
-  event: "exposure" | "zero_result" | "click" | "conversion";
+  event: "exposure" | "zero_result" | "click" | "conversion" | "error";
   props?: Record<string, unknown>;
 }
 

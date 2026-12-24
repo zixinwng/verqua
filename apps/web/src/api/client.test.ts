@@ -273,9 +273,9 @@ describe("apiRequest", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const paused = await experimentsApi.pauseExperiment("exp-1");
+    const paused = await experimentsApi.pauseExperiment("exp-1", { reason: "止血" });
     expect(paused.status).toBe("paused");
-    const resumed = await experimentsApi.resumeExperiment("exp-1");
+    const resumed = await experimentsApi.resumeExperiment("exp-1", { reason: "恢复" });
     expect(resumed.status).toBe("running");
     const report = await experimentsApi.getReport("exp-1");
     expect(report.daily_series?.[0]?.date).toBe("2026-12-15");
@@ -291,6 +291,116 @@ describe("apiRequest", () => {
       ([, init]) => (init as RequestInit | undefined)?.method,
     );
     expect(methods).toEqual(["POST", "POST", "GET"]);
+  });
+
+  it("calls lifecycle, occupancy, summary, alert and hourly report experiment endpoints", async () => {
+    setStoredToken("tok-123");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.startsWith("/api/experiments/layers/layer-1/occupancy")) {
+        return new Response(
+          JSON.stringify({
+            layer_id: "layer-1",
+            project_id: "proj-1",
+            total_buckets: 10000,
+            experiments: [],
+            segments: [{ start: 0, end: 10000, kind: "free" }],
+            free_ranges: [{ start: 0, end: 10000 }],
+            suggested_range: { start: 0, end: 2000 },
+            generated_at: "2026-12-15T00:00:00.000Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.startsWith("/api/experiments/summaries")) {
+        return new Response(JSON.stringify({ items: [{ experiment_id: "exp-1" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/experiments/exp-1/lifecycle-events")) {
+        return new Response(JSON.stringify({ items: [{ id: "ev1" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/experiments/exp-1/ramp") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            experiment: { id: "exp-1", range_end: 5000 },
+            lifecycle_event: { id: "ev2" },
+            event_published: true,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/experiments/exp-1/report?granularity=hour")) {
+        return new Response(JSON.stringify({ experiment_id: "exp-1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/alerts/alert-1") && method === "PATCH") {
+        return new Response(
+          JSON.stringify({ alert: { id: "alert-1", status: "acknowledged" }, event_published: true }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/alerts/alert-1/pause-experiment") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            alert: { id: "alert-1", status: "acknowledged" },
+            experiment: { id: "exp-1", status: "paused" },
+            paused: true,
+            event_published: true,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const occupancy = await experimentsApi.getLayerOccupancy("layer-1", {
+      project_id: "proj-1",
+      width: 2000,
+    });
+    expect(occupancy.suggested_range).toEqual({ start: 0, end: 2000 });
+    const summaries = await experimentsApi.getExperimentSummaries({ project_id: "proj-1" });
+    expect(summaries[0]?.experiment_id).toBe("exp-1");
+    const events = await experimentsApi.getLifecycleEvents("exp-1");
+    expect(events[0]?.id).toBe("ev1");
+    const ramp = await experimentsApi.rampExperiment("exp-1", {
+      traffic_pct: 50,
+      reason: "扩量",
+    });
+    expect(ramp.event_published).toBe(true);
+    const hourly = await experimentsApi.getReport("exp-1", { granularity: "hour" });
+    expect(hourly.experiment_id).toBe("exp-1");
+    const updated = await experimentsApi.updateAlert("alert-1", {
+      status: "acknowledged",
+      note: "ok",
+    });
+    expect(updated.alert.status).toBe("acknowledged");
+    const paused = await experimentsApi.pauseExperimentFromAlert("alert-1", {
+      reason: "止血",
+    });
+    expect(paused.paused).toBe(true);
+
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).toEqual([
+      "/api/experiments/layers/layer-1/occupancy?project_id=proj-1&width=2000",
+      "/api/experiments/summaries?project_id=proj-1",
+      "/api/experiments/experiments/exp-1/lifecycle-events",
+      "/api/experiments/experiments/exp-1/ramp",
+      "/api/experiments/experiments/exp-1/report?granularity=hour",
+      "/api/experiments/alerts/alert-1",
+      "/api/experiments/alerts/alert-1/pause-experiment",
+    ]);
   });
 
   it("calls /auth/change-password and returns the rotated token", async () => {

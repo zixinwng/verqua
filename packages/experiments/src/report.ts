@@ -1,6 +1,16 @@
 import type { PlatformDatabase } from "@verqua/platform";
-import { zTestTwoProps } from "./stats.js";
-import { serializeAlert, type ExperimentAlert } from "./telemetry.js";
+import {
+  Z_95_TWO_SIDED,
+  proportionsDiffCi,
+  requiredSamplePerArm,
+  zTestTwoProps,
+} from "./stats.js";
+import {
+  ALERT_COLUMNS,
+  serializeAlert,
+  type ExperimentAlert,
+  type RawAlertRow,
+} from "./telemetry.js";
 
 export type ConclusionDecision =
   | "rollout"
@@ -35,6 +45,10 @@ export interface MetricVariantStat {
   control_rate: number | null;
   absolute_lift: number | null;
   relative_lift: number | null;
+  absolute_lift_ci_low: number | null;
+  absolute_lift_ci_high: number | null;
+  relative_lift_ci_low: number | null;
+  relative_lift_ci_high: number | null;
   z: number | null;
   p_value: number | null;
   significant: boolean;
@@ -59,6 +73,54 @@ export interface DailySeriesPoint {
   variants: DailyVariantMetrics[];
 }
 
+export interface TrendSeriesPoint {
+  bucket_start: string;
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  zero_results: number;
+  errors: number;
+  ctr: number;
+  cvr: number;
+  zero_result_rate: number;
+  error_rate: number;
+}
+
+export interface ExperimentTrendSeries {
+  granularity: "day" | "hour";
+  points: TrendSeriesPoint[];
+}
+
+export interface ExperimentSummaryMetrics {
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  ctr: number;
+  conversion_rate: number;
+  first_click_mrr: number;
+  rewrite_rate: number;
+  p95_latency_ms: number | null;
+  error_rate: number;
+}
+
+export interface ExperimentSampleSize {
+  primary_metric: "ctr" | "conversion_rate";
+  alpha: number;
+  power: number;
+  mde_rel: number;
+  source: "planner" | "default";
+  baseline_rate: number | null;
+  required_per_arm: number | null;
+  required_total: number | null;
+  current_per_arm: Record<string, number>;
+  current_total: number;
+  remaining_total: number | null;
+  progress: number | null;
+  min_sample_per_arm: number;
+}
+
 export interface MetricReport {
   metric: "ctr" | "conversion_rate";
   control_variant_key: string | null;
@@ -77,6 +139,60 @@ export interface ZeroResultGuardrailReport {
   }>;
   breaching_variants: string[];
   breached: boolean;
+}
+
+export interface P95LatencyGuardrailReport {
+  threshold_ms: number;
+  variants: Array<{
+    variant_key: string;
+    is_control: boolean;
+    samples: number;
+    p95_latency_ms: number | null;
+    breached: boolean;
+  }>;
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export interface CtrDropGuardrailReport {
+  threshold_rel: number;
+  control_variant_key: string | null;
+  control_rate: number | null;
+  variants: Array<{
+    variant_key: string;
+    is_control: boolean;
+    exposures: number;
+    rate: number;
+    relative_drop: number | null;
+    breached: boolean;
+  }>;
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export interface ErrorRateGuardrailReport {
+  threshold: number;
+  variants: Array<{
+    variant_key: string;
+    is_control: boolean;
+    exposures: number;
+    errors: number;
+    rate: number;
+    breached: boolean;
+  }>;
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export interface ExperimentGuardrailsReport {
+  zero_result: ZeroResultGuardrailReport | null;
+  p95_latency: P95LatencyGuardrailReport | null;
+  ctr_drop: CtrDropGuardrailReport | null;
+  error_rate: ErrorRateGuardrailReport | null;
+  auto_pause_on_critical: boolean;
+  breached: boolean;
+  breaching_variants: string[];
+  breached_types: string[];
 }
 
 export interface SegmentMetrics {
@@ -124,12 +240,19 @@ export interface ExperimentReport {
   ctr: MetricReport;
   conversion_rate: MetricReport;
   guardrail_zero_result: ZeroResultGuardrailReport | null;
+  guardrails: ExperimentGuardrailsReport;
+  summary: ExperimentSummaryMetrics;
+  sample_size: ExperimentSampleSize;
   segment_breakdown: SegmentBreakdownRow[];
   segments: SegmentBreakdownRow[];
   daily_series: DailySeriesPoint[];
+  trend_series: ExperimentTrendSeries;
   srm: SrmReport;
   alerts: ExperimentAlert[];
   suggested_conclusion: SuggestedConclusion;
+  analysis_params: unknown;
+  query_set_id: string | null;
+  linked_cluster_ids: string[];
   computed_at: string;
 }
 
@@ -303,7 +426,7 @@ function buildMetricReport(
   const control = variants.find((variant) => variant.is_control) ?? variants[0] ?? null;
   const controlExposures = control ? (exposureCounts.get(control.variant_key) ?? 0) : 0;
   const controlCount = control ? (eventCounts.get(control.variant_key) ?? 0) : 0;
-  const controlRate = controlExposures > 0 ? controlCount / controlExposures : 0;
+  const controlRate = controlExposures > 0 ? controlCount / controlExposures : null;
   const stats: MetricVariantStat[] = variants.map((variant) => {
     const exposures = exposureCounts.get(variant.variant_key) ?? 0;
     const count = eventCounts.get(variant.variant_key) ?? 0;
@@ -320,6 +443,10 @@ function buildMetricReport(
         control_rate: controlRate,
         absolute_lift: 0,
         relative_lift: 0,
+        absolute_lift_ci_low: null,
+        absolute_lift_ci_high: null,
+        relative_lift_ci_low: null,
+        relative_lift_ci_high: null,
         z: null,
         p_value: null,
         significant: false,
@@ -327,7 +454,7 @@ function buildMetricReport(
         significance: "control",
       };
     }
-    if (controlExposures < MIN_SAMPLE_PER_ARM || exposures < MIN_SAMPLE_PER_ARM) {
+    if (controlExposures <= 0 || exposures <= 0) {
       return {
         variant_key: variant.variant_key,
         is_control: false,
@@ -336,18 +463,56 @@ function buildMetricReport(
         ...(metric === "ctr" ? { clicks: count } : { conversions: count }),
         rate,
         control_rate: controlRate,
-        absolute_lift: rate - controlRate,
-        relative_lift: controlRate > 0 ? (rate - controlRate) / controlRate : null,
+        absolute_lift: null,
+        relative_lift: null,
+        absolute_lift_ci_low: null,
+        absolute_lift_ci_high: null,
+        relative_lift_ci_low: null,
+        relative_lift_ci_high: null,
         z: null,
         p_value: null,
         significant: false,
-        direction: rate > controlRate ? "up" : rate < controlRate ? "down" : "flat",
+        direction: "flat",
         significance: "insufficient_sample",
       };
     }
-    const test = zTestTwoProps(controlRate, controlExposures, rate, exposures);
+    const resolvedControlRate = controlRate as number;
+    const absoluteLift = rate - resolvedControlRate;
+    const relativeLift = resolvedControlRate > 0 ? absoluteLift / resolvedControlRate : null;
+    if (controlExposures < MIN_SAMPLE_PER_ARM || exposures < MIN_SAMPLE_PER_ARM) {
+      return {
+        variant_key: variant.variant_key,
+        is_control: false,
+        exposures,
+        count,
+        ...(metric === "ctr" ? { clicks: count } : { conversions: count }),
+        rate,
+        control_rate: resolvedControlRate,
+        absolute_lift: absoluteLift,
+        relative_lift: relativeLift,
+        absolute_lift_ci_low: null,
+        absolute_lift_ci_high: null,
+        relative_lift_ci_low: null,
+        relative_lift_ci_high: null,
+        z: null,
+        p_value: null,
+        significant: false,
+        direction:
+          rate > resolvedControlRate ? "up" : rate < resolvedControlRate ? "down" : "flat",
+        significance: "insufficient_sample",
+      };
+    }
+    const test = zTestTwoProps(resolvedControlRate, controlExposures, rate, exposures);
+    const ci = proportionsDiffCi(
+      resolvedControlRate,
+      controlExposures,
+      rate,
+      exposures,
+      Z_95_TWO_SIDED,
+    );
     const significant = Number.isFinite(test.p) && test.p < 0.05;
-    const direction = rate > controlRate ? "up" : rate < controlRate ? "down" : "flat";
+    const direction =
+      rate > resolvedControlRate ? "up" : rate < resolvedControlRate ? "down" : "flat";
     const significance: MetricSignificance = significant
       ? direction === "up"
         ? "significant_positive"
@@ -362,9 +527,15 @@ function buildMetricReport(
       count,
       ...(metric === "ctr" ? { clicks: count } : { conversions: count }),
       rate,
-      control_rate: controlRate,
-      absolute_lift: rate - controlRate,
-      relative_lift: controlRate > 0 ? (rate - controlRate) / controlRate : null,
+      control_rate: resolvedControlRate,
+      absolute_lift: absoluteLift,
+      relative_lift: relativeLift,
+      absolute_lift_ci_low: ci ? ci.low : null,
+      absolute_lift_ci_high: ci ? ci.high : null,
+      relative_lift_ci_low:
+        ci && resolvedControlRate > 0 ? ci.low / resolvedControlRate : null,
+      relative_lift_ci_high:
+        ci && resolvedControlRate > 0 ? ci.high / resolvedControlRate : null,
       z: test.z,
       p_value: test.p,
       significant,
@@ -384,10 +555,11 @@ interface DailyCounts {
   clicks: number;
   conversions: number;
   zeroResults: number;
+  errors: number;
 }
 
 function emptyDailyCounts(): DailyCounts {
-  return { exposures: 0, clicks: 0, conversions: 0, zeroResults: 0 };
+  return { exposures: 0, clicks: 0, conversions: 0, zeroResults: 0, errors: 0 };
 }
 
 function utcDateKey(value: unknown): string | null {
@@ -397,24 +569,67 @@ function utcDateKey(value: unknown): string | null {
   return Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : null;
 }
 
+function utcHourKey(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return null;
+  return `${new Date(parsed).toISOString().slice(0, 13)}:00:00.000Z`;
+}
+
+function parseJsonArray(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is string => typeof entry === "string" && entry.trim() !== "",
+    );
+  } catch {
+    return [];
+  }
+}
+
 export async function computeExperimentReport(
   db: PlatformDatabase,
   tenantId: string,
   experimentId: string,
   now: Date = new Date(),
+  options: { granularity?: "day" | "hour" } = {},
 ): Promise<ExperimentReport | null> {
+  const granularity = options.granularity ?? "day";
   const experiment = await db.get<{
     id: string;
     name: string;
     status: string;
     config_version: number;
     guardrail_zero_result_max: number | null;
+    guardrail_p95_latency_max_ms: number | null;
+    guardrail_ctr_drop_max_rel: number | null;
+    guardrail_error_rate_max: number | null;
+    guardrail_auto_pause: number | boolean;
+    analysis_params_json: string | null;
+    query_set_id: string | null;
+    linked_cluster_ids_json: string;
   }>(
-    `SELECT id, name, status, config_version, guardrail_zero_result_max
+    `SELECT id, name, status, config_version, guardrail_zero_result_max,
+            guardrail_p95_latency_max_ms, guardrail_ctr_drop_max_rel,
+            guardrail_error_rate_max, guardrail_auto_pause, analysis_params_json,
+            query_set_id, linked_cluster_ids_json
      FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
     [experimentId, tenantId],
   );
   if (!experiment) return null;
+  let analysisParams: Record<string, unknown> | null = null;
+  if (experiment.analysis_params_json) {
+    try {
+      const parsed = JSON.parse(experiment.analysis_params_json) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        analysisParams = parsed as Record<string, unknown>;
+      }
+    } catch {
+      analysisParams = null;
+    }
+  }
   const variantRows = await db.all<{
     variant_key: string;
     is_control: number | boolean;
@@ -461,14 +676,22 @@ export async function computeExperimentReport(
   const clickCounts = new Map<string, number>();
   const conversionCounts = new Map<string, number>();
   const zeroCounts = new Map<string, number>();
+  const errorCounts = new Map<string, number>();
   const variantAccumulators = new Map<string, MetricAccumulator>();
   const segmentAccumulators = new Map<string, MetricAccumulator>();
+  const pooled = emptyAccumulator();
+  let pooledErrors = 0;
   const dailyAccumulators = new Map<string, Map<string, DailyCounts>>();
-  const dailyCountsFor = (date: string, variantKey: string): DailyCounts => {
-    let byVariant = dailyAccumulators.get(date);
+  const hourAccumulators = new Map<string, Map<string, DailyCounts>>();
+  const countsFor = (
+    target: Map<string, Map<string, DailyCounts>>,
+    bucket: string,
+    variantKey: string,
+  ): DailyCounts => {
+    let byVariant = target.get(bucket);
     if (!byVariant) {
       byVariant = new Map<string, DailyCounts>();
-      dailyAccumulators.set(date, byVariant);
+      target.set(bucket, byVariant);
     }
     let counts = byVariant.get(variantKey);
     if (!counts) {
@@ -483,23 +706,40 @@ export async function computeExperimentReport(
     if (!variantAccumulators.has(key)) variantAccumulators.set(key, emptyAccumulator());
     const acc = variantAccumulators.get(key)!;
     const dayKey = utcDateKey(row.occurred_at);
-    const dayCounts = dayKey ? dailyCountsFor(dayKey, key) : null;
+    const hourKey = utcHourKey(row.occurred_at);
+    const dayCounts = dayKey ? countsFor(dailyAccumulators, dayKey, key) : null;
+    const hourCounts = hourKey ? countsFor(hourAccumulators, hourKey, key) : null;
     if (row.event_name === "exposure") {
       exposureCounts.set(key, (exposureCounts.get(key) ?? 0) + 1);
       acc.exposures += 1;
-      if (Number(row.rewritten) === 1) acc.rewriteHits += 1;
+      pooled.exposures += 1;
+      if (Number(row.rewritten) === 1) {
+        acc.rewriteHits += 1;
+        pooled.rewriteHits += 1;
+      }
       if (dayCounts) dayCounts.exposures += 1;
+      if (hourCounts) hourCounts.exposures += 1;
     } else if (row.event_name === "click") {
       clickCounts.set(key, (clickCounts.get(key) ?? 0) + 1);
       acc.clicks += 1;
+      pooled.clicks += 1;
       if (dayCounts) dayCounts.clicks += 1;
+      if (hourCounts) hourCounts.clicks += 1;
       if (typeof row.first_click_rank === "number" && row.first_click_rank >= 1) {
         acc.firstClickRanks.push(row.first_click_rank);
+        pooled.firstClickRanks.push(row.first_click_rank);
       }
     } else if (row.event_name === "conversion") {
       conversionCounts.set(key, (conversionCounts.get(key) ?? 0) + 1);
       acc.conversions += 1;
+      pooled.conversions += 1;
       if (dayCounts) dayCounts.conversions += 1;
+      if (hourCounts) hourCounts.conversions += 1;
+    } else if (row.event_name === "error") {
+      errorCounts.set(key, (errorCounts.get(key) ?? 0) + 1);
+      pooledErrors += 1;
+      if (dayCounts) dayCounts.errors += 1;
+      if (hourCounts) hourCounts.errors += 1;
     } else if (row.event_name === "zero_result") {
       let policyBlocked = false;
       try {
@@ -511,10 +751,12 @@ export async function computeExperimentReport(
       if (!policyBlocked) {
         zeroCounts.set(key, (zeroCounts.get(key) ?? 0) + 1);
         if (dayCounts) dayCounts.zeroResults += 1;
+        if (hourCounts) hourCounts.zeroResults += 1;
       }
     }
     if (typeof row.latency_ms === "number" && Number.isFinite(row.latency_ms)) {
       acc.latencies.push(Number(row.latency_ms));
+      pooled.latencies.push(Number(row.latency_ms));
     }
     if (
       row.query_bucket === "head" ||
@@ -615,6 +857,120 @@ export async function computeExperimentReport(
       };
     });
 
+  const trendSeries = ((): ExperimentTrendSeries => {
+    const source = granularity === "hour" ? hourAccumulators : dailyAccumulators;
+    const points: TrendSeriesPoint[] = [];
+    for (const bucket of Array.from(source.keys()).sort()) {
+      const byVariant = source.get(bucket)!;
+      const bucketStart =
+        granularity === "day" ? `${bucket}T00:00:00.000Z` : bucket;
+      for (const variant of variants) {
+        const counts = byVariant.get(variant.variant_key) ?? emptyDailyCounts();
+        points.push({
+          bucket_start: bucketStart,
+          variant_key: variant.variant_key,
+          is_control: variant.is_control,
+          exposures: counts.exposures,
+          clicks: counts.clicks,
+          conversions: counts.conversions,
+          zero_results: counts.zeroResults,
+          errors: counts.errors,
+          ctr: counts.exposures > 0 ? counts.clicks / counts.exposures : 0,
+          cvr: counts.exposures > 0 ? counts.conversions / counts.exposures : 0,
+          zero_result_rate:
+            counts.exposures > 0 ? counts.zeroResults / counts.exposures : 0,
+          error_rate: counts.exposures > 0 ? counts.errors / counts.exposures : 0,
+        });
+      }
+    }
+    return { granularity, points };
+  })();
+
+  const pooledMetrics = finalizeAccumulator(pooled);
+  const summary: ExperimentSummaryMetrics = {
+    exposures: pooled.exposures,
+    clicks: pooled.clicks,
+    conversions: pooled.conversions,
+    ctr: pooled.exposures > 0 ? pooled.clicks / pooled.exposures : 0,
+    conversion_rate: pooled.exposures > 0 ? pooled.conversions / pooled.exposures : 0,
+    first_click_mrr: pooledMetrics.first_click_mrr,
+    rewrite_rate: pooled.exposures > 0 ? pooled.rewriteHits / pooled.exposures : 0,
+    p95_latency_ms: pooledMetrics.p95_latency_ms,
+    error_rate: pooled.exposures > 0 ? pooledErrors / pooled.exposures : 0,
+  };
+
+  const alphaValue =
+    typeof analysisParams?.alpha === "number" &&
+    analysisParams.alpha > 0 &&
+    analysisParams.alpha < 1
+      ? analysisParams.alpha
+      : 0.05;
+  const powerValue =
+    typeof analysisParams?.power === "number" &&
+    analysisParams.power > 0 &&
+    analysisParams.power < 1
+      ? analysisParams.power
+      : 0.8;
+  const mdeValue =
+    typeof analysisParams?.mde_rel === "number" &&
+    analysisParams.mde_rel > 0 &&
+    analysisParams.mde_rel < 1
+      ? analysisParams.mde_rel
+      : 0.05;
+  const sampleSource: "planner" | "default" =
+    analysisParams &&
+    (typeof analysisParams.alpha === "number" ||
+      typeof analysisParams.power === "number" ||
+      typeof analysisParams.mde_rel === "number")
+      ? "planner"
+      : "default";
+  const primaryMetricParam =
+    typeof analysisParams?.primary_metric_id === "string"
+      ? analysisParams.primary_metric_id.trim().toLowerCase()
+      : "";
+  const primaryMetric: "ctr" | "conversion_rate" =
+    ["conversion_rate", "cvr", "conversion"].includes(primaryMetricParam)
+      ? "conversion_rate"
+      : "ctr";
+  const primaryMetricReport = primaryMetric === "conversion_rate" ? conversionRate : ctr;
+  const primaryControlStat = primaryMetricReport.variants.find(
+    (entry) => entry.variant_key === primaryMetricReport.control_variant_key,
+  );
+  const baselineRate =
+    primaryControlStat && primaryControlStat.exposures > 0
+      ? primaryControlStat.rate
+      : null;
+  const requiredPerArm =
+    baselineRate !== null && baselineRate > 0
+      ? requiredSamplePerArm(baselineRate, mdeValue, alphaValue, powerValue)
+      : null;
+  const requiredTotal =
+    requiredPerArm !== null ? requiredPerArm * variants.length : null;
+  const currentPerArm: Record<string, number> = {};
+  for (const variant of variants) {
+    currentPerArm[variant.variant_key] = exposureCounts.get(variant.variant_key) ?? 0;
+  }
+  const currentTotal = Object.values(currentPerArm).reduce((sum, value) => sum + value, 0);
+  const sampleSize: ExperimentSampleSize = {
+    primary_metric: primaryMetric,
+    alpha: alphaValue,
+    power: powerValue,
+    mde_rel: mdeValue,
+    source: sampleSource,
+    baseline_rate: baselineRate,
+    required_per_arm: requiredPerArm,
+    required_total: requiredTotal,
+    current_per_arm: currentPerArm,
+    current_total: currentTotal,
+    remaining_total:
+      requiredTotal !== null ? Math.max(0, requiredTotal - currentTotal) : null,
+    progress:
+      requiredTotal !== null && requiredTotal > 0
+        ? Math.min(1, currentTotal / requiredTotal)
+        : null,
+    min_sample_per_arm: MIN_SAMPLE_PER_ARM,
+  };
+
   let guardrail: ZeroResultGuardrailReport | null = null;
   if (experiment.guardrail_zero_result_max !== null) {
     const threshold = experiment.guardrail_zero_result_max;
@@ -643,22 +999,125 @@ export async function computeExperimentReport(
     };
   }
 
-  const alertRows = await db.all<{
-    id: string;
-    tenant_id: string;
-    project_id: string;
-    experiment_id: string;
-    alert_type: string;
-    severity: string;
-    variant_key: string | null;
-    message: string;
-    details: string;
-    suggested_conclusion: string | null;
-    status: string;
-    created_at: string;
-    updated_at: string;
-  }>(
-    `SELECT id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
+  let p95Guardrail: P95LatencyGuardrailReport | null = null;
+  if (experiment.guardrail_p95_latency_max_ms !== null) {
+    const threshold = experiment.guardrail_p95_latency_max_ms;
+    const stats = variants.map((variant) => {
+      const latencies = variantAccumulators.get(variant.variant_key)?.latencies ?? [];
+      const value = p95(latencies);
+      return {
+        variant_key: variant.variant_key,
+        is_control: variant.is_control,
+        samples: latencies.length,
+        p95_latency_ms: value,
+        breached:
+          !variant.is_control &&
+          latencies.length > 0 &&
+          value !== null &&
+          value > threshold,
+      };
+    });
+    const breaching = stats.filter((entry) => entry.breached).map((entry) => entry.variant_key);
+    p95Guardrail = {
+      threshold_ms: threshold,
+      variants: stats,
+      breaching_variants: breaching,
+      breached: breaching.length > 0,
+    };
+  }
+
+  let ctrDropGuardrail: CtrDropGuardrailReport | null = null;
+  if (experiment.guardrail_ctr_drop_max_rel !== null) {
+    const threshold = experiment.guardrail_ctr_drop_max_rel;
+    const controlKey = ctr.control_variant_key;
+    const controlStat = ctr.variants.find((entry) => entry.variant_key === controlKey);
+    const controlRate =
+      controlStat && controlStat.exposures > 0 ? controlStat.rate : null;
+    const stats = variants.map((variant) => {
+      const exposures = exposureCounts.get(variant.variant_key) ?? 0;
+      const clicks = clickCounts.get(variant.variant_key) ?? 0;
+      const rate = exposures > 0 ? clicks / exposures : 0;
+      const relativeDrop =
+        !variant.is_control && controlRate !== null && controlRate > 0 && exposures > 0
+          ? 1 - rate / controlRate
+          : null;
+      return {
+        variant_key: variant.variant_key,
+        is_control: variant.is_control,
+        exposures,
+        rate,
+        relative_drop: relativeDrop,
+        breached:
+          !variant.is_control &&
+          controlRate !== null &&
+          controlRate > 0 &&
+          exposures > 0 &&
+          relativeDrop !== null &&
+          relativeDrop > threshold,
+      };
+    });
+    const breaching = stats.filter((entry) => entry.breached).map((entry) => entry.variant_key);
+    ctrDropGuardrail = {
+      threshold_rel: threshold,
+      control_variant_key: controlKey,
+      control_rate: controlRate,
+      variants: stats,
+      breaching_variants: breaching,
+      breached: breaching.length > 0,
+    };
+  }
+
+  let errorRateGuardrail: ErrorRateGuardrailReport | null = null;
+  if (experiment.guardrail_error_rate_max !== null) {
+    const threshold = experiment.guardrail_error_rate_max;
+    const stats = variants.map((variant) => {
+      const exposures = exposureCounts.get(variant.variant_key) ?? 0;
+      const errors = errorCounts.get(variant.variant_key) ?? 0;
+      const rate = exposures > 0 ? errors / exposures : 0;
+      return {
+        variant_key: variant.variant_key,
+        is_control: variant.is_control,
+        exposures,
+        errors,
+        rate,
+        breached: !variant.is_control && exposures > 0 && rate > threshold,
+      };
+    });
+    const breaching = stats.filter((entry) => entry.breached).map((entry) => entry.variant_key);
+    errorRateGuardrail = {
+      threshold,
+      variants: stats,
+      breaching_variants: breaching,
+      breached: breaching.length > 0,
+    };
+  }
+
+  const breachedTypes: string[] = [];
+  const breachingVariants: string[] = [];
+  const addBreach = (type: string, variantsList: string[]) => {
+    if (variantsList.length === 0) return;
+    breachedTypes.push(type);
+    for (const variant of variantsList) {
+      if (!breachingVariants.includes(variant)) breachingVariants.push(variant);
+    }
+  };
+  addBreach("zero_result", guardrail?.breaching_variants ?? []);
+  addBreach("p95_latency", p95Guardrail?.breaching_variants ?? []);
+  addBreach("ctr_drop", ctrDropGuardrail?.breaching_variants ?? []);
+  addBreach("error_rate", errorRateGuardrail?.breaching_variants ?? []);
+  const guardrails: ExperimentGuardrailsReport = {
+    zero_result: guardrail,
+    p95_latency: p95Guardrail,
+    ctr_drop: ctrDropGuardrail,
+    error_rate: errorRateGuardrail,
+    auto_pause_on_critical: Boolean(experiment.guardrail_auto_pause),
+    breached: breachedTypes.length > 0,
+    breaching_variants: breachingVariants,
+    breached_types: breachedTypes,
+  };
+
+  const alertRows = await db.all<RawAlertRow>(
+    `SELECT ${ALERT_COLUMNS}
      FROM exp_alerts WHERE experiment_id = ? ORDER BY created_at DESC, id DESC`,
     [experimentId],
   );
@@ -672,6 +1131,27 @@ export async function computeExperimentReport(
       type: "rollback",
       variant_key: variant,
       reason: `零结果护栏触发：${variant} 零结果率 ${((entry?.rate ?? 0) * 100).toFixed(2)}% 高于阈值 ${(guardrail.threshold * 100).toFixed(2)}%`,
+    };
+  } else if (guardrails.breached) {
+    let reason = "多维护栏触发";
+    let variantKey: string | undefined = breachingVariants[0];
+    if (p95Guardrail?.breached) {
+      variantKey = p95Guardrail.breaching_variants[0];
+      const entry = p95Guardrail.variants.find((item) => item.variant_key === variantKey);
+      reason = `P95 延迟护栏触发：${variantKey} P95 ${entry?.p95_latency_ms ?? "—"}ms 高于阈值 ${p95Guardrail.threshold_ms}ms`;
+    } else if (ctrDropGuardrail?.breached) {
+      variantKey = ctrDropGuardrail.breaching_variants[0];
+      const entry = ctrDropGuardrail.variants.find((item) => item.variant_key === variantKey);
+      reason = `CTR 跌幅护栏触发：${variantKey} 相对对照下跌 ${((entry?.relative_drop ?? 0) * 100).toFixed(2)}% 超过阈值 ${(ctrDropGuardrail.threshold_rel * 100).toFixed(2)}%`;
+    } else if (errorRateGuardrail?.breached) {
+      variantKey = errorRateGuardrail.breaching_variants[0];
+      const entry = errorRateGuardrail.variants.find((item) => item.variant_key === variantKey);
+      reason = `错误率护栏触发：${variantKey} 错误率 ${((entry?.rate ?? 0) * 100).toFixed(2)}% 高于阈值 ${(errorRateGuardrail.threshold * 100).toFixed(2)}%`;
+    }
+    suggested = {
+      type: "rollback",
+      ...(variantKey ? { variant_key: variantKey } : {}),
+      reason,
     };
   } else {
     const metrics = [conversionRate, ctr];
@@ -724,12 +1204,19 @@ export async function computeExperimentReport(
     ctr,
     conversion_rate: conversionRate,
     guardrail_zero_result: guardrail,
+    guardrails,
+    summary,
+    sample_size: sampleSize,
     segment_breakdown: segmentBreakdown,
     segments: segmentBreakdown,
     daily_series: dailySeries,
+    trend_series: trendSeries,
     srm,
     alerts,
     suggested_conclusion: suggested,
+    analysis_params: analysisParams,
+    query_set_id: experiment.query_set_id,
+    linked_cluster_ids: parseJsonArray(experiment.linked_cluster_ids_json),
     computed_at: now.toISOString(),
   };
 }

@@ -54,6 +54,13 @@ export interface ExperimentRow {
   query_set: string | null;
   config_version: number;
   guardrail_zero_result_max: number | null;
+  guardrail_p95_latency_max_ms: number | null;
+  guardrail_ctr_drop_max_rel: number | null;
+  guardrail_error_rate_max: number | null;
+  guardrail_auto_pause: number | boolean;
+  analysis_params_json: string | null;
+  query_set_id: string | null;
+  linked_cluster_ids_json: string;
   decision: string | null;
   created_by: string | null;
   started_at: string | null;
@@ -76,12 +83,27 @@ export interface ExperimentVariant {
   created_at: string;
 }
 
-export interface ExperimentDetail extends Omit<ExperimentRow, "targeting" | "trigger" | "query_set"> {
+export interface ExperimentDetail
+  extends Omit<
+    ExperimentRow,
+    | "targeting"
+    | "trigger"
+    | "query_set"
+    | "guardrail_auto_pause"
+    | "analysis_params_json"
+    | "linked_cluster_ids_json"
+  > {
   targeting: unknown;
   trigger: unknown;
   query_set: unknown;
+  guardrail_auto_pause: boolean;
+  analysis_params: unknown;
+  linked_cluster_ids: string[];
   variants: ExperimentVariant[];
 }
+
+export const EXPERIMENT_COLUMNS =
+  "id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, guardrail_p95_latency_max_ms, guardrail_ctr_drop_max_rel, guardrail_error_rate_max, guardrail_auto_pause, analysis_params_json, query_set_id, linked_cluster_ids_json, decision, created_by, started_at, concluded_at, created_at, updated_at";
 
 interface RawVariantRow extends Omit<ExperimentVariantRow, "is_control"> {
   is_control: number | boolean;
@@ -204,17 +226,42 @@ async function loadVariants(
   return rows.map(serializeVariant);
 }
 
+function parseStringList(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is string => typeof entry === "string" && entry.trim() !== "",
+    );
+  } catch {
+    return [];
+  }
+}
+
 function serializeExperiment(
   row: ExperimentRow,
   variants: ExperimentVariant[],
 ): ExperimentDetail {
+  const {
+    targeting,
+    trigger,
+    query_set,
+    guardrail_auto_pause,
+    analysis_params_json,
+    linked_cluster_ids_json,
+    ...rest
+  } = row;
   return {
-    ...row,
-    targeting: safeParse(row.targeting, {}),
-    trigger: safeParse(row.trigger, { type: "always" }),
-    query_set: row.query_set === null ? null : safeParse(row.query_set, null),
+    ...rest,
+    guardrail_auto_pause: Boolean(guardrail_auto_pause),
+    analysis_params: analysis_params_json === null ? null : safeParse(analysis_params_json, null),
+    linked_cluster_ids: parseStringList(linked_cluster_ids_json),
+    targeting: safeParse(targeting, {}),
+    trigger: safeParse(trigger, { type: "always" }),
+    query_set: query_set === null ? null : safeParse(query_set, null),
     variants,
-  };
+  } as ExperimentDetail;
 }
 
 export async function getExperiment(
@@ -223,7 +270,7 @@ export async function getExperiment(
   experimentId: string,
 ): Promise<ExperimentDetail | null> {
   const row = await db.get<ExperimentRow>(
-    `SELECT id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
+    `SELECT ${EXPERIMENT_COLUMNS}
      FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
     [experimentId, tenantId],
   );
@@ -248,7 +295,7 @@ export async function listExperiments(
     params.push(layerId);
   }
   const rows = await db.all<ExperimentRow>(
-    `SELECT id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
+    `SELECT ${EXPERIMENT_COLUMNS}
      FROM exp_experiments WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC`,
     params,
   );
@@ -278,6 +325,15 @@ export interface ExperimentVariantInput {
   algorithm_params?: unknown;
 }
 
+export interface ExperimentAnalysisParams {
+  alpha?: number;
+  power?: number;
+  mde_rel?: number;
+  primary_metric_id?: string | null;
+  variance_reduction?: "none" | "cuped";
+  multiple_testing?: "holm" | "bonferroni" | "bh" | "none";
+}
+
 export interface CreateExperimentInput {
   tenantId: string;
   projectId?: string;
@@ -292,10 +348,260 @@ export interface CreateExperimentInput {
   targeting?: unknown;
   trigger?: unknown;
   querySet?: unknown;
+  querySetId?: string | null;
+  clusterId?: string | null;
+  clusterIds?: string[];
   guardrailZeroResultMax?: number | null;
+  guardrailP95LatencyMaxMs?: number | null;
+  guardrailCtrDropMaxRel?: number | null;
+  guardrailErrorRateMax?: number | null;
+  guardrailAutoPause?: boolean;
+  analysisParams?: ExperimentAnalysisParams | null;
   createdBy?: string | null;
   variants: ExperimentVariantInput[];
   now?: Date;
+}
+
+const ANALYSIS_VARIANCE = ["none", "cuped"] as const;
+const ANALYSIS_MULTIPLE = ["holm", "bonferroni", "bh", "none"] as const;
+
+export function normalizeAnalysisParams(
+  raw: unknown,
+): ExperimentAnalysisParams | null {
+  if (raw === undefined || raw === null) return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ExperimentError(400, "invalid_request", "analysis_params must be an object");
+  }
+  const record = raw as Record<string, unknown>;
+  const out: ExperimentAnalysisParams = {};
+  if (record.alpha !== undefined) {
+    if (typeof record.alpha !== "number" || !(record.alpha > 0 && record.alpha < 1)) {
+      throw new ExperimentError(400, "invalid_request", "analysis_params.alpha must be between 0 and 1");
+    }
+    out.alpha = record.alpha;
+  }
+  if (record.power !== undefined) {
+    if (typeof record.power !== "number" || !(record.power > 0 && record.power < 1)) {
+      throw new ExperimentError(400, "invalid_request", "analysis_params.power must be between 0 and 1");
+    }
+    out.power = record.power;
+  }
+  if (record.mde_rel !== undefined) {
+    if (typeof record.mde_rel !== "number" || !(record.mde_rel > 0 && record.mde_rel < 1)) {
+      throw new ExperimentError(400, "invalid_request", "analysis_params.mde_rel must be between 0 and 1");
+    }
+    out.mde_rel = record.mde_rel;
+  }
+  if (record.primary_metric_id !== undefined) {
+    if (
+      record.primary_metric_id !== null &&
+      typeof record.primary_metric_id !== "string"
+    ) {
+      throw new ExperimentError(400, "invalid_request", "analysis_params.primary_metric_id must be a string");
+    }
+    out.primary_metric_id =
+      typeof record.primary_metric_id === "string" && record.primary_metric_id.trim() !== ""
+        ? record.primary_metric_id.trim()
+        : null;
+  }
+  if (record.variance_reduction !== undefined) {
+    if (
+      typeof record.variance_reduction !== "string" ||
+      !(ANALYSIS_VARIANCE as readonly string[]).includes(record.variance_reduction)
+    ) {
+      throw new ExperimentError(400, "invalid_request", "analysis_params.variance_reduction is invalid");
+    }
+    out.variance_reduction = record.variance_reduction as ExperimentAnalysisParams["variance_reduction"];
+  }
+  if (record.multiple_testing !== undefined) {
+    if (
+      typeof record.multiple_testing !== "string" ||
+      !(ANALYSIS_MULTIPLE as readonly string[]).includes(record.multiple_testing)
+    ) {
+      throw new ExperimentError(400, "invalid_request", "analysis_params.multiple_testing is invalid");
+    }
+    out.multiple_testing = record.multiple_testing as ExperimentAnalysisParams["multiple_testing"];
+  }
+  return out;
+}
+
+export interface BucketConflict {
+  id: string;
+  name: string;
+  status: string;
+  range_start: number;
+  range_end: number;
+}
+
+export async function findBucketConflicts(
+  db: PlatformDatabase,
+  tenantId: string,
+  layerId: string,
+  range: { start: number; end: number },
+  excludeExperimentId?: string,
+): Promise<BucketConflict[]> {
+  const rows = await db.all<{
+    id: string;
+    name: string;
+    status: string;
+    range_start: number;
+    range_end: number;
+  }>(
+    `SELECT id, name, status, range_start, range_end FROM exp_experiments
+     WHERE tenant_id = ? AND layer_id = ? AND status IN ('running', 'paused')
+       AND range_start < ? AND range_end > ?`,
+    [tenantId, layerId, range.end, range.start],
+  );
+  return rows
+    .filter((row) => row.id !== excludeExperimentId)
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      status: row.status,
+      range_start: Number(row.range_start),
+      range_end: Number(row.range_end),
+    }));
+}
+
+export async function assertNoBucketConflict(
+  db: PlatformDatabase,
+  tenantId: string,
+  layerId: string,
+  range: { start: number; end: number },
+  excludeExperimentId?: string,
+): Promise<void> {
+  const conflicts = await findBucketConflicts(
+    db,
+    tenantId,
+    layerId,
+    range,
+    excludeExperimentId,
+  );
+  if (conflicts.length > 0) {
+    throw new ExperimentError(
+      409,
+      "bucket_conflict",
+      `bucket range ${range.start}-${range.end} overlaps active experiment(s): ${conflicts.map((entry) => entry.id).join(", ")}`,
+      {
+        conflicting_experiment_ids: conflicts.map((entry) => entry.id),
+        conflicting_experiments: conflicts,
+        range,
+      },
+    );
+  }
+}
+
+export interface OccupancySegment {
+  start: number;
+  end: number;
+  kind: "occupied" | "free";
+  experiment_id?: string;
+  experiment_name?: string;
+  status?: ExperimentStatus;
+}
+
+export interface LayerOccupancy {
+  layer_id: string;
+  project_id: string;
+  total_buckets: number;
+  experiments: Array<{
+    id: string;
+    name: string;
+    status: ExperimentStatus;
+    range_start: number;
+    range_end: number;
+  }>;
+  segments: OccupancySegment[];
+  free_ranges: Array<{ start: number; end: number }>;
+  suggested_range: { start: number; end: number } | null;
+  generated_at: string;
+}
+
+export async function getLayerOccupancy(
+  db: PlatformDatabase,
+  tenantId: string,
+  layerId: string,
+  options: { projectId?: string; width?: number; now?: Date } = {},
+): Promise<LayerOccupancy | null> {
+  const layer = await db.get<{ id: string; project_id: string }>(
+    "SELECT id, project_id FROM exp_layers WHERE id = ? AND tenant_id = ?",
+    [layerId, tenantId],
+  );
+  if (!layer) return null;
+  if (options.projectId && layer.project_id !== options.projectId) return null;
+  if (
+    options.width !== undefined &&
+    (!Number.isInteger(options.width) || options.width < 1 || options.width > 10_000)
+  ) {
+    throw new ExperimentError(400, "invalid_request", "width must be an integer between 1 and 10000");
+  }
+  const rows = await db.all<{
+    id: string;
+    name: string;
+    status: ExperimentStatus;
+    range_start: number;
+    range_end: number;
+  }>(
+    `SELECT id, name, status, range_start, range_end FROM exp_experiments
+     WHERE tenant_id = ? AND layer_id = ? AND status IN ('running', 'paused')
+     ORDER BY range_start ASC, id ASC`,
+    [tenantId, layerId],
+  );
+  const experiments = rows
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      status: row.status,
+      range_start: Math.max(0, Math.min(10_000, Number(row.range_start))),
+      range_end: Math.max(0, Math.min(10_000, Number(row.range_end))),
+    }))
+    .filter((row) => row.range_start < row.range_end);
+  const segments: OccupancySegment[] = [];
+  const freeRanges: Array<{ start: number; end: number }> = [];
+  let cursor = 0;
+  for (const experiment of experiments) {
+    if (experiment.range_start > cursor) {
+      segments.push({ start: cursor, end: experiment.range_start, kind: "free" });
+      freeRanges.push({ start: cursor, end: experiment.range_start });
+    }
+    const occupiedStart = Math.max(cursor, experiment.range_start);
+    if (experiment.range_end > occupiedStart) {
+      segments.push({
+        start: occupiedStart,
+        end: experiment.range_end,
+        kind: "occupied",
+        experiment_id: experiment.id,
+        experiment_name: experiment.name,
+        status: experiment.status,
+      });
+      cursor = experiment.range_end;
+    } else if (experiment.range_end > cursor) {
+      cursor = experiment.range_end;
+    }
+  }
+  if (cursor < 10_000) {
+    segments.push({ start: cursor, end: 10_000, kind: "free" });
+    freeRanges.push({ start: cursor, end: 10_000 });
+  }
+  if (segments.length === 0) {
+    segments.push({ start: 0, end: 10_000, kind: "free" });
+    freeRanges.push({ start: 0, end: 10_000 });
+  }
+  const requestedWidth = options.width;
+  const suggested =
+    requestedWidth !== undefined
+      ? freeRanges.find((range) => range.end - range.start >= requestedWidth) ?? null
+      : freeRanges[0] ?? null;
+  return {
+    layer_id: layer.id,
+    project_id: layer.project_id,
+    total_buckets: 10_000,
+    experiments,
+    segments,
+    free_ranges: freeRanges,
+    suggested_range: suggested ? { start: suggested.start, end: suggested.end } : null,
+    generated_at: (options.now ?? new Date()).toISOString(),
+  };
 }
 
 const STATUSES: readonly ExperimentStatus[] = [
@@ -307,7 +613,7 @@ const STATUSES: readonly ExperimentStatus[] = [
 ];
 const ASSIGNMENT_UNITS: readonly AssignmentUnit[] = ["user", "session", "query", "request"];
 
-function assignSubRanges(
+export function assignSubRanges(
   variants: ExperimentVariantInput[],
   rangeStart: number,
   rangeEnd: number,
@@ -411,6 +717,55 @@ export async function createExperiment(
       "guardrail_zero_result_max must be between 0 and 1",
     );
   }
+  if (
+    input.guardrailP95LatencyMaxMs !== undefined &&
+    input.guardrailP95LatencyMaxMs !== null &&
+    (typeof input.guardrailP95LatencyMaxMs !== "number" ||
+      !Number.isFinite(input.guardrailP95LatencyMaxMs) ||
+      input.guardrailP95LatencyMaxMs <= 0)
+  ) {
+    throw new ExperimentError(
+      400,
+      "invalid_request",
+      "guardrail_p95_latency_max_ms must be a positive number",
+    );
+  }
+  for (const [field, value] of [
+    ["guardrail_ctr_drop_max_rel", input.guardrailCtrDropMaxRel],
+    ["guardrail_error_rate_max", input.guardrailErrorRateMax],
+  ] as const) {
+    if (
+      value !== undefined &&
+      value !== null &&
+      (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1)
+    ) {
+      throw new ExperimentError(400, "invalid_request", `${field} must be between 0 and 1`);
+    }
+  }
+  if (
+    input.guardrailAutoPause !== undefined &&
+    typeof input.guardrailAutoPause !== "boolean"
+  ) {
+    throw new ExperimentError(400, "invalid_request", "guardrail_auto_pause must be a boolean");
+  }
+  const analysisParams = normalizeAnalysisParams(input.analysisParams);
+  const linkedClusterIds = Array.from(
+    new Set(
+      [input.clusterId ?? "", ...(input.clusterIds ?? [])]
+        .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+        .filter(Boolean),
+    ),
+  );
+  const querySetId =
+    typeof input.querySetId === "string" && input.querySetId.trim() !== ""
+      ? input.querySetId.trim()
+      : null;
+  if (status === "running" || status === "paused") {
+    await assertNoBucketConflict(db, input.tenantId, input.layerId, {
+      start: rangeStart,
+      end: rangeEnd,
+    });
+  }
   if (!Array.isArray(input.variants) || input.variants.length === 0) {
     throw new ExperimentError(400, "invalid_request", "variants must be a non-empty array");
   }
@@ -503,6 +858,13 @@ export async function createExperiment(
         : JSON.stringify(input.querySet),
     config_version: 1,
     guardrail_zero_result_max: input.guardrailZeroResultMax ?? null,
+    guardrail_p95_latency_max_ms: input.guardrailP95LatencyMaxMs ?? null,
+    guardrail_ctr_drop_max_rel: input.guardrailCtrDropMaxRel ?? null,
+    guardrail_error_rate_max: input.guardrailErrorRateMax ?? null,
+    guardrail_auto_pause: input.guardrailAutoPause === true,
+    analysis_params_json: analysisParams ? JSON.stringify(analysisParams) : null,
+    query_set_id: querySetId,
+    linked_cluster_ids_json: JSON.stringify(linkedClusterIds),
     decision: null,
     created_by: input.createdBy ?? null,
     started_at: status === "running" ? now : null,
@@ -512,8 +874,8 @@ export async function createExperiment(
   };
   await db.run(
     `INSERT INTO exp_experiments
-      (id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, guardrail_p95_latency_max_ms, guardrail_ctr_drop_max_rel, guardrail_error_rate_max, guardrail_auto_pause, analysis_params_json, query_set_id, linked_cluster_ids_json, decision, created_by, started_at, concluded_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.tenant_id,
@@ -531,6 +893,13 @@ export async function createExperiment(
       row.query_set,
       row.config_version,
       row.guardrail_zero_result_max,
+      row.guardrail_p95_latency_max_ms,
+      row.guardrail_ctr_drop_max_rel,
+      row.guardrail_error_rate_max,
+      row.guardrail_auto_pause ? 1 : 0,
+      row.analysis_params_json,
+      row.query_set_id,
+      row.linked_cluster_ids_json,
       row.decision,
       row.created_by,
       row.started_at,
@@ -579,70 +948,7 @@ export async function createExperiment(
   return serializeExperiment(row, variantRows);
 }
 
-export async function updateExperimentStatus(
-  db: PlatformDatabase,
-  tenantId: string,
-  experimentId: string,
-  status: ExperimentStatus,
-  now: Date = new Date(),
-): Promise<ExperimentDetail> {
-  const existing = await getExperiment(db, tenantId, experimentId);
-  if (!existing) throw new ExperimentError(404, "not_found");
-  if (!STATUSES.includes(status)) {
-    throw new ExperimentError(400, "invalid_request", "invalid experiment status");
-  }
-  const nowIso = now.toISOString();
-  await db.run(
-    `UPDATE exp_experiments SET status = ?, started_at = COALESCE(started_at, ?), updated_at = ? WHERE id = ? AND tenant_id = ?`,
-    [status, status === "running" ? nowIso : null, nowIso, experimentId, tenantId],
-  );
-  return (await getExperiment(db, tenantId, experimentId))!;
-}
 
-async function transitionRunState(
-  db: PlatformDatabase,
-  tenantId: string,
-  experimentId: string,
-  from: ExperimentStatus,
-  to: ExperimentStatus,
-  now: Date,
-): Promise<ExperimentDetail> {
-  const existing = await getExperiment(db, tenantId, experimentId);
-  if (!existing) throw new ExperimentError(404, "not_found");
-  if (existing.status !== from) {
-    throw new ExperimentError(
-      409,
-      "invalid_state_transition",
-      `cannot transition experiment from ${existing.status} to ${to}`,
-    );
-  }
-  const nowIso = now.toISOString();
-  await db.run(
-    `UPDATE exp_experiments SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?`,
-    [to, nowIso, experimentId, tenantId],
-  );
-  return (await getExperiment(db, tenantId, experimentId))!;
-}
-
-/** Pause a running experiment (`running -> paused`). */
-export async function pauseExperiment(
-  db: PlatformDatabase,
-  tenantId: string,
-  experimentId: string,
-  now: Date = new Date(),
-): Promise<ExperimentDetail> {
-  return transitionRunState(db, tenantId, experimentId, "running", "paused", now);
-}
-
-/** Resume a paused experiment (`paused -> running`). */
-export async function resumeExperiment(
-  db: PlatformDatabase,
-  tenantId: string,
-  experimentId: string,
-  now: Date = new Date(),
-): Promise<ExperimentDetail> {
-  return transitionRunState(db, tenantId, experimentId, "paused", "running", now);
-}
 
 /* ------------------------------------------------------------------ */
 /* Assignment config compilation & local resolution                    */
@@ -713,7 +1019,7 @@ export async function compileAssignmentConfig(
   if (!layer) return null;
   if (options.projectId && layer.project_id !== options.projectId) return null;
   const rows = await db.all<ExperimentRow>(
-    `SELECT id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, decision, created_by, started_at, concluded_at, created_at, updated_at
+    `SELECT ${EXPERIMENT_COLUMNS}
      FROM exp_experiments
      WHERE tenant_id = ? AND layer_id = ? AND status = ?
      ORDER BY range_start ASC, id ASC`,

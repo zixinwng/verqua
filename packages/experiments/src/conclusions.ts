@@ -1,10 +1,12 @@
 import {
+  appendAudit,
   randomId,
   type DomainEventBus,
   type PlatformDatabase,
   type PublishEventResult,
 } from "@verqua/platform";
 import { ExperimentError } from "./errors.js";
+import { recordLifecycleEvent, type LifecycleActor } from "./lifecycle.js";
 import type { ConclusionDecision } from "./report.js";
 
 const DECISIONS: readonly ConclusionDecision[] = [
@@ -38,16 +40,33 @@ export interface ConfirmConclusionInput {
   humanConfirmed: boolean;
   decidedBy?: string | null;
   evidence?: unknown;
+  clusterIds?: string[];
+  activateWinner?: boolean;
+  actor?: LifecycleActor;
+}
+
+export interface ConclusionClosureSummary {
+  variant_key: string | null;
+  ruleset_version: string | null;
+  pipeline_version: string | null;
+  cluster_ids: string[];
+  activate_winner: boolean;
 }
 
 export interface ConclusionDeps {
   bus?: DomainEventBus;
   now?: () => Date;
+  validateLinkedEntities?: (input: {
+    tenantId: string;
+    projectId: string;
+    clusterIds?: string[];
+  }) => Promise<void>;
 }
 
 export interface ConfirmConclusionResult {
   conclusion: ExperimentConclusion;
   event_published: boolean;
+  closure: ConclusionClosureSummary;
   event?: PublishEventResult<Record<string, unknown>>;
 }
 
@@ -92,9 +111,12 @@ export async function confirmConclusion(
     id: string;
     project_id: string;
     name: string;
+    status: string;
     config_version: number;
+    linked_cluster_ids_json?: string | null;
   }>(
-    `SELECT id, project_id, name, config_version FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
+    `SELECT id, project_id, name, status, config_version, linked_cluster_ids_json
+     FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
     [input.experimentId, input.tenantId],
   );
   if (!experiment) throw new ExperimentError(404, "not_found");
@@ -132,7 +154,55 @@ export async function confirmConclusion(
   const now = deps.now ? deps.now() : new Date();
   const nowIso = now.toISOString();
   const humanConfirmed = input.humanConfirmed === true;
-  const evidence = input.evidence ?? {};
+  const activateWinner = input.activateWinner !== false;
+
+  let evidence: unknown = input.evidence ?? {};
+  if (isRecord(evidence)) {
+    evidence = { ...evidence };
+  }
+  const evidenceClusterIds = collectIds(evidence, ["cluster_ids", "clusterIds"]);
+  const explicitClusterIds = Array.isArray(input.clusterIds)
+    ? input.clusterIds.filter(
+        (entry): entry is string => typeof entry === "string" && entry.trim() !== "",
+      )
+    : [];
+  const storedLinkedClusters = (() => {
+    if (!experiment.linked_cluster_ids_json) return [];
+    try {
+      const parsed = JSON.parse(experiment.linked_cluster_ids_json) as unknown;
+      return Array.isArray(parsed)
+        ? parsed.filter(
+            (entry): entry is string => typeof entry === "string" && entry.trim() !== "",
+          )
+        : [];
+    } catch {
+      return [];
+    }
+  })();
+  const clusterIds: string[] = [];
+  const addClusterId = (id: string) => {
+    const trimmed = id.trim();
+    if (trimmed && !clusterIds.includes(trimmed)) clusterIds.push(trimmed);
+  };
+  for (const id of evidenceClusterIds) addClusterId(id);
+  for (const id of explicitClusterIds) addClusterId(id);
+  const hasExplicitClusterInput =
+    input.clusterIds !== undefined || evidenceClusterIds.length > 0;
+  if (!hasExplicitClusterInput) {
+    for (const id of storedLinkedClusters) addClusterId(id);
+  }
+  if (clusterIds.length > 0) {
+    if (!isRecord(evidence)) evidence = {};
+    (evidence as Record<string, unknown>).cluster_ids = clusterIds;
+  }
+  if (deps.validateLinkedEntities && clusterIds.length > 0) {
+    await deps.validateLinkedEntities({
+      tenantId: input.tenantId,
+      projectId: experiment.project_id,
+      clusterIds,
+    });
+  }
+
   const row = {
     id: randomId("expc"),
     tenant_id: input.tenantId,
@@ -171,6 +241,47 @@ export async function confirmConclusion(
      WHERE id = ? AND tenant_id = ?`,
     ["concluded", input.decision, nowIso, nowIso, input.experimentId, input.tenantId],
   );
+  const actor: LifecycleActor =
+    input.actor ??
+    { type: "user", id: input.decidedBy ?? null };
+  await recordLifecycleEvent(db, {
+    tenantId: input.tenantId,
+    projectId: experiment.project_id,
+    experimentId: input.experimentId,
+    eventType: "concluded",
+    actor,
+    reason: row.reason,
+    fromStatus: experiment.status,
+    toStatus: "concluded",
+    rangeStart: null,
+    rangeEnd: null,
+    payload: {
+      decision: input.decision,
+      variant_key: variantKey,
+      ruleset_version: rulesetVersion,
+      ...(pipelineVersion ? { pipeline_version: pipelineVersion } : {}),
+      cluster_ids: clusterIds,
+      activate_winner: activateWinner,
+    },
+    now,
+  });
+  await appendAudit(db, {
+    tenantId: input.tenantId,
+    actorId: actor.id ?? null,
+    actorType: actor.type,
+    action: "experiment.conclusion.confirmed",
+    resourceType: "experiment",
+    resourceId: input.experimentId,
+    detail: {
+      project_id: experiment.project_id,
+      decision: input.decision,
+      variant_key: variantKey,
+      ruleset_version: rulesetVersion,
+      activate_winner: activateWinner,
+      cluster_ids: clusterIds,
+    },
+    now,
+  });
 
   let eventResult: PublishEventResult<Record<string, unknown>> | undefined;
   let eventPublished = false;
@@ -179,7 +290,6 @@ export async function confirmConclusion(
     humanConfirmed &&
     (input.decision === "rollout" || input.decision === "rollback")
   ) {
-    const clusterIds = collectIds(evidence, ["cluster_ids", "clusterIds"]);
     const caseIds = collectIds(evidence, ["case_ids", "caseIds"]);
     eventResult = await deps.bus.publish({
       type: "experiments.concluded",
@@ -200,6 +310,7 @@ export async function confirmConclusion(
         reason: row.reason,
         config_version: experiment.config_version,
         human_confirmed: true,
+        activate_winner: activateWinner,
         concluded_at: nowIso,
         ...(clusterIds.length > 0 ? { cluster_ids: clusterIds } : {}),
         ...(caseIds.length > 0 ? { case_ids: caseIds } : {}),
@@ -214,6 +325,13 @@ export async function confirmConclusion(
       evidence,
     },
     event_published: eventPublished,
+    closure: {
+      variant_key: variantKey,
+      ruleset_version: rulesetVersion,
+      pipeline_version: pipelineVersion,
+      cluster_ids: clusterIds,
+      activate_winner: activateWinner,
+    },
     ...(eventResult ? { event: eventResult } : {}),
   };
 }

@@ -50,8 +50,11 @@ import type {
   ExperimentConclusionResponse,
   ExperimentInterpretation,
   ExperimentLayer,
+  ExperimentLayerOccupancy,
+  ExperimentLifecycleEvent,
   ExperimentPlanResult,
   ExperimentReport,
+  ExperimentSummary,
   ExperimentTelemetryIngestResult,
   ListResponse,
   LlmProvider,
@@ -1718,15 +1721,56 @@ export const experimentsApi = {
       method: "POST",
     });
   },
-  pauseExperiment(id: string) {
+  pauseExperiment(id: string, body: { reason: string } = { reason: "" }) {
     return apiRequest<Experiment>(`/api/experiments/experiments/${seg(id)}/pause`, {
       method: "POST",
+      body,
     });
   },
-  resumeExperiment(id: string) {
+  resumeExperiment(id: string, body: { reason: string } = { reason: "" }) {
     return apiRequest<Experiment>(`/api/experiments/experiments/${seg(id)}/resume`, {
       method: "POST",
+      body,
     });
+  },
+  rampExperiment(
+    id: string,
+    body: {
+      reason: string;
+      traffic_pct?: number;
+      range_start?: number;
+      range_end?: number;
+    },
+  ) {
+    return apiRequest<{
+      experiment: Experiment;
+      lifecycle_event: ExperimentLifecycleEvent;
+      event_published: boolean;
+    }>(`/api/experiments/experiments/${seg(id)}/ramp`, {
+      method: "POST",
+      body,
+    });
+  },
+  getLayerOccupancy(
+    layerId: string,
+    query: { project_id?: string; width?: number } = {},
+  ) {
+    return apiRequest<ExperimentLayerOccupancy>(
+      `/api/experiments/layers/${seg(layerId)}/occupancy`,
+      { query },
+    );
+  },
+  async getLifecycleEvents(id: string) {
+    return unwrapItems<ExperimentLifecycleEvent>(
+      await apiRequest(`/api/experiments/experiments/${seg(id)}/lifecycle-events`),
+    );
+  },
+  async getExperimentSummaries(
+    query: { project_id?: string; layer_id?: string } = {},
+  ) {
+    return unwrapItems<ExperimentSummary>(
+      await apiRequest("/api/experiments/summaries", { query }),
+    );
   },
   getAssignmentConfig(query: { layer_id: string; capabilities?: string }) {
     return apiRequest<AssignmentConfigEnvelope>("/api/experiments/assignment/config", {
@@ -1761,16 +1805,45 @@ export const experimentsApi = {
       body,
     });
   },
-  getReport(id: string) {
-    return apiRequest<ExperimentReport>(`/api/experiments/experiments/${seg(id)}/report`);
+  getReport(id: string, query: { granularity?: "day" | "hour" } = {}) {
+    return apiRequest<ExperimentReport>(
+      `/api/experiments/experiments/${seg(id)}/report`,
+      query.granularity ? { query: { granularity: query.granularity } } : {},
+    );
   },
   async listExperimentAlerts(id: string) {
     return unwrapItems<ExperimentAlert>(
       await apiRequest(`/api/experiments/experiments/${seg(id)}/alerts`),
     );
   },
-  async listAlerts(query: { project_id?: string } = {}) {
+  async listAlerts(query: {
+    project_id?: string;
+    experiment_id?: string;
+    status?: string;
+    severity?: string;
+    alert_type?: string;
+  } = {}) {
     return unwrapItems<ExperimentAlert>(await apiRequest("/api/experiments/alerts", { query }));
+  },
+  updateAlert(
+    alertId: string,
+    body: { status: "open" | "acknowledged" | "resolved"; note?: string | null },
+  ) {
+    return apiRequest<{ alert: ExperimentAlert; event_published: boolean }>(
+      `/api/experiments/alerts/${seg(alertId)}`,
+      { method: "PATCH", body },
+    );
+  },
+  pauseExperimentFromAlert(alertId: string, body: { reason?: string } = {}) {
+    return apiRequest<{
+      alert: ExperimentAlert;
+      experiment: Experiment;
+      paused: boolean;
+      event_published: boolean;
+    }>(`/api/experiments/alerts/${seg(alertId)}/pause-experiment`, {
+      method: "POST",
+      body,
+    });
   },
   confirmConclusion(experimentId: string, body: Record<string, unknown>) {
     return apiRequest<ExperimentConclusionResponse>(

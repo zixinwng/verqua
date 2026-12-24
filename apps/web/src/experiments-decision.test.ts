@@ -1,5 +1,4 @@
 import { flushPromises, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
-import { ElMessageBox } from "element-plus";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createTestApp,
@@ -445,7 +444,6 @@ function mockExperimentPage(options: {
 describe("experiment decision controls and insights", () => {
   it("pauses with confirmation, resumes, and renders lift badges and the daily trend chart", async () => {
     const page = mockExperimentPage();
-    const confirmSpy = vi.spyOn(ElMessageBox, "confirm");
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/experiments/exp-1");
     await flushPromises();
@@ -475,23 +473,25 @@ describe("experiment decision controls and insights", () => {
     expect(controlLine.findAll("circle")).toHaveLength(2);
     expect(trend.find('[data-test="experiment-trend-line-treatment"]').exists()).toBe(true);
 
-    confirmSpy.mockRejectedValueOnce("cancel");
     await click(wrapper, "experiment-pause");
     await flushPromises();
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-test="experiment-pause-dialog"]').exists()).toBe(true);
+    await click(wrapper, "pause-confirm");
+    await flushPromises();
     expect(page.getPauseCalls()).toBe(0);
-    expect(wrapper.find('[data-test="experiment-status"]').text()).toContain("运行中");
-
-    confirmSpy.mockResolvedValueOnce("confirm");
-    await click(wrapper, "experiment-pause");
+    expect(wrapper.find('[data-test="pause-error"]').exists()).toBe(true);
+    await setField(wrapper, "pause-reason", "线上异常止血");
+    await click(wrapper, "pause-confirm");
     await flushPromises();
-    expect(confirmSpy).toHaveBeenCalledTimes(2);
     expect(page.getPauseCalls()).toBe(1);
     expect(wrapper.find('[data-test="experiment-status"]').text()).toContain("已暂停");
     expect(wrapper.find('[data-test="experiment-pause"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="experiment-resume"]').exists()).toBe(true);
 
     await click(wrapper, "experiment-resume");
+    await flushPromises();
+    await setField(wrapper, "resume-reason", "恢复观察");
+    await click(wrapper, "resume-confirm");
     await flushPromises();
     expect(page.getResumeCalls()).toBe(1);
     expect(wrapper.find('[data-test="experiment-status"]').text()).toContain("运行中");

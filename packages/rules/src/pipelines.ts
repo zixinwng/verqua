@@ -1214,7 +1214,7 @@ export async function applyExperimentConcludedToPipeline(
     );
   }
   if (decision === "rollout") {
-    if (row.status === "published_experiment") {
+    if (payload.activate_winner !== false && row.status === "published_experiment") {
       await activatePipelineVersion(runtime, event.tenantId, row.profile_id, row.pipeline_version);
     }
   } else if (row.status === "published_experiment" || row.status === "active") {

@@ -652,7 +652,11 @@ onMounted(async () => {
                     class="sl-button sl-button--secondary sl-button--sm"
                     :to="{
                       path: '/experiments/new',
-                      query: { pipeline_profile: row.slug, pipeline_version: row.pipeline_version },
+                      query: {
+                        pipeline_profile: row.slug,
+                        pipeline_version: row.pipeline_version,
+                        ...(row.project_id ? { project_id: row.project_id } : {}),
+                      },
                     }"
                   >
                     {{ t("rules.ia.createExperimentAction") }}
@@ -785,7 +789,13 @@ onMounted(async () => {
                   </ElButton>
                   <RouterLink
                     class="sl-button sl-button--secondary sl-button--sm"
-                    :to="{ path: '/experiments/new', query: { ruleset_version: row.ruleset_version } }"
+                    :to="{
+                      path: '/experiments/new',
+                      query: {
+                        ruleset_version: row.ruleset_version,
+                        ...(row.project_id ? { project_id: row.project_id } : {}),
+                      },
+                    }"
                     :data-test="`release-create-experiment-${row.ruleset_version}`"
                   >
                     {{ t("rules.releases.actionCreateExperiment") }}

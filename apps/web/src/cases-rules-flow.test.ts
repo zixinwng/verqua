@@ -198,6 +198,7 @@ function suggestionFixture() {
 
 const releaseFixture = {
   id: "rel-1",
+  project_id: "proj-1",
   ruleset_id: "rs-1",
   ruleset_slug: "main",
   ruleset_version: "rp-main-v1",
@@ -1211,7 +1212,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
 
     // Now status is published_experiment -> create-experiment link and activate action are shown
     expect(w2.find('[data-test="release-create-experiment-rp-main-v1"]').attributes("href")).toBe(
-      "/experiments/new?ruleset_version=rp-main-v1",
+      "/experiments/new?ruleset_version=rp-main-v1&project_id=proj-1",
     );
     await click(w2, "release-activate-rp-main-v1");
     await flushPromises();

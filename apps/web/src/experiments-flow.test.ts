@@ -103,6 +103,8 @@ function experimentFixture(overrides: Record<string, unknown> = {}) {
     targeting: {},
     trigger: { type: "always" },
     query_set: { queries: [{ query: "降噪耳机" }] },
+    query_set_id: "qs-1",
+    linked_cluster_ids: ["clu-1"],
     config_version: 1,
     guardrail_zero_result_max: 0.08,
     decision: null,
@@ -665,7 +667,8 @@ describe("Wave 6E experiments closed-loop flow", () => {
     const clusterSelect = wrapper.find('[data-test="conclusion-cluster-ids"]');
     expect(clusterSelect.exists()).toBe(true);
     const clusterRoot = clusterSelect.element as HTMLElement;
-    for (const label of ["降噪场景缺失", "排序偏差"]) {
+    expect(clusterRoot.textContent).toContain("clu-1");
+    for (const label of ["排序偏差"]) {
       const trigger = clusterRoot.querySelector(".el-select__wrapper") ?? clusterRoot;
       (trigger as HTMLElement).click();
       await flushPromises();
@@ -697,7 +700,10 @@ describe("Wave 6E experiments closed-loop flow", () => {
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/eval/rounds");
     expect(ctx.router.currentRoute.value.query.experiment_id).toBe("exp-1");
-    expect(String(ctx.router.currentRoute.value.query.queries)).toContain("降噪耳机");
+    expect(ctx.router.currentRoute.value.query.query_set_id).toBe("qs-1");
+    expect(ctx.router.currentRoute.value.query.cluster_id).toBe("clu-1");
+    expect(ctx.router.currentRoute.value.query.create).toBe("1");
+    expect(ctx.router.currentRoute.value.query.queries).toBeUndefined();
   });
 
   it("renders guardrail alerts with experiment names, alert types and detail links", async () => {

@@ -3,7 +3,13 @@ import { ElButton, ElDrawer, ElMessage } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
-import { experimentsApi, type Experiment, type ExperimentLayer } from "../../api/client";
+import {
+  experimentsApi,
+  type Experiment,
+  type ExperimentLayer,
+  type ExperimentLiftPreview,
+  type ExperimentSummary,
+} from "../../api/client";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AppButton from "../../ui-kit/AppButton.vue";
@@ -13,6 +19,7 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { DataTableColumn, DataTableRow, StatusTone } from "../../ui-kit/types";
 import { formatTime } from "../../utils/format";
+import { joinWithSeparator } from "../../utils/separator";
 
 const { t } = useI18n();
 const projectStore = useProjectStore();
@@ -33,12 +40,25 @@ const state = useAsyncData(
     }),
   [] as Experiment[],
 );
+const summariesState = useAsyncData(
+  async () => {
+    try {
+      return await experimentsApi.getExperimentSummaries({
+        ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+        ...(selectedLayer.value ? { layer_id: selectedLayer.value } : {}),
+      });
+    } catch {
+      return [] as ExperimentSummary[];
+    }
+  },
+  [] as ExperimentSummary[],
+);
 
 watch(
   () => projectStore.activeProjectId,
   () => {
     selectedLayer.value = "";
-    void Promise.all([layersState.run(), state.run()]);
+    void Promise.all([layersState.run(), state.run(), summariesState.run()]);
   },
 );
 
@@ -59,22 +79,108 @@ const columns = computed<DataTableColumn[]>(() => [
   { key: "status", label: t("experiments.list.colStatus") },
   { key: "layer_name", label: t("experiments.list.colLayer") },
   { key: "traffic", label: t("experiments.list.colTraffic"), mono: true },
+  { key: "policy_versions", label: t("experiments.list.colPolicyVersions") },
+  { key: "running_days", label: t("experiments.list.colRunningDays") },
+  { key: "lift_preview", label: t("experiments.list.colLiftPreview") },
+  { key: "guardrail_health", label: t("experiments.list.colGuardrailHealth") },
   { key: "decision", label: t("experiments.list.colDecision") },
   { key: "created_at", label: t("experiments.list.colCreatedAt") },
   { key: "actions", label: t("experiments.list.colActions"), align: "right" },
 ]);
 
+function formatTrafficRange(start: number, end: number): string {
+  const pct = Number(((end - start) / 100).toFixed(2));
+  return `${pct}% (${start}-${end})`;
+}
+
+function pipelineVersionOf(variant: Experiment["variants"][number]): string | null {
+  const params = variant.algorithm_params;
+  if (!params || typeof params !== "object" || Array.isArray(params)) return null;
+  const pipeline = (params as Record<string, unknown>).pipeline;
+  if (!pipeline || typeof pipeline !== "object" || Array.isArray(pipeline)) return null;
+  const version = (pipeline as Record<string, unknown>).version;
+  return typeof version === "string" && version.trim() !== "" ? version.trim() : null;
+}
+
+function fallbackPolicyVersions(item: Experiment): string[] {
+  const versions: string[] = [];
+  for (const variant of item.variants ?? []) {
+    if (variant.ruleset_version && !versions.includes(variant.ruleset_version)) {
+      versions.push(variant.ruleset_version);
+    }
+    const pipelineVersion = pipelineVersionOf(variant);
+    if (pipelineVersion && !versions.includes(pipelineVersion)) {
+      versions.push(pipelineVersion);
+    }
+  }
+  return versions;
+}
+
 function toRows(items: Experiment[]): DataTableRow[] {
-  return items.map((item) => ({
-    id: item.id,
-    name: item.name ?? "—",
-    status: item.status ?? "draft",
-    layer_id: item.layer_id,
-    layer_name: layerNames.value.get(item.layer_id) ?? item.layer_id ?? "—",
-    traffic: `${item.range_start}-${item.range_end}`,
-    decision: item.decision ?? "",
-    created_at: item.created_at,
-  }));
+  const summaryMap = new Map(
+    summariesState.data.value.map((summary) => [summary.experiment_id, summary]),
+  );
+  return items.map((item) => {
+    const summary = summaryMap.get(item.id);
+    const policyVersions = summary
+      ? [
+          ...summary.bound_policy_versions.ruleset_versions,
+          ...summary.bound_policy_versions.pipeline_versions,
+        ]
+      : fallbackPolicyVersions(item);
+    return {
+      id: item.id,
+      name: item.name ?? "—",
+      status: item.status ?? "draft",
+      layer_id: item.layer_id,
+      layer_name: layerNames.value.get(item.layer_id) ?? item.layer_id ?? "—",
+      traffic: formatTrafficRange(item.range_start, item.range_end),
+      policy_versions: policyVersions,
+      running_days: summary?.running_days ?? null,
+      lift_preview: summary?.lift_preview ?? null,
+      guardrail_health: summary?.guardrail_health ?? null,
+      decision: item.decision ?? "",
+      created_at: item.created_at,
+    };
+  });
+}
+
+function liftMetricLabel(metric: string): string {
+  return metric === "conversion_rate"
+    ? t("experiments.detail.kpiConversionRate")
+    : t("experiments.detail.kpiCtr");
+}
+
+function formatLiftPreviewValue(value: unknown): string {
+  if (!value || typeof value !== "object") return "—";
+  return formatLiftPreview(value as ExperimentLiftPreview);
+}
+
+function formatLiftPreview(preview: ExperimentLiftPreview | null): string {
+  if (!preview) return "—";
+  const lift = preview.relative_lift;
+  const liftText =
+    lift === null || lift === undefined || !Number.isFinite(lift)
+      ? "—"
+      : `${lift > 0 ? "+" : ""}${(lift * 100).toFixed(2)}%`;
+  const significanceKey = `experiments.detail.significance.${preview.significance}`;
+  const translated = t(significanceKey);
+  const significance = translated === significanceKey ? preview.significance : translated;
+  return joinWithSeparator([liftMetricLabel(preview.metric), liftText, significance]);
+}
+
+function guardrailHealthLabel(status: unknown): string {
+  if (typeof status !== "string" || !status) return "—";
+  const key = `experiments.list.guardrailHealth.${status}`;
+  const translated = t(key);
+  return translated === key ? status : translated;
+}
+
+function guardrailHealthTone(status: unknown): StatusTone {
+  if (status === "critical") return "danger";
+  if (status === "warning") return "warning";
+  if (status === "healthy") return "success";
+  return "info";
 }
 
 function statusLabel(status: unknown): string {
@@ -108,7 +214,7 @@ function decisionTone(decision: unknown): StatusTone {
 }
 
 async function reloadExperiments() {
-  await state.run();
+  await Promise.all([state.run(), summariesState.run()]);
 }
 
 watch(selectedLayer, reloadExperiments);
@@ -166,7 +272,7 @@ async function createLayer() {
 }
 
 onMounted(async () => {
-  await Promise.all([layersState.run(), state.run()]);
+  await Promise.all([layersState.run(), state.run(), summariesState.run()]);
 });
 </script>
 
@@ -226,6 +332,36 @@ onMounted(async () => {
       </template>
       <template #cell-status="{ value }">
         <StatusBadge :label="statusLabel(value)" :tone="statusTone(value)" />
+      </template>
+      <template #cell-policy_versions="{ value }">
+        <div v-if="Array.isArray(value) && value.length > 0" class="sl-inline" style="flex-wrap: wrap">
+          <StatusBadge
+            v-for="version in value"
+            :key="String(version)"
+            :label="String(version)"
+            tone="accent"
+          />
+        </div>
+        <span v-else>—</span>
+      </template>
+      <template #cell-running_days="{ value }">
+        <span v-if="value !== null && value !== undefined">
+          {{ t("experiments.list.runningDays", { days: value }) }}
+        </span>
+        <span v-else>—</span>
+      </template>
+      <template #cell-lift_preview="{ value, row }">
+        <span :data-test="`experiment-lift-preview-${row.id}`">
+          {{ formatLiftPreviewValue(value) }}
+        </span>
+      </template>
+      <template #cell-guardrail_health="{ value }">
+        <StatusBadge
+          v-if="value"
+          :label="guardrailHealthLabel(value)"
+          :tone="guardrailHealthTone(value)"
+        />
+        <span v-else>—</span>
       </template>
       <template #cell-decision="{ value }">
         <StatusBadge

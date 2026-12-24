@@ -681,7 +681,7 @@ export async function applyExperimentConcluded(
     await updateReleaseFields(runtime, event.tenantId, row.ruleset_version, {
       linked_experiment_id: experimentId || row.linked_experiment_id,
     });
-    if (row.status === "published_experiment") {
+    if (payload.activate_winner !== false && row.status === "published_experiment") {
       await activateRelease(runtime, event.tenantId, row.ruleset_version);
     }
   } else if (row.status === "published_experiment" || row.status === "active") {

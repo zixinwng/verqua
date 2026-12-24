@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS "exp_experiments" (
   "query_set" text,
   "config_version" integer NOT NULL DEFAULT 1,
   "guardrail_zero_result_max" real,
+  "guardrail_p95_latency_max_ms" real,
+  "guardrail_ctr_drop_max_rel" real,
+  "guardrail_error_rate_max" real,
+  "guardrail_auto_pause" integer NOT NULL DEFAULT 0,
+  "analysis_params_json" text,
+  "query_set_id" text,
+  "linked_cluster_ids_json" text NOT NULL DEFAULT '[]',
   "decision" text,
   "created_by" text,
   "started_at" text,
@@ -102,6 +109,11 @@ CREATE TABLE IF NOT EXISTS "exp_alerts" (
   "details" text NOT NULL DEFAULT '{}',
   "suggested_conclusion" text,
   "status" text NOT NULL DEFAULT 'open',
+  "acknowledged_by" text,
+  "acknowledged_at" text,
+  "resolved_by" text,
+  "resolved_at" text,
+  "resolution_note" text,
   "created_at" text NOT NULL,
   "updated_at" text NOT NULL
 );
@@ -109,6 +121,27 @@ CREATE TABLE IF NOT EXISTS "exp_alerts" (
 CREATE INDEX IF NOT EXISTS "exp_alerts_experiment_status_idx" ON "exp_alerts" ("experiment_id", "status");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "exp_alerts_tenant_project_status_idx" ON "exp_alerts" ("tenant_id", "project_id", "status");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "exp_lifecycle_events" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "experiment_id" text NOT NULL REFERENCES "exp_experiments"("id"),
+  "event_type" text NOT NULL,
+  "actor_type" text NOT NULL,
+  "actor_id" text,
+  "reason" text NOT NULL DEFAULT '',
+  "from_status" text,
+  "to_status" text,
+  "range_start" integer,
+  "range_end" integer,
+  "payload_json" text NOT NULL DEFAULT '{}',
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_lifecycle_events_experiment_created_idx" ON "exp_lifecycle_events" ("experiment_id", "created_at");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_lifecycle_events_tenant_project_idx" ON "exp_lifecycle_events" ("tenant_id", "project_id");
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "exp_conclusions" (
   "id" text PRIMARY KEY NOT NULL,

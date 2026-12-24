@@ -361,7 +361,7 @@ QueryJudge's `drizzle/` + `drizzle-pg/` layout and `pnpm build:pg` validation ga
 | `eval_*` | `eval` module | `eval_project_configs`, `eval_queries`, `eval_rounds`, `eval_gate_runs`, `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, `eval_resample_tasks` |
 | `case_*` | `cases` module | `case_clusters`, `case_items`, `case_attributions`, `case_history_events` |
 | `rule_*` | `rules` module | `rule_sets`, `rule_items`, `rule_releases`, `rule_approvals`, `rule_blocklist_entries`, `rule_autopilot_runs`, `rule_pipeline_profiles`, `rule_pipeline_versions`, `rule_pipeline_ruleset_bindings` |
-| `exp_*` | `experiments` module | `exp_layers`, `exp_experiments`, `exp_variants`, `exp_events`, `exp_alerts`, `exp_conclusions` |
+| `exp_*` | `experiments` module | `exp_layers`, `exp_experiments`, `exp_variants`, `exp_events`, `exp_alerts`, `exp_lifecycle_events`, `exp_conclusions` |
 | `tel_*` | `telemetry` data plane | `tel_events`, `tel_ingest_keys`, `tel_query_metrics_hourly`, `tel_query_metrics_daily`, `tel_metrics_sources`, `tel_metrics_sync_runs` |
 | No prefix | Platform | `tenants`, `users`, `memberships`, `api_tokens`, `audit_logs`, `connectors`, `llm_providers`, `outbound_webhooks`, `webhook_deliveries`, `projects`, `change_requests` |
 
@@ -382,7 +382,7 @@ Conventions:
   - `platform` query sets: `query_sets` carries `method` (`manual | random | stratified | pps`) and `spec_json`; `query_set_items` carries `stratum` and `inclusion_prob`.
   - `cases`: `case_clusters`, `case_items`, `case_attributions`, `case_history_events` all carry `project_id NOT NULL`; cross-project cluster merge/split returns `400 cross_project_operation_forbidden`.
   - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery, bypassing pipeline/ruleset bindings. Pipeline profiles use `rule_pipeline_profiles` (`UNIQUE(tenant_id, project_id, slug)`, editable draft, nullable `active_version`, `next_seq`), ordered M:N bindings `rule_pipeline_ruleset_bindings` (`UNIQUE(tenant_id, profile_id, ruleset_id)` referencing `ruleset_id`), and immutable `rule_pipeline_versions` (`UNIQUE(tenant_id, pipeline_version)`, `UNIQUE(tenant_id, profile_id, seq)`, lifecycle status `draft | pending_approval | published_experiment | active | superseded | rolled_back`, plus approval/lifecycle audit columns `approval_requested_by`, `approved_by`, `approval_comment`, `requested_at`, `decided_at`, `published_at`, `rolled_back_at`, `linked_experiment_id`), with versions `pl-<slug>-v<n>` snapshotting `ruleset_bindings` in `definition_json`.
-  - `experiments`: `exp_layers` (`UNIQUE(tenant_id, project_id, name)`), `exp_experiments`, `exp_events`, `exp_alerts`, `exp_conclusions` carry `project_id NOT NULL`; cross-project `layer_id` or `ruleset_version` references return `400 cross_project_operation_forbidden`.
+  - `experiments`: `exp_layers` (`UNIQUE(tenant_id, project_id, name)`), `exp_experiments`, `exp_events`, `exp_alerts`, `exp_lifecycle_events`, `exp_conclusions` carry `project_id NOT NULL`; cross-project `layer_id`, `ruleset_version`, `query_set_id` or `cluster_ids` references return `400 cross_project_operation_forbidden` (missing linked entities return `422 linked_entity_not_found`). `exp_experiments` persists multi-guardrail thresholds (`guardrail_zero_result_max`, `guardrail_p95_latency_max_ms`, `guardrail_ctr_drop_max_rel`, `guardrail_error_rate_max`, `guardrail_auto_pause`), `analysis_params_json`, `query_set_id` and `linked_cluster_ids_json`; `exp_alerts` stores `acknowledged_by/at`, `resolved_by/at`, `resolution_note`; `exp_lifecycle_events` stores ordered lifecycle audit rows (`started`, `paused`, `resumed`, `ramped`, `auto_paused`, `concluded`).
 
 ## 3. Internal Event Bus Contract
 
@@ -661,20 +661,59 @@ cache that could leak across tenants.
     to `/eval/rounds` to open `RoundCreateWizard` with prefilled queries and
     verification round name.
   - Experiment lifecycle and report backend (`packages/experiments`):
-    `POST /experiments/:id/pause` and `POST /experiments/:id/resume` enforce
-    `running ↔ paused` (`409 invalid_state_transition` otherwise), preserve
-    `started_at`, append audit logs (`experiment.paused` /
-    `experiment.resumed`) and publish `experiments.experiment.paused` /
-    `experiments.experiment.resumed` events with `projectId`; paused
-    experiments are excluded from `GET /assignment/config` and gateway local
-    assignment. Metric reports add `significance` (`control`,
-    `significant_positive`, `significant_negative`, `not_significant`,
-    `insufficient_sample` with a 20-exposure-per-arm minimum and null
-    `z`/`p_value` when insufficient) and UTC `daily_series`
-    (`date` + per-variant exposures/clicks/conversions/zero_results/ctr/cvr/
-    zero_result_rate, excluding `policy_blocked` zero results).
-  - `/experiments/guardrails` renders `alert_type` correctly alongside
-    experiment name links to `/experiments/:id`, severity badge,
-    `variant_key`, `message` and `suggested_conclusion`.
-  - `RoundCreateWizard` gains optional `defaultName` and `prefillQueries`
-    props so Eval rounds can be prefilled from experiment guardrail context.
+    `POST /experiments/:id/{start,pause,resume,ramp}` enforce state
+    transitions (`draft -> running`, `running <-> paused`, ramp only in
+    `running|paused`; invalid transitions `409 invalid_state_transition`),
+    require non-empty reasons for pause/resume/ramp, preserve `started_at`,
+    increment `config_version` and layer `allocation_version`, recompute
+    variant sub-ranges proportionally on ramp, append `exp_lifecycle_events`
+    plus audit logs (`experiment.*`) and publish
+    `experiments.experiment.{started,paused,resumed,ramped,auto_paused}`
+    events with `projectId`; paused experiments are excluded from
+    `GET /assignment/config` and gateway local assignment. Mutating routes
+    require an editor+ human member or an API token with
+    `experiments:write`. `GET /layers/:id/occupancy` reports running/paused
+    bucket occupancy segments/free ranges/suggested range; create/start/
+    resume/ramp reject overlaps with `409 bucket_conflict` details.
+    `GET /experiments/:id/lifecycle-events` returns newest-first audit rows.
+    Metric reports add `significance` (`control`, `significant_positive`,
+    `significant_negative`, `not_significant`, `insufficient_sample` with a
+    20-exposure-per-arm minimum and null `z`/`p_value`/CI when insufficient),
+    absolute/relative 95% Wald CI fields, pooled `summary`, planner-based
+    `sample_size`, UTC `day`/`hour` `trend_series` (plus legacy
+    `daily_series`, excluding `policy_blocked` zero results) and multi-guardrail
+    `guardrails` breakdown. Ingestion accepts `error` events, evaluates all
+    configured guardrails, upserts `exp_alerts` per type
+    (`zero_result_guardrail`, `p95_latency_guardrail`, `ctr_drop_guardrail`,
+    `error_rate_guardrail`), optionally auto-pauses on critical breach
+    (`auto_paused_experiments`), and supports alert filters,
+    `PATCH /alerts/:id` handling transitions and
+    `POST /alerts/:id/pause-experiment`. `GET /summaries` returns list-page
+    summaries (running days, bound policy versions, lift preview, guardrail
+    health). Conclusion confirmation accepts top-level `cluster_ids` and
+    `activate_winner`, validates linked clusters, records a `concluded`
+    lifecycle event/audit, returns a `closure` summary and publishes
+    `experiments.concluded` with `activate_winner`; Rules activates only
+    approved (`published_experiment`) winners when `activate_winner !== false`
+    and Cases advances linked clusters to `verified` (`to_verify` queue) or
+    `attributed` with linked experiment/ruleset history.
+  - `/experiments/new` prefills route context (`project_id`, `cluster_id`,
+    `query_set_id`, `ruleset_version` into planner and treatment variant,
+    `pipeline_profile`/`pipeline_version`), auto-selects a sole layer, shows
+    bucket occupancy with auto-allocation/conflict blocking, keeps raw query
+    set/algorithm params JSON in collapsed advanced sections and exposes
+    structured multi-guardrail/auto-pause controls. `/experiments/:id` adds
+    centered `ElDialog` pause/resume/ramp controls with reasons, lifecycle
+    timeline, CI/significance/sample-size progress, day/hour trend toggle,
+    pooled summary KPIs, segment CTR comparison, conclusion variant-version
+    summary and closure panel (one-click activation through existing Rules
+    activation endpoints for `published_experiment` versions, link to
+    `/rules/releases` otherwise, cluster verification via Cases status API);
+    send-to-eval passes entity IDs/`query_set_id` instead of URL JSON.
+    `/experiments/list` formats traffic as `P% (start-end)` and shows bound
+    policy versions, running days, lift preview and guardrail health.
+  - `/experiments/guardrails` adds status/severity filters, localized labels
+    with raw enum annotations, acknowledge/resolve actions and centered
+    one-click pause dialog; `RoundCreateWizard` gains optional `defaultName`,
+    `prefillQueries` and `defaultQuerySetId` props so Eval rounds can be
+    prefilled from experiment/guardrail context.
