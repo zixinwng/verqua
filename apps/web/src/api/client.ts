@@ -28,6 +28,12 @@ import type {
   DeliveryRulesetSummary,
   EvalAiInsights,
   EvalArbitrationCaseResponse,
+  EvalComparisonTarget,
+  TelemetryQuerySetCreateBody,
+  TelemetryQuerySetCreateResult,
+  TelemetryQuerySetPreview,
+  TelemetryQuerySetRequest,
+  WorkbenchSummary,
   EvalExamNextResponse,
   EvalExamStatus,
   EvalGateRun,
@@ -667,6 +673,8 @@ export interface UpdateEvalProjectConfigBody {
   qc_ratio?: number;
   qc_config?: Partial<EvalQcConfig>;
   symptom_tags_config?: unknown;
+  scoring_guidelines?: string;
+  llm_prompt?: string;
 }
 
 export interface CreateEvalRoundBody {
@@ -678,6 +686,7 @@ export interface CreateEvalRoundBody {
   top_k?: number;
   query_set_id?: string | null;
   reuse_gold_labels?: boolean;
+  comparison_target?: EvalComparisonTarget | null;
   config?: Record<string, unknown>;
   status?: EvalRound["status"];
   queries?: Array<
@@ -717,6 +726,36 @@ export const evalApi = {
   },
   createRound(projectId: string, body: CreateEvalRoundBody) {
     return apiRequest<EvalRoundDetail>(`/api/eval/projects/${seg(projectId)}/rounds`, {
+      method: "POST",
+      body,
+    });
+  },
+  previewTelemetryQuerySet(projectId: string, body: TelemetryQuerySetRequest) {
+    return apiRequest<TelemetryQuerySetPreview>(
+      `/api/eval/projects/${seg(projectId)}/query-sets/telemetry/preview`,
+      { method: "POST", body },
+    );
+  },
+  createTelemetryQuerySet(projectId: string, body: TelemetryQuerySetCreateBody) {
+    return apiRequest<TelemetryQuerySetCreateResult>(
+      `/api/eval/projects/${seg(projectId)}/query-sets/telemetry`,
+      { method: "POST", body },
+    );
+  },
+  saveRoundQuerySet(
+    id: string,
+    body: {
+      name?: string;
+      description?: string;
+      kind?: QuerySetKind;
+      slug?: string;
+      queries?: string[];
+      query_ids?: string[];
+      max_score?: number;
+      symptom_tag?: string;
+    } = {},
+  ) {
+    return apiRequest<QuerySetDetailResponse>(`/api/eval/rounds/${seg(id)}/query-sets`, {
       method: "POST",
       body,
     });
@@ -822,12 +861,26 @@ export const evalApi = {
   },
   pushToCases(
     id: string,
-    body: { queries?: string[]; max_score?: number; symptom_tag?: string } = {},
+    body: {
+      queries?: string[];
+      query_ids?: string[];
+      max_score?: number;
+      symptom_tag?: string;
+    } = {},
   ) {
     return apiRequest<EvalPushToCasesResult>(`/api/eval/rounds/${seg(id)}/push-to-cases`, {
       method: "POST",
       body,
     });
+  },
+  pushGateRegressedToCases(
+    gateRunId: string,
+    body: { queries?: string[] } = {},
+  ) {
+    return apiRequest<EvalPushToCasesResult>(
+      `/api/eval/gates/${seg(gateRunId)}/push-to-cases`,
+      { method: "POST", body },
+    );
   },
   submitJudgment(body: {
     round_id: string;
@@ -1000,6 +1053,23 @@ export const evalApi = {
     return apiRequest<EvalCalibrationRun>(
       `/api/eval/projects/${seg(projectId)}/calibrations`,
       { method: "POST", body },
+    );
+  },
+  lockCalibrationPrompt(projectId: string, runId: string) {
+    return apiRequest<EvalProject>(
+      `/api/eval/projects/${seg(projectId)}/calibrations/${seg(runId)}/lock`,
+      { method: "POST", body: {} },
+    );
+  },
+  unlockCalibrationPrompt(projectId: string) {
+    return apiRequest<EvalProject>(
+      `/api/eval/projects/${seg(projectId)}/calibrations/lock`,
+      { method: "DELETE" },
+    );
+  },
+  getWorkbenchSummary(projectId: string) {
+    return apiRequest<WorkbenchSummary>(
+      `/api/eval/projects/${seg(projectId)}/workbench/summary`,
     );
   },
   getBlindPairs(roundId: string, baselineRoundId?: string) {

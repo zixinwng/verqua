@@ -22,6 +22,7 @@ export const evalProjectConfigs = sqliteTable(
     symptomTagsConfig: text("symptom_tags_config")
       .notNull()
       .default('{"enabled":false,"require_below_grade":null,"tags":[]}'),
+    judgeConfig: text("judge_config").notNull().default("{}"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

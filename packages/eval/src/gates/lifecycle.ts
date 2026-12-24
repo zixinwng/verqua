@@ -7,6 +7,8 @@ import {
   type ProjectAdapterResolver,
 } from "@verqua/platform";
 import { cascadeAnnotateItem, findCalibratedLlm, resolveEvalLlmClient } from "../llm.js";
+import { resolveJudgePrompt } from "../judge-prompt.js";
+import type { EvalProject } from "../projects.js";
 import { getProject } from "../projects.js";
 import {
   createRound,
@@ -251,12 +253,14 @@ async function gradeFastRound(
     projectId: string;
     projectLevels: number;
     symptomConfig: ReturnType<typeof parseSymptomTagsConfig>;
+    project: EvalProject;
     round: EvalRoundDetail;
     gateQueries: GateCreateInput["queries"];
     now: Date;
   },
 ): Promise<void> {
   const nowIso = input.now.toISOString();
+  const prompt = await resolveJudgePrompt(db, input.project, { preferLocked: true });
   for (let index = 0; index < input.round.queries.length; index += 1) {
     const detailQuery = input.round.queries[index]!;
     const queryInput = input.gateQueries[index]!;
@@ -310,6 +314,7 @@ async function gradeFastRound(
         {
           confidenceThreshold: deps.confidenceThreshold ?? 0.8,
           symptomTagsConfig: input.symptomConfig,
+          systemPrompt: prompt.systemPrompt,
         },
       );
       await submitJudgment(db, {
@@ -376,10 +381,12 @@ export async function createGateRun(
   }
 
   if (input.mode === "fast_llm") {
+    const gatePrompt = await resolveJudgePrompt(db, project, { preferLocked: true });
     const calibrated = await findCalibratedLlm(
       db,
       projectId,
       deps.calibrationKappaThreshold ?? 0.6,
+      gatePrompt.promptVersion,
     );
     if (!calibrated) {
       return { ok: false, status: 422, error: "llm_calibration_required" };
@@ -495,7 +502,12 @@ export async function createGateRun(
         input.mode,
         "queued",
         null,
-        JSON.stringify(input.source_ref),
+        JSON.stringify({
+          ...input.source_ref,
+          ...(input.query_set_id && !input.source_ref.query_set_id
+            ? { query_set_id: input.query_set_id }
+            : {}),
+        }),
         baselineRoundId,
         null,
         JSON.stringify(input.thresholds),
@@ -570,6 +582,7 @@ export async function createGateRun(
         projectId,
         projectLevels: project.grading_levels,
         symptomConfig,
+        project,
         round: baselineForGrade,
         gateQueries: resolvedQueries,
         now,
@@ -579,6 +592,7 @@ export async function createGateRun(
         projectId,
         projectLevels: project.grading_levels,
         symptomConfig,
+        project,
         round: candidateDetail,
         gateQueries: resolvedQueries,
         now,

@@ -11,7 +11,7 @@ import {
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRoute } from "vue-router";
 import {
   evalApi,
   platformApi,
@@ -34,12 +34,16 @@ import { formatTime, prettyJson } from "../../utils/format";
 import { formatRulePayload } from "../../utils/ruleFormat";
 
 const { t, te } = useI18n();
+const route = useRoute();
 const auth = useAuthStore();
 const projectStore = useProjectStore();
 
-const activeTab = ref<"pipelines" | "rulesets">("pipelines");
+const routeVersion = typeof route.query.version === "string" ? route.query.version : "";
+const activeTab = ref<"pipelines" | "rulesets">(
+  route.query.tab === "rulesets" || routeVersion !== "" ? "rulesets" : "pipelines",
+);
 const statusFilter = ref("");
-const searchKeyword = ref("");
+const searchKeyword = ref(routeVersion);
 
 const RELEASE_STATUSES = [
   "draft",

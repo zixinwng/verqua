@@ -30,6 +30,7 @@ import {
   type QuerySetKind,
 } from "../../api/client";
 import QuerySetSamplingWizard from "../../components/eval/QuerySetSamplingWizard.vue";
+import TelemetryQuerySetDialog from "../../components/eval/TelemetryQuerySetDialog.vue";
 import { useProjectStore } from "../../stores/project";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
@@ -57,6 +58,7 @@ const creating = ref(false);
 const createError = ref("");
 const manualCreateVisible = ref(false);
 const samplingVisible = ref(false);
+const telemetryVisible = ref(false);
 const libraryFileInput = ref<HTMLInputElement | null>(null);
 const form = reactive({
   name: "",
@@ -354,6 +356,13 @@ async function onSampleCreated(payload: { id: string }) {
   await openDetail(payload.id);
 }
 
+async function onTelemetryCreated(payload: { item: QuerySet }) {
+  activeTab.value = "sets";
+  ElMessage.success(t("eval.telemetryQuerySet.created"));
+  await loadSets();
+  await openDetail(payload.item.id);
+}
+
 function handleGoImportFromSampling() {
   samplingVisible.value = false;
   activeTab.value = "library";
@@ -383,6 +392,9 @@ watch(projectId, () => {
       :subtitle="t('querySets.subtitle')"
     >
       <template #actions>
+        <ElButton data-test="open-telemetry-query-set" @click="telemetryVisible = true">
+          {{ t("eval.querySetsExt.createFromTelemetry") }}
+        </ElButton>
         <ElButton data-test="open-manual-create" @click="openManualCreate">
           {{ t("eval.querySetsExt.createManual") }}
         </ElButton>
@@ -684,6 +696,11 @@ watch(projectId, () => {
         </ElButton>
       </template>
     </ElDialog>
+
+    <TelemetryQuerySetDialog
+      v-model="telemetryVisible"
+      :project-id="projectId"
+    />
 
     <QuerySetSamplingWizard
       v-model="samplingVisible"

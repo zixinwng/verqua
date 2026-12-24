@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS "eval_project_configs" (
   "qc_ratio" real NOT NULL DEFAULT 0.1,
   "qc_config" text NOT NULL DEFAULT '{}',
   "symptom_tags_config" text NOT NULL DEFAULT '{"enabled":false,"require_below_grade":null,"tags":[]}',
+  "judge_config" text NOT NULL DEFAULT '{}',
   "created_at" text NOT NULL,
   "updated_at" text NOT NULL
 );

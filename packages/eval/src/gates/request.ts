@@ -163,11 +163,26 @@ export function validateGateRequest(raw: unknown): GateValidation {
     }
     clusterIds = source.cluster_ids as string[];
   }
+  let sourceQuerySetId: string | undefined;
+  if (source.query_set_id !== undefined) {
+    if (
+      typeof source.query_set_id !== "string" ||
+      source.query_set_id.trim() === ""
+    ) {
+      return {
+        ok: false,
+        error: "invalid_request",
+        detail: "source_ref.query_set_id must be a non-empty string",
+      };
+    }
+    sourceQuerySetId = source.query_set_id.trim();
+  }
   const sourceRef: GateSourceRef = {
     system: source.system,
     ruleset_id: source.ruleset_id,
     ruleset_version: source.ruleset_version,
     ...(clusterIds === undefined ? {} : { cluster_ids: clusterIds }),
+    ...(sourceQuerySetId === undefined ? {} : { query_set_id: sourceQuerySetId }),
   };
   if (
     raw.baseline_round_id !== undefined &&

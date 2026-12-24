@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ElButton,
+  ElDialog,
   ElInput,
   ElInputNumber,
   ElMessage,
@@ -12,9 +13,15 @@ import {
   ElSwitch,
   ElTag,
 } from "element-plus";
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { evalApi, type EvalQcConfig, type SymptomTagDefinition } from "../../api/client";
+import { RouterLink, useRoute } from "vue-router";
+import {
+  evalApi,
+  type EvalLockedPrompt,
+  type EvalQcConfig,
+  type SymptomTagDefinition,
+} from "../../api/client";
 import { useProjectStore } from "../../stores/project";
 import AppSkeleton from "../../ui-kit/AppSkeleton.vue";
 import EmptyState from "../../ui-kit/EmptyState.vue";
@@ -23,6 +30,7 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 
 const { t } = useI18n();
+const route = useRoute();
 const projectStore = useProjectStore();
 
 const PRESET_FINGERPRINT_FIELDS = ["title", "category", "image_url", "price", "attrs", "item_id"];
@@ -32,8 +40,23 @@ const loadError = ref("");
 const saving = ref(false);
 const formError = ref("");
 const customFieldInput = ref("");
+const promptSectionRef = ref<HTMLElement | null>(null);
+const promptHighlight = ref(false);
+const promptVersion = ref("");
+const lockedPrompt = ref<EvalLockedPrompt | null>(null);
+const unlockDialogVisible = ref(false);
+const unlocking = ref(false);
+const unlockError = ref("");
+const fromCalibration = computed(() => route.query.from === "calibration");
+const calibrationRunId = computed(() =>
+  typeof route.query.calibration_run_id === "string"
+    ? route.query.calibration_run_id
+    : "",
+);
 
 const form = reactive({
+  scoringGuidelines: "",
+  llmPrompt: "",
   gradingLevels: 4,
   qcRatio: 0.2,
   fingerprintFields: ["title", "category", "price"] as string[],
@@ -119,6 +142,10 @@ async function loadConfig() {
     const config = await evalApi.getProjectConfig(projectId);
     form.gradingLevels = config.grading_levels ?? 4;
     form.qcRatio = config.qc_ratio ?? 0.1;
+    form.scoringGuidelines = config.scoring_guidelines ?? "";
+    form.llmPrompt = config.llm_prompt ?? "";
+    promptVersion.value = config.prompt_version ?? "";
+    lockedPrompt.value = config.locked_prompt ?? null;
     form.fingerprintFields = [...(config.fingerprint_fields ?? ["title", "category", "price"])];
     form.symptomEnabled = config.symptom_tags_config?.enabled ?? true;
     form.requireBelowGrade = config.symptom_tags_config?.require_below_grade ?? 2;
@@ -129,10 +156,40 @@ async function loadConfig() {
     if (config.qc_config) {
       form.qcConfig = { ...form.qcConfig, ...config.qc_config };
     }
+    if (route.query.focus === "prompt") {
+      promptHighlight.value = true;
+      await nextTick();
+      if (typeof promptSectionRef.value?.scrollIntoView === "function") {
+        promptSectionRef.value.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
   } catch {
     loadError.value = t("eval.settings.loadFailed");
   } finally {
     loading.value = false;
+  }
+}
+
+function openUnlockDialog() {
+  unlockError.value = "";
+  unlockDialogVisible.value = true;
+}
+
+async function confirmUnlockPrompt() {
+  const projectId = projectStore.activeProjectId;
+  if (!projectId) return;
+  unlocking.value = true;
+  unlockError.value = "";
+  try {
+    const updated = await evalApi.unlockCalibrationPrompt(projectId);
+    lockedPrompt.value = updated.locked_prompt ?? null;
+    promptVersion.value = updated.prompt_version ?? promptVersion.value;
+    unlockDialogVisible.value = false;
+    ElMessage.success(t("eval.settingsExt.unlockSucceeded"));
+  } catch {
+    unlockError.value = t("eval.settingsExt.unlockFailed");
+  } finally {
+    unlocking.value = false;
   }
 }
 
@@ -153,10 +210,12 @@ async function save() {
     .filter((tag) => tag.key);
   saving.value = true;
   try {
-    await evalApi.updateProjectConfig(projectId, {
+    const updated = await evalApi.updateProjectConfig(projectId, {
       grading_levels: form.gradingLevels,
       qc_ratio: form.qcRatio,
       fingerprint_fields: form.fingerprintFields,
+      scoring_guidelines: form.scoringGuidelines,
+      llm_prompt: form.llmPrompt,
       symptom_tags_config: {
         enabled: form.symptomEnabled,
         require_below_grade: form.requireBelowGrade,
@@ -164,6 +223,8 @@ async function save() {
       },
       qc_config: { ...form.qcConfig },
     });
+    promptVersion.value = updated.prompt_version ?? promptVersion.value;
+    lockedPrompt.value = updated.locked_prompt ?? lockedPrompt.value;
     ElMessage.success(t("eval.settings.saveSucceeded"));
   } catch {
     formError.value = t("eval.settings.saveFailed");
@@ -360,6 +421,94 @@ onMounted(async () => {
         </div>
       </section>
 
+      <section
+        id="eval-settings-prompt"
+        ref="promptSectionRef"
+        class="sl-card sl-stack"
+        :class="{ 'is-highlight': promptHighlight }"
+        data-test="eval-settings-prompt-section"
+      >
+        <div class="settings-card-head">
+          <span class="sl-card__title">{{ t("eval.settingsExt.promptTitle") }}</span>
+          <ElTag size="small" type="info" data-test="eval-settings-prompt-version">
+            {{ t("eval.settingsExt.promptVersionLabel") }}: {{ promptVersion || "—" }}
+          </ElTag>
+        </div>
+
+        <div
+          v-if="fromCalibration"
+          class="sl-banner sl-banner--info sl-inline"
+          style="flex-wrap: wrap"
+          data-test="eval-settings-calibration-context"
+        >
+          <span>
+            {{
+              calibrationRunId
+                ? t("eval.settingsExt.calibrationContext", { id: calibrationRunId })
+                : t("eval.settingsExt.calibrationContextNoId")
+            }}
+          </span>
+          <RouterLink to="/eval/calibration" data-test="eval-settings-back-calibration">
+            {{ t("eval.settingsExt.backToCalibration") }}
+          </RouterLink>
+        </div>
+
+        <div class="sl-field">
+          <span class="sl-field__label">{{ t("eval.settingsExt.scoringGuidelinesLabel") }}</span>
+          <ElInput
+            v-model="form.scoringGuidelines"
+            type="textarea"
+            :rows="3"
+            :placeholder="t('eval.settingsExt.scoringGuidelinesPlaceholder')"
+            data-test="eval-settings-guidelines"
+          />
+          <span class="sl-field__hint">{{ t("eval.settingsExt.scoringGuidelinesHint") }}</span>
+        </div>
+
+        <div class="sl-field">
+          <span class="sl-field__label">{{ t("eval.settingsExt.llmPromptLabel") }}</span>
+          <ElInput
+            v-model="form.llmPrompt"
+            type="textarea"
+            :rows="4"
+            :placeholder="t('eval.settingsExt.llmPromptPlaceholder')"
+            data-test="eval-settings-llm-prompt"
+          />
+          <span class="sl-field__hint">{{ t("eval.settingsExt.llmPromptHint") }}</span>
+        </div>
+
+        <div class="sl-card sl-stack" data-test="eval-settings-lock-status">
+          <template v-if="lockedPrompt">
+            <strong>{{ t("eval.settingsExt.lockedTitle") }}</strong>
+            <span class="sl-field__hint">
+              {{
+                t("eval.settingsExt.lockedSummary", {
+                  version: lockedPrompt.prompt_version,
+                  model: lockedPrompt.model,
+                  kappa: lockedPrompt.kappa.toFixed(3),
+                })
+              }}
+            </span>
+            <div class="sl-inline">
+              <ElButton
+                size="small"
+                type="danger"
+                plain
+                data-test="eval-settings-unlock-prompt"
+                @click="openUnlockDialog"
+              >
+                {{ t("eval.settingsExt.unlockAction") }}
+              </ElButton>
+            </div>
+          </template>
+          <template v-else>
+            <strong>{{ t("eval.settingsExt.unlockedTitle") }}</strong>
+            <span class="sl-field__hint">{{ t("eval.settingsExt.unlockedHint") }}</span>
+            <RouterLink to="/eval/calibration">{{ t("eval.settingsExt.goCalibration") }}</RouterLink>
+          </template>
+        </div>
+      </section>
+
       <p v-if="formError" class="sl-form-error" role="alert" data-test="eval-settings-error">
         {{ formError }}
       </p>
@@ -374,6 +523,30 @@ onMounted(async () => {
         </ElButton>
       </div>
     </div>
+
+    <ElDialog
+      v-model="unlockDialogVisible"
+      :title="t('eval.settingsExt.unlockDialogTitle')"
+      width="480px"
+      :close-on-click-modal="false"
+      data-test="eval-settings-unlock-dialog"
+    >
+      <div class="sl-stack">
+        <p class="sl-card__description">{{ t("eval.settingsExt.unlockDialogDesc") }}</p>
+        <p v-if="unlockError" class="sl-form-error" role="alert">{{ unlockError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="unlockDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="unlocking"
+          data-test="eval-settings-unlock-confirm"
+          @click="confirmUnlockPrompt"
+        >
+          {{ t("eval.settingsExt.unlockConfirmAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -455,5 +628,9 @@ onMounted(async () => {
   .settings-three-col {
     grid-template-columns: 1fr;
   }
+}
+.is-highlight {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-line), 0 0 0 3px var(--accent-soft);
 }
 </style>

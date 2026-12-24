@@ -384,4 +384,109 @@ describe("apiRequest", () => {
       "/api/cases/clusters?status=open&attention=true",
     ]);
   });
+
+  it("covers telemetry query sets, round query-set save, calibration lock, gate push and workbench summary routes", async () => {
+    setStoredToken("tok-123");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/query-sets/telemetry/preview")) {
+        return new Response(JSON.stringify({ known: true, items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/query-sets/telemetry")) {
+        return new Response(JSON.stringify({ item: { id: "qset_1" }, items: [], summary: { known: true } }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/rounds/r1/query-sets")) {
+        return new Response(JSON.stringify({ item: { id: "qset_2" }, items: [] }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/calibrations/cal-1/lock")) {
+        return new Response(JSON.stringify({ locked_prompt: { calibration_run_id: "cal-1" } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/calibrations/lock")) {
+        return new Response(JSON.stringify({ locked_prompt: null }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/gates/gate-1/push-to-cases")) {
+        return new Response(JSON.stringify({ pushed: 1, cluster_ids: ["clu_1"] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/workbench/summary")) {
+        return new Response(
+          JSON.stringify({ project_id: "p1", pending_tasks: 2, pending_arbitrations: 1, total_pending: 3 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ round: { id: "evr_1" } }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const preview = await evalApi.previewTelemetryQuerySet("p1", {
+      from: "2026-12-20T00:00:00.000Z",
+      to: "2026-12-21T00:00:00.000Z",
+      preset: "top_pv",
+    });
+    expect(preview.known).toBe(true);
+    const created = await evalApi.createTelemetryQuerySet("p1", {
+      from: "2026-12-20T00:00:00.000Z",
+      to: "2026-12-21T00:00:00.000Z",
+      preset: "zero_result",
+      name: "zero",
+    });
+    expect(created.item.id).toBe("qset_1");
+    const saved = await evalApi.saveRoundQuerySet("r1", { query_ids: ["q1"], name: "saved" });
+    expect(saved.item.id).toBe("qset_2");
+    const locked = await evalApi.lockCalibrationPrompt("p1", "cal-1");
+    expect(locked.locked_prompt).toMatchObject({ calibration_run_id: "cal-1" });
+    const unlocked = await evalApi.unlockCalibrationPrompt("p1");
+    expect(unlocked.locked_prompt).toBeNull();
+    const pushed = await evalApi.pushGateRegressedToCases("gate-1", { queries: ["q"] });
+    expect(pushed.cluster_ids).toEqual(["clu_1"]);
+    const summary = await evalApi.getWorkbenchSummary("p1");
+    expect(summary.total_pending).toBe(3);
+    const round = await evalApi.createRound("p1", {
+      name: "cmp",
+      source_mode: "connector",
+      comparison_target: { type: "ruleset", ruleset_version: "rp-1" },
+    });
+    expect(round.round.id).toBe("evr_1");
+
+    const calls = fetchMock.mock.calls.map(([input, init]) => ({
+      url: String(input),
+      method: (init as RequestInit | undefined)?.method ?? "GET",
+      body: (init as RequestInit | undefined)?.body
+        ? JSON.parse(String((init as RequestInit).body))
+        : undefined,
+    }));
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/eval/projects/p1/query-sets/telemetry/preview",
+      "POST /api/eval/projects/p1/query-sets/telemetry",
+      "POST /api/eval/rounds/r1/query-sets",
+      "POST /api/eval/projects/p1/calibrations/cal-1/lock",
+      "DELETE /api/eval/projects/p1/calibrations/lock",
+      "POST /api/eval/gates/gate-1/push-to-cases",
+      "GET /api/eval/projects/p1/workbench/summary",
+      "POST /api/eval/projects/p1/rounds",
+    ]);
+    expect(calls[7]!.body).toMatchObject({
+      comparison_target: { type: "ruleset", ruleset_version: "rp-1" },
+    });
+  });
 });

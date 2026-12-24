@@ -124,24 +124,12 @@ const routeRulesetVersion =
 const routeClusterId =
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
 
-function parseImportedQuerySet(): unknown | null {
-  const raw = typeof route.query.query_set === "string" ? route.query.query_set : "";
-  if (!raw.trim()) return null;
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    const queries = raw
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-      .map((query) => ({ query }));
-    return queries.length > 0 ? { queries } : null;
-  }
-}
+const routeQuerySetId =
+  typeof route.query.query_set_id === "string" ? route.query.query_set_id.trim() : "";
 
-const initialQuerySet = parseImportedQuerySet();
+const initialQuerySet = ref<unknown | null>(null);
 const importedQueryCount = computed(() => {
-  const value = initialQuerySet;
+  const value = initialQuerySet.value;
   if (!value || typeof value !== "object") return 0;
   if (Array.isArray(value)) return value.length;
   const queries = (value as { queries?: unknown }).queries;
@@ -202,7 +190,7 @@ const rangeEndPct = computed({
 });
 
 const guardrailZeroResultMax = ref("");
-const querySetText = ref(initialQuerySet ? prettyJson(initialQuerySet) : "");
+const querySetText = ref("");
 const variants = ref<VariantDraft[]>([
   {
     variant_key: "control",
@@ -560,6 +548,32 @@ async function loadQuerySets() {
   }
 }
 
+async function loadRouteQuerySet(projectId: string | null) {
+  if (!routeQuerySetId) return;
+  try {
+    const detail = await platformApi.getQuerySet(routeQuerySetId);
+    if (projectId && detail.item.project_id !== projectId) {
+      createError.value = t("experiments.new.querySetLoadFailed");
+      return;
+    }
+    const payload = {
+      query_set_id: detail.item.id,
+      name: detail.item.name,
+      version: detail.item.version,
+      queries: detail.items.map((item) => ({
+        query: item.query,
+        ...(item.category ? { category: item.category } : {}),
+        ...(item.daily_pv !== null ? { daily_pv: item.daily_pv } : {}),
+      })),
+    };
+    initialQuerySet.value = payload;
+    querySetText.value = prettyJson(payload);
+    selectedQuerySetId.value = detail.item.id;
+  } catch {
+    createError.value = t("experiments.new.querySetLoadFailed");
+  }
+}
+
 async function importQuerySet() {
   const id = selectedQuerySetId.value;
   if (!id) return;
@@ -604,6 +618,7 @@ onMounted(async () => {
   void layersState.run();
   void loadQuerySets();
   void loadEligibleOptions();
+  void loadRouteQuerySet(projectStore.activeProjectId);
   if (routePipelineProfile && routePipelineVersion && variants.value[1]) {
     variants.value[1].pipelineProfile = `${routePipelineProfile}::${routePipelineVersion}`;
   }

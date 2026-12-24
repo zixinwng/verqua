@@ -14,7 +14,7 @@ import { ElButton, ElDialog, ElIcon, ElMessage, ElTag } from "element-plus";
 import { computed, onMounted, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { ApiError } from "../api/client";
+import { ApiError, evalApi } from "../api/client";
 import LocaleToggle from "../components/LocaleToggle.vue";
 import AppShell from "../ui-kit/AppShell.vue";
 import { useAuthStore } from "../stores/auth";
@@ -68,7 +68,37 @@ const activeArea = computed(() => {
   return resolveArea(route.path);
 });
 
-const navSections = computed(() => buildSidebarSections(activeArea.value, (key) => t(key)));
+const workbenchBadge = ref(0);
+const navSections = computed(() =>
+  buildSidebarSections(activeArea.value, (key) => t(key), {
+    evalWorkbench: workbenchBadge.value,
+  }),
+);
+
+async function refreshWorkbenchBadge() {
+  if (
+    activeArea.value !== "eval" ||
+    !projectStore.activeProjectId ||
+    !tenant.isModuleEnabled("eval")
+  ) {
+    workbenchBadge.value = 0;
+    return;
+  }
+  try {
+    const summary = await evalApi.getWorkbenchSummary(projectStore.activeProjectId);
+    const total = Number(summary?.total_pending ?? 0);
+    workbenchBadge.value = Number.isFinite(total) ? total : 0;
+  } catch {
+    workbenchBadge.value = 0;
+  }
+}
+
+watch(
+  [activeArea, () => projectStore.activeProjectId, () => route.fullPath],
+  () => {
+    void refreshWorkbenchBadge();
+  },
+);
 const loopGuidance = computed(() =>
   getLoopGuidance(activeArea.value, (module) => tenant.isModuleEnabled(module)),
 );

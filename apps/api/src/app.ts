@@ -15,6 +15,7 @@ import {
 import { RulesService, createRulesRoutes } from "@verqua/rules";
 import { TelemetryService, createTelemetryRoutes } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
+import { createEvalComparisonReplay } from "./eval-comparison-replay.js";
 import { createCaseAutoDiagnoser } from "./auto-diagnosis.js";
 import { buildPipelineOverview } from "./pipeline-overview.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
@@ -138,6 +139,66 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     encryptionKey: deps.encryptionKey,
     adapterResolver,
     gateReplayResolver,
+    metricsReader: telemetryService.createMetricsReader(),
+    resolveClusterQueries: async ({ tenantId, projectId, clusterId }) => {
+      try {
+        const cluster = await casesService.getCluster(tenantId, clusterId);
+        if (cluster.project_id !== projectId) {
+          return { ok: false as const, reason: "cross_project" as const };
+        }
+        const members = await casesService.listCases(tenantId, {
+          project_id: projectId,
+          cluster_id: clusterId,
+          limit: 500,
+        });
+        const hashes = new Set<string>();
+        for (const member of members) {
+          if (member.query_hash) hashes.add(member.query_hash);
+        }
+        for (const rep of cluster.representative_queries ?? []) {
+          if (rep.query_hash) hashes.add(rep.query_hash);
+        }
+        return {
+          ok: true as const,
+          cluster: {
+            cluster_id: cluster.cluster_id,
+            title: cluster.title,
+            query_hashes: [...hashes],
+          },
+        };
+      } catch {
+        return { ok: false as const, reason: "not_found" as const };
+      }
+    },
+    comparisonReplay: createEvalComparisonReplay({
+      adapterResolver,
+      rulesService,
+    }),
+    pushGateRegressionsToCases: async (input) => {
+      const result = await casesService.importFromEval(
+        input.tenantId,
+        {
+          project_id: input.projectId,
+          round_id: input.roundId,
+          gate_run_id: input.gateRunId,
+          queries: input.queries.map((query) => ({
+            query: query.query,
+            query_hash: query.query_hash,
+            avg_score: query.avg_score,
+            zero_result: query.zero_result,
+            symptom_tags: query.symptom_tags,
+            reasons: query.reasons,
+            daily_pv: query.daily_pv,
+            top_k_items: query.top_k_items,
+          })),
+        },
+        { type: "system", id: "eval" },
+      );
+      return {
+        pushed: input.queries.length,
+        cluster_ids: result.ingest.cluster_ids ?? [],
+      };
+    },
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
     ...(deps.cascadeSecondaryClient !== undefined

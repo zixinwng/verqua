@@ -25,6 +25,7 @@ import {
   type EvalPushToCasesResult,
   type EvalQuery,
   type EvalRound,
+  type EvalRoundComparison,
   type EvalRoundDetail,
   type BlindPairsResponse,
   type QcSummary,
@@ -78,7 +79,14 @@ const selectedQueryIds = ref<string[]>([]);
 const pushing = ref(false);
 const pushResult = ref<EvalPushToCasesResult | null>(null);
 const pushError = ref("");
-const querySetPayload = ref<Record<string, unknown> | null>(null);
+const moreActionsOpen = ref(false);
+const savingQuerySet = ref(false);
+const savedQuerySet = ref<{
+  id: string;
+  name: string;
+  version: number;
+  count: number;
+} | null>(null);
 
 const baselineRoundId = ref("");
 const baselineDetail = ref<EvalRoundDetail | null>(null);
@@ -170,15 +178,202 @@ const selectedLowScoreRows = computed(() =>
   ),
 );
 
-const availableBaselines = computed(() =>
-  projectRounds.value.filter((round) => round.id !== roundId.value),
-);
+const comparisonInfo = computed<EvalRoundComparison | null>(() => {
+  if (detail.value?.comparison) return detail.value.comparison;
+  try {
+    const parsed = JSON.parse(detail.value?.round.config ?? "{}") as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const comparison = (parsed as Record<string, unknown>).comparison;
+      if (
+        comparison &&
+        typeof comparison === "object" &&
+        !Array.isArray(comparison) &&
+        "target" in comparison
+      ) {
+        return comparison as EvalRoundComparison;
+      }
+    }
+  } catch {
+    // ignore malformed legacy config
+  }
+  return null;
+});
 
-const querySetRoute = computed(() =>
-  querySetPayload.value
-    ? { path: "/experiments/new", query: { query_set: JSON.stringify(querySetPayload.value) } }
+const comparisonTargetLabel = computed(() => {
+  const target = comparisonInfo.value?.target;
+  if (!target) return "";
+  if (target.type === "ruleset") {
+    return t("eval.roundDetail.comparisonRuleset", {
+      version: target.ruleset_version,
+    });
+  }
+  return t("eval.roundDetail.comparisonPipeline", {
+    profile: target.profile,
+    version: target.version,
+  });
+});
+
+const availableBaselines = computed(() => {
+  const list = projectRounds.value.filter((round) => round.id !== roundId.value);
+  const linkedId = comparisonInfo.value?.baseline_round_id;
+  if (
+    linkedId &&
+    baselineDetail.value &&
+    !list.some((round) => round.id === linkedId)
+  ) {
+    list.unshift(baselineDetail.value.round);
+  }
+  return list;
+});
+
+const experimentQuerySetRoute = computed(() =>
+  savedQuerySet.value
+    ? { path: "/experiments/new", query: { query_set_id: savedQuerySet.value.id } }
     : null,
 );
+
+const humanCoveredItems = computed(() => {
+  if (!detail.value) return 0;
+  const covered = new Set(
+    judgments.value
+      .filter((j) => ["human", "arbitration", "reused"].includes(j.source))
+      .map((j) => j.item_row_id),
+  );
+  return detail.value.queries
+    .flatMap((query) => query.items ?? [])
+    .filter((item) => covered.has(item.id)).length;
+});
+
+type RoundStage = "draft" | "llm_preannotating" | "human_review" | "completed";
+
+const roundStage = computed<RoundStage>(() => {
+  if (!detail.value) return "draft";
+  const status = detail.value.round.status;
+  if (status === "done") return "completed";
+  const mode = detail.value.round.mode ?? "human";
+  const counts = summary.value.sourceCounts;
+  const llmCount = counts.llm ?? 0;
+  const humanCount = (counts.human ?? 0) + (counts.arbitration ?? 0);
+  if (status === "arbitrating" || humanCount > 0) return "human_review";
+  if (mode === "human") return status === "draft" ? "draft" : "human_review";
+  if (preannotating.value || llmCount > 0 || status === "rating" || status === "collecting") {
+    return "llm_preannotating";
+  }
+  return "draft";
+});
+
+const STAGE_KEYS = ["draft", "llm", "human", "completed"] as const;
+const stageIndex = computed(() => {
+  if (roundStage.value === "draft") return 0;
+  if (roundStage.value === "llm_preannotating") return 1;
+  if (roundStage.value === "human_review") return 2;
+  return 3;
+});
+
+function stageState(key: (typeof STAGE_KEYS)[number]): "done" | "current" | "upcoming" | "skipped" {
+  const index = STAGE_KEYS.indexOf(key);
+  const current = stageIndex.value;
+  if (key === "llm" && detail.value?.round.mode === "human" && current !== 1) {
+    return index < current ? "skipped" : "upcoming";
+  }
+  if (index < current) return "done";
+  if (index === current) return "current";
+  return "upcoming";
+}
+
+const primaryActionKey = computed<
+  "preannotate" | "start_rating" | "go_tasks" | "go_arbitration" | "complete" | "view_insights"
+>(() => {
+  if (!detail.value) return "preannotate";
+  const status = detail.value.round.status;
+  if (status === "done") return "view_insights";
+  const mode = detail.value.round.mode ?? "human";
+  const counts = summary.value.sourceCounts;
+  const llmCount = counts.llm ?? 0;
+  if (status === "arbitrating") return "go_arbitration";
+  if (roundStage.value === "draft") {
+    return mode === "human" ? "start_rating" : "preannotate";
+  }
+  if (roundStage.value === "llm_preannotating") {
+    if (preannotating.value || llmCount === 0) return "preannotate";
+    return "go_tasks";
+  }
+  if (roundStage.value === "human_review") {
+    const needsHuman =
+      (mode === "human" || mode === "llm_human") &&
+      humanCoveredItems.value < summary.value.totalItems;
+    return needsHuman ? "go_tasks" : "complete";
+  }
+  return "view_insights";
+});
+
+const primaryActionLabel = computed(() => {
+  if (primaryActionKey.value === "preannotate" && preannotating.value) {
+    return t("eval.roundDetail.primary.preannotating");
+  }
+  if (primaryActionKey.value === "complete" && completing.value) {
+    return t("eval.roundDetail.primary.completing");
+  }
+  if (primaryActionKey.value === "start_rating" && startingRound.value) {
+    return t("eval.roundDetail.primary.starting");
+  }
+  return t(`eval.roundDetail.primary.${primaryActionKey.value}`);
+});
+
+const primaryActionLoading = computed(() => {
+  if (primaryActionKey.value === "preannotate") return preannotating.value;
+  if (primaryActionKey.value === "complete") return completing.value;
+  if (primaryActionKey.value === "start_rating") return startingRound.value;
+  return false;
+});
+
+const roundStateHint = computed(() => {
+  if (roundStage.value === "completed") return t("eval.roundDetail.stateHint.completed");
+  if (roundStage.value === "human_review") {
+    if (detail.value?.round.status === "arbitrating") {
+      return t("eval.roundDetail.stateHint.arbitrating");
+    }
+    return primaryActionKey.value === "complete"
+      ? t("eval.roundDetail.stateHint.readyToComplete")
+      : t("eval.roundDetail.stateHint.humanReview");
+  }
+  if (roundStage.value === "llm_preannotating") {
+    return t("eval.roundDetail.stateHint.llmPreannotating");
+  }
+  return t(
+    detail.value?.round.mode === "human"
+      ? "eval.roundDetail.stateHint.humanDraft"
+      : "eval.roundDetail.stateHint.draft",
+  );
+});
+
+async function runPrimaryAction() {
+  const action = primaryActionKey.value;
+  if (action === "view_insights") {
+    activeTab.value = "insights";
+    return;
+  }
+  if (action === "preannotate") {
+    await runPreannotate();
+    return;
+  }
+  if (action === "start_rating") {
+    const started = await startRatingRound();
+    if (started) void router.push(`/eval/tasks?round_id=${roundId.value}`);
+    return;
+  }
+  if (action === "go_tasks") {
+    void router.push(`/eval/tasks?round_id=${roundId.value}`);
+    return;
+  }
+  if (action === "go_arbitration") {
+    void router.push(`/eval/arbitration?round_id=${roundId.value}`);
+    return;
+  }
+  if (action === "complete") {
+    await completeRound();
+  }
+}
 
 const gradeLevels = computed(() => {
   const levels = project.value?.grading_levels;
@@ -345,6 +540,11 @@ async function loadRelated() {
   } catch {
     project.value = null;
   }
+  const linkedBaselineId = comparisonInfo.value?.baseline_round_id;
+  if (linkedBaselineId && !baselineRoundId.value) {
+    baselineRoundId.value = linkedBaselineId;
+    void onBaselineChange();
+  }
 }
 
 async function refreshLowScore() {
@@ -397,14 +597,16 @@ async function runPreannotate() {
   }
 }
 
-async function startRatingRound() {
+async function startRatingRound(): Promise<boolean> {
   startingRound.value = true;
   try {
     await evalApi.startRound(roundId.value);
     ElMessage.success(t("eval.roundsExt.startRatingDone"));
     await loadDetail();
+    return true;
   } catch {
     ElMessage.error(t("eval.roundsExt.startRatingFailed"));
+    return false;
   } finally {
     startingRound.value = false;
   }
@@ -493,9 +695,13 @@ async function pushSelectedToCases() {
   pushError.value = "";
   const body: {
     queries: string[];
+    query_ids: string[];
     max_score?: number;
     symptom_tag?: string;
-  } = { queries: rows.map((row) => row.query) };
+  } = {
+    queries: rows.map((row) => row.query),
+    query_ids: rows.map((row) => row.query_id),
+  };
   const maxScore = Number(maxScoreInput.value);
   if (Number.isFinite(maxScore)) body.max_score = maxScore;
   const symptomTag = symptomTagInput.value.trim();
@@ -514,29 +720,38 @@ async function pushSelectedToCases() {
   }
 }
 
-async function exportQuerySet() {
+async function saveQuerySet() {
   const rows =
     selectedLowScoreRows.value.length > 0
       ? selectedLowScoreRows.value
       : lowScore.value.queries ?? [];
-  const payload = {
-    source_round_id: roundId.value,
-    project_id: detail.value?.round.project_id ?? null,
-    queries: rows.map((row) => ({
-      query: row.query,
-      query_hash: row.query_hash,
-      category: row.category ?? null,
-      daily_pv: row.daily_pv ?? null,
-      avg_score: row.avg_score,
-      symptom_tags: row.symptom_tags,
-    })),
-  };
-  querySetPayload.value = payload;
+  if (rows.length === 0 || savingQuerySet.value) return;
+  savingQuerySet.value = true;
   try {
-    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-    ElMessage.success(t("eval.roundDetail.lowScore.exportDone", { count: rows.length }));
+    const maxScore = Number(maxScoreInput.value);
+    const result = await evalApi.saveRoundQuerySet(roundId.value, {
+      name: `${detail.value?.round.name ?? roundId.value} · ${t("eval.roundDetail.lowScore.querySetSuffix")}`,
+      kind: "regression",
+      query_ids: rows.map((row) => row.query_id),
+      queries: rows.map((row) => row.query),
+      ...(Number.isFinite(maxScore) ? { max_score: maxScore } : {}),
+      ...(symptomTagInput.value.trim()
+        ? { symptom_tag: symptomTagInput.value.trim() }
+        : {}),
+    });
+    savedQuerySet.value = {
+      id: result.item.id,
+      name: result.item.name,
+      version: result.item.version,
+      count: result.items.length,
+    };
+    ElMessage.success(
+      t("eval.roundDetail.lowScore.exportDone", { count: result.items.length }),
+    );
   } catch {
     ElMessage.error(t("eval.roundDetail.lowScore.exportFailed"));
+  } finally {
+    savingQuerySet.value = false;
   }
 }
 
@@ -807,61 +1022,92 @@ onBeforeUnmount(stopPolling);
         </div>
       </template>
       <template #actions>
-        <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+        <div class="sl-inline rd-header-actions">
           <ElButton size="small" text @click="router.push('/eval/rounds')">
             {{ t("eval.roundDetail.backList") }}
           </ElButton>
           <ElButton
-            v-if="detail?.round.status === 'draft'"
-            size="small"
-            :loading="startingRound"
-            data-test="round-start-rating"
-            @click="startRatingRound"
-          >
-            {{ t("eval.roundsExt.startRating") }}
-          </ElButton>
-          <ElButton
-            v-if="detail && detail.round.status !== 'done'"
-            size="small"
-            data-test="round-go-tasks"
-            @click="router.push(`/eval/tasks?round_id=${roundId}`)"
-          >
-            {{ t("eval.roundsExt.goTasks") }}
-          </ElButton>
-          <ElButton
-            v-if="detail"
-            size="small"
-            data-test="round-go-arbitration"
-            @click="router.push(`/eval/arbitration?round_id=${roundId}`)"
-          >
-            {{ t("eval.roundsExt.goArbitration") }}
-          </ElButton>
-          <ElButton
-            v-if="detail"
-            size="small"
-            :loading="resampling"
-            data-test="round-resample"
-            @click="triggerResample"
-          >
-            {{ t("eval.roundsExt.resampleBtn") }}
-          </ElButton>
-          <ElButton
-            size="small"
-            :loading="preannotating"
-            data-test="round-preannotate"
-            @click="runPreannotate"
-          >
-            {{ preannotating ? t("eval.roundDetail.preannotating") : t("eval.roundDetail.preannotate") }}
-          </ElButton>
-          <ElButton
-            size="small"
             type="primary"
-            :loading="completing"
-            data-test="round-complete"
-            @click="completeRound"
+            :loading="primaryActionLoading"
+            data-test="round-primary-action"
+            @click="runPrimaryAction"
           >
-            {{ completing ? t("eval.roundDetail.completing") : t("eval.roundDetail.complete") }}
+            {{ primaryActionLabel }}
           </ElButton>
+          <div class="rd-more">
+            <ElButton
+              size="small"
+              data-test="round-more-actions"
+              aria-haspopup="menu"
+              :aria-expanded="moreActionsOpen"
+              @click="moreActionsOpen = !moreActionsOpen"
+            >
+              {{ t("eval.roundDetail.moreActions") }}
+            </ElButton>
+            <div
+              v-show="moreActionsOpen"
+              class="rd-more__menu"
+              role="menu"
+              data-test="round-more-actions-menu"
+            >
+              <ElButton
+                v-if="detail?.round.status === 'draft'"
+                size="small"
+                text
+                :loading="startingRound"
+                data-test="round-start-rating"
+                @click="moreActionsOpen = false; startRatingRound()"
+              >
+                {{ t("eval.roundsExt.startRating") }}
+              </ElButton>
+              <ElButton
+                v-if="detail && detail.round.status !== 'done'"
+                size="small"
+                text
+                data-test="round-go-tasks"
+                @click="moreActionsOpen = false; router.push(`/eval/tasks?round_id=${roundId}`)"
+              >
+                {{ t("eval.roundsExt.goTasks") }}
+              </ElButton>
+              <ElButton
+                v-if="detail"
+                size="small"
+                text
+                data-test="round-go-arbitration"
+                @click="moreActionsOpen = false; router.push(`/eval/arbitration?round_id=${roundId}`)"
+              >
+                {{ t("eval.roundsExt.goArbitration") }}
+              </ElButton>
+              <ElButton
+                v-if="detail"
+                size="small"
+                text
+                :loading="resampling"
+                data-test="round-resample"
+                @click="moreActionsOpen = false; triggerResample()"
+              >
+                {{ t("eval.roundsExt.resampleBtn") }}
+              </ElButton>
+              <ElButton
+                size="small"
+                text
+                :loading="preannotating"
+                data-test="round-preannotate"
+                @click="moreActionsOpen = false; runPreannotate()"
+              >
+                {{ preannotating ? t("eval.roundDetail.preannotating") : t("eval.roundDetail.preannotate") }}
+              </ElButton>
+              <ElButton
+                size="small"
+                text
+                :loading="completing"
+                data-test="round-complete"
+                @click="moreActionsOpen = false; completeRound()"
+              >
+                {{ completing ? t("eval.roundDetail.completing") : t("eval.roundDetail.complete") }}
+              </ElButton>
+            </div>
+          </div>
         </div>
       </template>
     </PageHeader>
@@ -875,6 +1121,38 @@ onBeforeUnmount(stopPolling);
     />
 
     <template v-else-if="detail">
+      <section class="sl-card sl-stack rd-state" data-test="round-state-stepper">
+        <ol class="rd-stages">
+          <li
+            v-for="(key, idx) in STAGE_KEYS"
+            :key="key"
+            class="rd-stage"
+            :class="`is-${stageState(key)}`"
+            :data-test="`round-stage-${key}`"
+            :aria-current="stageState(key) === 'current' ? 'step' : undefined"
+          >
+            <span class="rd-stage__index">{{ idx + 1 }}</span>
+            <span>{{ t(`eval.roundDetail.stages.${key}`) }}</span>
+          </li>
+        </ol>
+        <p class="sl-field__hint" data-test="round-next-hint">{{ roundStateHint }}</p>
+      </section>
+
+      <div
+        v-if="comparisonTargetLabel"
+        class="sl-banner sl-banner--info sl-stack"
+        data-test="round-comparison-target"
+      >
+        <span>{{ t("eval.roundDetail.comparisonCard", { target: comparisonTargetLabel }) }}</span>
+        <RouterLink
+          v-if="comparisonInfo?.baseline_round_id"
+          :to="`/eval/rounds/${comparisonInfo.baseline_round_id}`"
+          data-test="round-comparison-baseline-link"
+        >
+          {{ t("eval.roundDetail.openBaselineRound") }}
+        </RouterLink>
+      </div>
+
       <div v-if="activeStatus" class="sl-banner sl-banner--info" data-test="round-active-hint">
         {{ t("eval.roundDetail.activeHint") }}
       </div>
@@ -1090,13 +1368,17 @@ onBeforeUnmount(stopPolling);
                       : t("eval.roundDetail.lowScore.pushSelected")
                   }}
                 </ElButton>
-                <ElButton data-test="export-query-set" @click="exportQuerySet">
-                  {{ t("eval.roundDetail.lowScore.exportQuerySet") }}
+                <ElButton
+                  :loading="savingQuerySet"
+                  data-test="export-query-set"
+                  @click="saveQuerySet"
+                >
+                  {{ t("eval.roundDetail.lowScore.saveQuerySet") }}
                 </ElButton>
                 <RouterLink
-                  v-if="querySetRoute"
+                  v-if="experimentQuerySetRoute"
                   class="sl-button sl-button--secondary sl-button--sm"
-                  :to="querySetRoute"
+                  :to="experimentQuerySetRoute"
                   data-test="experiment-query-set-link"
                 >
                   {{ t("eval.roundDetail.lowScore.openExperiment") }}
@@ -1110,17 +1392,27 @@ onBeforeUnmount(stopPolling);
                 data-test="push-result"
               >
                 <span>{{ t("eval.roundDetail.lowScore.pushDone", { count: pushResult.pushed }) }}</span>
-                <span v-if="pushResult.cluster_ids.length > 0">
-                  {{ t("eval.roundDetail.lowScore.pushClusters", { clusters: pushResult.cluster_ids.join(", ") }) }}
-                </span>
+                <div v-if="pushResult.cluster_ids.length > 0" class="sl-inline" style="flex-wrap: wrap">
+                  <span>{{ t("eval.roundDetail.lowScore.pushClustersLabel") }}</span>
+                  <RouterLink
+                    v-for="cluster in pushResult.cluster_ids"
+                    :key="cluster"
+                    :to="`/cases/clusters/${cluster}`"
+                    :data-test="`push-cluster-link-${cluster}`"
+                  >
+                    {{ cluster }}
+                  </RouterLink>
+                </div>
                 <RouterLink to="/cases/clusters" data-test="push-cases-link">
                   {{ t("eval.roundDetail.lowScore.viewClusters") }}
                 </RouterLink>
               </div>
-              <p v-if="querySetPayload" class="sl-field__hint" data-test="query-set-ready">
+              <p v-if="savedQuerySet" class="sl-field__hint" data-test="query-set-ready">
                 {{
-                  t("eval.roundDetail.lowScore.querySetReady", {
-                    count: (querySetPayload.queries as unknown[]).length,
+                  t("eval.roundDetail.lowScore.querySetSaved", {
+                    name: savedQuerySet.name,
+                    version: savedQuerySet.version,
+                    count: savedQuerySet.count,
                   })
                 }}
               </p>
@@ -1204,6 +1496,16 @@ onBeforeUnmount(stopPolling);
               <span class="sl-field__hint">
                 {{ t("eval.roundDetail.compare.kHint", { k: currentMetrics.k }) }}
               </span>
+              <div
+                v-if="comparisonTargetLabel && baselineRoundId"
+                class="sl-inline"
+                data-test="round-compare-comparison-note"
+              >
+                <span class="sl-field__hint">{{ comparisonTargetLabel }}</span>
+                <RouterLink :to="`/eval/rounds/${baselineRoundId}`">
+                  {{ t("eval.roundDetail.openBaselineRound") }}
+                </RouterLink>
+              </div>
             </section>
 
             <ElTable
@@ -1651,3 +1953,77 @@ onBeforeUnmount(stopPolling);
     </ElDrawer>
   </div>
 </template>
+
+<style scoped>
+.rd-header-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.rd-more {
+  position: relative;
+}
+.rd-more__menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 170px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+.rd-stages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.rd-stage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.rd-stage__index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  font-size: 11px;
+}
+.rd-stage.is-current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+  font-weight: 600;
+}
+.rd-stage.is-done {
+  color: var(--text);
+  border-color: var(--accent-line);
+}
+.rd-stage.is-skipped {
+  opacity: 0.55;
+}
+@media (max-width: 900px) {
+  .rd-stages {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

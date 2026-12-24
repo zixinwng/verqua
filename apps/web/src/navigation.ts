@@ -16,11 +16,22 @@ export interface SidebarItemDefinition {
   to: string;
   labelKey: string;
   icon?: string;
+  aliases?: string[];
+  badgeKey?: string;
+}
+
+export interface SidebarGroupDefinition {
+  id: string;
+  labelKey: string;
+  collapsible?: boolean;
+  defaultCollapsed?: boolean;
+  items: SidebarItemDefinition[];
 }
 
 export interface SidebarDefinition {
   headingKey: string;
-  items: SidebarItemDefinition[];
+  items?: SidebarItemDefinition[];
+  groups?: SidebarGroupDefinition[];
 }
 
 export const TOP_NAV: readonly TopNavDefinition[] = [
@@ -67,48 +78,64 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
   },
   eval: {
     headingKey: "nav.sidebar.eval.heading",
-    items: [
+    groups: [
       {
-        id: "eval-rounds",
-        to: "/eval/rounds",
-        labelKey: "nav.sidebar.eval.rounds",
-        icon: "List",
+        id: "eval-execution",
+        labelKey: "nav.sidebar.eval.groups.execution",
+        items: [
+          {
+            id: "eval-rounds",
+            to: "/eval/rounds",
+            labelKey: "nav.sidebar.eval.rounds",
+            icon: "List",
+          },
+          {
+            id: "eval-workbench",
+            to: "/eval/tasks",
+            labelKey: "nav.sidebar.eval.workbench",
+            icon: "EditPen",
+            aliases: ["/eval/arbitration", "/eval/exam"],
+            badgeKey: "evalWorkbench",
+          },
+        ],
       },
       {
-        id: "eval-tasks",
-        to: "/eval/tasks",
-        labelKey: "nav.sidebar.eval.tasks",
-        icon: "EditPen",
+        id: "eval-gates-group",
+        labelKey: "nav.sidebar.eval.groups.gates",
+        items: [
+          {
+            id: "eval-gates",
+            to: "/eval/gates",
+            labelKey: "nav.sidebar.eval.gates",
+            icon: "CircleCheck",
+          },
+        ],
       },
       {
-        id: "eval-arbitration",
-        to: "/eval/arbitration",
-        labelKey: "nav.sidebar.eval.arbitration",
-        icon: "ScaleToOriginal",
-      },
-      {
-        id: "eval-query-sets",
-        to: "/eval/query-sets",
-        labelKey: "nav.sidebar.eval.querySets",
-        icon: "Collection",
-      },
-      {
-        id: "eval-calibration",
-        to: "/eval/calibration",
-        labelKey: "nav.sidebar.eval.calibration",
-        icon: "DataAnalysis",
-      },
-      {
-        id: "eval-gates",
-        to: "/eval/gates",
-        labelKey: "nav.sidebar.eval.gates",
-        icon: "CircleCheck",
-      },
-      {
-        id: "eval-settings",
-        to: "/eval/settings",
-        labelKey: "nav.sidebar.eval.settings",
-        icon: "Setting",
+        id: "eval-foundations",
+        labelKey: "nav.sidebar.eval.groups.foundations",
+        collapsible: true,
+        defaultCollapsed: true,
+        items: [
+          {
+            id: "eval-query-sets",
+            to: "/eval/query-sets",
+            labelKey: "nav.sidebar.eval.querySets",
+            icon: "Collection",
+          },
+          {
+            id: "eval-calibration",
+            to: "/eval/calibration",
+            labelKey: "nav.sidebar.eval.calibration",
+            icon: "DataAnalysis",
+          },
+          {
+            id: "eval-settings",
+            to: "/eval/settings",
+            labelKey: "nav.sidebar.eval.settings",
+            icon: "Setting",
+          },
+        ],
       },
     ],
   },
@@ -285,21 +312,42 @@ export function isTopNavActive(item: TopNavDefinition, path: string): boolean {
 export function buildSidebarSections(
   area: ModuleArea,
   translate: (key: string) => string,
+  badges: Record<string, number | string | null | undefined> = {},
 ): NavSection[] {
   const def = SIDEBAR_NAV[area];
+  const mapItems = (items: SidebarItemDefinition[]) =>
+    items.map((item) => ({
+      id: item.id,
+      to: item.to,
+      label: translate(item.labelKey),
+      icon: item.icon,
+      exact: item.to === "/overview",
+      ...(item.aliases ? { aliases: item.aliases } : {}),
+      ...(item.badgeKey && badges[item.badgeKey] !== undefined
+        ? { badge: badges[item.badgeKey] }
+        : {}),
+    }));
+  if (def.groups && def.groups.length > 0) {
+    return def.groups.map((group) => ({
+      id: group.id,
+      label: translate(group.labelKey),
+      items: mapItems(group.items),
+      ...(group.collapsible ? { collapsible: true } : {}),
+      ...(group.defaultCollapsed ? { defaultCollapsed: true } : {}),
+    }));
+  }
   return [
     {
       id: area,
       label: translate(def.headingKey),
-      items: def.items.map((item) => ({
-        id: item.id,
-        to: item.to,
-        label: translate(item.labelKey),
-        icon: item.icon,
-        exact: item.to === "/overview",
-      })),
+      items: mapItems(def.items ?? []),
     },
   ];
+}
+
+export function flattenSidebarItems(def: SidebarDefinition): SidebarItemDefinition[] {
+  if (def.items && def.items.length > 0) return def.items;
+  return (def.groups ?? []).flatMap((group) => group.items);
 }
 
 export interface LoopGuidance {

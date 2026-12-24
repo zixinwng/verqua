@@ -28,7 +28,7 @@ import {
   Warning,
 } from "@element-plus/icons-vue";
 import { ElIcon } from "element-plus";
-import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type Component } from "vue";
 import DemoStatusChip from "./DemoStatusChip.vue";
 import { COMMON_UI_COPY, DEMO_NOTICE_COPY } from "./copy";
 import type { NavItem, NavSection } from "./types";
@@ -104,11 +104,20 @@ const emit = defineEmits<{
 }>();
 
 const drawerOpen = ref(false);
+const sectionOverrides = reactive<Record<string, boolean>>({});
 
 const mainInnerClass = computed(() => [
   "sl-main__inner",
   props.contentWidth !== "default" ? `sl-main__inner--${props.contentWidth}` : "",
 ]);
+
+function pathMatches(path: string): boolean {
+  return (
+    props.activePath === path ||
+    props.activePath.startsWith(`${path}/`) ||
+    props.activePath.startsWith(`${path}?`)
+  );
+}
 
 function checkActive(item: NavItem): boolean {
   if (props.isItemActive) {
@@ -117,11 +126,23 @@ function checkActive(item: NavItem): boolean {
   if (item.exact) {
     return props.activePath === item.to;
   }
-  return (
-    props.activePath === item.to ||
-    props.activePath.startsWith(`${item.to}/`) ||
-    props.activePath.startsWith(`${item.to}?`)
-  );
+  if (pathMatches(item.to)) return true;
+  return (item.aliases ?? []).some((alias) => pathMatches(alias));
+}
+
+function sectionContainsActive(section: NavSection): boolean {
+  return section.items.some((item) => checkActive(item));
+}
+
+function isSectionCollapsed(section: NavSection): boolean {
+  const override = sectionOverrides[section.id];
+  if (override !== undefined) return override;
+  if (sectionContainsActive(section)) return false;
+  return Boolean(section.defaultCollapsed);
+}
+
+function toggleSection(section: NavSection): void {
+  sectionOverrides[section.id] = !isSectionCollapsed(section);
 }
 
 function handleNavigate(to: string) {
@@ -212,15 +233,30 @@ onBeforeUnmount(() => {
             v-for="section in props.navSections"
             :key="section.id"
             class="sl-nav__group"
+            :data-test="`nav-section-${section.id}`"
           >
-            <p class="sl-nav__heading">{{ section.label }}</p>
-            <ul class="sl-nav__list">
+            <button
+              v-if="section.collapsible"
+              type="button"
+              class="sl-nav__heading sl-nav__heading--toggle"
+              :aria-expanded="!isSectionCollapsed(section)"
+              :data-test="`nav-section-toggle-${section.id}`"
+              @click="toggleSection(section)"
+            >
+              <span>{{ section.label }}</span>
+              <span class="sl-nav__chevron" aria-hidden="true">
+                {{ isSectionCollapsed(section) ? "▸" : "▾" }}
+              </span>
+            </button>
+            <p v-else class="sl-nav__heading">{{ section.label }}</p>
+            <ul v-if="!isSectionCollapsed(section)" class="sl-nav__list">
               <li v-for="item in section.items" :key="item.id">
                 <a
                   class="sl-nav__link"
                   :class="{ 'is-active': checkActive(item) }"
                   :href="item.to"
                   :aria-current="checkActive(item) ? 'page' : undefined"
+                  :data-test="`nav-item-${item.id}`"
                   @click.prevent="handleNavigate(item.to)"
                 >
                   <ElIcon v-if="navIcon(item.icon)" class="sl-nav__icon" aria-hidden="true">
@@ -230,6 +266,7 @@ onBeforeUnmount(() => {
                   <span
                     v-if="item.badge !== undefined && item.badge !== null && item.badge !== 0"
                     class="sl-nav__badge"
+                    :data-test="`nav-badge-${item.id}`"
                   >
                     {{ item.badge }}
                   </span>
@@ -280,14 +317,28 @@ onBeforeUnmount(() => {
               :key="section.id"
               class="sl-nav__group"
             >
-              <p class="sl-nav__heading">{{ section.label }}</p>
-              <ul class="sl-nav__list">
+              <button
+                v-if="section.collapsible"
+                type="button"
+                class="sl-nav__heading sl-nav__heading--toggle"
+                :aria-expanded="!isSectionCollapsed(section)"
+                :data-test="`nav-drawer-section-toggle-${section.id}`"
+                @click="toggleSection(section)"
+              >
+                <span>{{ section.label }}</span>
+                <span class="sl-nav__chevron" aria-hidden="true">
+                  {{ isSectionCollapsed(section) ? "▸" : "▾" }}
+                </span>
+              </button>
+              <p v-else class="sl-nav__heading">{{ section.label }}</p>
+              <ul v-if="!isSectionCollapsed(section)" class="sl-nav__list">
                 <li v-for="item in section.items" :key="item.id">
                   <a
                     class="sl-nav__link"
                     :class="{ 'is-active': checkActive(item) }"
                     :href="item.to"
                     :aria-current="checkActive(item) ? 'page' : undefined"
+                    :data-test="`nav-drawer-item-${item.id}`"
                     @click.prevent="handleNavigate(item.to)"
                   >
                     <ElIcon v-if="navIcon(item.icon)" class="sl-nav__icon" aria-hidden="true">

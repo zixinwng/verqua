@@ -274,6 +274,17 @@ export interface EvalQcConfig {
   breaker_action: "alert" | "suspend";
 }
 
+export interface EvalLockedPrompt {
+  calibration_run_id: string;
+  llm_config_id: string | null;
+  model: string;
+  prompt_version: string;
+  prompt_sha256: string;
+  kappa: number;
+  kappa_threshold: number;
+  locked_at: string;
+}
+
 export interface EvalProject {
   id: string;
   tenant_id: string;
@@ -283,8 +294,35 @@ export interface EvalProject {
   qc_ratio: number;
   qc_config: EvalQcConfig;
   symptom_tags_config: SymptomTagsConfig;
+  scoring_guidelines?: string;
+  llm_prompt?: string;
+  prompt_version?: string;
+  locked_prompt?: EvalLockedPrompt | null;
   created_at: string;
   updated_at: string;
+}
+
+export type EvalComparisonTarget =
+  | {
+      type: "ruleset";
+      ruleset_id?: string;
+      ruleset_version: string;
+    }
+  | {
+      type: "pipeline";
+      profile: string;
+      version: string;
+      profile_id?: string;
+    };
+
+export interface EvalRoundComparison {
+  target: EvalComparisonTarget;
+  baseline_round_id?: string;
+  candidate_round_id?: string;
+  env?: "primary" | "staging";
+  top_k?: number;
+  role?: "candidate" | "baseline";
+  failed_queries?: Array<{ query: string; error: string }>;
 }
 
 export interface EvalRound {
@@ -399,6 +437,7 @@ export interface EvalRoundDetail {
   round: EvalRound;
   queries: Array<EvalQuery & { items: EvalItem[] }>;
   judgments?: EvalJudgment[];
+  comparison?: EvalRoundComparison | null;
 }
 
 export interface EvalJudgment {
@@ -457,6 +496,11 @@ export interface EvalPreannotateResult {
   judged: number;
   remaining: number;
   progress: number;
+  prompt_version?: string;
+  prompt_source?: "locked" | "config";
+  prompt_sha256?: string;
+  baseline_round_id?: string;
+  baseline_annotated?: number;
 }
 
 export interface EvalAiInsights {
@@ -473,6 +517,90 @@ export interface EvalAiInsights {
 export interface EvalPushToCasesResult {
   pushed: number;
   cluster_ids: string[];
+}
+
+export interface WorkbenchSummary {
+  project_id: string;
+  pending_tasks: number;
+  pending_arbitrations: number;
+  total_pending: number;
+}
+
+export const TELEMETRY_QUERY_SET_PRESETS = [
+  "top_pv",
+  "zero_result",
+  "low_ctr",
+] as const;
+export type TelemetryQuerySetPreset =
+  (typeof TELEMETRY_QUERY_SET_PRESETS)[number];
+
+export interface TelemetryQuerySetRequest {
+  from: string;
+  to: string;
+  granularity?: "hour" | "day";
+  env?: string;
+  source?: string;
+  preset: TelemetryQuerySetPreset;
+  limit?: number;
+  min_pv?: number;
+  min_zero_result_rate?: number;
+  max_ctr?: number;
+  cluster_id?: string;
+}
+
+export interface TelemetryQuerySetCreateBody extends TelemetryQuerySetRequest {
+  name: string;
+  description?: string;
+  kind?: QuerySetKind;
+  slug?: string;
+}
+
+export interface TelemetryQuerySetCandidate {
+  query: string;
+  query_hash: string;
+  category: string | null;
+  daily_pv: number;
+  window_pv: number;
+  zero_result_count: number;
+  zero_result_rate: number;
+  clicks: number;
+  conversions: number;
+  ctr: number;
+  cvr: number;
+  known: true;
+  source: string;
+  provenance: { sources: string[]; updated_at: string | null };
+}
+
+export interface TelemetryQuerySetPreview {
+  project_id: string;
+  window: {
+    from: string;
+    to: string;
+    granularity: "hour" | "day";
+    env: string;
+    source: string | null;
+    days: number;
+  };
+  filter: {
+    preset: TelemetryQuerySetPreset;
+    limit: number;
+    min_pv: number;
+    min_zero_result_rate: number | null;
+    max_ctr: number | null;
+    cluster_id: string | null;
+  };
+  known: boolean;
+  items: TelemetryQuerySetCandidate[];
+  total_known: number;
+  unknown_count: number;
+  provenance: { sources: string[]; updated_at: string | null };
+  cluster: { cluster_id: string; title: string } | null;
+  generated_at: string;
+}
+
+export interface TelemetryQuerySetCreateResult extends QuerySetDetailResponse {
+  summary: TelemetryQuerySetPreview;
 }
 
 export type GateMode = "fast_llm" | "hybrid_async";
@@ -1617,7 +1745,7 @@ export interface QuerySet {
   slug: string;
   kind: QuerySetKind;
   version: number;
-  method?: "manual" | "random" | "stratified" | "pps";
+  method?: "manual" | "random" | "stratified" | "pps" | "telemetry" | "low_score";
   spec?: Record<string, unknown> | null;
   description: string | null;
   created_by?: string | null;
@@ -1865,6 +1993,9 @@ export interface EvalCalibrationRun {
   kappa_threshold: number;
   sample_count: number;
   metadata: Record<string, unknown>;
+  prompt_version?: string | null;
+  prompt_sha256?: string | null;
+  prompt_matches_current?: boolean;
   created_at: string;
   completed_at: string | null;
 }

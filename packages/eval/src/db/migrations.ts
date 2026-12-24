@@ -12,6 +12,7 @@ export const EVAL_SQLITE_INIT_SQL = `CREATE TABLE IF NOT EXISTS "eval_project_co
   "qc_ratio" real NOT NULL DEFAULT 0.1,
   "qc_config" text NOT NULL DEFAULT '{}',
   "symptom_tags_config" text NOT NULL DEFAULT '{"enabled":false,"require_below_grade":null,"tags":[]}',
+  "judge_config" text NOT NULL DEFAULT '{}',
   "created_at" text NOT NULL,
   "updated_at" text NOT NULL
 );
@@ -269,6 +270,7 @@ export const EVAL_PG_INIT_SQL = `CREATE TABLE IF NOT EXISTS "eval_project_config
   "qc_ratio" real NOT NULL DEFAULT 0.1,
   "qc_config" text NOT NULL DEFAULT '{}',
   "symptom_tags_config" text NOT NULL DEFAULT '{"enabled":false,"require_below_grade":null,"tags":[]}',
+  "judge_config" text NOT NULL DEFAULT '{}',
   "created_at" text NOT NULL,
   "updated_at" text NOT NULL
 );
