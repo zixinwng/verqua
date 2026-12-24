@@ -63,10 +63,7 @@ const visibleTopNav = computed(() =>
   ),
 );
 
-const activeArea = computed(() => {
-  if (route.meta.module) return route.meta.module;
-  return resolveArea(route.path);
-});
+const activeArea = computed(() => resolveArea(route.path));
 
 const workbenchBadge = ref(0);
 const navSections = computed(() =>

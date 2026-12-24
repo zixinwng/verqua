@@ -32,6 +32,21 @@ describe("two-level navigation (top nav + sidebar)", () => {
     expect(sidebar).toEqual(["健康度总览", "Query 诊断工作台", "AI 自动修复驾驶舱"]);
   });
 
+  it("keeps the overview sidebar on the /overview/autopilot route", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview/autopilot");
+    await flushPromises();
+
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
+      "健康度总览",
+      "Query 诊断工作台",
+      "AI 自动修复驾驶舱",
+    ]);
+    expect(wrapper.find('[data-test="topnav-overview"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="topnav-rules"]').classes()).not.toContain("is-active");
+  });
+
   it("switches sidebar items when navigating between top-level modules", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp();
