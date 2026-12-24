@@ -22,34 +22,40 @@ Usage:
 Global options:
   --base-url <url>   API base URL (env VERQUA_BASE_URL / VERQUA_API_URL, default ${DEFAULT_BASE_URL})
   --token <token>    Session or API token (env VERQUA_TOKEN)
+  --project <id>     Default project id/slug for project-scoped commands (env VERQUA_PROJECT_ID)
   --json             Compact JSON output (default is pretty JSON)
   -h, --help         Show this help
   --version          Show the CLI version
 
 Commands:
+  project list [--status active|archived]
+  case diagnose <query> [--project <id>] [--env primary|staging]
+  metrics queries --project <id> --from <iso> --to <iso>
+              [--granularity hour|day] [--query <text>] [--query-hash <hash>] [--env <env>] [--source <source>]
   gate create --project <id> --idempotency-key <key> --source-ref <json> --queries <json>
               [--mode fast_llm|hybrid_async] [--thresholds <json>] [--file <json>]
   gate get <gate_run_id>
   gate list --project <id>
-  cluster list [--status <csv>] [--attention] [--limit <n>] [--offset <n>]
-  cluster ingest --file <json> | --query <text> [--affected-pv <n>] [--signal-type <type>] [--severity <level>]
+  cluster list [--project <id>] [--status <csv>] [--attention] [--limit <n>] [--offset <n>]
+  cluster ingest --file <json> | --query <text> [--project <id>] [--affected-pv <n>] [--signal-type <type>] [--severity <level>]
   cluster attribute <cluster_id> [--force-rule]
   cluster handoff <cluster_id>
-  rule list
-  rule suggest [--query <text>] [--cluster <id>] [--source-case <id>] [--ruleset <id>] [--cluster-context <json>]
+  rule list [--project <id>]
+  rule suggest [--project <id>] [--query <text>] [--cluster <id>] [--source-case <id>] [--ruleset <id>] [--cluster-context <json>]
   rule accept <suggestion_id> [--ruleset <id>]
-  rule preview --query <text> [--ruleset <id>] | [--rules <json>] [--top-k <n>]
+  rule preview --query <text> [--project <id>] [--ruleset <id>] | [--rules <json>] [--top-k <n>]
   rule gate <ruleset_version> [--project <id>] [--request <json>] [--file <json>]
-  exp list [--layer <id>]
-  exp create --layer <id> --name <name> --variants <json> [--status running] [--file <json>]
+  exp list [--project <id>] [--layer <id>]
+  exp create --layer <id> --name <name> --variants <json> [--project <id>] [--status running] [--file <json>]
   exp report <experiment_id>
   exp conclude <experiment_id> --decision <decision> --reason <text> [--variant <key>] [--human-confirmed]
   demo [--query <text>] [--top-k <n>]
 
 Environment:
-  VERQUA_BASE_URL   API base URL
-  VERQUA_API_URL    Alias of VERQUA_BASE_URL
-  VERQUA_TOKEN      Bearer session/API token
+  VERQUA_BASE_URL     API base URL
+  VERQUA_API_URL      Alias of VERQUA_BASE_URL
+  VERQUA_TOKEN        Bearer session/API token
+  VERQUA_PROJECT_ID   Default project id/slug for project-scoped commands
 `;
 
 const OPTIONS = {
@@ -95,6 +101,11 @@ const OPTIONS = {
   "signal-type": { type: "string" },
   severity: { type: "string" },
   source: { type: "string" },
+  from: { type: "string" },
+  to: { type: "string" },
+  granularity: { type: "string" },
+  "query-hash": { type: "string" },
+  env: { type: "string" },
 } satisfies NonNullable<ParseArgsConfig["options"]>;
 
 type ParsedValues = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>["values"];
@@ -179,6 +190,37 @@ function readJsonFile(values: ParsedValues, cwd: string): unknown {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function resolveProjectId(
+  values: ParsedValues,
+  env: Record<string, string | undefined>,
+): string | undefined {
+  const explicit = stringFlag(values, "project");
+  if (explicit !== undefined) {
+    const trimmed = explicit.trim();
+    return trimmed === "" ? undefined : trimmed;
+  }
+  const fromEnv = env.VERQUA_PROJECT_ID;
+  if (typeof fromEnv === "string" && fromEnv.trim() !== "") return fromEnv.trim();
+  return undefined;
+}
+
+function requireResolvedProject(projectId: string | undefined): string {
+  if (!projectId) {
+    throw new CliUsageError(
+      "Missing required project: pass --project <id> or set VERQUA_PROJECT_ID",
+    );
+  }
+  return projectId;
+}
+
+function withProjectId(
+  body: Record<string, unknown>,
+  projectId: string | undefined,
+): Record<string, unknown> {
+  if (!projectId || body.project_id !== undefined) return body;
+  return { ...body, project_id: projectId };
 }
 
 function requiredPositional(positionals: string[], index: number, label: string): string {
@@ -277,6 +319,7 @@ export async function runCli(
     env.VERQUA_API_URL ??
     DEFAULT_BASE_URL;
   const token = stringFlag(values, "token") ?? env.VERQUA_TOKEN ?? env.VERQUA_API_TOKEN;
+  const projectId = resolveProjectId(values, env);
 
   const client = createVerquaClient({
     baseUrl,
@@ -289,10 +332,75 @@ export async function runCli(
       return await runDemo(values, stdout);
     }
 
+    if (command === "project") {
+      if (subcommand === "list") {
+        const status = stringFlag(values, "status");
+        if (status !== undefined && status !== "active" && status !== "archived") {
+          throw new CliUsageError("Option --status must be active or archived");
+        }
+        const result = await client.request("GET", "/platform/projects", {
+          query: { status },
+        });
+        writeJson(result, values, stdout);
+        return 0;
+      }
+      throw new CliUsageError("Usage: verqua project list [--status active|archived]");
+    }
+
+    if (command === "case") {
+      if (subcommand === "diagnose") {
+        const query = requiredPositional(positionals, 2, "query");
+        const searchEnv = stringFlag(values, "env");
+        if (searchEnv !== undefined && searchEnv !== "primary" && searchEnv !== "staging") {
+          throw new CliUsageError("Option --env must be primary or staging");
+        }
+        const result = await client.request("POST", "/cases/auto-diagnose", {
+          body: {
+            query,
+            ...(projectId ? { project_id: projectId } : {}),
+            ...(searchEnv ? { env: searchEnv } : {}),
+          },
+        });
+        writeJson(result, values, stdout);
+        return 0;
+      }
+      throw new CliUsageError(
+        "Usage: verqua case diagnose <query> [--project <id>] [--env primary|staging]",
+      );
+    }
+
+    if (command === "metrics") {
+      if (subcommand === "queries") {
+        const project = requireResolvedProject(projectId);
+        const from = stringFlag(values, "from", true)!;
+        const to = stringFlag(values, "to", true)!;
+        const granularity = stringFlag(values, "granularity");
+        if (granularity !== undefined && granularity !== "hour" && granularity !== "day") {
+          throw new CliUsageError("Option --granularity must be hour or day");
+        }
+        const result = await client.request("GET", "/telemetry/metrics/queries", {
+          query: {
+            project_id: project,
+            from,
+            to,
+            granularity,
+            query: stringFlag(values, "query"),
+            query_hash: stringFlag(values, "query-hash"),
+            env: stringFlag(values, "env"),
+            source: stringFlag(values, "source"),
+          },
+        });
+        writeJson(result, values, stdout);
+        return 0;
+      }
+      throw new CliUsageError(
+        "Usage: verqua metrics queries --project <id> --from <iso> --to <iso> [--granularity hour|day]",
+      );
+    }
+
     if (command === "gate") {
       if (subcommand === "create") {
-        const project =
-          stringFlag(values, "project") ?? requiredPositional(positionals, 2, "project id");
+        const project = projectId ?? requiredPositional(positionals, 2, "project id");
         let body: Record<string, unknown>;
         if (stringFlag(values, "file") !== undefined) {
           const fileBody = readJsonFile(values, cwd);
@@ -328,8 +436,7 @@ export async function runCli(
         return 0;
       }
       if (subcommand === "list") {
-        const project =
-          stringFlag(values, "project") ?? requiredPositional(positionals, 2, "project id");
+        const project = projectId ?? requiredPositional(positionals, 2, "project id");
         const result = await client.request(
           "GET",
           `/eval/projects/${encodeURIComponent(project)}/gates`,
@@ -346,6 +453,7 @@ export async function runCli(
         const offset = numberFlag(values, "offset");
         const result = await client.request("GET", "/cases/clusters", {
           query: {
+            project_id: projectId,
             status: stringFlag(values, "status"),
             attention: values.attention === true ? "true" : undefined,
             sort: stringFlag(values, "sort"),
@@ -379,6 +487,7 @@ export async function runCli(
             ],
           };
         }
+        body = withProjectId(body, projectId);
         const result = await client.request("POST", "/cases/ingest/badcases", { body });
         writeJson(result, values, stdout);
         return 0;
@@ -408,7 +517,9 @@ export async function runCli(
 
     if (command === "rule") {
       if (subcommand === "list") {
-        const result = await client.request("GET", "/rules/rulesets");
+        const result = await client.request("GET", "/rules/rulesets", {
+          query: { project_id: projectId },
+        });
         writeJson(result, values, stdout);
         return 0;
       }
@@ -416,6 +527,7 @@ export async function runCli(
         const clusterContext = jsonFlag<Record<string, unknown>>(values, "cluster-context");
         const anomaliesRaw = stringFlag(values, "anomalies");
         const body = {
+          ...(projectId ? { project_id: projectId } : {}),
           ...(stringFlag(values, "query") ? { query: stringFlag(values, "query") } : {}),
           ...(stringFlag(values, "cluster")
             ? { source_cluster_id: stringFlag(values, "cluster") }
@@ -455,6 +567,7 @@ export async function runCli(
         const result = await client.request("POST", "/rules/sandbox/preview", {
           body: {
             query,
+            ...(projectId ? { project_id: projectId } : {}),
             ...(rules !== undefined ? { rules } : {}),
             ...(rulesetId ? { ruleset_id: rulesetId } : {}),
             ...(topK !== undefined ? { top_k: topK } : {}),
@@ -472,12 +585,12 @@ export async function runCli(
           body = fileBody;
         } else {
           const request = jsonFlag<Record<string, unknown>>(values, "request");
-          const projectId = stringFlag(values, "project");
           body = {
             ...(projectId ? { project_id: projectId } : {}),
             ...(request ? { request } : {}),
           };
         }
+        body = withProjectId(body, projectId);
         const result = await client.request(
           "POST",
           `/rules/releases/${encodeURIComponent(version)}/gate/request`,
@@ -492,7 +605,10 @@ export async function runCli(
     if (command === "exp") {
       if (subcommand === "list") {
         const result = await client.request("GET", "/experiments/experiments", {
-          query: { layer_id: stringFlag(values, "layer") },
+          query: {
+            project_id: projectId,
+            layer_id: stringFlag(values, "layer"),
+          },
         });
         writeJson(result, values, stdout);
         return 0;
@@ -513,6 +629,7 @@ export async function runCli(
             variants,
           };
         }
+        body = withProjectId(body, projectId);
         const result = await client.request("POST", "/experiments/experiments", { body });
         writeJson(result, values, stdout);
         return 0;

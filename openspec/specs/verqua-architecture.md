@@ -186,7 +186,9 @@ keeping their domain boundaries explicit.
   cross_project_operation_forbidden`), while allowing `published_experiment`,
   `active` and system preset `default` (`pl-default-v1`).
 - Sandbox pipeline preview & console IA: `POST /sandbox/preview` accepts
-  `pipeline_profile_id`, `pipeline_mode` (`draft | active | version`),
+  `pipeline_profile_id` (or `pipeline_id` as fallback alias: profile id or
+  profile slug, slug scoped to `project_id` when supplied),
+  `pipeline_mode` (`draft | active | version`),
   `pipeline_version`, and `ruleset_ids[]`, automatically resolving bound rulesets
   and returning `applied_rulesets`, merged conflicts and `stage_traces`. Under
   「干预与规则」, default entry is `/rules/pipeline`（「管线总览」）with sidebar
@@ -197,6 +199,46 @@ keeping their domain boundaries explicit.
   `/rules/releases` (`管线发布` / `规则集发布`), pipeline-centric
   `/rules/sandbox` (AI rule suggestion moved to a secondary tab preserving
   `?cluster_id=`), and centered `ElDialog` modals for all creation/action forms.
+
+### Agent ecosystem (MCP / CLI)
+
+- `packages/mcp` exposes the closed-loop tool surface over stdio JSON-RPC
+  (`tools/list`, `tools/call`): project-scoped `list_clusters`,
+  `ingest_badcases`, `suggest_rules`, `preview_sandbox` and `create_experiment`
+  accept `project_id` and forward it as query (`list_clusters`) or JSON body
+  (others); existing `create_regression_gate`/`get_regression_gate`,
+  `handoff_cluster` and `conclude_experiment` remain backward compatible. New
+  tools map 1:1 to APIs: `list_projects` (`GET /v1/platform/projects`),
+  `auto_diagnose_query` (`POST /v1/cases/auto-diagnose`), `get_query_metrics`
+  (`GET /v1/telemetry/metrics/queries`, required `project_id`/`from`/`to`),
+  `get_eligible_options` (`GET /v1/rules/eligible-options`),
+  `start_autopilot_run`/`get_autopilot_run` (`POST/GET
+  /v1/rules/autopilot/runs`), and read-only `list_change_requests`
+  (`GET /v1/platform/change-requests`). `preview_sandbox` accepts
+  `pipeline_id` and `pipeline_version`; `create_experiment`'s `inputSchema`
+  documents `project_id`, top-level/variant `ruleset_version`, `query_set`,
+  `guardrail_zero_result_max` and `algorithm_params.pipeline = { profile,
+  version?, tunables? }` (profile/version from `get_eligible_options`).
+- `packages/mcp/SKILL.md` is the customer-facing AI agent guide: MCP stdio
+  client configuration (`node packages/mcp/dist/index.js` or `verqua-mcp`,
+  env `VERQUA_BASE_URL`/`VERQUA_API_URL` and `VERQUA_TOKEN`/`VERQUA_API_TOKEN`),
+  standard search-quality SOP (`get_query_metrics` → `auto_diagnose_query` →
+  `list_clusters`/`handoff_cluster` → `suggest_rules` → `get_eligible_options`
+  → `preview_sandbox` → `create_experiment`/`start_autopilot_run`/
+  `list_change_requests`) and the safety boundary: production-impacting
+  changes require human confirmation via `change_requests` (single human
+  `owner`/`admin` or project admin); agents only submit suggestions/requests
+  and API tokens, system, AI/automation cannot approve.
+- `packages/cli` resolves project scope from global `--project <id>` (higher
+  precedence) or `VERQUA_PROJECT_ID` and forwards `project_id` to supported
+  project-scoped subcommands (`gate create/list`, `cluster list/ingest`,
+  `rule list/suggest/preview/gate`, `exp list/create`; file bodies only get
+  `project_id` when not already present). New commands: `project list
+  [--status active|archived]` (`GET /v1/platform/projects`), `case diagnose
+  <query> [--env primary|staging]` (`POST /v1/cases/auto-diagnose`), and
+  `metrics queries --from <iso> --to <iso> [--granularity hour|day] [--query
+  <text>] [--query-hash <hash>] [--env <env>] [--source <source>]` (`GET
+  /v1/telemetry/metrics/queries`; project from `--project`/env).
 
 ## 2. Database Dialects and Table Namespaces
 

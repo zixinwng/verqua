@@ -542,6 +542,41 @@ export async function getPipelineProfile(
   return serializeProfile(runtime, row);
 }
 
+export async function resolvePipelineProfileByIdOrSlug(
+  runtime: RulesRuntime,
+  tenantId: string,
+  idOrSlug: string,
+  projectId?: string,
+): Promise<PipelineProfileView> {
+  const byId = await runtime.db.get<PipelineProfileRow>(
+    "SELECT * FROM rule_pipeline_profiles WHERE tenant_id = ? AND id = ?",
+    [tenantId, idOrSlug],
+  );
+  if (byId) return serializeProfile(runtime, byId);
+  let bySlug: PipelineProfileRow | undefined;
+  if (projectId) {
+    bySlug = await runtime.db.get<PipelineProfileRow>(
+      "SELECT * FROM rule_pipeline_profiles WHERE tenant_id = ? AND slug = ? AND project_id = ?",
+      [tenantId, idOrSlug, projectId],
+    );
+  } else {
+    const rows = await runtime.db.all<PipelineProfileRow>(
+      "SELECT * FROM rule_pipeline_profiles WHERE tenant_id = ? AND slug = ? ORDER BY created_at ASC, id ASC",
+      [tenantId, idOrSlug],
+    );
+    if (rows.length > 1) {
+      throw new RulesError(
+        409,
+        "ambiguous_pipeline_profile",
+        "Multiple pipeline profiles share this slug; pass project_id or pipeline_profile_id",
+      );
+    }
+    bySlug = rows[0];
+  }
+  if (!bySlug) throw new RulesError(404, "pipeline_profile_not_found", "Pipeline profile not found");
+  return serializeProfile(runtime, bySlug);
+}
+
 export async function getPipelineRulesets(
   runtime: RulesRuntime,
   tenantId: string,

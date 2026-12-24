@@ -389,4 +389,61 @@ describe("sandbox preview with selected pipeline", () => {
     ]);
     expect(preview.applied_rulesets.map((r: any) => r.ruleset_version)).toEqual([vA, vB]);
   });
+
+  it("accepts pipeline_id as an alias for pipeline_profile_id", async () => {
+    const db = await setupRulesDb();
+    const app = createRulesRoutes({ db, sessionSecret: TEST_SESSION_SECRET });
+
+    const { ruleset } = await seedRulesetWithRule(app, "alias-base", "Alias Base", {
+      type: "rewrite",
+      match: { mode: "exact", pattern: "耳机" },
+      priority: 10,
+      payload: { target_query: "降噪耳机" },
+    });
+
+    const pl = (await (
+      await app.request("/pipeline/profiles", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          project_id: PROJECT_ID,
+          slug: "alias-pl",
+          name: "Alias Pipeline",
+          ruleset_ids: [ruleset.id],
+          stages: [
+            { stage_id: "q_rules", kind: "rule_hook", hook: "pre_recall" },
+            { stage_id: "recall", kind: "recall", provider: "adapter" },
+            { stage_id: "fin", kind: "rule_hook", hook: "finalize" },
+          ],
+        }),
+      })
+    ).json()) as any;
+
+    const previewRes = await app.request("/sandbox/preview", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        project_id: PROJECT_ID,
+        pipeline_id: pl.id,
+        query: "耳机",
+        top_k: 5,
+      }),
+    });
+    expect(previewRes.status).toBe(200);
+    const preview = (await previewRes.json()) as any;
+    expect(preview.result.pipeline_id).toBe("alias-pl");
+
+    const bySlugRes = await app.request("/sandbox/preview", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        project_id: PROJECT_ID,
+        pipeline_id: "alias-pl",
+        query: "耳机",
+        top_k: 5,
+      }),
+    });
+    expect(bySlugRes.status).toBe(200);
+    expect(((await bySlugRes.json()) as any).result.pipeline_id).toBe("alias-pl");
+  });
 });
