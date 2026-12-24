@@ -14,6 +14,7 @@ interface SerpRuleDetailView {
   summary?: string;
   match_mode?: string;
   match_pattern?: string;
+  payload?: Record<string, unknown> | null;
   priority?: number;
   ruleset_label?: string;
   ruleset_id?: string;
@@ -214,17 +215,31 @@ const ruleChips = computed<RuleChip[]>(() => {
   if (!query) return [];
   const chips: RuleChip[] = [];
   const seen = new Set<string>();
-  const pushChip = (hit: { rule_id: string; type?: string; match_pattern?: string }) => {
+  const pushChip = (hit: {
+    rule_id: string;
+    type?: string;
+    match_pattern?: string;
+    payload?: Record<string, unknown> | null;
+  }) => {
     if (!hit.rule_id || seen.has(hit.rule_id)) return;
     seen.add(hit.rule_id);
     const detail = detailById.value.get(hit.rule_id);
-    const typeLabel = detail?.type_label || ruleTypeLabel(hit.type ?? detail?.type ?? "rule");
-    const label =
-      detail?.label ||
-      `${typeLabel}${hit.match_pattern ? ` · ${hit.match_pattern}` : ""}`;
+    const hitType = hit.type ?? detail?.type ?? "rule";
+    const typeLabel = detail?.type_label || ruleTypeLabel(hitType);
+    let label = detail?.label;
+    const payload = hit.payload ?? detail?.payload;
+    if (!label && payload && typeof payload === "object") {
+      const summary = formatRulePayload(
+        { type: hitType, payload },
+        (key, params) => t(key, params ?? {}),
+      );
+      if (summary && summary !== "—") label = summary;
+    }
+    const finalLabel =
+      label || `${typeLabel}${hit.match_pattern ? ` · ${hit.match_pattern}` : ""}`;
     chips.push({
       rule_id: hit.rule_id,
-      label,
+      label: finalLabel,
       type_label: typeLabel,
       summary: detail?.summary ?? "",
       ruleset_label: detail?.ruleset_label ?? "",
@@ -239,6 +254,7 @@ const ruleChips = computed<RuleChip[]>(() => {
         rule_id: rule.rule_id,
         type: rule.type,
         match_pattern: rule.match_pattern,
+        payload: rule.payload,
       });
     }
   } else {
