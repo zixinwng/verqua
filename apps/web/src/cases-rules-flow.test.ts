@@ -306,7 +306,7 @@ describe("Cases closed-loop flows (Wave 6D)", () => {
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/cases/items");
     expect(ctx.router.currentRoute.value.query.import).toBe("1");
-    expect(wrapper.find("h1").text()).toBe("明细 Badcase");
+    expect(wrapper.find("h1").text()).toBe("发现问题");
     expect(wrapper.find('[data-test="cases-import-dialog"]').exists()).toBe(true);
     await click(wrapper, "import-source-file");
     await flushPromises();
@@ -470,8 +470,11 @@ describe("Cases closed-loop flows (Wave 6D)", () => {
     const autopilotLink = wrapper.find('[data-test="cluster-handoff-autopilot-link"]');
     expect(autopilotLink.attributes("href")).toBe("/overview/autopilot?cluster_id=clu-1");
 
-    // Status transition.
-    await click(wrapper, "cluster-status-fixing");
+    // Status transition via dialog.
+    await click(wrapper, "cluster-change-status");
+    await flushPromises();
+    await setField(wrapper, "cluster-status-select", "fixing");
+    await click(wrapper, "cluster-status-confirm");
     await flushPromises();
     expect(statusBody).toEqual({ status: "fixing" });
     expect(fetchMock).toHaveBeenCalledWith(
@@ -479,13 +482,15 @@ describe("Cases closed-loop flows (Wave 6D)", () => {
       expect.objectContaining({ method: "POST" }),
     );
 
-    // Member selection + split.
+    // Member selection + split via dialog.
     const table = wrapper.find('[data-test="cluster-members-table"]');
     const checkbox = table.find('.el-table__body-wrapper input[type="checkbox"]');
     expect(checkbox.exists()).toBe(true);
     await checkbox.setValue(true);
     await flushPromises();
     await click(wrapper, "cluster-split");
+    await flushPromises();
+    await click(wrapper, "cluster-split-confirm");
     await flushPromises();
     expect(splitBody).toMatchObject({ case_ids: ["cas-1"] });
     expect(fetchMock).toHaveBeenCalledWith(
@@ -494,6 +499,8 @@ describe("Cases closed-loop flows (Wave 6D)", () => {
     );
 
     await click(wrapper, "cluster-recluster");
+    await flushPromises();
+    await click(wrapper, "cluster-recluster-confirm");
     await flushPromises();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/cases/clusters/clu-1/recluster",
@@ -758,6 +765,8 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     });
 
     await click(wrapper, "rule-delete-rul-existing");
+    await flushPromises();
+    await click(wrapper, "rule-delete-confirm");
     await flushPromises();
     expect(deletedRulePath).toBe("/api/rules/rulesets/rs-1/rules/rul-existing");
 
@@ -1141,9 +1150,9 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     expect(drawerText).toContain("rule_expiring_soon");
     expect(drawerText).toContain("门禁信息");
     expect(drawerText).toContain("审批信息");
-    // Close drawer before clicking table row actions
-    const closeDrawer = document.body.querySelector(".el-drawer__close-btn") as HTMLButtonElement | null;
-    closeDrawer?.click();
+    // Close review dialog before clicking table row actions
+    const closeDialog = document.body.querySelector(".el-dialog__headerbtn") as HTMLButtonElement | null;
+    closeDialog?.click();
     await flushPromises();
 
     // Draft -> request gate
@@ -1205,6 +1214,8 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
       "/experiments/new?ruleset_version=rp-main-v1",
     );
     await click(w2, "release-activate-rp-main-v1");
+    await flushPromises();
+    await click(w2, "release-activate-confirm");
     await flushPromises();
     expect(actionUrls.some((url) => url.endsWith("/activate"))).toBe(true);
     expect(actionUrls.every((url) => !url.includes("rel-1"))).toBe(true);

@@ -351,6 +351,17 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     return c.json(created, 201);
   });
 
+  app.patch("/rulesets/:id/rules/:ruleId", async (c) => {
+    const body = await readJson(c);
+    const updated = await service.updateRule(
+      tenantIdOf(c),
+      c.req.param("id"),
+      c.req.param("ruleId"),
+      body,
+    );
+    return c.json(updated);
+  });
+
   app.delete("/rulesets/:id/rules/:ruleId", async (c) => {
     const deleted = await service.deleteRule(
       tenantIdOf(c),
@@ -503,6 +514,51 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       ...(body.match_mode === "exact" || body.match_mode === "contains"
         ? { match_mode: body.match_mode }
         : {}),
+    });
+    return c.json(result);
+  });
+
+  app.get("/blocklist/entries", async (c) => {
+    const scopeParam = c.req.query("scope");
+    const scope = scopeParam === "org" ? "org" : scopeParam === "project" ? "project" : undefined;
+    const projectId = c.req.query("project_id");
+    const result = await service.listBlocklistEntries(tenantIdOf(c), {
+      ...(scope ? { scope } : {}),
+      ...(projectId === "null"
+        ? { project_id: null }
+        : projectId !== undefined
+          ? { project_id: projectId }
+          : {}),
+    });
+    return c.json(result);
+  });
+
+  app.delete("/blocklist/entries/:entryId", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const record = isRecord(body) ? body : {};
+    const scopeParam = c.req.query("scope") ?? (typeof record.scope === "string" ? record.scope : undefined);
+    const scope = scopeParam === "org" ? "org" : scopeParam === "project" ? "project" : undefined;
+    const projectQuery = c.req.query("project_id");
+    const projectId =
+      projectQuery === "null" || record.project_id === null
+        ? null
+        : projectQuery !== undefined
+          ? projectQuery
+          : typeof record.project_id === "string"
+            ? record.project_id
+            : undefined;
+    const isOrg = scope === "org" || projectId === null;
+    if (isOrg) {
+      const actor = c.get("auth");
+      if (actor.type === "user" && actor.role !== "owner" && actor.role !== "admin") {
+        return c.json({ error: "forbidden", message: "Org-level blocklist requires admin role" }, 403);
+      }
+    }
+    const result = await service.removeBlocklistEntry(tenantIdOf(c), {
+      entry_id: c.req.param("entryId"),
+      ...(scope ? { scope } : {}),
+      ...(projectId !== undefined ? { project_id: projectId } : {}),
+      removed_by: actorIdOf(c),
     });
     return c.json(result);
   });

@@ -20,8 +20,9 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { prettyJson } from "../../utils/format";
+import { formatRulePayload } from "../../utils/ruleFormat";
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const route = useRoute();
 const projectStore = useProjectStore();
 
@@ -77,6 +78,7 @@ const previewing = ref(false);
 const previewError = ref("");
 const previewResult = ref<SandboxPreviewResult | null>(null);
 const previewedQuery = ref("");
+const userSelectedRulesetMode = ref(Boolean(routeRulesetId || routePipelineProfileId || routePipelineVersion));
 
 // AI rule suggestion state (secondary tab)
 const aiClusterId = ref(routeClusterId);
@@ -90,6 +92,7 @@ const selectedIndexes = ref<number[]>([]);
 const lowConfidenceConfirm = ref(false);
 const accepting = ref(false);
 const dismissing = ref(false);
+const acceptedRulesetId = ref("");
 
 interface PreviewItem {
   item_id?: unknown;
@@ -165,11 +168,11 @@ async function loadBase() {
   const first = rulesetsState.data.value[0]?.id ?? "";
   if (!aiRulesetId.value && first) aiRulesetId.value = first;
   if (
-    rulesetMode.value === "bound" &&
+    !userSelectedRulesetMode.value &&
     selectedPipelineKey.value === "builtin:default" &&
-    !routeRulesetId &&
     first
   ) {
+    rulesetMode.value = "override";
     overrideRulesetIds.value = [first];
   }
 }
@@ -250,6 +253,9 @@ const previewView = computed(() => {
   if (!result) return null;
 
   const items = Array.isArray(result.items) ? (result.items.filter(isRecord) as PreviewItem[]) : [];
+  const rawBeforeItems = Array.isArray(root.before_items)
+    ? (root.before_items.filter(isRecord) as PreviewItem[])
+    : [];
   const blockedIds = Array.isArray(result.blocked_item_ids)
     ? result.blocked_item_ids.filter((v): v is string => typeof v === "string")
     : [];
@@ -271,7 +277,20 @@ const previewView = computed(() => {
       newItems.push(item);
     }
   }
-  const beforeText = `${t("rules.sandbox.beforeQueryLabel")}: ${previewedQuery.value}`;
+
+  const beforeLines = [`${t("rules.sandbox.beforeQueryLabel")}: ${previewedQuery.value}`];
+  const beforeSource =
+    rawBeforeItems.length > 0
+      ? rawBeforeItems
+      : [...items]
+          .filter((item) => asNumber(item.previous_rank) !== null)
+          .sort((a, b) => (asNumber(a.previous_rank) ?? 0) - (asNumber(b.previous_rank) ?? 0));
+  for (const item of beforeSource) {
+    const rank = rawBeforeItems.length > 0 ? asNumber(item.rank) : asNumber(item.previous_rank);
+    const title = asString(item.title) || asString(item.item_id) || "—";
+    beforeLines.push(`${rank !== null ? `#${rank} ` : ""}${title}`);
+  }
+
   const afterLines = [`${t("rules.sandbox.effectiveQuery")}: ${effectiveQuery}`];
   if (expandedQueries.length > 0) {
     afterLines.push(`${t("rules.sandbox.afterQueryLabel")}: ${expandedQueries.join(", ")}`);
@@ -281,6 +300,7 @@ const previewView = computed(() => {
     const title = asString(item.title) || asString(item.item_id) || "—";
     afterLines.push(`${rank !== null ? `#${rank} ` : ""}${title}`);
   }
+
   const conflicts: ConflictView[] = [];
   const seenConflicts = new Set<string>();
   const rawConflicts = isRecord(root.conflicts) ? root.conflicts : {};
@@ -321,7 +341,7 @@ const previewView = computed(() => {
     : [];
 
   return {
-    beforeText,
+    beforeText: beforeLines.join("\n"),
     afterText: afterLines.join("\n"),
     newItems,
     upItems,
@@ -334,6 +354,16 @@ const previewView = computed(() => {
     appliedRulesets,
   };
 });
+
+function stageKindLabel(kind: string): string {
+  const key = `rules.pipeline.kinds.${kind}`;
+  return te(key) ? t(key) : kind;
+}
+
+function warningCodeLabel(code: string): string {
+  const key = `rules.sandbox.warningCodes.${code}`;
+  return te(key) ? t(key) : code;
+}
 
 function stageStatusLabel(status: string): string {
   const key = `rules.sandbox.stageStatuses.${status}`;
@@ -358,6 +388,11 @@ function ruleTypeLabel(type: string): string {
   const key = `rules.ruleTypes.${type}`;
   const translated = t(key);
   return translated === key ? type : translated;
+}
+
+function matchModeLabel(mode: string): string {
+  const key = `rules.matchModes.${mode}`;
+  return te(key) ? t(key) : mode;
 }
 
 function itemDisplay(item: PreviewItem): string {
@@ -386,6 +421,7 @@ const hasLowConfidenceSuggestion = computed(() => {
 
 async function generateSuggestion() {
   aiError.value = "";
+  acceptedRulesetId.value = "";
   if (!aiClusterId.value && !aiQuery.value.trim() && !aiDescription.value.trim()) {
     aiError.value = t("rules.sandbox.contextRequired");
     return;
@@ -440,6 +476,7 @@ async function acceptSelected() {
       ...(targetRulesetId ? { ruleset_id: targetRulesetId } : {}),
       accepted_indexes: [...selectedIndexes.value].sort((a, b) => a - b),
     });
+    acceptedRulesetId.value = result.ruleset_id || targetRulesetId || "";
     ElMessage.success(
       result.duplicate
         ? t("rules.sandbox.acceptDuplicate")
@@ -452,6 +489,17 @@ async function acceptSelected() {
   } finally {
     accepting.value = false;
   }
+}
+
+function jumpToReplayWithAccepted() {
+  if (acceptedRulesetId.value) {
+    rulesetMode.value = "override";
+    overrideRulesetIds.value = [acceptedRulesetId.value];
+  }
+  if (suggestion.value?.source_query) {
+    liveQuery.value = suggestion.value.source_query;
+  }
+  activeTab.value = "replay";
 }
 
 async function dismissSelected() {
@@ -486,7 +534,6 @@ onMounted(async () => {
 <template>
   <div class="sl-stack" data-test="rules-sandbox-page">
     <PageHeader
-      :eyebrow="t('rules.sandbox.eyebrow')"
       :title="t('rules.ia.sandboxTitle')"
       :subtitle="t('rules.ia.sandboxSubtitle')"
     />
@@ -536,7 +583,12 @@ onMounted(async () => {
 
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.ia.sandboxRulesSourceLabel") }}</span>
-              <select v-model="rulesetMode" class="sl-select" data-test="sandbox-ruleset-mode">
+              <select
+                v-model="rulesetMode"
+                class="sl-select"
+                data-test="sandbox-ruleset-mode"
+                @change="userSelectedRulesetMode = true"
+              >
                 <option value="bound">{{ t("rules.ia.sandboxSourceBound") }}</option>
                 <option value="override">{{ t("rules.ia.sandboxSourceOverride") }}</option>
                 <option value="json">{{ t("rules.ia.sandboxSourceJson") }}</option>
@@ -580,6 +632,7 @@ onMounted(async () => {
                   class="sl-input"
                   :placeholder="t('rules.sandbox.queryPlaceholder')"
                   data-test="sandbox-query"
+                  @keyup.enter="runPreview"
                 />
               </label>
               <label class="sl-field">
@@ -613,11 +666,11 @@ onMounted(async () => {
           <section class="sl-card sl-stack" data-test="sandbox-result">
             <h2 class="sl-card__title">{{ t("rules.sandbox.resultTitle") }}</h2>
             <template v-if="previewView">
-              <div class="sl-inline sl-wrap" data-test="sandbox-applied-rulesets">
-                <StatusBadge
-                  :label="`${previewView.pipelineId || 'default'} · ${previewView.pipelineVersion || 'pl-default-v1'}`"
-                  tone="accent"
-                />
+              <div
+                v-if="previewView.appliedRulesets.length > 0"
+                class="sl-inline sl-wrap"
+                data-test="sandbox-applied-rulesets"
+              >
                 <StatusBadge
                   v-for="rs in previewView.appliedRulesets"
                   :key="rs.ruleset_id"
@@ -634,7 +687,10 @@ onMounted(async () => {
                 :after="previewView.afterText"
               />
 
-              <div v-if="previewView.newItems.length > 0 || previewView.upItems.length > 0 || previewView.downItems.length > 0 || previewView.blockedIds.length > 0" class="sl-stack">
+              <div
+                v-if="previewView.newItems.length > 0 || previewView.upItems.length > 0 || previewView.downItems.length > 0"
+                class="sl-stack"
+              >
                 <div v-if="previewView.newItems.length > 0" class="sl-inline sl-wrap">
                   <span class="sl-field__label">{{ t("rules.sandbox.newItems") }}</span>
                   <StatusBadge v-for="item in previewView.newItems" :key="`new-${asString(item.item_id)}`" :label="itemDisplay(item)" tone="info" />
@@ -664,24 +720,28 @@ onMounted(async () => {
                   :data-test="`sandbox-stage-trace-${trace.stageId}`"
                 >
                   <strong>{{ trace.stageId }}</strong>
-                  <StatusBadge :label="trace.kind" tone="info" />
+                  <StatusBadge :label="stageKindLabel(trace.kind)" tone="info" />
                   <StatusBadge :label="stageStatusLabel(trace.status)" :tone="stageStatusTone(trace.status)" />
                   <span class="sl-field__hint">{{ trace.durationMs }}ms</span>
                   <span class="sl-field__hint">{{ trace.inputCount }} → {{ trace.outputCount }}</span>
-                  <StatusBadge v-if="trace.warningCode" :label="trace.warningCode" tone="warning" />
+                  <StatusBadge
+                    v-if="trace.warningCode"
+                    :label="warningCodeLabel(trace.warningCode)"
+                    :title="trace.warningCode"
+                    tone="warning"
+                  />
                 </div>
               </div>
 
               <div v-if="previewView.conflicts.length > 0" class="sl-stack" data-test="sandbox-conflicts">
                 <h3 class="sl-card__title">{{ t("rules.sandbox.conflictsTitle") }}</h3>
-                <div v-for="(c, idx) in previewView.conflicts" :key="idx" class="sl-inline sl-wrap">
+                <div v-for="(c, idx) in previewView.conflicts" :key="idx" class="sl-inline sl-wrap" :title="c.code">
                   <StatusBadge
                     :label="conflictSeverityLabel(c.severity)"
                     :tone="c.severity === 'blocking' ? 'danger' : 'warning'"
                   />
                   <span>{{ c.explanation }}</span>
-                  <code v-if="c.code">{{ c.code }}</code>
-                  <span class="sl-field__hint">{{ c.mode }} {{ c.pattern }}</span>
+                  <span class="sl-field__hint">{{ matchModeLabel(c.mode) }} {{ c.pattern }}</span>
                 </div>
               </div>
 
@@ -804,7 +864,13 @@ onMounted(async () => {
                       :tone="isLowConfidence(rule.confidence, rule.needs_review) ? 'warning' : 'success'"
                     />
                   </div>
-                  <code>{{ prettyJson(rule.payload).replace(/\s+/gu, " ") }}</code>
+                  <div class="sl-field__hint">
+                    {{ t("rules.ia.sandboxRuleMatchLabel") }}{{ matchModeLabel(rule.match.mode) }} · {{ rule.match.pattern || "*" }}
+                  </div>
+                  <div>{{ formatRulePayload(rule, (key, params) => t(key, params ?? {})) }}</div>
+                  <div v-if="rule.reason" class="sl-field__hint">
+                    {{ t("rules.ia.sandboxRuleReasonLabel") }}{{ rule.reason }}
+                  </div>
                 </div>
                 <label v-if="hasLowConfidenceSuggestion" class="sl-inline">
                   <input
@@ -814,7 +880,7 @@ onMounted(async () => {
                   />
                   <span>{{ t("rules.sandbox.lowConfidenceConfirm") }}</span>
                 </label>
-                <div class="sl-inline">
+                <div class="sl-inline sl-wrap">
                   <ElButton
                     type="primary"
                     :loading="accepting"
@@ -822,6 +888,13 @@ onMounted(async () => {
                     @click="acceptSelected"
                   >
                     {{ t("rules.sandbox.acceptSelected") }}
+                  </ElButton>
+                  <ElButton
+                    v-if="acceptedRulesetId"
+                    data-test="sandbox-go-replay"
+                    @click="jumpToReplayWithAccepted"
+                  >
+                    {{ t("rules.ia.sandboxGoReplay") }}
                   </ElButton>
                   <ElButton
                     :loading="dismissing"

@@ -2,6 +2,7 @@
 import {
   ElButton,
   ElDialog,
+  ElInput,
   ElMessage,
   ElOption,
   ElSelect,
@@ -27,14 +28,13 @@ import {
   type RuleType,
 } from "../../api/client";
 import { useProjectStore } from "../../stores/project";
-import AppButton from "../../ui-kit/AppButton.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
-import type { StatusTone } from "../../ui-kit/types";
+import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
 import { formatTime } from "../../utils/format";
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
@@ -58,6 +58,7 @@ interface TunableDraft {
 }
 
 interface StageDraft {
+  uid: number;
   stageId: string;
   kind: PipelineStageKind;
   provider: string;
@@ -67,7 +68,10 @@ interface StageDraft {
   maxCandidates: string;
   tunables: TunableDraft[];
   configText: string;
+  expanded: boolean;
 }
+
+let nextStageUid = 1;
 
 const profileId = computed(() => String(route.params.id ?? ""));
 const activeTab = ref<"stages" | "bindings" | "versions">("stages");
@@ -90,6 +94,9 @@ const editBudgetMax = ref("");
 const stages = ref<StageDraft[]>([]);
 const newStageKind = ref<PipelineStageKind>("recall");
 
+const savedStagesSignature = ref("");
+const savedBindingsSignature = ref("");
+
 const addRulesetId = ref("");
 const bindingsSaving = ref(false);
 
@@ -105,6 +112,53 @@ const rollbackTargetVersion = ref("");
 const rollbackReason = ref("");
 const rollbackBusy = ref(false);
 
+const breadcrumbs = computed<BreadcrumbItem[]>(() => [
+  { label: t("rules.pipeline.title"), to: "/rules/pipeline" },
+  { label: profile.value?.name ?? t("rules.pipeline.detailTitle") },
+]);
+
+function stagesSignature(): string {
+  return JSON.stringify({
+    name: editName.value,
+    description: editDescription.value,
+    budgetTimeout: editBudgetTimeout.value,
+    budgetMax: editBudgetMax.value,
+    stages: stages.value.map((s) => ({
+      stageId: s.stageId,
+      kind: s.kind,
+      provider: s.provider,
+      hook: s.hook,
+      failurePolicy: s.failurePolicy,
+      timeoutMs: s.timeoutMs,
+      maxCandidates: s.maxCandidates,
+      tunables: s.tunables,
+      configText: s.configText,
+    })),
+  });
+}
+
+function bindingsSignature(): string {
+  return JSON.stringify(boundRulesets.value.map((b) => b.ruleset_id));
+}
+
+const isStagesDirty = computed(
+  () => Boolean(savedStagesSignature.value) && stagesSignature() !== savedStagesSignature.value,
+);
+const isBindingsDirty = computed(
+  () => Boolean(savedBindingsSignature.value) && bindingsSignature() !== savedBindingsSignature.value,
+);
+
+function providerOptionsForKind(kind: PipelineStageKind): string[] {
+  const slot = catalog.value?.provider_slots?.find((s) => s.kind === kind);
+  if (!slot) return [];
+  return [...(slot.builtin ?? []), ...(slot.external ?? [])];
+}
+
+function providerOptionLabel(name: string): string {
+  const key = `rules.pipeline.providers.${name}`;
+  return te(key) ? `${t(key)} (${name})` : name;
+}
+
 function toTunableDrafts(specs?: Record<string, PipelineTunableSpec>): TunableDraft[] {
   return Object.entries(specs ?? {}).map(([key, spec]) => ({
     key,
@@ -118,6 +172,7 @@ function toTunableDrafts(specs?: Record<string, PipelineTunableSpec>): TunableDr
 
 function toStageDraft(stage: PipelineStageDefinition): StageDraft {
   return {
+    uid: nextStageUid++,
     stageId: stage.stage_id,
     kind: stage.kind,
     provider: stage.provider ?? "",
@@ -127,6 +182,7 @@ function toStageDraft(stage: PipelineStageDefinition): StageDraft {
     maxCandidates: stage.max_candidates === undefined ? "" : String(stage.max_candidates),
     tunables: toTunableDrafts(stage.tunables),
     configText: stage.config ? JSON.stringify(stage.config, null, 2) : "",
+    expanded: false,
   };
 }
 
@@ -137,6 +193,8 @@ function hydrateEditor(p: PipelineProfile) {
   editBudgetMax.value = p.draft.budget?.max_candidates ? String(p.draft.budget.max_candidates) : "";
   stages.value = p.draft.stages.map(toStageDraft);
   boundRulesets.value = [...(p.ruleset_bindings ?? [])];
+  savedStagesSignature.value = stagesSignature();
+  savedBindingsSignature.value = bindingsSignature();
 }
 
 async function loadBoundRulesPreview() {
@@ -224,15 +282,17 @@ const rulesByHook = computed(() => {
 
 function addStage() {
   stages.value.push({
+    uid: nextStageUid++,
     stageId: "",
     kind: newStageKind.value,
-    provider: "",
+    provider: providerOptionsForKind(newStageKind.value)[0] ?? "",
     hook: newStageKind.value === "rule_hook" ? "pre_recall" : "",
     failurePolicy: "",
     timeoutMs: "",
     maxCandidates: "",
     tunables: [],
     configText: "",
+    expanded: true,
   });
 }
 
@@ -346,13 +406,13 @@ function buildStagesPayload():
   return { ok: true, stages: out };
 }
 
-async function saveDraft() {
-  if (!profile.value) return;
+async function saveDraft(): Promise<boolean> {
+  if (!profile.value) return false;
   actionError.value = "";
   const built = buildStagesPayload();
   if (!built.ok) {
     actionError.value = built.message;
-    return;
+    return false;
   }
   const budget: Record<string, number> = {};
   if (editBudgetTimeout.value.trim() !== "") budget.timeout_ms = Number(editBudgetTimeout.value);
@@ -366,10 +426,12 @@ async function saveDraft() {
       ...(Object.keys(budget).length > 0 ? { budget } : {}),
     });
     profile.value = saved;
-    hydrateEditor(saved);
+    savedStagesSignature.value = stagesSignature();
     ElMessage.success(t("rules.pipeline.editorSaved"));
+    return true;
   } catch (error) {
     actionError.value = `${t("rules.pipeline.saveFailed")}${error instanceof Error && error.message ? `: ${error.message}` : ""}`;
+    return false;
   } finally {
     saving.value = false;
   }
@@ -403,8 +465,8 @@ function removeBinding(index: number) {
   void loadBoundRulesPreview();
 }
 
-async function saveBindings() {
-  if (!profile.value) return;
+async function saveBindings(): Promise<boolean> {
+  if (!profile.value) return false;
   bindingsSaving.value = true;
   actionError.value = "";
   try {
@@ -413,20 +475,27 @@ async function saveBindings() {
       boundRulesets.value.map((b) => b.ruleset_id),
     );
     boundRulesets.value = saved;
+    savedBindingsSignature.value = bindingsSignature();
     await loadBoundRulesPreview();
     ElMessage.success(t("rules.pipeline.bindingsSaved"));
+    return true;
   } catch {
     actionError.value = t("rules.pipeline.bindingsSaveFailed");
+    return false;
   } finally {
     bindingsSaving.value = false;
   }
 }
 
-async function submitCreateRelease() {
+async function submitCreateRelease(saveFirst = false) {
   if (!profile.value) return;
   releaseBusy.value = true;
   actionError.value = "";
   try {
+    if (saveFirst) {
+      if (isStagesDirty.value && !(await saveDraft())) return;
+      if (isBindingsDirty.value && !(await saveBindings())) return;
+    }
     const res = await rulesApi.createPipelineRelease(profile.value.id);
     releaseModalVisible.value = false;
     ElMessage.success(
@@ -539,23 +608,33 @@ function ruleTypeLabel(type: string): string {
 
 <template>
   <div class="sl-stack" data-test="rules-pipeline-detail-page">
-    <div>
-      <ElButton link data-test="pipeline-detail-back" @click="router.push('/rules/pipeline')">
-        {{ t("rules.pipeline.backToOverview") }}
-      </ElButton>
-    </div>
-
     <PageHeader
-      :eyebrow="profile?.slug ?? t('rules.pipeline.eyebrow')"
+      :breadcrumbs="breadcrumbs"
       :title="profile?.name ?? t('rules.pipeline.detailTitle')"
       :subtitle="profile?.description ?? t('rules.pipeline.subtitle')"
+      @navigate="router.push"
     >
+      <template v-if="profile" #meta>
+        <div class="sl-inline sl-wrap">
+          <StatusBadge
+            :label="t('rules.ia.activeBadgeLabel', { version: profile.active_version ?? t('rules.pipeline.notPublished') })"
+            :tone="profile.active_version ? 'success' : 'warning'"
+          />
+          <StatusBadge
+            v-if="isStagesDirty"
+            :label="t('rules.ia.dirtyStagesBadge')"
+            tone="warning"
+            data-test="pipeline-dirty-stages"
+          />
+          <StatusBadge
+            v-if="isBindingsDirty"
+            :label="t('rules.ia.dirtyBindingsBadge')"
+            tone="warning"
+            data-test="pipeline-dirty-bindings"
+          />
+        </div>
+      </template>
       <template #actions>
-        <StatusBadge
-          v-if="profile"
-          :label="`active: ${profile.active_version ?? t('rules.pipeline.notPublished')}`"
-          :tone="profile.active_version ? 'success' : 'warning'"
-        />
         <ElButton data-test="pipeline-detail-sandbox" @click="goSandbox">
           {{ t("rules.pipeline.goSandbox") }}
         </ElButton>
@@ -589,138 +668,178 @@ function ruleTypeLabel(type: string): string {
             <div class="sl-form-grid">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.pipeline.editorNameLabel") }}</span>
-                <input v-model="editName" class="sl-input" data-test="pipeline-editor-name" />
+                <ElInput v-model="editName" data-test="pipeline-editor-name" />
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.pipeline.editorSlugLabel") }}</span>
-                <input :value="profile?.slug ?? ''" class="sl-input" disabled data-test="pipeline-editor-slug" />
+                <ElInput :model-value="profile?.slug ?? ''" disabled data-test="pipeline-editor-slug" />
               </label>
             </div>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.pipeline.editorDescriptionLabel") }}</span>
-              <textarea
+              <ElInput
                 v-model="editDescription"
-                class="sl-textarea"
-                rows="2"
+                type="textarea"
+                :rows="2"
                 data-test="pipeline-editor-description"
               />
             </label>
             <div class="sl-form-grid">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.ia.budgetTimeoutLabel") }}</span>
-                <input v-model="editBudgetTimeout" class="sl-input" type="number" />
+                <ElInput v-model="editBudgetTimeout" type="number" />
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.ia.budgetMaxLabel") }}</span>
-                <input v-model="editBudgetMax" class="sl-input" type="number" />
+                <ElInput v-model="editBudgetMax" type="number" />
               </label>
             </div>
 
             <div class="sl-inline sl-between">
               <h3 class="sl-card__title">{{ t("rules.pipeline.editorStagesTitle") }}</h3>
-              <div class="sl-inline">
-                <select v-model="newStageKind" class="sl-select" data-test="pipeline-add-stage-kind">
-                  <option v-for="kind in STAGE_KINDS" :key="kind" :value="kind">
-                    {{ kindLabel(kind) }}
-                  </option>
-                </select>
-                <AppButton variant="secondary" size="sm" test-id="pipeline-add-stage" @click="addStage">
+              <div class="sl-inline sl-wrap">
+                <ElSelect v-model="newStageKind" style="width: 140px" data-test="pipeline-add-stage-kind">
+                  <ElOption
+                    v-for="kind in STAGE_KINDS"
+                    :key="kind"
+                    :label="kindLabel(kind)"
+                    :value="kind"
+                  />
+                </ElSelect>
+                <ElButton size="small" data-test="pipeline-add-stage" @click="addStage">
                   {{ t("rules.pipeline.addStageAction") }}
-                </AppButton>
-                <AppButton
-                  variant="primary"
-                  size="sm"
+                </ElButton>
+                <ElButton
+                  type="primary"
+                  size="small"
                   :loading="saving"
-                  test-id="pipeline-save-draft"
+                  data-test="pipeline-save-draft"
                   @click="saveDraft"
                 >
                   {{ t("rules.pipeline.saveDraftAction") }}
-                </AppButton>
+                </ElButton>
               </div>
             </div>
 
             <div
               v-for="(stage, index) in stages"
-              :key="index"
-              class="sl-card sl-stack"
+              :key="stage.uid"
+              class="stage-card"
               :data-test="`pipeline-editor-stage-${index}`"
             >
               <div class="sl-inline sl-between">
-                <strong>{{ t("rules.pipeline.stageLabel", { index: index + 1 }) }}</strong>
+                <button
+                  type="button"
+                  class="stage-summary-btn"
+                  @click="stage.expanded = !stage.expanded"
+                >
+                  <StatusBadge :label="String(index + 1)" tone="neutral" />
+                  <strong>{{ stage.stageId || t("rules.pipeline.stageLabel", { index: index + 1 }) }}</strong>
+                  <StatusBadge :label="kindLabel(stage.kind)" tone="info" />
+                  <span class="sl-field__hint">
+                    {{ stage.kind === "rule_hook" ? hookLabel(stage.hook) : stage.provider || "—" }}
+                  </span>
+                </button>
                 <div class="sl-inline">
-                  <AppButton variant="secondary" size="sm" :test-id="`pipeline-stage-up-${index}`" @click="moveStage(index, -1)">↑</AppButton>
-                  <AppButton variant="secondary" size="sm" :test-id="`pipeline-stage-down-${index}`" @click="moveStage(index, 1)">↓</AppButton>
-                  <AppButton variant="danger" size="sm" :test-id="`pipeline-stage-remove-${index}`" @click="removeStage(index)">
+                  <ElButton size="small" link @click="stage.expanded = !stage.expanded">
+                    {{ stage.expanded ? t("rules.ia.stageCollapse") : t("rules.ia.stageExpand") }}
+                  </ElButton>
+                  <ElButton size="small" :data-test="`pipeline-stage-up-${index}`" @click="moveStage(index, -1)">↑</ElButton>
+                  <ElButton size="small" :data-test="`pipeline-stage-down-${index}`" @click="moveStage(index, 1)">↓</ElButton>
+                  <ElButton size="small" type="danger" link :data-test="`pipeline-stage-remove-${index}`" @click="removeStage(index)">
                     {{ t("rules.pipeline.removeStageAction") }}
-                  </AppButton>
+                  </ElButton>
                 </div>
               </div>
-              <div class="sl-form-grid sl-grid--3">
-                <label class="sl-field">
-                  <span class="sl-field__label">{{ t("rules.pipeline.fieldStageId") }}</span>
-                  <input v-model="stage.stageId" class="sl-input" :data-test="`pipeline-editor-stage-id-${index}`" />
-                </label>
-                <label class="sl-field">
-                  <span class="sl-field__label">{{ t("rules.pipeline.fieldKind") }}</span>
-                  <select v-model="stage.kind" class="sl-select" :data-test="`pipeline-editor-stage-kind-${index}`">
-                    <option v-for="kind in STAGE_KINDS" :key="kind" :value="kind">
-                      {{ kindLabel(kind) }}
-                    </option>
-                  </select>
-                </label>
-                <label v-if="stage.kind === 'rule_hook'" class="sl-field">
-                  <span class="sl-field__label">{{ t("rules.pipeline.fieldHook") }}</span>
-                  <select v-model="stage.hook" class="sl-select" :data-test="`pipeline-editor-stage-hook-${index}`">
-                    <option v-for="hook in HOOKS" :key="hook" :value="hook">
-                      {{ hookLabel(hook) }}
-                    </option>
-                  </select>
-                </label>
-                <label v-else class="sl-field">
-                  <span class="sl-field__label">{{ t("rules.pipeline.fieldProvider") }}</span>
-                  <input v-model="stage.provider" class="sl-input" :data-test="`pipeline-editor-stage-provider-${index}`" />
-                </label>
-              </div>
-              <div class="sl-form-grid sl-grid--3">
-                <label class="sl-field">
-                  <span class="sl-field__label">{{ t("rules.pipeline.fieldFailurePolicy") }}</span>
-                  <select v-model="stage.failurePolicy" class="sl-select">
-                    <option value="">{{ t("rules.pipeline.failureDefault") }}</option>
-                    <option value="required">{{ t("rules.pipeline.failureRequired") }}</option>
-                    <option value="fail_open">{{ t("rules.pipeline.failureFailOpen") }}</option>
-                  </select>
-                </label>
-                <label class="sl-field">
-                  <span class="sl-field__label">{{ t("rules.pipeline.fieldTimeout") }}</span>
-                  <input v-model="stage.timeoutMs" class="sl-input" type="number" />
-                </label>
-                <label class="sl-field">
-                  <span class="sl-field__label">{{ t("rules.pipeline.fieldMaxCandidates") }}</span>
-                  <input v-model="stage.maxCandidates" class="sl-input" type="number" />
-                </label>
-              </div>
-              <div class="sl-stack">
-                <div class="sl-inline sl-between">
-                  <span class="sl-field__label">{{ t("rules.pipeline.tunablesTitle") }}</span>
-                  <AppButton variant="secondary" size="sm" @click="addTunable(stage)">
-                    {{ t("rules.pipeline.addTunableAction") }}
-                  </AppButton>
+
+              <div v-if="stage.expanded" class="sl-stack stage-card__body">
+                <div class="sl-form-grid sl-grid--3">
+                  <label class="sl-field">
+                    <span class="sl-field__label">{{ t("rules.pipeline.fieldStageId") }}</span>
+                    <ElInput v-model="stage.stageId" :data-test="`pipeline-editor-stage-id-${index}`" />
+                  </label>
+                  <label class="sl-field">
+                    <span class="sl-field__label">{{ t("rules.pipeline.fieldKind") }}</span>
+                    <ElSelect v-model="stage.kind" style="width: 100%" :data-test="`pipeline-editor-stage-kind-${index}`">
+                      <ElOption
+                        v-for="kind in STAGE_KINDS"
+                        :key="kind"
+                        :label="kindLabel(kind)"
+                        :value="kind"
+                      />
+                    </ElSelect>
+                  </label>
+                  <label v-if="stage.kind === 'rule_hook'" class="sl-field">
+                    <span class="sl-field__label">{{ t("rules.pipeline.fieldHook") }}</span>
+                    <ElSelect v-model="stage.hook" style="width: 100%" :data-test="`pipeline-editor-stage-hook-${index}`">
+                      <ElOption
+                        v-for="hook in HOOKS"
+                        :key="hook"
+                        :label="hookLabel(hook)"
+                        :value="hook"
+                      />
+                    </ElSelect>
+                  </label>
+                  <label v-else class="sl-field">
+                    <span class="sl-field__label">{{ t("rules.pipeline.fieldProvider") }}</span>
+                    <ElSelect
+                      v-model="stage.provider"
+                      filterable
+                      allow-create
+                      default-first-option
+                      style="width: 100%"
+                      :data-test="`pipeline-editor-stage-provider-${index}`"
+                    >
+                      <ElOption
+                        v-for="prov in providerOptionsForKind(stage.kind)"
+                        :key="prov"
+                        :label="providerOptionLabel(prov)"
+                        :value="prov"
+                      />
+                    </ElSelect>
+                  </label>
                 </div>
-                <div v-for="(tunable, tIdx) in stage.tunables" :key="tIdx" class="sl-inline sl-wrap">
-                  <input v-model="tunable.key" class="sl-input" :placeholder="t('rules.pipeline.tunableKeyPlaceholder')" />
-                  <select v-model="tunable.type" class="sl-select">
-                    <option value="number">number</option>
-                    <option value="boolean">boolean</option>
-                    <option value="string">string</option>
-                  </select>
-                  <input v-model="tunable.defaultValue" class="sl-input" :placeholder="t('rules.pipeline.tunableDefaultPlaceholder')" />
-                  <AppButton variant="danger" size="sm" @click="removeTunable(stage, tIdx)">×</AppButton>
+                <div class="sl-form-grid sl-grid--3">
+                  <label class="sl-field">
+                    <span class="sl-field__label">{{ t("rules.pipeline.fieldFailurePolicy") }}</span>
+                    <ElSelect v-model="stage.failurePolicy" style="width: 100%">
+                      <ElOption :label="t('rules.pipeline.failureDefault')" value="" />
+                      <ElOption :label="t('rules.pipeline.failureRequired')" value="required" />
+                      <ElOption :label="t('rules.pipeline.failureFailOpen')" value="fail_open" />
+                    </ElSelect>
+                  </label>
+                  <label class="sl-field">
+                    <span class="sl-field__label">{{ t("rules.pipeline.fieldTimeout") }}</span>
+                    <ElInput v-model="stage.timeoutMs" type="number" />
+                  </label>
+                  <label class="sl-field">
+                    <span class="sl-field__label">{{ t("rules.pipeline.fieldMaxCandidates") }}</span>
+                    <ElInput v-model="stage.maxCandidates" type="number" />
+                  </label>
                 </div>
+                <div class="sl-stack">
+                  <div class="sl-inline sl-between">
+                    <span class="sl-field__label">{{ t("rules.pipeline.tunablesTitle") }}</span>
+                    <ElButton size="small" @click="addTunable(stage)">
+                      {{ t("rules.pipeline.addTunableAction") }}
+                    </ElButton>
+                  </div>
+                  <div v-for="(tunable, tIdx) in stage.tunables" :key="tIdx" class="sl-inline sl-wrap">
+                    <ElInput v-model="tunable.key" style="width: 160px" :placeholder="t('rules.pipeline.tunableKeyPlaceholder')" />
+                    <ElSelect v-model="tunable.type" style="width: 110px">
+                      <ElOption :label="t('rules.ia.tunableTypeNumber')" value="number" />
+                      <ElOption :label="t('rules.ia.tunableTypeBoolean')" value="boolean" />
+                      <ElOption :label="t('rules.ia.tunableTypeString')" value="string" />
+                    </ElSelect>
+                    <ElInput v-model="tunable.defaultValue" style="width: 160px" :placeholder="t('rules.pipeline.tunableDefaultPlaceholder')" />
+                    <ElButton size="small" type="danger" link @click="removeTunable(stage, tIdx)">×</ElButton>
+                  </div>
+                </div>
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("rules.pipeline.fieldConfig") }}</span>
+                  <ElInput v-model="stage.configText" type="textarea" :rows="2" />
+                </label>
               </div>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("rules.pipeline.fieldConfig") }}</span>
-                <textarea v-model="stage.configText" class="sl-textarea" rows="2" />
-              </label>
             </div>
           </div>
         </ElTabPane>
@@ -888,20 +1007,37 @@ function ruleTypeLabel(type: string): string {
     <ElDialog
       v-model="releaseModalVisible"
       :title="t('rules.pipeline.createReleaseAction')"
-      width="480px"
+      width="500px"
       :close-on-click-modal="false"
       data-test="pipeline-release-dialog"
     >
-      <p class="sl-card__description">
-        {{ t("rules.ia.createReleaseModalDesc", { count: boundRulesets.length }) }}
-      </p>
+      <div class="sl-stack">
+        <p class="sl-card__description">
+          {{ t("rules.ia.createReleaseModalDesc", { count: boundRulesets.length }) }}
+        </p>
+        <p
+          v-if="isStagesDirty || isBindingsDirty"
+          class="sl-banner sl-banner--warning"
+          data-test="pipeline-release-dirty-warning"
+        >
+          {{ t("rules.ia.dirtyReleaseWarning") }}
+        </p>
+      </div>
       <template #footer>
         <ElButton @click="releaseModalVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          v-if="isStagesDirty || isBindingsDirty"
+          :loading="releaseBusy"
+          data-test="pipeline-release-save-and-confirm"
+          @click="submitCreateRelease(true)"
+        >
+          {{ t("rules.ia.saveAndReleaseAction") }}
+        </ElButton>
         <ElButton
           type="primary"
           :loading="releaseBusy"
           data-test="pipeline-release-confirm"
-          @click="submitCreateRelease"
+          @click="submitCreateRelease(false)"
         >
           {{ t("rules.ia.confirmCreate") }}
         </ElButton>
@@ -942,7 +1078,7 @@ function ruleTypeLabel(type: string): string {
     >
       <label class="sl-field">
         <span class="sl-field__label">{{ t("rules.ia.rollbackReasonLabel") }}</span>
-        <textarea v-model="rollbackReason" class="sl-textarea" rows="3" :placeholder="t('rules.ia.rollbackReasonPlaceholder')" />
+        <ElInput v-model="rollbackReason" type="textarea" :rows="3" :placeholder="t('rules.ia.rollbackReasonPlaceholder')" />
       </label>
       <template #footer>
         <ElButton @click="rollbackModalVisible = false">{{ t("common.cancel") }}</ElButton>
@@ -955,26 +1091,43 @@ function ruleTypeLabel(type: string): string {
 </template>
 
 <style scoped>
+.stage-card {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+.stage-card__body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.stage-summary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
 .sl-between {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-
 .sl-wrap {
   flex-wrap: wrap;
   gap: 8px;
 }
-
 .sl-grid--2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-
 .sl-grid--3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-
 @media (max-width: 960px) {
   .sl-grid--2,
   .sl-grid--3 {

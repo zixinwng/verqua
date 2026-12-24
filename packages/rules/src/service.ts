@@ -24,8 +24,11 @@ import {
   getActiveBlocklistEnvelope,
   getRulesetDetail,
   getRulesetRow,
+  listActiveBlocklistEntries,
   listRules,
   listRulesets,
+  removeBlocklistEntry,
+  updateRule,
 } from "./rulesets.js";
 import {
   activateRelease,
@@ -132,6 +135,10 @@ export class RulesService {
     return deleteRule(this.runtime, tenantId, rulesetId, ruleId);
   }
 
+  updateRule(tenantId: string, rulesetId: string, ruleId: string, rawPatch: unknown) {
+    return updateRule(this.runtime, tenantId, rulesetId, ruleId, rawPatch);
+  }
+
   createReleaseDraft(
     tenantId: string,
     rulesetId: string,
@@ -185,6 +192,20 @@ export class RulesService {
 
   getActiveBlocklist(tenantId: string, projectId?: string | null) {
     return getActiveBlocklistEnvelope(this.runtime, tenantId, projectId);
+  }
+
+  listBlocklistEntries(
+    tenantId: string,
+    options?: { scope?: "org" | "project"; project_id?: string | null },
+  ) {
+    return listActiveBlocklistEntries(this.runtime, tenantId, options);
+  }
+
+  removeBlocklistEntry(
+    tenantId: string,
+    input: Parameters<typeof removeBlocklistEntry>[2],
+  ) {
+    return removeBlocklistEntry(this.runtime, tenantId, input);
   }
 
   preview(input: SandboxPreviewInput) {

@@ -2,7 +2,6 @@
 import {
   ElButton,
   ElDialog,
-  ElDrawer,
   ElInput,
   ElMessage,
   ElPagination,
@@ -11,7 +10,7 @@ import {
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
+import { RouterLink, useRoute } from "vue-router";
 import {
   casesApi,
   type CaseAutoDiagnoseResult,
@@ -24,8 +23,8 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
-import { formatTime, prettyJson } from "../../utils/format";
-import CasesStageNav from "./CasesStageNav.vue";
+import { formatTime } from "../../utils/format";
+import CaseDetailDialog from "./CaseDetailDialog.vue";
 import CasesImportDialog from "./CasesImportDialog.vue";
 
 const { t } = useI18n();
@@ -48,6 +47,9 @@ const pageSize = 10;
 const filters = reactive({
   status: typeof route.query.status === "string" ? route.query.status : "",
   cluster_id: typeof route.query.cluster_id === "string" ? route.query.cluster_id : "",
+  search: "",
+  signal_type: "",
+  severity: "",
 });
 const page = ref(1);
 
@@ -72,6 +74,27 @@ const clustersState = useAsyncData(
   [] as CaseCluster[],
 );
 
+const clusterTitleMap = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {};
+  for (const c of clustersState.data.value) {
+    map[c.cluster_id] = c.title;
+  }
+  return map;
+});
+
+const filteredRows = computed(() => {
+  const kw = filters.search.trim().toLowerCase();
+  return state.data.value.filter((row) => {
+    if (filters.signal_type && row.signal_type !== filters.signal_type) return false;
+    if (filters.severity && row.severity !== filters.severity) return false;
+    if (kw) {
+      const text = `${row.query} ${row.title ?? ""} ${row.id}`.toLowerCase();
+      if (!text.includes(kw)) return false;
+    }
+    return true;
+  });
+});
+
 const total = computed(() => {
   const count = state.data.value.length;
   return (page.value - 1) * pageSize + count + (count === pageSize ? pageSize : 0);
@@ -90,10 +113,11 @@ const addForm = reactive({
   reasons: "",
 });
 
-const drawerVisible = ref(false);
+const detailVisible = ref(false);
 const detailLoading = ref(false);
 const detailError = ref("");
 const selectedCase = ref<CaseItem | null>(null);
+const organizing = ref(false);
 const casesImportVisible = ref(route.query.import === "1");
 watch(
   () => route.query.import,
@@ -102,12 +126,37 @@ watch(
   },
 );
 
+const selectedIndex = computed(() => {
+  if (!selectedCase.value) return -1;
+  return filteredRows.value.findIndex((row) => row.id === selectedCase.value?.id);
+});
+
 function openImportDialog() {
   casesImportVisible.value = true;
 }
 
 async function onCasesImported() {
   await Promise.all([state.run(), clustersState.run()]);
+}
+
+async function runOrganize() {
+  organizing.value = true;
+  try {
+    const result = await casesApi.organizeClusters({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      use_ai: true,
+    });
+    ElMessage.success(
+      t("cases.items.organizeDone", {
+        clusters: result.clusters?.length ?? 0,
+      }),
+    );
+    await Promise.all([state.run(), clustersState.run()]);
+  } catch {
+    ElMessage.error(t("cases.items.organizeFailed"));
+  } finally {
+    organizing.value = false;
+  }
 }
 
 const smartAddVisible = ref(false);
@@ -131,14 +180,12 @@ async function submitSmartAdd() {
   smartAddSubmitting.value = true;
   try {
     const result: CaseAutoDiagnoseResult = await casesApi.autoDiagnoseBadcase({
-      ...(projectStore.activeProjectId
-        ? { project_id: projectStore.activeProjectId }
-        : {}),
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
       query,
     });
     selectedCase.value = result.case;
     detailError.value = "";
-    drawerVisible.value = true;
+    detailVisible.value = true;
     smartAddVisible.value = false;
     ElMessage.success(t("cases.items.smartAddSucceeded"));
     await Promise.all([state.run(), clustersState.run()]);
@@ -149,160 +196,10 @@ async function submitSmartAdd() {
   }
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+function formatPv(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("en-US").format(Math.round(value));
 }
-
-function asStringArray(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === "string")
-    : [];
-}
-
-interface SnapshotDisplayRow {
-  rank: string;
-  title: string;
-  itemId: string;
-  score: string;
-  category: string;
-  price: string;
-  tags: string;
-}
-
-const snapshotRows = computed<SnapshotDisplayRow[]>(() => {
-  const items = selectedCase.value?.snapshot_items ?? [];
-  return items.map((entry, index) => {
-    const record = asRecord(entry);
-    const rank =
-      typeof record.rank === "number" || typeof record.rank === "string"
-        ? String(record.rank)
-        : String(index + 1);
-    const itemId =
-      typeof record.item_id === "string"
-        ? record.item_id
-        : typeof record.product_id === "string"
-          ? record.product_id
-          : "—";
-    const title =
-      typeof record.title === "string" && record.title.trim()
-        ? record.title
-        : itemId;
-    const grade =
-      typeof record.grade === "number" ? String(record.grade) : "";
-    const score =
-      typeof record.score === "number" ? record.score.toFixed(2) : "";
-    return {
-      rank,
-      title,
-      itemId,
-      score: grade || score || "—",
-      category: typeof record.category === "string" ? record.category || "—" : "—",
-      price: typeof record.price === "number" ? String(record.price) : "—",
-      tags: asStringArray(record.symptom_tags).join(", ") || "—",
-    };
-  });
-});
-
-const diagnosisMetrics = computed<{
-  known: boolean;
-  pv: string;
-  clicks: string;
-  conversions: string;
-  ctr: string;
-  cvr: string;
-  zeroResultRate: string;
-  sources: string;
-  updatedAt: string;
-  window: string;
-  reason: string;
-} | null>(() => {
-  const metadata = asRecord(selectedCase.value?.metadata);
-  const metrics = metadata.metrics;
-  if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return null;
-  const record = asRecord(metrics);
-  const known = record.known === true;
-  const percent = (value: unknown): string =>
-    typeof value === "number" && Number.isFinite(value)
-      ? `${(value * 100).toFixed(2)}%`
-      : "—";
-  const numberValue = (value: unknown): string =>
-    typeof value === "number" && Number.isFinite(value) ? String(value) : "—";
-  const windowRecord = asRecord(record.window);
-  return {
-    known,
-    pv: numberValue(record.pv),
-    clicks: numberValue(record.clicks),
-    conversions: numberValue(record.conversions),
-    ctr: percent(record.ctr),
-    cvr: percent(record.cvr),
-    zeroResultRate: percent(record.zero_result_rate),
-    sources: asStringArray(record.sources).join(", ") || "—",
-    updatedAt:
-      typeof record.updated_at === "string" && record.updated_at
-        ? formatTime(record.updated_at)
-        : "—",
-    window:
-      typeof windowRecord.from === "string" && typeof windowRecord.to === "string"
-        ? `${formatTime(windowRecord.from)} ~ ${formatTime(windowRecord.to)}`
-        : "—",
-    reason: typeof record.reason === "string" ? record.reason : "",
-  };
-});
-
-const diagnosisContext = computed<Array<{ labelKey: string; value: string }>>(() => {
-  const metadata = asRecord(selectedCase.value?.metadata);
-  const context = asRecord(metadata.diagnosis_context);
-  if (Object.keys(context).length === 0) return [];
-  const rows: Array<{ labelKey: string; value: string }> = [];
-  if (typeof context.effective_query === "string" && context.effective_query) {
-    rows.push({
-      labelKey: "cases.items.contextEffectiveQuery",
-      value: context.effective_query,
-    });
-  }
-  if (Array.isArray(context.expanded_queries) && context.expanded_queries.length > 0) {
-    rows.push({
-      labelKey: "cases.items.contextExpandedQueries",
-      value: context.expanded_queries.filter((v): v is string => typeof v === "string").join(", "),
-    });
-  }
-  const connector = asRecord(context.connector);
-  if (typeof connector.name === "string" || typeof connector.type === "string") {
-    rows.push({
-      labelKey: "cases.items.contextConnector",
-      value: [connector.name, connector.type]
-        .filter((v): v is string => typeof v === "string" && v.length > 0)
-        .join(" · ") || "—",
-    });
-  }
-  if (typeof context.ruleset_version === "string" && context.ruleset_version) {
-    rows.push({
-      labelKey: "cases.items.contextRuleset",
-      value: context.ruleset_version,
-    });
-  }
-  if (Array.isArray(context.matched_rules) && context.matched_rules.length > 0) {
-    rows.push({
-      labelKey: "cases.items.contextMatchedRules",
-      value: String(context.matched_rules.length),
-    });
-  }
-  if (typeof context.result_count === "number") {
-    rows.push({
-      labelKey: "cases.items.contextResultCount",
-      value: String(context.result_count),
-    });
-  }
-  if (typeof metadata.analysis_source === "string") {
-    rows.push({
-      labelKey: "cases.items.contextAnalysisSource",
-      value: metadata.analysis_source,
-    });
-  }
-  return rows;
-});
 
 function statusLabel(status: unknown): string {
   if (typeof status !== "string" || !status) return "—";
@@ -316,7 +213,6 @@ function statusTone(status: unknown): StatusTone {
   if (status === "triaged") return "info";
   if (status === "attributed" || status === "fixing") return "accent";
   if (status === "verified") return "success";
-  if (status === "closed") return "neutral";
   return "neutral";
 }
 
@@ -332,6 +228,12 @@ function severityLabel(value: unknown): string {
   const key = `cases.items.severities.${value}`;
   const translated = t(key);
   return translated === key ? value : translated;
+}
+
+function severityTone(value: unknown): StatusTone {
+  if (value === "critical" || value === "high") return "danger";
+  if (value === "medium") return "warning";
+  return "info";
 }
 
 function applyFilters() {
@@ -402,7 +304,7 @@ async function openDetail(row: unknown) {
   const item = row as CaseItem;
   if (!item || !item.id) return;
   selectedCase.value = item;
-  drawerVisible.value = true;
+  detailVisible.value = true;
   detailError.value = "";
   detailLoading.value = true;
   try {
@@ -411,6 +313,18 @@ async function openDetail(row: unknown) {
     detailError.value = t("cases.items.detailLoadFailed");
   } finally {
     detailLoading.value = false;
+  }
+}
+
+function goPrevCase() {
+  if (selectedIndex.value > 0) {
+    void openDetail(filteredRows.value[selectedIndex.value - 1]);
+  }
+}
+
+function goNextCase() {
+  if (selectedIndex.value >= 0 && selectedIndex.value < filteredRows.value.length - 1) {
+    void openDetail(filteredRows.value[selectedIndex.value + 1]);
   }
 }
 
@@ -433,11 +347,23 @@ onMounted(async () => {
 <template>
   <div class="sl-stack" data-test="cases-items-page">
     <PageHeader
-      :eyebrow="t('cases.items.eyebrow')"
       :title="t('cases.items.title')"
       :subtitle="t('cases.items.subtitle')"
     >
       <template #actions>
+        <ElButton
+          :loading="organizing"
+          data-test="cases-organize-button"
+          @click="runOrganize"
+        >
+          {{ organizing ? t("cases.items.organizing") : t("cases.items.organizeAction") }}
+        </ElButton>
+        <ElButton data-test="badcase-import-button" @click="openImportDialog">
+          {{ t("cases.items.importAction") }}
+        </ElButton>
+        <ElButton data-test="badcase-add-button" @click="openAddDialog">
+          {{ t("cases.items.addAction") }}
+        </ElButton>
         <ElButton
           type="primary"
           data-test="badcase-smart-add-button"
@@ -445,18 +371,19 @@ onMounted(async () => {
         >
           {{ t("cases.items.smartAddAction") }}
         </ElButton>
-        <ElButton data-test="badcase-add-button" @click="openAddDialog">
-          {{ t("cases.items.addAction") }}
-        </ElButton>
-        <ElButton data-test="badcase-import-button" @click="openImportDialog">
-          {{ t("cases.items.importAction") }}
-        </ElButton>
       </template>
     </PageHeader>
 
-    <CasesStageNav stage="discover" />
-
-    <section class="sl-card sl-inline" style="flex-wrap: wrap; align-items: flex-end">
+    <section class="sl-card sl-inline sl-wrap-end">
+      <label class="sl-field" style="min-width: 210px">
+        <span class="sl-field__label">{{ t("cases.items.colQuery") }}</span>
+        <ElInput
+          v-model="filters.search"
+          clearable
+          :placeholder="t('cases.items.searchPlaceholder')"
+          data-test="cases-item-search"
+        />
+      </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.items.filterStatus") }}</span>
         <select
@@ -468,6 +395,32 @@ onMounted(async () => {
           <option value="">{{ t("cases.items.allStatuses") }}</option>
           <option v-for="status in STATUSES" :key="status" :value="status">
             {{ statusLabel(status) }}
+          </option>
+        </select>
+      </label>
+      <label class="sl-field">
+        <span class="sl-field__label">{{ t("cases.items.filterSignal") }}</span>
+        <select
+          v-model="filters.signal_type"
+          class="sl-select"
+          data-test="cases-item-signal-filter"
+        >
+          <option value="">{{ t("cases.items.allSignals") }}</option>
+          <option v-for="signal in SIGNAL_TYPES" :key="signal" :value="signal">
+            {{ signalLabel(signal) }}
+          </option>
+        </select>
+      </label>
+      <label class="sl-field">
+        <span class="sl-field__label">{{ t("cases.items.filterSeverity") }}</span>
+        <select
+          v-model="filters.severity"
+          class="sl-select"
+          data-test="cases-item-severity-filter"
+        >
+          <option value="">{{ t("cases.items.allSeverities") }}</option>
+          <option v-for="severity in SEVERITIES" :key="severity" :value="severity">
+            {{ severityLabel(severity) }}
           </option>
         </select>
       </label>
@@ -485,13 +438,10 @@ onMounted(async () => {
             :key="cluster.cluster_id"
             :value="cluster.cluster_id"
           >
-            {{ cluster.title }} ({{ cluster.cluster_id }})
+            {{ cluster.title }}
           </option>
         </select>
       </label>
-      <span class="sl-field__hint" data-test="cases-item-page-info">
-        {{ t("cases.items.pageInfo", { page }) }}
-      </span>
     </section>
 
     <ErrorState
@@ -503,7 +453,7 @@ onMounted(async () => {
     />
     <template v-else>
       <ElTable
-        :data="state.data.value"
+        :data="filteredRows"
         v-loading="state.loading.value"
         row-key="id"
         :empty-text="t('common.empty')"
@@ -511,32 +461,49 @@ onMounted(async () => {
         style="width: 100%"
         @row-click="openDetail"
       >
-        <ElTableColumn :label="t('cases.items.colId')" prop="id" width="170">
+        <ElTableColumn :label="t('cases.items.colQuery')" min-width="200">
           <template #default="{ row }">
-            <span style="font-family: var(--font-mono); font-size: 12px">{{ row.id }}</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colQuery')" prop="query" min-width="160" />
-        <ElTableColumn :label="t('cases.items.colStatus')" width="110">
-          <template #default="{ row }">
-            <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+            <div class="sl-stack" style="gap: 2px">
+              <strong>{{ row.query }}</strong>
+              <span v-if="row.title && row.title !== row.query" class="sl-field__hint">
+                {{ row.title }}
+              </span>
+            </div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="t('cases.items.colSignal')" width="110">
           <template #default="{ row }">{{ signalLabel(row.signal_type) }}</template>
         </ElTableColumn>
         <ElTableColumn :label="t('cases.items.colSeverity')" width="100">
-          <template #default="{ row }">{{ severityLabel(row.severity) }}</template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colPv')" prop="affected_pv" width="100" />
-        <ElTableColumn :label="t('cases.items.colCluster')" width="170">
           <template #default="{ row }">
-            <span style="font-family: var(--font-mono); font-size: 12px">
-              {{ row.cluster_id ?? "—" }}
-            </span>
+            <StatusBadge
+              :label="severityLabel(row.severity)"
+              :tone="severityTone(row.severity)"
+            />
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('cases.items.colCreatedAt')" width="180">
+        <ElTableColumn :label="t('cases.items.colPv')" width="110">
+          <template #default="{ row }">{{ formatPv(row.affected_pv) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.items.colCluster')" min-width="180">
+          <template #default="{ row }">
+            <RouterLink
+              v-if="row.cluster_id"
+              class="sl-link"
+              :to="`/cases/clusters/${row.cluster_id}`"
+              @click.stop
+            >
+              {{ clusterTitleMap[row.cluster_id] ?? row.cluster_id }}
+            </RouterLink>
+            <span v-else class="sl-field__hint">—</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.items.colStatus')" width="110">
+          <template #default="{ row }">
+            <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.items.colCreatedAt')" width="170">
           <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
         </ElTableColumn>
         <ElTableColumn :label="t('cases.items.colActions')" width="110">
@@ -685,130 +652,17 @@ onMounted(async () => {
       </template>
     </ElDialog>
 
-    <ElDrawer
-      v-model="drawerVisible"
-      :title="t('cases.items.detailTitle')"
-      size="480px"
-      data-test="case-detail-drawer"
-    >
-      <div class="sl-stack" data-test="case-detail-content">
-        <p v-if="detailError" class="sl-form-error" role="alert">{{ detailError }}</p>
-        <template v-if="selectedCase">
-          <section class="sl-card sl-stack">
-            <h3 class="sl-card__title">{{ t("cases.items.detailBase") }}</h3>
-            <span><strong>{{ t("cases.items.colId") }}:</strong> {{ selectedCase.id }}</span>
-            <span><strong>{{ t("cases.items.colQuery") }}:</strong> {{ selectedCase.query }}</span>
-            <span><strong>{{ t("cases.items.formSignal") }}:</strong> {{ signalLabel(selectedCase.signal_type) }}</span>
-            <span><strong>{{ t("cases.items.formSeverity") }}:</strong> {{ severityLabel(selectedCase.severity) }}</span>
-            <span><strong>{{ t("cases.items.formPv") }}:</strong> {{ selectedCase.affected_pv }}</span>
-            <span><strong>{{ t("cases.items.colStatus") }}:</strong> {{ statusLabel(selectedCase.status) }}</span>
-            <span><strong>{{ t("cases.items.colCluster") }}:</strong> {{ selectedCase.cluster_id ?? "—" }}</span>
-          </section>
-          <section class="sl-card sl-stack">
-            <h3 class="sl-card__title">{{ t("cases.items.detailTags") }}</h3>
-            <span>{{ (selectedCase.symptom_tags ?? []).join(", ") || "—" }}</span>
-          </section>
-          <section class="sl-card sl-stack">
-            <h3 class="sl-card__title">{{ t("cases.items.detailReasons") }}</h3>
-            <span>{{ (selectedCase.reasons ?? []).join("; ") || "—" }}</span>
-          </section>
-          <section class="sl-card sl-stack" data-test="case-detail-evidence">
-            <h3 class="sl-card__title">{{ t("cases.items.detailSnapshots") }}</h3>
-            <p
-              v-if="snapshotRows.length === 0"
-              class="sl-card__description"
-              data-test="case-snapshot-empty"
-            >
-              {{ t("cases.items.snapshotEmpty") }}
-            </p>
-            <ElTable
-              v-else
-              :data="snapshotRows"
-              size="small"
-              style="width: 100%"
-              data-test="case-snapshot-table"
-            >
-              <ElTableColumn :label="t('cases.items.snapshotColRank')" prop="rank" width="64" />
-              <ElTableColumn :label="t('cases.items.snapshotColTitle')" prop="title" min-width="140" />
-              <ElTableColumn :label="t('cases.items.snapshotColItemId')" prop="itemId" min-width="110" />
-              <ElTableColumn :label="t('cases.items.snapshotColScore')" prop="score" width="84" />
-              <ElTableColumn :label="t('cases.items.snapshotColTags')" prop="tags" min-width="110" />
-            </ElTable>
-          </section>
-
-          <section
-            v-if="diagnosisMetrics"
-            class="sl-card sl-stack"
-            data-test="case-detail-metrics"
-          >
-            <h3 class="sl-card__title">{{ t("cases.items.detailMetrics") }}</h3>
-            <template v-if="!diagnosisMetrics.known">
-              <p class="sl-card__description" data-test="case-metrics-unknown">
-                {{ t("cases.items.metricsUnknown") }}
-              </p>
-              <span v-if="diagnosisMetrics.reason" class="sl-field__hint">
-                {{ diagnosisMetrics.reason }}
-              </span>
-            </template>
-            <template v-else>
-              <div class="sl-form-grid">
-                <span>
-                  <strong>{{ t("cases.items.metricPv") }}:</strong>
-                  {{ diagnosisMetrics.pv }}
-                </span>
-                <span>
-                  <strong>{{ t("cases.items.metricCtr") }}:</strong>
-                  {{ diagnosisMetrics.ctr }}
-                </span>
-                <span>
-                  <strong>{{ t("cases.items.metricCvr") }}:</strong>
-                  {{ diagnosisMetrics.cvr }}
-                </span>
-                <span>
-                  <strong>{{ t("cases.items.metricZeroRate") }}:</strong>
-                  {{ diagnosisMetrics.zeroResultRate }}
-                </span>
-                <span>
-                  <strong>{{ t("cases.items.metricClicks") }}:</strong>
-                  {{ diagnosisMetrics.clicks }}
-                </span>
-                <span>
-                  <strong>{{ t("cases.items.metricConversions") }}:</strong>
-                  {{ diagnosisMetrics.conversions }}
-                </span>
-              </div>
-              <span class="sl-field__hint">
-                {{ t("cases.items.metricProvenance", {
-                  sources: diagnosisMetrics.sources,
-                  updatedAt: diagnosisMetrics.updatedAt,
-                  window: diagnosisMetrics.window,
-                }) }}
-              </span>
-            </template>
-          </section>
-
-          <section
-            v-if="diagnosisContext.length > 0"
-            class="sl-card sl-stack"
-            data-test="case-detail-context"
-          >
-            <h3 class="sl-card__title">{{ t("cases.items.detailContext") }}</h3>
-            <span v-for="row in diagnosisContext" :key="row.labelKey">
-              <strong>{{ t(row.labelKey) }}:</strong> {{ row.value }}
-            </span>
-          </section>
-
-          <details class="sl-card sl-stack" data-test="case-detail-debug">
-            <summary class="sl-card__title">{{ t("cases.items.detailDebug") }}</summary>
-            <span class="sl-field__label">{{ t("cases.items.detailSnapshots") }}</span>
-            <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(selectedCase.snapshot_items ?? []) }}</pre>
-            <span class="sl-field__label">{{ t("cases.items.detailMetadata") }}</span>
-            <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(selectedCase.metadata ?? {}) }}</pre>
-          </details>
-        </template>
-        <p v-else-if="detailLoading" class="sl-card__description">{{ t("common.loading") }}</p>
-      </div>
-    </ElDrawer>
+    <CaseDetailDialog
+      v-model="detailVisible"
+      :item="selectedCase"
+      :loading="detailLoading"
+      :error="detailError"
+      :cluster-title-map="clusterTitleMap"
+      :has-prev="selectedIndex > 0"
+      :has-next="selectedIndex >= 0 && selectedIndex < filteredRows.length - 1"
+      @prev="goPrevCase"
+      @next="goNextCase"
+    />
 
     <CasesImportDialog
       v-model="casesImportVisible"
@@ -817,3 +671,11 @@ onMounted(async () => {
     />
   </div>
 </template>
+
+<style scoped>
+.sl-wrap-end {
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+</style>

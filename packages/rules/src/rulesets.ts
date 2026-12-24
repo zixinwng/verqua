@@ -2,6 +2,7 @@ import { randomId, type PlatformDatabase } from "@verqua/platform";
 import type { CompiledGlobalBlocklistEnvelope } from "@verqua/shared";
 import { RulesError } from "./errors.js";
 import {
+  isRecord,
   resolveRulesProject,
   rulesNowIso,
   safeJson,
@@ -201,6 +202,73 @@ export async function deleteRule(
   return result.changes > 0;
 }
 
+export async function updateRule(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+  ruleId: string,
+  rawPatch: unknown,
+) {
+  await getRulesetRow(runtime, tenantId, rulesetId);
+  const existingRow = await runtime.db.get<RuleItemRow>(
+    "SELECT * FROM rule_items WHERE tenant_id = ? AND ruleset_id = ? AND id = ?",
+    [tenantId, rulesetId, ruleId],
+  );
+  if (!existingRow) {
+    throw new RulesError(404, "rule_not_found", "Rule not found");
+  }
+  const patch = isRecord(rawPatch) ? rawPatch : {};
+  const current = serializeRuleItem(existingRow);
+  const merged = {
+    type: patch.type !== undefined ? patch.type : current.type,
+    match: patch.match !== undefined ? patch.match : current.match,
+    priority: patch.priority !== undefined ? patch.priority : current.priority,
+    payload: patch.payload !== undefined ? patch.payload : current.payload,
+    group_name: patch.group_name !== undefined ? patch.group_name : current.group_name,
+    conditions: patch.conditions !== undefined ? patch.conditions : current.conditions,
+    starts_at: patch.starts_at !== undefined ? patch.starts_at : current.starts_at,
+    expires_at: patch.expires_at !== undefined ? patch.expires_at : current.expires_at,
+    enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
+    source_cluster_id:
+      patch.source_cluster_id !== undefined ? patch.source_cluster_id : current.source_cluster_id,
+    source_case_id:
+      patch.source_case_id !== undefined ? patch.source_case_id : current.source_case_id,
+  };
+  const input = parseRuleInput(merged);
+  const now = rulesNowIso(runtime);
+  await runtime.db.run(
+    `UPDATE rule_items
+     SET type = ?, match_mode = ?, match_pattern = ?, priority = ?,
+         payload_json = ?, group_name = ?, conditions_json = ?,
+         starts_at = ?, expires_at = ?, enabled = ?,
+         source_cluster_id = ?, source_case_id = ?, updated_at = ?
+     WHERE tenant_id = ? AND ruleset_id = ? AND id = ?`,
+    [
+      input.type,
+      input.match.mode,
+      input.match.pattern,
+      input.priority,
+      JSON.stringify(input.payload),
+      input.group_name,
+      JSON.stringify(input.conditions ?? {}),
+      input.starts_at,
+      input.expires_at,
+      input.enabled,
+      input.source_cluster_id,
+      input.source_case_id,
+      now,
+      tenantId,
+      rulesetId,
+      ruleId,
+    ],
+  );
+  const updated = await runtime.db.get<RuleItemRow>(
+    "SELECT * FROM rule_items WHERE tenant_id = ? AND ruleset_id = ? AND id = ?",
+    [tenantId, rulesetId, ruleId],
+  );
+  return serializeRuleItem(updated!);
+}
+
 async function loadTierBlocklistRows(
   runtime: RulesRuntime,
   tenantId: string,
@@ -370,6 +438,174 @@ export async function addBlocklistVersion(
     project_id: targetProjectId,
     envelope,
     entry_ids: entryIds,
+  };
+}
+
+export async function listActiveBlocklistEntries(
+  runtime: RulesRuntime,
+  tenantId: string,
+  options: { scope?: "org" | "project"; project_id?: string | null } = {},
+): Promise<{
+  blocklist_version: string;
+  compiled_at: string;
+  entries: Array<{
+    id: string;
+    scope: "org" | "project";
+    project_id: string | null;
+    dimension: BlocklistDimension;
+    value: string;
+    match_mode: "exact" | "contains";
+    reason: string;
+    created_by: string;
+    created_at: string;
+  }>;
+}> {
+  const isOrgOnly = options.scope === "org" || options.project_id === null;
+  const orgTier = await loadTierBlocklistRows(runtime, tenantId, null);
+  let resolvedProjectId: string | null = null;
+  if (!isOrgOnly) {
+    if (options.project_id && options.project_id.trim() !== "") {
+      const proj = await resolveRulesProject(runtime.db, tenantId, options.project_id);
+      resolvedProjectId = proj.id;
+    } else {
+      const maybeDefault = await runtime.db.get<{ id: string }>(
+        `SELECT id FROM projects WHERE tenant_id = ?
+         ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, is_default DESC, created_at ASC LIMIT 1`,
+        [tenantId],
+      );
+      resolvedProjectId = maybeDefault?.id ?? null;
+    }
+  }
+  const projectTier =
+    resolvedProjectId !== null
+      ? await loadTierBlocklistRows(runtime, tenantId, resolvedProjectId)
+      : { seq: 0, rows: [] as RuleBlocklistEntryRow[] };
+
+  const deduped = new Map<
+    string,
+    {
+      id: string;
+      scope: "org" | "project";
+      project_id: string | null;
+      dimension: BlocklistDimension;
+      value: string;
+      match_mode: "exact" | "contains";
+      reason: string;
+      created_by: string;
+      created_at: string;
+    }
+  >();
+  let latestCreatedAt = "";
+  const pushRow = (row: RuleBlocklistEntryRow, scope: "org" | "project") => {
+    if (!latestCreatedAt || row.created_at > latestCreatedAt) latestCreatedAt = row.created_at;
+    const key = `${row.dimension}\u0000${row.value}\u0000${row.match_mode}`;
+    if (deduped.has(key)) return;
+    deduped.set(key, {
+      id: row.id,
+      scope,
+      project_id: row.project_id,
+      dimension: row.dimension as BlocklistDimension,
+      value: row.value,
+      match_mode: row.match_mode === "contains" ? "contains" : "exact",
+      reason: row.reason,
+      created_by: row.created_by,
+      created_at: row.created_at,
+    });
+  };
+  for (const row of orgTier.rows) pushRow(row, "org");
+  for (const row of projectTier.rows) pushRow(row, "project");
+
+  const version =
+    orgTier.seq > 0 && projectTier.seq > 0
+      ? `gb-org${orgTier.seq}-p${projectTier.seq}`
+      : orgTier.seq > 0
+        ? `gb-org-v${orgTier.seq}`
+        : projectTier.seq > 0
+          ? `gb-v${projectTier.seq}`
+          : "gb-v0";
+
+  const entries = [...deduped.values()].sort(
+    (left, right) =>
+      left.dimension.localeCompare(right.dimension) ||
+      left.value.localeCompare(right.value),
+  );
+  return {
+    blocklist_version: version,
+    compiled_at: latestCreatedAt || rulesNowIso(runtime),
+    entries,
+  };
+}
+
+export async function removeBlocklistEntry(
+  runtime: RulesRuntime,
+  tenantId: string,
+  input: {
+    entry_id: string;
+    scope?: "org" | "project";
+    project_id?: string | null;
+    removed_by?: string;
+  },
+): Promise<{
+  deleted: boolean;
+  blocklist_version: string;
+  envelope: CompiledGlobalBlocklistEnvelope;
+}> {
+  const isOrg = input.scope === "org" || input.project_id === null;
+  let targetProjectId: string | null = null;
+  if (!isOrg) {
+    const project = await resolveRulesProject(runtime.db, tenantId, input.project_id);
+    targetProjectId = project.id;
+  }
+  const previous = await loadTierBlocklistRows(runtime, tenantId, targetProjectId);
+  const exists = previous.rows.some((row) => row.id === input.entry_id);
+  if (!exists) {
+    throw new RulesError(404, "blocklist_entry_not_found", "Blocklist entry not found");
+  }
+  const remaining = previous.rows.filter((row) => row.id !== input.entry_id);
+  if (remaining.length === 0) {
+    if (targetProjectId === null) {
+      await runtime.db.run(
+        "DELETE FROM rule_blocklist_entries WHERE tenant_id = ? AND project_id IS NULL",
+        [tenantId],
+      );
+    } else {
+      await runtime.db.run(
+        "DELETE FROM rule_blocklist_entries WHERE tenant_id = ? AND project_id = ?",
+        [tenantId, targetProjectId],
+      );
+    }
+  } else {
+    const seq = previous.seq + 1;
+    const version = isOrg ? `gb-org-v${seq}` : `gb-v${seq}`;
+    const now = rulesNowIso(runtime);
+    const createdBy = input.removed_by ?? "system";
+    for (const row of remaining) {
+      const id = randomId("gbe");
+      await runtime.db.run(
+        `INSERT INTO rule_blocklist_entries (
+           id, tenant_id, project_id, blocklist_version, seq, dimension, value, match_mode, reason, created_by, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          tenantId,
+          targetProjectId,
+          version,
+          seq,
+          row.dimension,
+          row.value,
+          row.match_mode,
+          row.reason,
+          row.created_by || createdBy,
+          row.created_at || now,
+        ],
+      );
+    }
+  }
+  const envelope = await getActiveBlocklistEnvelope(runtime, tenantId, targetProjectId);
+  return {
+    deleted: true,
+    blocklist_version: envelope.blocklist_version,
+    envelope,
   };
 }
 

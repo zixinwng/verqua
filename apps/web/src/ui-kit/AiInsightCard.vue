@@ -9,20 +9,24 @@ const props = withDefaults(
     summary: string;
     degradationPatterns?: string[];
     recommendedActions?: string[];
+    patternsLabel?: string;
+    actionsLabel?: string;
     source?: "llm" | "heuristic" | string;
     loading?: boolean;
   }>(),
   {
-    title: "AI Insight",
+    title: "AI 洞察",
     degradationPatterns: () => [],
     recommendedActions: () => [],
+    patternsLabel: "退化信号",
+    actionsLabel: "建议动作",
     source: "heuristic",
     loading: false,
   },
 );
 
 const sourceLabel = computed(() =>
-  props.source === "llm" ? "LLM" : props.source === "heuristic" ? "Heuristic" : props.source,
+  props.source === "llm" ? "LLM" : props.source === "heuristic" ? "启发式" : props.source,
 );
 
 const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
@@ -42,7 +46,7 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
     <template v-else>
       <p class="ai-insight-card__summary">{{ props.summary }}</p>
       <div v-if="props.degradationPatterns.length > 0" class="ai-insight-card__block">
-        <h4 class="ai-insight-card__subtitle">退化信号</h4>
+        <h4 class="ai-insight-card__subtitle">{{ props.patternsLabel }}</h4>
         <ul class="ai-insight-card__list">
           <li v-for="(pattern, index) in props.degradationPatterns" :key="`p-${index}`">
             {{ pattern }}
@@ -50,7 +54,7 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
         </ul>
       </div>
       <div v-if="props.recommendedActions.length > 0" class="ai-insight-card__block">
-        <h4 class="ai-insight-card__subtitle">建议动作</h4>
+        <h4 class="ai-insight-card__subtitle">{{ props.actionsLabel }}</h4>
         <ul class="ai-insight-card__list">
           <li v-for="(action, index) in props.recommendedActions" :key="`a-${index}`">
             {{ action }}

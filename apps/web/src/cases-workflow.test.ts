@@ -151,8 +151,8 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     expect(autoBody).toMatchObject({ query: "蓝牙耳机" });
     expect(autoBody).toMatchObject({ project_id: "proj-1" });
 
-    const drawer = wrapper.find('[data-test="case-detail-drawer"]');
-    expect(drawer.exists()).toBe(true);
+    const dialog = wrapper.find('[data-test="case-detail-dialog"]');
+    expect(dialog.exists()).toBe(true);
     expect(wrapper.find('[data-test="case-snapshot-table"]').exists()).toBe(true);
     const text = wrapper.text();
     expect(text).toContain("蓝牙耳机 Pro");
@@ -367,19 +367,12 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     const ctx = createTestApp();
 
     const itemsWrapper = await mountAt(ctx, "/cases/items");
-    const discoverGuide = itemsWrapper.find('[data-test="workflow-guide"]');
-    expect(discoverGuide.exists()).toBe(true);
-    expect(discoverGuide.text()).toContain("发现问题");
-    expect(discoverGuide.text()).toContain("归纳与治理问题");
-    expect(itemsWrapper.find('[data-test="cases-next-clusters"]').attributes("href")).toBe(
-      "/cases/clusters",
-    );
+    expect(itemsWrapper.find("h1").text()).toBe("发现问题");
+    expect(itemsWrapper.find('[data-test="workflow-guide"]').exists()).toBe(false);
 
     const clustersWrapper = await mountAt(ctx, "/cases/clusters");
-    expect(clustersWrapper.find("h1").text()).toBe("AI 问题簇");
-    expect(clustersWrapper.find('[data-test="cases-back-discover"]').attributes("href")).toBe(
-      "/cases/items",
-    );
+    expect(clustersWrapper.find("h1").text()).toBe("问题簇");
+    expect(clustersWrapper.find('[data-test="workflow-guide"]').exists()).toBe(false);
     expect(clustersWrapper.find('[data-test="cluster-merge-selected"]').exists()).toBe(true);
     const tabs = clustersWrapper.find('[data-test="cluster-queue-tabs"]').text();
     expect(tabs).toContain("待归因");
@@ -525,7 +518,7 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     expect(wrapper.find("h1").text()).toBe("问题概览");
     expect(wrapper.find('[data-test="overview-kpis"]').text()).toContain("1,000");
     expect(wrapper.find('[data-test="overview-kpis"]').text()).toContain("50.0%");
-    expect(wrapper.find('[data-test="overview-live-meta"]').text()).toContain("2/2");
+    expect(wrapper.find('[data-test="overview-live-meta"]').exists()).toBe(false);
 
     const bigBubble = wrapper.find('[data-test="overview-bubble-clu_big"]');
     const smallBubble = wrapper.find('[data-test="overview-bubble-clu_small"]');

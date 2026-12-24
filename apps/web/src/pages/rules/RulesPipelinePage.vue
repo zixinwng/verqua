@@ -198,6 +198,9 @@ const activeStageBranch = ref<PipelineOverviewBranch | null>(null);
 
 const presetModalVisible = ref(false);
 
+const deleteDialogVisible = ref(false);
+const deleteTarget = ref<PipelineOverviewPipeline | null>(null);
+
 const actionError = ref("");
 const actionBusyId = ref("");
 
@@ -234,6 +237,26 @@ function branchStageRules(
   const versions = branch.ruleset_versions ?? (branch.ruleset_version ? [branch.ruleset_version] : []);
   if (versions.length === 0) return [];
   return stage.rules.filter((group) => versions.includes(group.ruleset_version));
+}
+
+function stageRuleCount(
+  stage: PipelineOverviewStage,
+  branch: PipelineOverviewBranch,
+): number {
+  return branchStageRules(stage, branch).reduce((sum, g) => sum + g.rules.length, 0);
+}
+
+function stageRuleTypeCounts(
+  stage: PipelineOverviewStage,
+  branch: PipelineOverviewBranch,
+): Array<{ type: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const group of branchStageRules(stage, branch)) {
+    for (const rule of group.rules) {
+      counts.set(rule.type, (counts.get(rule.type) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()].map(([type, count]) => ({ type, count }));
 }
 
 function pipelineStatusLabel(pipeline: PipelineOverviewPipeline): string {
@@ -368,12 +391,21 @@ function openStageDetail(stage: PipelineOverviewStage, branch?: PipelineOverview
   stageModalVisible.value = true;
 }
 
-async function deleteProfile(row: PipelineOverviewPipeline) {
+function openDeleteProfile(row: PipelineOverviewPipeline) {
   if (!row.profile_id) return;
+  deleteTarget.value = row;
+  deleteDialogVisible.value = true;
+}
+
+async function confirmDeleteProfile() {
+  const row = deleteTarget.value;
+  if (!row?.profile_id) return;
   actionError.value = "";
   actionBusyId.value = row.profile_id;
   try {
     await rulesApi.deletePipelineProfile(row.profile_id);
+    deleteDialogVisible.value = false;
+    deleteTarget.value = null;
     ElMessage.success(t("rules.pipeline.deleted"));
     await loadAll();
   } catch (error) {
@@ -389,7 +421,6 @@ onMounted(loadAll);
 <template>
   <div class="sl-stack" data-test="rules-pipeline-page">
     <PageHeader
-      :eyebrow="t('rules.pipeline.eyebrow')"
       :title="t('rules.pipeline.title')"
       :subtitle="t('rules.pipeline.subtitle')"
     >
@@ -453,7 +484,7 @@ onMounted(loadAll);
             {{ blocklistState.data.value.blocklist_version || "—" }}
           </strong>
           <span class="sl-field__hint">
-            {{ blocklistEntryCount }} · {{ t("rules.pipeline.guardrailBlocklistNote") }}
+            {{ t("rules.ia.entriesUnit", { count: blocklistEntryCount }) }} · {{ t("rules.pipeline.guardrailBlocklistNote") }}
           </span>
         </button>
       </div>
@@ -588,22 +619,18 @@ onMounted(loadAll);
                     <div v-if="stage.hook" class="sl-field__hint">
                       {{ hookLabel(stage.hook) }}
                     </div>
-                    <div
-                      v-for="group in branchStageRules(stage, branch)"
-                      :key="group.ruleset_version"
-                      class="pipeline-flow-rule-group"
-                    >
-                      <button
-                        v-for="rule in group.rules"
-                        :key="rule.rule_id"
-                        type="button"
-                        class="pipeline-flow-rule"
-                        :data-test="`flow-rule-${branch.branch_id}-${stage.stage_id}-${rule.rule_id}`"
-                        @click.stop="goRulesetDetail(group.ruleset_id ?? branch.ruleset_id, rule.rule_id)"
-                      >
-                        <StatusBadge :label="ruleTypeLabel(rule.type)" tone="info" />
-                        <span class="sl-field__hint">{{ rule.match_pattern || "*" }}</span>
-                      </button>
+                    <div v-if="stage.kind === 'rule_hook'" class="sl-stack" style="gap: 4px">
+                      <span class="sl-field__hint">
+                        {{ t("rules.ia.matchedRulesSummary", { count: stageRuleCount(stage, branch) }) }}
+                      </span>
+                      <div v-if="stageRuleTypeCounts(stage, branch).length > 0" class="sl-inline sl-wrap">
+                        <StatusBadge
+                          v-for="item in stageRuleTypeCounts(stage, branch)"
+                          :key="item.type"
+                          :label="`${ruleTypeLabel(item.type)} ${item.count}`"
+                          tone="info"
+                        />
+                      </div>
                     </div>
                   </div>
                   <span
@@ -617,6 +644,49 @@ onMounted(loadAll);
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- Default Pipeline Topology Fallback when no experiments are running -->
+      <section
+        v-else-if="defaultPipelineSummary"
+        class="sl-card sl-stack"
+        data-test="pipeline-default-preview"
+      >
+        <div class="sl-inline sl-wrap" style="justify-content: space-between">
+          <div>
+            <h2 class="sl-card__title">{{ t("rules.ia.defaultPipelinePreviewTitle") }}</h2>
+            <p class="sl-card__description">{{ t("rules.ia.defaultPipelinePreviewHint") }}</p>
+          </div>
+          <ElButton size="small" @click="goPipelineDetail(defaultPipelineSummary.profile_id)">
+            {{ t("rules.ia.detailAction") }}
+          </ElButton>
+        </div>
+        <div class="pipeline-flow-stages">
+          <template v-for="(stage, stageIndex) in defaultPipelineSummary.stages" :key="stage.stage_id">
+            <div
+              class="pipeline-flow-stage"
+              :class="{ 'is-hook': stage.kind === 'rule_hook' }"
+              role="button"
+              tabindex="0"
+              @click="openStageDetail(stage)"
+              @keyup.enter="openStageDetail(stage)"
+            >
+              <div class="sl-inline sl-wrap">
+                <StatusBadge :label="kindLabel(stage.kind)" :tone="kindTone(stage.kind)" />
+                <strong>{{ stage.stage_id }}</strong>
+              </div>
+              <div v-if="stage.provider" class="sl-field__hint">{{ providerLabel(stage.provider) }}</div>
+              <div v-if="stage.hook" class="sl-field__hint">{{ hookLabel(stage.hook) }}</div>
+            </div>
+            <span
+              v-if="stageIndex < defaultPipelineSummary.stages.length - 1"
+              class="pipeline-flow-stage-arrow"
+              aria-hidden="true"
+            >
+              →
+            </span>
+          </template>
         </div>
       </section>
 
@@ -719,7 +789,7 @@ onMounted(loadAll);
                   link
                   :loading="actionBusyId === row.profile_id"
                   :data-test="`pipeline-delete-${row.profile_id}`"
-                  @click="deleteProfile(row as PipelineOverviewPipeline)"
+                  @click="openDeleteProfile(row as PipelineOverviewPipeline)"
                 >
                   {{ t("rules.pipeline.deleteAction") }}
                 </ElButton>
@@ -814,6 +884,36 @@ onMounted(loadAll);
           @click="submitCreate"
         >
           {{ t("rules.pipeline.createAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Delete Pipeline Confirmation Modal -->
+    <ElDialog
+      v-model="deleteDialogVisible"
+      :title="t('rules.ia.pipelineDeleteTitle')"
+      width="460px"
+      :close-on-click-modal="false"
+      data-test="pipeline-delete-dialog"
+    >
+      <p class="sl-card__description">
+        {{
+          t("rules.ia.pipelineDeleteDesc", {
+            name: deleteTarget?.name ?? "",
+            slug: deleteTarget?.slug ?? "",
+            share: deleteTarget?.referenced_share_pct ?? 0,
+          })
+        }}
+      </p>
+      <template #footer>
+        <ElButton @click="deleteDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="danger"
+          :loading="Boolean(deleteTarget?.profile_id && actionBusyId === deleteTarget.profile_id)"
+          data-test="pipeline-delete-confirm"
+          @click="confirmDeleteProfile"
+        >
+          {{ t("rules.ia.pipelineDeleteConfirm") }}
         </ElButton>
       </template>
     </ElDialog>
@@ -1052,12 +1152,6 @@ onMounted(loadAll);
 .pipeline-flow-stage-arrow {
   align-self: center;
   color: var(--text-faint);
-}
-
-.pipeline-flow-rule-group {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
 }
 
 .pipeline-flow-rule,

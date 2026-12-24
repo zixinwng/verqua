@@ -14,16 +14,22 @@ import { useI18n } from "vue-i18n";
 import {
   rulesApi,
   type BlocklistImpactResult,
+  type RuleBlocklistEntryDetail,
   type RuleBlocklistEnvelope,
 } from "../../api/client";
+import { canAccessAdmin } from "../../navigation";
+import { useAuthStore } from "../../stores/auth";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
+import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
+const auth = useAuthStore();
 const projectStore = useProjectStore();
 const blocklistScope = ref<"project" | "org">("project");
 
@@ -43,6 +49,29 @@ const state = useAsyncData(
   {} as RuleBlocklistEnvelope,
 );
 
+const detailEntries = ref<RuleBlocklistEntryDetail[]>([]);
+
+async function loadEntries() {
+  try {
+    const res = await rulesApi.listBlocklistEntries({
+      scope: blocklistScope.value,
+      project_id: blocklistScope.value === "project" ? projectStore.activeProjectId || undefined : null,
+    });
+    detailEntries.value = Array.isArray(res.entries) ? res.entries : [];
+  } catch {
+    detailEntries.value = [];
+  }
+}
+
+async function reloadAll() {
+  await Promise.all([state.run(), loadEntries()]);
+}
+
+const isAdmin = computed(() => canAccessAdmin(auth.role));
+const canMutateCurrentScope = computed(() =>
+  blocklistScope.value === "org" ? isAdmin.value : true,
+);
+
 const activeTab = ref<Dimension>("blocked_query");
 const addVisible = ref(false);
 const submitting = ref(false);
@@ -57,15 +86,55 @@ const form = reactive({
   reason: "",
 });
 
+const removeVisible = ref(false);
+const removeTarget = ref<BlocklistRow | null>(null);
+const removing = ref(false);
+
+watch(
+  () => form.dimension,
+  (dim) => {
+    if (dim !== "blocked_query") form.match_mode = "exact";
+  },
+);
+
 interface BlocklistRow {
   id: string;
   dimension: Dimension;
   value: string;
   match_mode: string;
   reason: string;
+  scope: "org" | "project";
+  removable: boolean;
 }
 
 const rowsByDimension = computed<Record<Dimension, BlocklistRow[]>>(() => {
+  if (detailEntries.value.length > 0) {
+    const grouped: Record<Dimension, BlocklistRow[]> = {
+      blocked_query: [],
+      blocked_item: [],
+      blocked_shop: [],
+      blocked_category: [],
+    };
+    for (const entry of detailEntries.value) {
+      const dim = DIMENSIONS.includes(entry.dimension as Dimension)
+        ? (entry.dimension as Dimension)
+        : "blocked_item";
+      grouped[dim].push({
+        id: entry.id,
+        dimension: dim,
+        value: entry.value,
+        match_mode: entry.match_mode,
+        reason: entry.reason || "",
+        scope: entry.scope === "org" ? "org" : "project",
+        removable:
+          blocklistScope.value === "org"
+            ? isAdmin.value && entry.scope === "org"
+            : entry.scope === "project",
+      });
+    }
+    return grouped;
+  }
+
   const data = state.data.value;
   return {
     blocked_query: (data.blocked_queries ?? []).map((entry) => ({
@@ -74,6 +143,8 @@ const rowsByDimension = computed<Record<Dimension, BlocklistRow[]>>(() => {
       value: entry.pattern,
       match_mode: entry.mode,
       reason: "",
+      scope: blocklistScope.value,
+      removable: false,
     })),
     blocked_item: (data.blocked_items ?? []).map((value) => ({
       id: `item:${value}`,
@@ -81,6 +152,8 @@ const rowsByDimension = computed<Record<Dimension, BlocklistRow[]>>(() => {
       value,
       match_mode: "exact",
       reason: "",
+      scope: blocklistScope.value,
+      removable: false,
     })),
     blocked_shop: (data.blocked_shops ?? []).map((value) => ({
       id: `shop:${value}`,
@@ -88,6 +161,8 @@ const rowsByDimension = computed<Record<Dimension, BlocklistRow[]>>(() => {
       value,
       match_mode: "exact",
       reason: "",
+      scope: blocklistScope.value,
+      removable: false,
     })),
     blocked_category: (data.blocked_categories ?? []).map((value) => ({
       id: `category:${value}`,
@@ -95,6 +170,8 @@ const rowsByDimension = computed<Record<Dimension, BlocklistRow[]>>(() => {
       value,
       match_mode: "exact",
       reason: "",
+      scope: blocklistScope.value,
+      removable: false,
     })),
   };
 });
@@ -172,7 +249,7 @@ async function submitEntry() {
         {
           dimension: form.dimension,
           value: form.value.trim(),
-          match_mode: form.match_mode,
+          match_mode: form.dimension === "blocked_query" ? form.match_mode : "exact",
           reason: form.reason.trim() || undefined,
         },
       ],
@@ -184,7 +261,7 @@ async function submitEntry() {
     ElMessage.success(t("rules.blocklist.added"));
     addVisible.value = false;
     activeTab.value = form.dimension;
-    await state.run();
+    await reloadAll();
   } catch {
     formError.value = t("rules.blocklist.addFailed");
   } finally {
@@ -192,21 +269,45 @@ async function submitEntry() {
   }
 }
 
+function openRemove(row: BlocklistRow) {
+  removeTarget.value = row;
+  removeVisible.value = true;
+}
+
+async function confirmRemove() {
+  if (!removeTarget.value) return;
+  removing.value = true;
+  try {
+    await rulesApi.removeBlocklistEntry(removeTarget.value.id, {
+      scope: removeTarget.value.scope,
+      project_id:
+        removeTarget.value.scope === "org" ? null : projectStore.activeProjectId || undefined,
+    });
+    removeVisible.value = false;
+    removeTarget.value = null;
+    ElMessage.success(t("rules.blocklist.removed"));
+    await reloadAll();
+  } catch {
+    ElMessage.error(t("rules.blocklist.removeFailed"));
+  } finally {
+    removing.value = false;
+  }
+}
+
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
-  await state.run();
+  await reloadAll();
 });
 watch([() => projectStore.activeProjectId, blocklistScope], () => {
-  void state.run();
+  void reloadAll();
 });
 </script>
 
 <template>
   <div class="sl-stack" data-test="rules-blocklist-page">
     <PageHeader
-      :eyebrow="t('rules.blocklist.eyebrow')"
       :title="t('rules.blocklist.title')"
-      :subtitle="t('rules.blocklist.subtitle')"
+      :subtitle="t('rules.ia.blocklistSubtitleCompact')"
     >
       <template #actions>
         <div class="sl-toolbar">
@@ -218,50 +319,48 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
             <option value="project">{{ t("projectScope.blocklistProject") }}</option>
             <option value="org">{{ t("projectScope.blocklistOrg") }}</option>
           </select>
-          <ElButton type="primary" data-test="blocklist-add" @click="openAdd">
+          <ElButton
+            type="primary"
+            :disabled="!canMutateCurrentScope"
+            :title="!canMutateCurrentScope ? t('rules.ia.blocklistOrgAdminOnly') : undefined"
+            data-test="blocklist-add"
+            @click="openAdd"
+          >
             {{ t("rules.blocklist.addAction") }}
           </ElButton>
         </div>
       </template>
     </PageHeader>
 
-    <p class="sl-banner sl-banner--warning" data-test="blocklist-global-notice">
-      {{ t("rules.ia.blocklistGlobalNotice") }}
-    </p>
-
     <ErrorState
       v-if="state.error.value"
       :title="t('common.loadingFailed')"
       :description="t('rules.blocklist.loadFailed')"
       :retry-label="t('common.retry')"
-      @retry="state.run"
+      @retry="reloadAll"
     />
     <template v-else>
-      <section class="sl-card sl-stack" data-test="blocklist-active">
-        <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
-          <div class="sl-metric">
-            <span class="sl-metric__label">{{ t("rules.blocklist.versionLabel") }}</span>
-            <span class="sl-metric__value" data-test="blocklist-version">{{ version }}</span>
-          </div>
-          <div class="sl-metric">
-            <span class="sl-metric__label">{{ t("rules.blocklist.colEntries") }}</span>
-            <span class="sl-metric__value">{{ totalEntries }}</span>
-          </div>
-          <div class="sl-metric">
-            <span class="sl-metric__label">{{ t("rules.blocklist.compiledAtLabel") }}</span>
-            <span
-              class="sl-metric__value"
-              style="font-size: 15px"
-              data-test="blocklist-compiled-at"
-            >
-              {{ formatTime(compiledAt) }}
-            </span>
-          </div>
-        </div>
+      <section class="sl-grid blocklist-kpis" data-test="blocklist-active">
+        <MetricTile
+          :label="t('rules.blocklist.versionLabel')"
+          :value="version"
+          tone="accent"
+          data-test="blocklist-version"
+        />
+        <MetricTile
+          :label="t('rules.blocklist.colEntries')"
+          :value="totalEntries"
+          tone="warning"
+        />
+        <MetricTile
+          :label="t('rules.blocklist.compiledAtLabel')"
+          :value="formatTime(compiledAt)"
+          tone="info"
+          data-test="blocklist-compiled-at"
+        />
       </section>
 
       <section class="sl-card sl-stack">
-        <h2 class="sl-card__title">{{ t("rules.blocklist.dimensionsTitle") }}</h2>
         <ElTabs v-model="activeTab" data-test="blocklist-tabs">
           <ElTabPane
             v-for="dimension in DIMENSIONS"
@@ -283,8 +382,34 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
               <span style="font-family: var(--font-mono); font-size: 12px">{{ row.value }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.blocklist.colMode')" width="120">
+          <ElTableColumn :label="t('rules.blocklist.colScope')" width="110">
+            <template #default="{ row }">
+              <StatusBadge
+                :label="row.scope === 'org' ? t('rules.blocklist.scopeOrg') : t('rules.blocklist.scopeProject')"
+                :tone="row.scope === 'org' ? 'warning' : 'info'"
+              />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.blocklist.colMode')" width="110">
             <template #default="{ row }">{{ matchModeLabel(row.match_mode) }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.blocklist.colReason')" min-width="180">
+            <template #default="{ row }">{{ row.reason || "—" }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('common.actions')" width="100">
+            <template #default="{ row }">
+              <ElButton
+                v-if="row.removable"
+                size="small"
+                type="danger"
+                link
+                :data-test="`blocklist-remove-${row.id}`"
+                @click="openRemove(row as BlocklistRow)"
+              >
+                {{ t("rules.blocklist.removeAction") }}
+              </ElButton>
+              <span v-else class="sl-field__hint">—</span>
+            </template>
           </ElTableColumn>
         </ElTable>
         <EmptyState
@@ -321,10 +446,20 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("rules.blocklist.formMatchMode") }}</span>
-          <select v-model="form.match_mode" class="sl-select" data-test="blocklist-form-mode">
+          <select
+            v-model="form.match_mode"
+            class="sl-select"
+            :disabled="form.dimension !== 'blocked_query'"
+            data-test="blocklist-form-mode"
+          >
             <option value="exact">{{ t("rules.blocklist.matchExact") }}</option>
-            <option value="contains">{{ t("rules.blocklist.matchContains") }}</option>
+            <option v-if="form.dimension === 'blocked_query'" value="contains">
+              {{ t("rules.blocklist.matchContains") }}
+            </option>
           </select>
+          <span v-if="form.dimension !== 'blocked_query'" class="sl-field__hint">
+            {{ t("rules.blocklist.nonQueryModeHint") }}
+          </span>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("rules.blocklist.formReason") }}</span>
@@ -382,5 +517,39 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
         </ElButton>
       </template>
     </ElDialog>
+
+    <ElDialog
+      v-model="removeVisible"
+      :title="t('rules.blocklist.removeTitle')"
+      width="440px"
+      :close-on-click-modal="false"
+      data-test="blocklist-remove-dialog"
+    >
+      <p class="sl-card__description">
+        {{ t("rules.blocklist.removeDesc", { value: removeTarget?.value ?? "" }) }}
+      </p>
+      <template #footer>
+        <ElButton @click="removeVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="danger"
+          :loading="removing"
+          data-test="blocklist-remove-confirm"
+          @click="confirmRemove"
+        >
+          {{ t("rules.blocklist.removeConfirm") }}
+        </ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
+
+<style scoped>
+.blocklist-kpis {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 720px) {
+  .blocklist-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

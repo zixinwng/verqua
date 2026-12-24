@@ -64,6 +64,7 @@ import type {
   PipelineRulesetBinding,
   PipelineStageDefinition,
   PipelineVersion,
+  RuleBlocklistEntriesResponse,
   RuleBlocklistEnvelope,
   RuleDiagnostics,
   BlocklistImpactResult,
@@ -1330,6 +1331,12 @@ export const rulesApi = {
       body,
     });
   },
+  updateRule(rulesetId: string, ruleId: string, body: Partial<RuleInputBody>) {
+    return apiRequest<RuleItem>(`/api/rules/rulesets/${seg(rulesetId)}/rules/${seg(ruleId)}`, {
+      method: "PATCH",
+      body,
+    });
+  },
   deleteRule(rulesetId: string, ruleId: string) {
     return apiRequest<{ deleted: boolean }>(
       `/api/rules/rulesets/${seg(rulesetId)}/rules/${seg(ruleId)}`,
@@ -1389,6 +1396,38 @@ export const rulesApi = {
   getActiveBlocklist(query: { project_id?: string | null } = {}) {
     return apiRequest<RuleBlocklistEnvelope>("/api/rules/blocklist/active", {
       query: query.project_id ? { project_id: query.project_id } : undefined,
+    });
+  },
+  listBlocklistEntries(query: { scope?: "org" | "project"; project_id?: string | null } = {}) {
+    return apiRequest<RuleBlocklistEntriesResponse>("/api/rules/blocklist/entries", {
+      query: {
+        ...(query.scope ? { scope: query.scope } : {}),
+        ...(query.project_id === null
+          ? { project_id: "null" }
+          : query.project_id
+            ? { project_id: query.project_id }
+            : {}),
+      },
+    });
+  },
+  removeBlocklistEntry(
+    entryId: string,
+    options: { scope?: "org" | "project"; project_id?: string | null } = {},
+  ) {
+    return apiRequest<{
+      deleted: boolean;
+      blocklist_version: string;
+      envelope: RuleBlocklistEnvelope;
+    }>(`/api/rules/blocklist/entries/${seg(entryId)}`, {
+      method: "DELETE",
+      query: {
+        ...(options.scope ? { scope: options.scope } : {}),
+        ...(options.project_id === null
+          ? { project_id: "null" }
+          : options.project_id
+            ? { project_id: options.project_id }
+            : {}),
+      },
     });
   },
   addBlocklistEntries(

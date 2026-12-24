@@ -4,6 +4,7 @@ import {
   ElDialog,
   ElInput,
   ElMessage,
+  ElSwitch,
   ElTabPane,
   ElTable,
   ElTableColumn,
@@ -22,15 +23,23 @@ import {
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
-import { prettyJson } from "../../utils/format";
+import type { BreadcrumbItem } from "../../ui-kit/types";
+import { formatRulePayload } from "../../utils/ruleFormat";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 
 const rulesetId = computed(() => String(route.params.id ?? ""));
-const highlightRuleId = computed(() =>
+const highlightRuleId = ref(
   typeof route.query.highlight_rule === "string" ? route.query.highlight_rule : "",
+);
+
+watch(
+  () => route.query.highlight_rule,
+  (val) => {
+    if (typeof val === "string") highlightRuleId.value = val;
+  },
 );
 
 const RULE_HOOK_BY_TYPE: Record<string, string> = {
@@ -59,8 +68,10 @@ const loadError = ref("");
 const ruleset = ref<RuleSet | null>(null);
 const rules = ref<RuleItem[]>([]);
 const activeHookTab = ref<"all" | "pre_recall" | "post_recall" | "score_adjust" | "finalize">("all");
+const searchKeyword = ref("");
 
-const addVisible = ref(false);
+const ruleDialogVisible = ref(false);
+const editingRuleId = ref<string | null>(null);
 const savingRule = ref(false);
 const ruleError = ref("");
 const ruleForm = reactive({
@@ -72,6 +83,8 @@ const ruleForm = reactive({
   sourceClusterId: "",
   groupName: "",
   conditionsText: "",
+  startsAt: "",
+  expiresAt: "",
   targetQuery: "",
   direction: "two_way",
   terms: "",
@@ -87,19 +100,39 @@ const ruleForm = reactive({
   pins: "",
 });
 
+const togglingRuleId = ref("");
+
+const deleteDialogVisible = ref(false);
+const deleteTarget = ref<RuleItem | null>(null);
+const deletingRule = ref(false);
+
 const diagnosticsVisible = ref(false);
 const diagnosticsLoading = ref(false);
 const diagnosticsError = ref("");
 const diagnostics = ref<RuleDiagnostics | null>(null);
 
 const releaseVisible = ref(false);
-const releaseTarget = ref<"trafficlab" | "production">("trafficlab");
 const creatingRelease = ref(false);
 const latestReleaseVersion = ref("");
 
+const breadcrumbs = computed<BreadcrumbItem[]>(() => [
+  { label: t("rules.rulesets.title"), to: "/rules/rulesets" },
+  { label: ruleset.value?.name ?? t("rules.rulesets.title") },
+]);
+
 const filteredRules = computed(() => {
-  if (activeHookTab.value === "all") return rules.value;
-  return rules.value.filter((rule) => hookForRuleType(rule.type) === activeHookTab.value);
+  const kw = searchKeyword.value.trim().toLowerCase();
+  return rules.value.filter((rule) => {
+    if (activeHookTab.value !== "all" && hookForRuleType(rule.type) !== activeHookTab.value) {
+      return false;
+    }
+    if (kw) {
+      const payloadText = formatRulePayload(rule, (key, params) => t(key, params ?? {}));
+      const haystack = `${rule.match?.pattern ?? ""} ${rule.group_name ?? ""} ${payloadText} ${rule.id}`.toLowerCase();
+      if (!haystack.includes(kw)) return false;
+    }
+    return true;
+  });
 });
 
 const scopeOptions = computed(() => {
@@ -141,6 +174,22 @@ function matchModeLabel(mode: unknown): string {
   const key = `rules.matchModes.${mode}`;
   const translated = t(key);
   return translated === key ? mode : translated;
+}
+
+function scopeLabel(scope: string): string {
+  const key = `rules.rulesets.scopes.${scope}`;
+  const translated = t(key);
+  return translated === key ? scope : translated;
+}
+
+function modeLabel(mode: string): string {
+  const key = `rules.rulesets.modes.${mode}`;
+  const translated = t(key);
+  return translated === key ? mode : translated;
+}
+
+function rulePayloadText(rule: RuleItem): string {
+  return formatRulePayload(rule, (key, params) => t(key, params ?? {}));
 }
 
 function conditionBadges(conditions: unknown): Array<{ key: string; text: string }> {
@@ -189,8 +238,15 @@ watch(rulesetId, () => {
 
 onMounted(loadAll);
 
-function resetRuleForm() {
-  ruleForm.type = "synonym";
+function defaultTypeForTab(): (typeof RULE_TYPES)[number] {
+  if (activeHookTab.value === "post_recall") return "block";
+  if (activeHookTab.value === "score_adjust") return "boost";
+  if (activeHookTab.value === "finalize") return "pin";
+  return "synonym";
+}
+
+function resetRuleForm(defaultType: (typeof RULE_TYPES)[number] = "synonym") {
+  ruleForm.type = defaultType;
   ruleForm.matchMode = "contains";
   ruleForm.pattern = "";
   ruleForm.priority = "100";
@@ -198,6 +254,8 @@ function resetRuleForm() {
   ruleForm.sourceClusterId = "";
   ruleForm.groupName = "";
   ruleForm.conditionsText = "";
+  ruleForm.startsAt = "";
+  ruleForm.expiresAt = "";
   ruleForm.targetQuery = "";
   ruleForm.direction = "two_way";
   ruleForm.terms = "";
@@ -212,9 +270,11 @@ function resetRuleForm() {
   ruleForm.mode = "multiply";
   ruleForm.pins = "";
   ruleError.value = "";
+  onRuleTypeChange();
 }
 
 function onRuleTypeChange() {
+  if (editingRuleId.value) return;
   if (ruleForm.type === "boost") {
     ruleForm.mode = "multiply";
     ruleForm.weight = "1.5";
@@ -234,8 +294,52 @@ function onRuleTypeChange() {
 }
 
 function openAddRule() {
-  resetRuleForm();
-  addVisible.value = true;
+  editingRuleId.value = null;
+  resetRuleForm(defaultTypeForTab());
+  ruleDialogVisible.value = true;
+}
+
+function openEditRule(rule: RuleItem) {
+  editingRuleId.value = rule.id;
+  ruleForm.type = (RULE_TYPES.includes(rule.type as (typeof RULE_TYPES)[number])
+    ? rule.type
+    : "synonym") as (typeof RULE_TYPES)[number];
+  ruleForm.matchMode = rule.match?.mode ?? "contains";
+  ruleForm.pattern = rule.match?.pattern ?? "";
+  ruleForm.priority = String(rule.priority ?? 100);
+  ruleForm.enabled = Boolean(rule.enabled);
+  ruleForm.sourceClusterId = rule.source_cluster_id ?? "";
+  ruleForm.groupName = rule.group_name ?? "";
+  ruleForm.conditionsText =
+    rule.conditions && Object.keys(rule.conditions).length > 0
+      ? JSON.stringify(rule.conditions)
+      : "";
+  ruleForm.startsAt = rule.starts_at ?? "";
+  ruleForm.expiresAt = rule.expires_at ?? "";
+  const p = rule.payload ?? {};
+  ruleForm.targetQuery = typeof p.target_query === "string" ? p.target_query : "";
+  ruleForm.direction = p.direction === "one_way" ? "one_way" : "two_way";
+  ruleForm.terms = Array.isArray(p.terms) ? p.terms.join(",") : "";
+  ruleForm.minResults = typeof p.min_results === "number" ? String(p.min_results) : "3";
+  ruleForm.strategy = p.strategy === "inject_items" ? "inject_items" : "fallback_query";
+  ruleForm.itemIds = Array.isArray(p.item_ids) ? p.item_ids.join(",") : "";
+  ruleForm.fallbackQuery = typeof p.fallback_query === "string" ? p.fallback_query : "";
+  ruleForm.scope = typeof p.scope === "string" ? p.scope : "items";
+  ruleForm.values = Array.isArray(p.values) ? p.values.join(",") : "";
+  ruleForm.attrKey = typeof p.attr_key === "string" ? p.attr_key : "";
+  ruleForm.weight = typeof p.weight === "number" ? String(p.weight) : "1.5";
+  ruleForm.mode = typeof p.mode === "string" ? p.mode : "multiply";
+  ruleForm.pins = Array.isArray(p.pins)
+    ? p.pins
+        .map((entry) => {
+          const rec = entry as Record<string, unknown>;
+          return rec?.item_id && rec?.position ? `${rec.item_id}:${rec.position}` : "";
+        })
+        .filter(Boolean)
+        .join("\n")
+    : "";
+  ruleError.value = "";
+  ruleDialogVisible.value = true;
 }
 
 function parsePins(raw: string): Array<{ item_id: string; position: number }> {
@@ -365,30 +469,63 @@ async function submitRule() {
     payload: built.payload,
     group_name: ruleForm.groupName.trim() || null,
     conditions,
+    starts_at: ruleForm.startsAt.trim() || null,
+    expires_at: ruleForm.expiresAt.trim() || null,
     enabled: ruleForm.enabled,
     source_cluster_id: ruleForm.sourceClusterId.trim() || null,
   };
   savingRule.value = true;
   try {
-    await rulesApi.addRule(ruleset.value.id, body);
-    ElMessage.success(t("rules.rulesets.ruleAdded"));
-    addVisible.value = false;
+    if (editingRuleId.value) {
+      await rulesApi.updateRule(ruleset.value.id, editingRuleId.value, body);
+      ElMessage.success(t("rules.rulesets.ruleUpdated"));
+    } else {
+      await rulesApi.addRule(ruleset.value.id, body);
+      ElMessage.success(t("rules.rulesets.ruleAdded"));
+    }
+    ruleDialogVisible.value = false;
     await loadAll();
   } catch {
-    ruleError.value = t("rules.rulesets.ruleAddFailed");
+    ruleError.value = editingRuleId.value
+      ? t("rules.rulesets.ruleUpdateFailed")
+      : t("rules.rulesets.ruleAddFailed");
   } finally {
     savingRule.value = false;
   }
 }
 
-async function deleteRule(ruleId: string) {
+async function toggleRuleEnabled(rule: RuleItem, enabled: boolean) {
   if (!ruleset.value) return;
+  togglingRuleId.value = rule.id;
   try {
-    await rulesApi.deleteRule(ruleset.value.id, ruleId);
+    await rulesApi.updateRule(ruleset.value.id, rule.id, { enabled });
+    rule.enabled = enabled;
+    ElMessage.success(t("rules.rulesets.ruleUpdated"));
+  } catch {
+    ElMessage.error(t("rules.rulesets.ruleUpdateFailed"));
+  } finally {
+    togglingRuleId.value = "";
+  }
+}
+
+function openDeleteRule(rule: RuleItem) {
+  deleteTarget.value = rule;
+  deleteDialogVisible.value = true;
+}
+
+async function confirmDeleteRule() {
+  if (!ruleset.value || !deleteTarget.value) return;
+  deletingRule.value = true;
+  try {
+    await rulesApi.deleteRule(ruleset.value.id, deleteTarget.value.id);
+    deleteDialogVisible.value = false;
+    deleteTarget.value = null;
     ElMessage.success(t("rules.rulesets.ruleDeleted"));
     await loadAll();
   } catch {
     ElMessage.error(t("rules.rulesets.ruleDeleteFailed"));
+  } finally {
+    deletingRule.value = false;
   }
 }
 
@@ -407,12 +544,18 @@ async function openDiagnostics() {
   }
 }
 
+function locateRuleFromDiag(ruleId: string) {
+  diagnosticsVisible.value = false;
+  activeHookTab.value = "all";
+  highlightRuleId.value = ruleId;
+}
+
 async function submitRelease() {
   if (!ruleset.value) return;
   creatingRelease.value = true;
   try {
     const release = await rulesApi.createReleaseDraft(ruleset.value.id, {
-      target: releaseTarget.value,
+      target: "trafficlab",
     });
     latestReleaseVersion.value = release.ruleset_version;
     releaseVisible.value = false;
@@ -434,23 +577,19 @@ function rowClassName({ row }: { row: RuleItem }): string {
 
 <template>
   <div class="sl-stack" data-test="rules-ruleset-detail-page">
-    <div>
-      <ElButton link data-test="ruleset-detail-back" @click="router.push('/rules/rulesets')">
-        {{ t("rules.ia.backToRulesets") }}
-      </ElButton>
-    </div>
-
     <PageHeader
-      :eyebrow="ruleset?.slug ?? t('rules.rulesets.eyebrow')"
+      :breadcrumbs="breadcrumbs"
       :title="ruleset?.name ?? t('rules.rulesets.title')"
-      :subtitle="t('rules.rulesets.hookHint')"
+      :subtitle="t('rules.rulesets.detailSubtitle')"
+      @navigate="router.push"
     >
-      <template #actions>
+      <template v-if="ruleset" #meta>
         <StatusBadge
-          v-if="ruleset"
           :label="`${ruleset.slug} · ${ruleset.active_ruleset_version ?? t('rules.releases.status.draft')}`"
           tone="info"
         />
+      </template>
+      <template #actions>
         <ElButton
           data-test="ruleset-diagnostics-button"
           :loading="diagnosticsLoading"
@@ -480,9 +619,16 @@ function rowClassName({ row }: { row: RuleItem }): string {
       </template>
     </PageHeader>
 
-    <p v-if="latestReleaseVersion" class="sl-banner sl-banner--success" data-test="ruleset-release-result">
-      {{ t("rules.rulesets.releaseCreated", { version: latestReleaseVersion }) }}
-    </p>
+    <div
+      v-if="latestReleaseVersion"
+      class="sl-banner sl-banner--success sl-inline sl-between"
+      data-test="ruleset-release-result"
+    >
+      <span>{{ t("rules.rulesets.releaseCreated", { version: latestReleaseVersion }) }}</span>
+      <ElButton size="small" link @click="router.push('/rules/releases')">
+        {{ t("rules.rulesets.goReleasesAction") }} →
+      </ElButton>
+    </div>
 
     <ErrorState
       v-if="loadError"
@@ -493,32 +639,39 @@ function rowClassName({ row }: { row: RuleItem }): string {
     />
 
     <template v-else>
-      <section class="sl-card sl-stack" data-test="ruleset-referencing-pipelines">
-        <h3 class="sl-card__title">{{ t("rules.pipeline.referencingLabel") }}</h3>
-        <div
-          v-if="(ruleset?.referencing_pipelines ?? []).length > 0"
-          class="sl-inline sl-wrap"
+      <section
+        v-if="(ruleset?.referencing_pipelines ?? []).length > 0"
+        class="sl-card sl-inline sl-wrap"
+        data-test="ruleset-referencing-pipelines"
+      >
+        <span class="sl-field__label">{{ t("rules.pipeline.referencingLabel") }}</span>
+        <ElButton
+          v-for="pl in ruleset?.referencing_pipelines ?? []"
+          :key="pl.profile_id"
+          size="small"
+          @click="router.push(`/rules/pipelines/${pl.profile_id}`)"
         >
-          <ElButton
-            v-for="pl in ruleset?.referencing_pipelines ?? []"
-            :key="pl.profile_id"
-            size="small"
-            @click="router.push(`/rules/pipelines/${pl.profile_id}`)"
-          >
-            {{ pl.name }} ({{ pl.slug }})
-          </ElButton>
-        </div>
-        <p v-else class="sl-field__hint">{{ t("rules.ia.noBoundPipelines") }}</p>
+          {{ pl.name }} ({{ pl.slug }})
+        </ElButton>
       </section>
 
       <section class="sl-card sl-stack">
-        <ElTabs v-model="activeHookTab" data-test="ruleset-hook-tabs">
-          <ElTabPane :label="t('rules.ia.tabAllCount', { count: rules.length })" name="all" />
-          <ElTabPane :label="t('rules.ia.tabPreRecall')" name="pre_recall" />
-          <ElTabPane :label="t('rules.ia.tabPostRecall')" name="post_recall" />
-          <ElTabPane :label="t('rules.ia.tabScoreAdjust')" name="score_adjust" />
-          <ElTabPane :label="t('rules.ia.tabFinalize')" name="finalize" />
-        </ElTabs>
+        <div class="sl-inline sl-between">
+          <ElTabs v-model="activeHookTab" data-test="ruleset-hook-tabs">
+            <ElTabPane :label="t('rules.ia.tabAllCount', { count: rules.length })" name="all" />
+            <ElTabPane :label="t('rules.ia.tabPreRecall')" name="pre_recall" />
+            <ElTabPane :label="t('rules.ia.tabPostRecall')" name="post_recall" />
+            <ElTabPane :label="t('rules.ia.tabScoreAdjust')" name="score_adjust" />
+            <ElTabPane :label="t('rules.ia.tabFinalize')" name="finalize" />
+          </ElTabs>
+          <ElInput
+            v-model="searchKeyword"
+            clearable
+            style="max-width: 240px"
+            :placeholder="t('rules.rulesets.searchPlaceholder')"
+            data-test="ruleset-search-input"
+          />
+        </div>
 
         <ElTable
           :data="filteredRules"
@@ -529,10 +682,10 @@ function rowClassName({ row }: { row: RuleItem }): string {
           style="width: 100%"
           data-test="ruleset-rules-table"
         >
-          <ElTableColumn :label="t('rules.rulesets.colRuleType')" width="110">
+          <ElTableColumn :label="t('rules.rulesets.colRuleType')" width="104">
             <template #default="{ row }">{{ typeLabel(row.type) }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.rulesets.colHook')" width="140">
+          <ElTableColumn :label="t('rules.rulesets.colHook')" width="112">
             <template #default="{ row }">
               <span :data-test="`rule-hook-${row.id}`">
                 <StatusBadge
@@ -542,16 +695,21 @@ function rowClassName({ row }: { row: RuleItem }): string {
               </span>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.rulesets.colMatch')" min-width="170">
+          <ElTableColumn :label="t('rules.rulesets.colMatch')" min-width="160">
             <template #default="{ row }">
               {{ matchModeLabel(row.match?.mode) }} · {{ row.match?.pattern || "*" }}
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.rulesets.colPriority')" prop="priority" width="90" />
-          <ElTableColumn :label="t('p2.rules.colGroup')" width="130">
+          <ElTableColumn :label="t('rules.rulesets.colPayload')" min-width="200">
+            <template #default="{ row }">
+              <span>{{ rulePayloadText(row as RuleItem) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.rulesets.colPriority')" prop="priority" width="84" />
+          <ElTableColumn :label="t('p2.rules.colGroup')" width="120">
             <template #default="{ row }">{{ row.group_name ?? "—" }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('p2.rules.colConditions')" min-width="150">
+          <ElTableColumn :label="t('p2.rules.colConditions')" min-width="140">
             <template #default="{ row }">
               <div
                 v-if="conditionBadges(row.conditions).length > 0"
@@ -568,40 +726,47 @@ function rowClassName({ row }: { row: RuleItem }): string {
               <span v-else>—</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.rulesets.colEnabled')" width="90">
+          <ElTableColumn :label="t('rules.rulesets.colEnabled')" width="84">
             <template #default="{ row }">
-              <StatusBadge
-                :label="row.enabled ? t('common.enabled') : t('common.disabled')"
-                :tone="row.enabled ? 'success' : 'neutral'"
+              <ElSwitch
+                :model-value="Boolean(row.enabled)"
+                :loading="togglingRuleId === row.id"
+                :data-test="`rule-toggle-${row.id}`"
+                @update:model-value="(val) => toggleRuleEnabled(row as RuleItem, Boolean(val))"
               />
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.rulesets.colPayload')" min-width="180">
+          <ElTableColumn :label="t('rules.rulesets.colActions')" width="124">
             <template #default="{ row }">
-              <code class="sl-code">{{ prettyJson(row.payload).replace(/\s+/gu, " ") }}</code>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('rules.rulesets.colActions')" width="90">
-            <template #default="{ row }">
-              <ElButton
-                size="small"
-                type="danger"
-                link
-                :data-test="`rule-delete-${row.id}`"
-                @click="deleteRule(row.id)"
-              >
-                {{ t("rules.rulesets.deleteRuleAction") }}
-              </ElButton>
+              <div class="sl-inline">
+                <ElButton
+                  size="small"
+                  link
+                  :data-test="`rule-edit-${row.id}`"
+                  @click="openEditRule(row as RuleItem)"
+                >
+                  {{ t("rules.rulesets.editRuleAction") }}
+                </ElButton>
+                <ElButton
+                  size="small"
+                  type="danger"
+                  link
+                  :data-test="`rule-delete-${row.id}`"
+                  @click="openDeleteRule(row as RuleItem)"
+                >
+                  {{ t("rules.rulesets.deleteRuleAction") }}
+                </ElButton>
+              </div>
             </template>
           </ElTableColumn>
         </ElTable>
       </section>
     </template>
 
-    <!-- Add Rule Modal (ElDialog replacing nested drawer) -->
+    <!-- Add / Edit Rule Modal -->
     <ElDialog
-      v-model="addVisible"
-      :title="t('rules.rulesets.addRuleTitle')"
+      v-model="ruleDialogVisible"
+      :title="editingRuleId ? t('rules.rulesets.editRuleTitle') : t('rules.rulesets.addRuleTitle')"
       width="620px"
       :close-on-click-modal="false"
       data-test="rule-add-dialog"
@@ -674,21 +839,21 @@ function rowClassName({ row }: { row: RuleItem }): string {
 
         <template v-if="ruleForm.type === 'rewrite'">
           <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formTargetQuery") }}</span>
+            <span class="sl-field__label">{{ t("rules.rulesets.fieldTargetQuery") }}</span>
             <ElInput v-model="ruleForm.targetQuery" data-test="rule-payload-target-query" />
           </label>
         </template>
         <template v-else-if="ruleForm.type === 'synonym'">
           <div class="sl-form-grid">
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.formDirection") }}</span>
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldDirection") }}</span>
               <select v-model="ruleForm.direction" class="sl-select" data-test="rule-payload-direction">
                 <option value="two_way">{{ t("rules.rulesets.directionTwoWay") }}</option>
                 <option value="one_way">{{ t("rules.rulesets.directionOneWay") }}</option>
               </select>
             </label>
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.formTerms") }}</span>
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldTerms") }}</span>
               <ElInput v-model="ruleForm.terms" data-test="rule-payload-terms" />
             </label>
           </div>
@@ -696,11 +861,11 @@ function rowClassName({ row }: { row: RuleItem }): string {
         <template v-else-if="ruleForm.type === 'fallback'">
           <div class="sl-form-grid">
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.formMinResults") }}</span>
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldMinResults") }}</span>
               <ElInput v-model="ruleForm.minResults" data-test="rule-payload-min-results" />
             </label>
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.formStrategy") }}</span>
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldStrategy") }}</span>
               <select v-model="ruleForm.strategy" class="sl-select" data-test="rule-payload-strategy">
                 <option value="fallback_query">{{ t("rules.rulesets.strategyFallbackQuery") }}</option>
                 <option value="inject_items">{{ t("rules.rulesets.strategyInjectItems") }}</option>
@@ -708,73 +873,118 @@ function rowClassName({ row }: { row: RuleItem }): string {
             </label>
           </div>
           <label v-if="ruleForm.strategy === 'inject_items'" class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formItemIds") }}</span>
+            <span class="sl-field__label">{{ t("rules.rulesets.fieldItemIds") }}</span>
             <ElInput v-model="ruleForm.itemIds" data-test="rule-payload-item-ids" />
           </label>
           <label v-else class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formFallbackQuery") }}</span>
+            <span class="sl-field__label">{{ t("rules.rulesets.fieldFallbackQuery") }}</span>
             <ElInput v-model="ruleForm.fallbackQuery" data-test="rule-payload-fallback-query" />
           </label>
         </template>
         <template v-else-if="ruleForm.type === 'pin'">
           <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formPins") }}</span>
+            <span class="sl-field__label">{{ t("rules.rulesets.fieldPins") }}</span>
             <ElInput v-model="ruleForm.pins" type="textarea" :rows="3" data-test="rule-payload-pins" />
           </label>
         </template>
         <template v-else>
           <div class="sl-form-grid">
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.formScope") }}</span>
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldScope") }}</span>
               <select v-model="ruleForm.scope" class="sl-select" data-test="rule-payload-scope">
                 <option v-for="scope in scopeOptions" :key="scope" :value="scope">
-                  {{ scope }}
+                  {{ scopeLabel(scope) }}
                 </option>
               </select>
             </label>
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.formValues") }}</span>
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldValues") }}</span>
               <ElInput v-model="ruleForm.values" data-test="rule-payload-values" />
             </label>
           </div>
           <label v-if="ruleForm.scope === 'attr'" class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formAttrKey") }}</span>
+            <span class="sl-field__label">{{ t("rules.rulesets.fieldAttrKey") }}</span>
             <ElInput v-model="ruleForm.attrKey" data-test="rule-payload-attr-key" />
           </label>
           <div v-if="ruleForm.type === 'boost' || ruleForm.type === 'bury'" class="sl-form-grid">
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.formMode") }}</span>
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldMode") }}</span>
               <select v-model="ruleForm.mode" class="sl-select" data-test="rule-payload-mode">
                 <template v-if="ruleForm.type === 'boost'">
-                  <option value="multiply">multiply</option>
-                  <option value="add">add</option>
+                  <option value="multiply">{{ modeLabel("multiply") }}</option>
+                  <option value="add">{{ modeLabel("add") }}</option>
                 </template>
                 <template v-else>
-                  <option value="multiply">multiply</option>
-                  <option value="demote_to_bottom">demote_to_bottom</option>
+                  <option value="multiply">{{ modeLabel("multiply") }}</option>
+                  <option value="demote_to_bottom">{{ modeLabel("demote_to_bottom") }}</option>
                 </template>
               </select>
             </label>
             <label v-if="ruleForm.mode !== 'demote_to_bottom'" class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.formWeight") }}</span>
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldWeight") }}</span>
               <ElInput v-model="ruleForm.weight" data-test="rule-payload-weight" />
             </label>
           </div>
         </template>
+
+        <div class="sl-form-grid">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("rules.rulesets.formStartsAt") }}</span>
+            <ElInput v-model="ruleForm.startsAt" placeholder="2026-12-01T00:00:00Z" />
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("rules.rulesets.formExpiresAt") }}</span>
+            <ElInput v-model="ruleForm.expiresAt" placeholder="2027-01-01T00:00:00Z" />
+          </label>
+        </div>
+
+        <label class="sl-inline" style="gap: 8px">
+          <ElSwitch v-model="ruleForm.enabled" data-test="rule-form-enabled" />
+          <span class="sl-field__label">{{ t("rules.rulesets.formEnabled") }}</span>
+        </label>
 
         <p v-if="ruleError" class="sl-form-error" role="alert" data-test="rule-form-error">
           {{ ruleError }}
         </p>
       </div>
       <template #footer>
-        <ElButton @click="addVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton @click="ruleDialogVisible = false">{{ t("common.cancel") }}</ElButton>
         <ElButton
           type="primary"
           :loading="savingRule"
           data-test="rule-form-submit"
           @click="submitRule"
         >
-          {{ savingRule ? t("common.creating") : t("rules.rulesets.addRuleAction") }}
+          {{ editingRuleId ? t("common.save") : t("rules.rulesets.addRuleAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Delete Rule Confirmation Dialog -->
+    <ElDialog
+      v-model="deleteDialogVisible"
+      :title="t('rules.rulesets.deleteRuleTitle')"
+      width="460px"
+      :close-on-click-modal="false"
+      data-test="rule-delete-dialog"
+    >
+      <div v-if="deleteTarget" class="sl-stack">
+        <p class="sl-card__description">{{ t("rules.rulesets.deleteRuleHint") }}</p>
+        <div class="sl-inline sl-wrap">
+          <StatusBadge :label="typeLabel(deleteTarget.type)" tone="warning" />
+          <strong>{{ matchModeLabel(deleteTarget.match?.mode) }} · {{ deleteTarget.match?.pattern || "*" }}</strong>
+        </div>
+        <span class="sl-field__hint">{{ rulePayloadText(deleteTarget) }}</span>
+      </div>
+      <template #footer>
+        <ElButton @click="deleteDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="danger"
+          :loading="deletingRule"
+          data-test="rule-delete-confirm"
+          @click="confirmDeleteRule"
+        >
+          {{ t("rules.rulesets.deleteRuleConfirm") }}
         </ElButton>
       </template>
     </ElDialog>
@@ -794,17 +1004,32 @@ function rowClassName({ row }: { row: RuleItem }): string {
           <StatusBadge :label="t('rules.ia.diagShadowed', { count: diagnostics.summary?.shadowed_count ?? diagnostics.shadowed_rules?.length ?? 0 })" tone="danger" />
           <StatusBadge :label="t('rules.ia.diagDisabled', { count: diagnostics.summary?.disabled_count ?? diagnostics.disabled_rules?.length ?? 0 })" tone="neutral" />
         </div>
-        <div v-for="entry in diagnostics.expired_rules ?? []" :key="`exp-${entry.rule_id}`" class="sl-card">
-          <strong>{{ entry.rule_id }}</strong> · <StatusBadge :label="t('rules.ia.diagExpiredBadge')" tone="warning" />
-          <p class="sl-field__hint">{{ entry.match_mode }} {{ entry.match_pattern || "*" }} · {{ entry.reason || entry.expires_at }}</p>
+        <div v-for="entry in diagnostics.expired_rules ?? []" :key="`exp-${entry.rule_id}`" class="sl-card sl-inline sl-between">
+          <div>
+            <strong>{{ entry.rule_id }}</strong> · <StatusBadge :label="t('rules.ia.diagExpiredBadge')" tone="warning" />
+            <p class="sl-field__hint">{{ matchModeLabel(entry.match_mode) }} {{ entry.match_pattern || "*" }} · {{ entry.reason || entry.expires_at }}</p>
+          </div>
+          <ElButton size="small" link @click="locateRuleFromDiag(entry.rule_id)">
+            {{ t("rules.rulesets.locateRule") }}
+          </ElButton>
         </div>
-        <div v-for="entry in diagnostics.shadowed_rules ?? []" :key="`shd-${entry.rule_id}`" class="sl-card">
-          <strong>{{ entry.rule_id }}</strong> · <StatusBadge :label="t('rules.ia.diagShadowedBadge')" tone="danger" />
-          <p class="sl-field__hint">{{ entry.match_mode }} {{ entry.match_pattern || "*" }} · {{ entry.shadowed_by }}</p>
+        <div v-for="entry in diagnostics.shadowed_rules ?? []" :key="`shd-${entry.rule_id}`" class="sl-card sl-inline sl-between">
+          <div>
+            <strong>{{ entry.rule_id }}</strong> · <StatusBadge :label="t('rules.ia.diagShadowedBadge')" tone="danger" />
+            <p class="sl-field__hint">{{ matchModeLabel(entry.match_mode) }} {{ entry.match_pattern || "*" }} · {{ entry.shadowed_by }}</p>
+          </div>
+          <ElButton size="small" link @click="locateRuleFromDiag(entry.rule_id)">
+            {{ t("rules.rulesets.locateRule") }}
+          </ElButton>
         </div>
-        <div v-for="entry in diagnostics.disabled_rules ?? []" :key="`dis-${entry.rule_id}`" class="sl-card">
-          <strong>{{ entry.rule_id }}</strong> · <StatusBadge :label="t('rules.ia.diagDisabledBadge')" tone="neutral" />
-          <p class="sl-field__hint">{{ entry.match_mode }} {{ entry.match_pattern || "*" }}</p>
+        <div v-for="entry in diagnostics.disabled_rules ?? []" :key="`dis-${entry.rule_id}`" class="sl-card sl-inline sl-between">
+          <div>
+            <strong>{{ entry.rule_id }}</strong> · <StatusBadge :label="t('rules.ia.diagDisabledBadge')" tone="neutral" />
+            <p class="sl-field__hint">{{ matchModeLabel(entry.match_mode) }} {{ entry.match_pattern || "*" }}</p>
+          </div>
+          <ElButton size="small" link @click="locateRuleFromDiag(entry.rule_id)">
+            {{ t("rules.rulesets.locateRule") }}
+          </ElButton>
         </div>
       </div>
       <template #footer>
@@ -816,17 +1041,11 @@ function rowClassName({ row }: { row: RuleItem }): string {
     <ElDialog
       v-model="releaseVisible"
       :title="t('rules.rulesets.createReleaseAction')"
-      width="480px"
+      width="460px"
       :close-on-click-modal="false"
       data-test="ruleset-release-dialog"
     >
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("rules.releases.targetLabel") }}</span>
-        <select v-model="releaseTarget" class="sl-select">
-          <option value="trafficlab">{{ t("rules.ia.targetTrafficlab") }}</option>
-          <option value="production">{{ t("rules.ia.targetProduction") }}</option>
-        </select>
-      </label>
+      <p class="sl-card__description">{{ t("rules.rulesets.detailSubtitle") }}</p>
       <template #footer>
         <ElButton @click="releaseVisible = false">{{ t("common.cancel") }}</ElButton>
         <ElButton
@@ -848,9 +1067,11 @@ function rowClassName({ row }: { row: RuleItem }): string {
   gap: 6px;
 }
 
-.sl-code {
-  font-size: 11.5px;
-  word-break: break-all;
+.sl-between {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 :deep(.is-highlighted) {

@@ -896,6 +896,24 @@ export interface RuleBlocklistEntry {
   created_at?: string;
 }
 
+export interface RuleBlocklistEntryDetail {
+  id: string;
+  scope: "org" | "project";
+  project_id: string | null;
+  dimension: "blocked_query" | "blocked_item" | "blocked_category" | "blocked_shop" | string;
+  value: string;
+  match_mode: "exact" | "contains" | string;
+  reason: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface RuleBlocklistEntriesResponse {
+  blocklist_version: string;
+  compiled_at: string;
+  entries: RuleBlocklistEntryDetail[];
+}
+
 export interface RuleBlocklistEnvelope {
   schema_version: string;
   blocklist_version: string;
@@ -934,6 +952,7 @@ export interface SandboxPreviewResult {
   blocklist: RuleBlocklistEnvelope;
   conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
   result: SandboxResult;
+  before_items?: Array<Record<string, unknown>>;
   applied_rulesets?: AppliedRulesetInfo[];
   connector?: { id: string; name: string; type: string };
 }

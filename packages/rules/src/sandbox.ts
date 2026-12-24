@@ -99,6 +99,7 @@ export interface SandboxPreviewResult {
   blocklist: CompiledGlobalBlocklistEnvelope;
   conflicts: ConflictSummary;
   result: RuntimeResult;
+  before_items: SandboxSearchItem[];
   applied_rulesets: AppliedRulesetInfo[];
   connector?: { id: string; name: string; type: string };
 }
@@ -176,14 +177,36 @@ export async function previewRuleset(
     adapter = createDemoAdapter({ mode: "in-process" });
   }
 
+  const topK = Math.min(Math.max(input.top_k ?? 10, 1), 100);
+  const sandboxAdapter = toSandboxAdapter(adapter);
+  let beforeItems: SandboxSearchItem[] = [];
+  try {
+    const baseline = await sandboxAdapter.search({
+      query: input.query,
+      top_k: topK,
+      offset: 0,
+      filters: {},
+      boost_clauses: [],
+      exclude_item_ids: [],
+      user_context: {},
+      extra: {},
+    });
+    beforeItems = baseline.items.map((item, index) => ({
+      ...item,
+      rank: typeof item.rank === "number" ? item.rank : index + 1,
+    }));
+  } catch {
+    beforeItems = [];
+  }
+
   const result = await executeRuleset({
     request: {
       query: input.query,
-      top_k: Math.min(Math.max(input.top_k ?? 10, 1), 100),
+      top_k: topK,
     },
     ruleset: ruleset as SandboxCompiledRulesetEnvelope,
     blocklist,
-    adapter: toSandboxAdapter(adapter),
+    adapter: sandboxAdapter,
     now,
     ...(input.pipeline ? { pipeline: input.pipeline } : {}),
     ...(input.providers ? { providers: input.providers } : {}),
@@ -193,6 +216,7 @@ export async function previewRuleset(
     blocklist,
     conflicts,
     result,
+    before_items: beforeItems,
     applied_rulesets: input.applied_rulesets ?? [],
     ...(connector ? { connector } : {}),
   };

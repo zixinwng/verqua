@@ -126,11 +126,11 @@ function pvSourceLabel(source: unknown): string {
 
 function bubbleStyle(cluster: CasesOverviewTopCluster): Record<string, string> {
   const ratio = Math.min(1, Math.max(0, cluster.pv / maxPv.value));
-  const size = Math.round(58 + 78 * Math.sqrt(ratio));
+  const size = Math.round(76 + 68 * Math.sqrt(ratio));
   return {
     width: `${size}px`,
     height: `${size}px`,
-    fontSize: size < 74 ? "11px" : size < 104 ? "12px" : "14px",
+    fontSize: size < 92 ? "11px" : size < 118 ? "12px" : "13px",
   };
 }
 
@@ -156,13 +156,19 @@ function stageLink(status: string) {
 <template>
   <div class="sl-stack" data-test="cases-overview-page">
     <PageHeader
-      :eyebrow="t('cases.overview.eyebrow')"
       :title="t('cases.overview.title')"
       :subtitle="t('cases.overview.subtitle')"
     >
       <template #actions>
         <div class="sl-inline" style="align-items: flex-end; flex-wrap: wrap">
-          <label class="sl-field">
+          <label
+            class="sl-field"
+            :title="
+              overview
+                ? `${formatTime(overview.window.from)} ~ ${formatTime(overview.window.to)}`
+                : undefined
+            "
+          >
             <span class="sl-field__label">{{ t("cases.overview.windowLabel") }}</span>
             <select
               v-model.number="days"
@@ -269,24 +275,9 @@ function stageLink(status: string) {
           />
         </section>
 
-        <p class="sl-field__hint" data-test="overview-live-meta">
-          {{
-            t("cases.overview.liveMeta", {
-              from: formatTime(overview.window.from),
-              to: formatTime(overview.window.to),
-              live: overview.kpis.live_metrics_clusters,
-              total: overview.kpis.active_clusters,
-              generatedAt: formatTime(overview.generated_at),
-            })
-          }}
-        </p>
-
         <div class="overview-grid">
           <section class="sl-card sl-stack" data-test="overview-bubble-map">
-            <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
-              <h2 class="sl-card__title">{{ t("cases.overview.issueMapTitle") }}</h2>
-              <span class="sl-field__hint">{{ t("cases.overview.issueMapHint") }}</span>
-            </div>
+            <h2 class="sl-card__title">{{ t("cases.overview.issueMapTitle") }}</h2>
             <div v-if="bubbles.length > 0" class="overview-bubbles">
               <RouterLink
                 v-for="cluster in bubbles"
@@ -296,13 +287,10 @@ function stageLink(status: string) {
                 :class="severityClass(cluster.severity)"
                 :style="bubbleStyle(cluster)"
                 :data-test="`overview-bubble-${cluster.cluster_id}`"
-                :title="`${cluster.title} · ${formatPv(cluster.pv)}`"
+                :title="`${cluster.title} · ${formatPv(cluster.pv)} (${pvSourceLabel(cluster.pv_source)})`"
               >
                 <strong class="overview-bubble__title">{{ cluster.title }}</strong>
                 <span class="overview-bubble__pv">{{ formatPv(cluster.pv) }}</span>
-                <span class="overview-bubble__meta">
-                  {{ pvSourceLabel(cluster.pv_source) }}
-                </span>
               </RouterLink>
             </div>
             <p v-else class="sl-card__description">

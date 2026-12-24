@@ -2,7 +2,6 @@
 import {
   ElButton,
   ElDialog,
-  ElDrawer,
   ElInput,
   ElMessage,
   ElTabPane,
@@ -18,11 +17,13 @@ import {
   platformApi,
   rulesApi,
   type EvalRound,
+  type PipelineStageDefinition,
   type PipelineVersion,
   type QuerySet,
   type RuleRelease,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
+import { useAuthStore } from "../../stores/auth";
 import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -30,11 +31,25 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
+import { formatRulePayload } from "../../utils/ruleFormat";
 
-const { t } = useI18n();
+const { t, te } = useI18n();
+const auth = useAuthStore();
 const projectStore = useProjectStore();
 
 const activeTab = ref<"pipelines" | "rulesets">("pipelines");
+const statusFilter = ref("");
+const searchKeyword = ref("");
+
+const RELEASE_STATUSES = [
+  "draft",
+  "pending_gate",
+  "pending_approval",
+  "published_experiment",
+  "active",
+  "superseded",
+  "rolled_back",
+] as const;
 
 const pipelineReleasesState = useAsyncData(
   () =>
@@ -60,18 +75,54 @@ const pendingRulesetCount = computed(
     rulesetReleasesState.data.value.filter((r) => r.status === "pending_approval").length,
 );
 
+const filteredPipelineReleases = computed(() => {
+  const kw = searchKeyword.value.trim().toLowerCase();
+  return pipelineReleasesState.data.value.filter((row) => {
+    if (statusFilter.value && row.status !== statusFilter.value) return false;
+    if (kw) {
+      const text = `${row.pipeline_version} ${row.profile_name ?? ""} ${row.slug}`.toLowerCase();
+      if (!text.includes(kw)) return false;
+    }
+    return true;
+  });
+});
+
+const filteredRulesetReleases = computed(() => {
+  const kw = searchKeyword.value.trim().toLowerCase();
+  return rulesetReleasesState.data.value.filter((row) => {
+    if (statusFilter.value && row.status !== statusFilter.value) return false;
+    if (kw) {
+      const text = `${row.ruleset_version} ${row.ruleset_slug}`.toLowerCase();
+      if (!text.includes(kw)) return false;
+    }
+    return true;
+  });
+});
+
+function isSelfRequested(row: {
+  approval_requested_by?: string | null;
+  approval?: { requested_by?: string | null } | null;
+}): boolean {
+  const currentUserId = auth.user?.id;
+  if (!currentUserId) return false;
+  return (
+    row.approval_requested_by === currentUserId ||
+    row.approval?.requested_by === currentUserId
+  );
+}
+
 const actionError = ref("");
 const busyKey = ref("");
 
-// Pipeline detail drawer
+// Pipeline review dialog
 const pipelineDetailVisible = ref(false);
 const activePipelineRelease = ref<PipelineVersion | null>(null);
 
-// Ruleset detail drawer
+// Ruleset review dialog
 const detailVisible = ref(false);
 const activeRelease = ref<RuleRelease | null>(null);
 
-// Decision modal (shared for pipeline & ruleset approve/reject)
+// Decision modal
 const decisionVisible = ref(false);
 const decisionTargetKind = ref<"pipeline" | "ruleset">("ruleset");
 const decisionMode = ref<"approve" | "reject">("approve");
@@ -80,7 +131,13 @@ const decisionComment = ref("");
 const decisionSubmitting = ref(false);
 const decisionError = ref("");
 
-// Rollback modal (shared for pipeline & ruleset)
+// Activate confirmation modal
+const activateVisible = ref(false);
+const activateTargetKind = ref<"pipeline" | "ruleset">("ruleset");
+const activateVersion = ref("");
+const activateSubmitting = ref(false);
+
+// Rollback modal
 const rollbackVisible = ref(false);
 const rollbackTargetKind = ref<"pipeline" | "ruleset">("ruleset");
 const rollbackVersion = ref("");
@@ -88,7 +145,7 @@ const rollbackReason = ref("");
 const rollbackSubmitting = ref(false);
 const rollbackError = ref("");
 
-// Gate modal (rulesets)
+// Gate modal
 const baselineRounds = ref<EvalRound[]>([]);
 const gateQuerySets = ref<QuerySet[]>([]);
 const gateVisible = ref(false);
@@ -133,6 +190,103 @@ function verdictTone(verdict: unknown): StatusTone {
   return "neutral";
 }
 
+function ruleTypeLabel(type: string): string {
+  const key = `rules.ruleTypes.${type}`;
+  return te(key) ? t(key) : type;
+}
+
+function matchModeLabel(mode: string): string {
+  const key = `rules.matchModes.${mode}`;
+  return te(key) ? t(key) : mode;
+}
+
+function stageKindLabel(kind: string): string {
+  const key = `rules.pipeline.kinds.${kind}`;
+  return te(key) ? t(key) : kind;
+}
+
+interface CompiledRuleEntry {
+  rule_id: string;
+  type: string;
+  match?: { mode?: string; pattern?: string };
+  priority?: number;
+  payload?: Record<string, unknown>;
+}
+
+function extractCompiledRules(release: RuleRelease | null): CompiledRuleEntry[] {
+  const payload = release?.compiled_payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return [];
+  const rules = (payload as { rules?: unknown }).rules;
+  return Array.isArray(rules) ? (rules as CompiledRuleEntry[]) : [];
+}
+
+const activeRulesetDiff = computed(() => {
+  const target = activeRelease.value;
+  if (!target) return null;
+  const baseline = rulesetReleasesState.data.value.find(
+    (r) =>
+      r.ruleset_id === target.ruleset_id &&
+      r.status === "active" &&
+      r.ruleset_version !== target.ruleset_version,
+  );
+  const targetRules = extractCompiledRules(target);
+  if (!baseline) {
+    return { hasBaseline: false, added: targetRules, removed: [] as CompiledRuleEntry[], modified: [] as CompiledRuleEntry[] };
+  }
+  const baseRules = extractCompiledRules(baseline);
+  const keyOf = (r: CompiledRuleEntry) =>
+    r.rule_id || `${r.type}:${r.match?.mode ?? ""}:${r.match?.pattern ?? ""}`;
+  const baseMap = new Map(baseRules.map((r) => [keyOf(r), r]));
+  const targetMap = new Map(targetRules.map((r) => [keyOf(r), r]));
+  const added: CompiledRuleEntry[] = [];
+  const modified: CompiledRuleEntry[] = [];
+  const removed: CompiledRuleEntry[] = [];
+  for (const r of targetRules) {
+    const prev = baseMap.get(keyOf(r));
+    if (!prev) added.push(r);
+    else if (JSON.stringify(prev) !== JSON.stringify(r)) modified.push(r);
+  }
+  for (const r of baseRules) {
+    if (!targetMap.has(keyOf(r))) removed.push(r);
+  }
+  return { hasBaseline: true, baselineVersion: baseline.ruleset_version, added, removed, modified };
+});
+
+const activePipelineDiff = computed(() => {
+  const target = activePipelineRelease.value;
+  if (!target) return null;
+  const baseline = pipelineReleasesState.data.value.find(
+    (v) =>
+      v.profile_id === target.profile_id &&
+      v.status === "active" &&
+      v.pipeline_version !== target.pipeline_version,
+  );
+  const targetStages = target.definition?.stages ?? [];
+  if (!baseline) {
+    return {
+      hasBaseline: false,
+      added: targetStages,
+      removed: [] as PipelineStageDefinition[],
+      modified: [] as PipelineStageDefinition[],
+    };
+  }
+  const baseStages = baseline.definition?.stages ?? [];
+  const baseMap = new Map(baseStages.map((s) => [s.stage_id, s]));
+  const targetMap = new Map(targetStages.map((s) => [s.stage_id, s]));
+  const added: PipelineStageDefinition[] = [];
+  const modified: PipelineStageDefinition[] = [];
+  const removed: PipelineStageDefinition[] = [];
+  for (const s of targetStages) {
+    const prev = baseMap.get(s.stage_id);
+    if (!prev) added.push(s);
+    else if (JSON.stringify(prev) !== JSON.stringify(s)) modified.push(s);
+  }
+  for (const s of baseStages) {
+    if (!targetMap.has(s.stage_id)) removed.push(s);
+  }
+  return { hasBaseline: true, baselineVersion: baseline.pipeline_version, added, removed, modified };
+});
+
 async function reloadAll() {
   actionError.value = "";
   await Promise.all([pipelineReleasesState.run(), rulesetReleasesState.run()]);
@@ -171,11 +325,40 @@ async function submitDecision() {
         : t("rules.releases.rejected"),
     );
     decisionVisible.value = false;
+    pipelineDetailVisible.value = false;
+    detailVisible.value = false;
     await reloadAll();
   } catch (error) {
     decisionError.value = `${t("rules.releases.actionFailed")}${error instanceof Error && error.message ? `: ${error.message}` : ""}`;
   } finally {
     decisionSubmitting.value = false;
+  }
+}
+
+function openActivateConfirm(kind: "pipeline" | "ruleset", version: string) {
+  activateTargetKind.value = kind;
+  activateVersion.value = version;
+  activateVisible.value = true;
+}
+
+async function confirmActivate() {
+  activateSubmitting.value = true;
+  actionError.value = "";
+  try {
+    if (activateTargetKind.value === "pipeline") {
+      await rulesApi.activatePipelineVersionByVersion(activateVersion.value);
+    } else {
+      await rulesApi.activateRelease(activateVersion.value);
+    }
+    ElMessage.success(t("rules.releases.activated"));
+    activateVisible.value = false;
+    pipelineDetailVisible.value = false;
+    detailVisible.value = false;
+    await reloadAll();
+  } catch {
+    actionError.value = t("rules.releases.actionFailed");
+  } finally {
+    activateSubmitting.value = false;
   }
 }
 
@@ -221,47 +404,11 @@ async function submitPipelineApproval(version: string) {
   }
 }
 
-async function activatePipeline(version: string) {
-  busyKey.value = version;
-  actionError.value = "";
-  try {
-    await rulesApi.activatePipelineVersionByVersion(version);
-    ElMessage.success(t("rules.releases.activated"));
-    await reloadAll();
-  } catch {
-    actionError.value = t("rules.releases.actionFailed");
-  } finally {
-    busyKey.value = "";
-  }
-}
-
-async function activateRuleset(version: string) {
-  busyKey.value = version;
-  actionError.value = "";
-  try {
-    await rulesApi.activateRelease(version);
-    ElMessage.success(t("rules.releases.activated"));
-    await reloadAll();
-  } catch {
-    actionError.value = t("rules.releases.actionFailed");
-  } finally {
-    busyKey.value = "";
-  }
-}
-
 function extractRulesQueries(release: RuleRelease | null): string[] {
-  const payload = release?.compiled_payload;
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return [];
-  const rules = (payload as { rules?: unknown }).rules;
-  if (!Array.isArray(rules)) return [];
+  const rules = extractCompiledRules(release);
   const queries: string[] = [];
   for (const rule of rules) {
-    if (!rule || typeof rule !== "object" || Array.isArray(rule)) continue;
-    const match = (rule as { match?: unknown }).match;
-    if (!match || typeof match !== "object" || Array.isArray(match)) continue;
-    const pattern = typeof (match as { pattern?: unknown }).pattern === "string"
-      ? (match as { pattern: string }).pattern.trim()
-      : "";
+    const pattern = typeof rule.match?.pattern === "string" ? rule.match.pattern.trim() : "";
     if (pattern && !queries.includes(pattern)) queries.push(pattern);
   }
   return queries;
@@ -369,7 +516,6 @@ onMounted(async () => {
 <template>
   <div class="sl-stack" data-test="rules-releases-page">
     <PageHeader
-      :eyebrow="t('rules.releases.eyebrow')"
       :title="t('rules.releases.title')"
       :subtitle="t('rules.ia.releasesSubtitle')"
     />
@@ -379,109 +525,139 @@ onMounted(async () => {
     </p>
 
     <section class="sl-card sl-stack">
-      <ElTabs v-model="activeTab" data-test="releases-tabs">
-        <!-- Tab 1: Pipeline Releases -->
-        <ElTabPane
-          :label="`${t('rules.ia.releasesTabPipelines')}${pendingPipelineCount > 0 ? ` ${t('rules.ia.pendingApprovalSuffix', { count: pendingPipelineCount })}` : ''}`"
-          name="pipelines"
-        >
-          <ErrorState
-            v-if="pipelineReleasesState.error.value"
-            :title="t('common.loadingFailed')"
-            :description="t('rules.releases.loadFailed')"
-            :retry-label="t('common.retry')"
-            @retry="reloadAll"
+      <div class="sl-inline sl-between">
+        <ElTabs v-model="activeTab" data-test="releases-tabs">
+          <ElTabPane
+            :label="`${t('rules.ia.releasesTabPipelines')}${pendingPipelineCount > 0 ? ` ${t('rules.ia.pendingApprovalSuffix', { count: pendingPipelineCount })}` : ''}`"
+            name="pipelines"
           />
-          <ElTable
-            v-else
-            :data="pipelineReleasesState.data.value"
-            v-loading="pipelineReleasesState.loading.value"
-            row-key="pipeline_version"
-            style="width: 100%"
-            data-test="pipeline-releases-table"
+          <ElTabPane
+            :label="`${t('rules.ia.releasesTabRulesets')}${pendingRulesetCount > 0 ? ` ${t('rules.ia.pendingApprovalSuffix', { count: pendingRulesetCount })}` : ''}`"
+            name="rulesets"
+          />
+        </ElTabs>
+
+        <div class="sl-inline sl-wrap">
+          <select
+            v-model="statusFilter"
+            class="sl-select"
+            data-test="releases-status-filter"
           >
-            <ElTableColumn :label="t('rules.ia.versionLabel')" width="210">
-              <template #default="{ row }">
-                <code>{{ row.pipeline_version }}</code>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.ia.releasesPipelineCol')" min-width="180">
-              <template #default="{ row }">
-                {{ row.profile_name ?? row.slug }} ({{ row.slug }})
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.ia.statusLabel')" width="140">
-              <template #default="{ row }">
-                <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.ia.releasesBoundCountCol')" width="120">
-              <template #default="{ row }">{{ (row.ruleset_bindings ?? []).length }}</template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.ia.createdAtLabel')" width="170">
-              <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.ia.actionsLabel')" min-width="300">
-              <template #default="{ row }">
-                <div class="sl-inline sl-wrap">
-                  <ElButton size="small" @click="openPipelineDetail(row as PipelineVersion)">{{ t("rules.ia.detailAction") }}</ElButton>
+            <option value="">{{ t("rules.ia.releasesAllStatuses") }}</option>
+            <option v-for="st in RELEASE_STATUSES" :key="st" :value="st">
+              {{ statusLabel(st) }}
+            </option>
+          </select>
+          <ElInput
+            v-model="searchKeyword"
+            clearable
+            style="width: 220px"
+            :placeholder="t('rules.ia.releasesSearchPlaceholder')"
+            data-test="releases-search-input"
+          />
+        </div>
+      </div>
+
+      <!-- Pipelines Table -->
+      <template v-if="activeTab === 'pipelines'">
+        <ErrorState
+          v-if="pipelineReleasesState.error.value"
+          :title="t('common.loadingFailed')"
+          :description="t('rules.releases.loadFailed')"
+          :retry-label="t('common.retry')"
+          @retry="reloadAll"
+        />
+        <ElTable
+          v-else
+          :data="filteredPipelineReleases"
+          v-loading="pipelineReleasesState.loading.value"
+          row-key="pipeline_version"
+          style="width: 100%"
+          data-test="pipeline-releases-table"
+        >
+          <ElTableColumn :label="t('rules.ia.versionLabel')" width="210">
+            <template #default="{ row }">
+              <code>{{ row.pipeline_version }}</code>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.ia.releasesPipelineCol')" min-width="180">
+            <template #default="{ row }">
+              {{ row.profile_name ?? row.slug }} ({{ row.slug }})
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.ia.statusLabel')" width="140">
+            <template #default="{ row }">
+              <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.ia.releasesBoundCountCol')" width="120">
+            <template #default="{ row }">{{ (row.ruleset_bindings ?? []).length }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.ia.createdAtLabel')" width="170">
+            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.ia.actionsLabel')" min-width="300">
+            <template #default="{ row }">
+              <div class="sl-inline sl-wrap">
+                <ElButton
+                  size="small"
+                  :data-test="`pipeline-release-detail-${row.pipeline_version}`"
+                  @click="openPipelineDetail(row as PipelineVersion)"
+                >
+                  {{ t("rules.ia.detailAction") }}
+                </ElButton>
+                <ElButton
+                  v-if="row.status === 'draft'"
+                  size="small"
+                  type="primary"
+                  :loading="busyKey === row.pipeline_version"
+                  :data-test="`pipeline-release-submit-${row.pipeline_version}`"
+                  @click="submitPipelineApproval(row.pipeline_version)"
+                >
+                  {{ t("rules.ia.releasesSubmitApproval") }}
+                </ElButton>
+                <template v-if="row.status === 'pending_approval'">
                   <ElButton
-                    v-if="row.status === 'draft'"
+                    size="small"
+                    type="success"
+                    :disabled="isSelfRequested(row)"
+                    :title="isSelfRequested(row) ? t('rules.ia.selfApproveDisabledHint') : undefined"
+                    :data-test="`pipeline-release-approve-${row.pipeline_version}`"
+                    @click="openDecision('pipeline', 'approve', row.pipeline_version)"
+                  >
+                    {{ t("rules.ia.releasesApprove") }}
+                  </ElButton>
+                  <ElButton
+                    size="small"
+                    type="danger"
+                    :data-test="`pipeline-release-reject-${row.pipeline_version}`"
+                    @click="openDecision('pipeline', 'reject', row.pipeline_version)"
+                  >
+                    {{ t("rules.ia.releasesReject") }}
+                  </ElButton>
+                  <span v-if="isSelfRequested(row)" class="sl-field__hint">
+                    {{ t("rules.ia.selfSubmittedTag") }}
+                  </span>
+                </template>
+                <template v-if="row.status === 'published_experiment'">
+                  <ElButton
                     size="small"
                     type="primary"
-                    :loading="busyKey === row.pipeline_version"
-                    :data-test="`pipeline-release-submit-${row.pipeline_version}`"
-                    @click="submitPipelineApproval(row.pipeline_version)"
+                    :data-test="`pipeline-release-activate-${row.pipeline_version}`"
+                    @click="openActivateConfirm('pipeline', row.pipeline_version)"
                   >
-                    {{ t("rules.ia.releasesSubmitApproval") }}
+                    {{ t("rules.ia.activateFullAction") }}
                   </ElButton>
-                  <template v-if="row.status === 'pending_approval'">
-                    <ElButton
-                      size="small"
-                      type="success"
-                      :data-test="`pipeline-release-approve-${row.pipeline_version}`"
-                      @click="openDecision('pipeline', 'approve', row.pipeline_version)"
-                    >
-                      {{ t("rules.ia.releasesApprove") }}
-                    </ElButton>
-                    <ElButton
-                      size="small"
-                      type="danger"
-                      :data-test="`pipeline-release-reject-${row.pipeline_version}`"
-                      @click="openDecision('pipeline', 'reject', row.pipeline_version)"
-                    >
-                      {{ t("rules.ia.releasesReject") }}
-                    </ElButton>
-                  </template>
-                  <template v-if="row.status === 'published_experiment'">
-                    <ElButton
-                      size="small"
-                      type="primary"
-                      :loading="busyKey === row.pipeline_version"
-                      @click="activatePipeline(row.pipeline_version)"
-                    >
-                      {{ t("rules.ia.activateFullAction") }}
-                    </ElButton>
-                    <RouterLink
-                      class="sl-button sl-button--secondary sl-button--sm"
-                      :to="{
-                        path: '/experiments/new',
-                        query: { pipeline_profile: row.slug, pipeline_version: row.pipeline_version },
-                      }"
-                    >
-                      {{ t("rules.ia.createExperimentAction") }}
-                    </RouterLink>
-                    <ElButton
-                      size="small"
-                      type="danger"
-                      plain
-                      @click="openRollback('pipeline', row.pipeline_version)"
-                    >
-                      {{ t("rules.ia.rollbackAction") }}
-                    </ElButton>
-                  </template>
+                  <RouterLink
+                    class="sl-button sl-button--secondary sl-button--sm"
+                    :to="{
+                      path: '/experiments/new',
+                      query: { pipeline_profile: row.slug, pipeline_version: row.pipeline_version },
+                    }"
+                  >
+                    {{ t("rules.ia.createExperimentAction") }}
+                  </RouterLink>
                   <ElButton
-                    v-if="row.status === 'active'"
                     size="small"
                     type="danger"
                     plain
@@ -489,133 +665,132 @@ onMounted(async () => {
                   >
                     {{ t("rules.ia.rollbackAction") }}
                   </ElButton>
-                  <ElButton
-                    v-if="row.status === 'superseded'"
-                    size="small"
-                    :loading="busyKey === row.pipeline_version"
-                    @click="activatePipeline(row.pipeline_version)"
-                  >
-                    {{ t("rules.ia.reactivateAction") }}
-                  </ElButton>
-                </div>
-              </template>
-            </ElTableColumn>
-            <template #empty>
-              <EmptyState
-                :title="t('rules.ia.releasesPipelineEmptyTitle')"
-                :description="t('rules.ia.releasesPipelineEmptyDesc')"
-              />
+                </template>
+                <ElButton
+                  v-if="row.status === 'active'"
+                  size="small"
+                  type="danger"
+                  plain
+                  @click="openRollback('pipeline', row.pipeline_version)"
+                >
+                  {{ t("rules.ia.rollbackAction") }}
+                </ElButton>
+                <ElButton
+                  v-if="row.status === 'superseded'"
+                  size="small"
+                  @click="openActivateConfirm('pipeline', row.pipeline_version)"
+                >
+                  {{ t("rules.ia.reactivateAction") }}
+                </ElButton>
+              </div>
             </template>
-          </ElTable>
-        </ElTabPane>
+          </ElTableColumn>
+          <template #empty>
+            <EmptyState
+              :title="t('rules.ia.releasesPipelineEmptyTitle')"
+              :description="t('rules.ia.releasesPipelineEmptyDesc')"
+            />
+          </template>
+        </ElTable>
+      </template>
 
-        <!-- Tab 2: Ruleset Releases -->
-        <ElTabPane
-          :label="`${t('rules.ia.releasesTabRulesets')}${pendingRulesetCount > 0 ? ` ${t('rules.ia.pendingApprovalSuffix', { count: pendingRulesetCount })}` : ''}`"
-          name="rulesets"
+      <!-- Rulesets Table -->
+      <template v-else>
+        <ErrorState
+          v-if="rulesetReleasesState.error.value"
+          :title="t('common.loadingFailed')"
+          :description="t('rules.releases.loadFailed')"
+          :retry-label="t('common.retry')"
+          @retry="reloadAll"
+        />
+        <ElTable
+          v-else
+          :data="filteredRulesetReleases"
+          v-loading="rulesetReleasesState.loading.value"
+          row-key="ruleset_version"
+          style="width: 100%"
+          data-test="rules-releases-table"
         >
-          <ErrorState
-            v-if="rulesetReleasesState.error.value"
-            :title="t('common.loadingFailed')"
-            :description="t('rules.releases.loadFailed')"
-            :retry-label="t('common.retry')"
-            @retry="reloadAll"
-          />
-          <ElTable
-            v-else
-            :data="rulesetReleasesState.data.value"
-            v-loading="rulesetReleasesState.loading.value"
-            row-key="ruleset_version"
-            style="width: 100%"
-            data-test="rules-releases-table"
-          >
-            <ElTableColumn :label="t('rules.releases.colVersion')" width="210">
-              <template #default="{ row }">
-                <code>{{ row.ruleset_version }}</code>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.releases.colRuleset')" min-width="150">
-              <template #default="{ row }">{{ row.ruleset_slug }}</template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.releases.colStatus')" width="130">
-              <template #default="{ row }">
-                <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.releases.colGateVerdict')" width="120">
-              <template #default="{ row }">
-                <StatusBadge :label="verdictLabel(row.gate_verdict)" :tone="verdictTone(row.gate_verdict)" />
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.releases.colCreatedAt')" width="170">
-              <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('rules.releases.colActions')" min-width="320">
-              <template #default="{ row }">
-                <div class="sl-inline sl-wrap">
+          <ElTableColumn :label="t('rules.releases.colVersion')" width="210">
+            <template #default="{ row }">
+              <code>{{ row.ruleset_version }}</code>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.releases.colRuleset')" min-width="150">
+            <template #default="{ row }">{{ row.ruleset_slug }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.releases.colStatus')" width="130">
+            <template #default="{ row }">
+              <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.releases.colGateVerdict')" width="120">
+            <template #default="{ row }">
+              <StatusBadge :label="verdictLabel(row.gate_verdict)" :tone="verdictTone(row.gate_verdict)" />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.releases.colCreatedAt')" width="170">
+            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('rules.releases.colActions')" min-width="320">
+            <template #default="{ row }">
+              <div class="sl-inline sl-wrap">
+                <ElButton
+                  size="small"
+                  :data-test="`release-detail-${row.ruleset_version}`"
+                  @click="openRulesetDetail(row as RuleRelease)"
+                >
+                  {{ t("rules.releases.viewDetail") }}
+                </ElButton>
+                <ElButton
+                  v-if="row.status === 'draft'"
+                  size="small"
+                  type="primary"
+                  :data-test="`release-request-gate-${row.ruleset_version}`"
+                  @click="openGateDialog(row as RuleRelease)"
+                >
+                  {{ t("rules.releases.actionRequestGate") }}
+                </ElButton>
+                <template v-if="row.status === 'pending_approval'">
                   <ElButton
                     size="small"
-                    :data-test="`release-detail-${row.ruleset_version}`"
-                    @click="openRulesetDetail(row as RuleRelease)"
+                    type="success"
+                    :disabled="isSelfRequested(row)"
+                    :title="isSelfRequested(row) ? t('rules.ia.selfApproveDisabledHint') : undefined"
+                    :data-test="`release-approve-${row.ruleset_version}`"
+                    @click="openDecision('ruleset', 'approve', row.ruleset_version)"
                   >
-                    {{ t("rules.releases.viewDetail") }}
+                    {{ t("rules.releases.actionApprove") }}
                   </ElButton>
                   <ElButton
-                    v-if="row.status === 'draft'"
+                    size="small"
+                    type="danger"
+                    :data-test="`release-reject-${row.ruleset_version}`"
+                    @click="openDecision('ruleset', 'reject', row.ruleset_version)"
+                  >
+                    {{ t("rules.releases.actionReject") }}
+                  </ElButton>
+                  <span v-if="isSelfRequested(row)" class="sl-field__hint">
+                    {{ t("rules.ia.selfSubmittedTag") }}
+                  </span>
+                </template>
+                <template v-if="row.status === 'published_experiment'">
+                  <ElButton
                     size="small"
                     type="primary"
-                    :data-test="`release-request-gate-${row.ruleset_version}`"
-                    @click="openGateDialog(row as RuleRelease)"
+                    :data-test="`release-activate-${row.ruleset_version}`"
+                    @click="openActivateConfirm('ruleset', row.ruleset_version)"
                   >
-                    {{ t("rules.releases.actionRequestGate") }}
+                    {{ t("rules.releases.actionActivate") }}
                   </ElButton>
-                  <template v-if="row.status === 'pending_approval'">
-                    <ElButton
-                      size="small"
-                      type="success"
-                      :data-test="`release-approve-${row.ruleset_version}`"
-                      @click="openDecision('ruleset', 'approve', row.ruleset_version)"
-                    >
-                      {{ t("rules.releases.actionApprove") }}
-                    </ElButton>
-                    <ElButton
-                      size="small"
-                      type="danger"
-                      :data-test="`release-reject-${row.ruleset_version}`"
-                      @click="openDecision('ruleset', 'reject', row.ruleset_version)"
-                    >
-                      {{ t("rules.releases.actionReject") }}
-                    </ElButton>
-                  </template>
-                  <template v-if="row.status === 'published_experiment'">
-                    <ElButton
-                      size="small"
-                      type="primary"
-                      :loading="busyKey === row.ruleset_version"
-                      :data-test="`release-activate-${row.ruleset_version}`"
-                      @click="activateRuleset(row.ruleset_version)"
-                    >
-                      {{ t("rules.releases.actionActivate") }}
-                    </ElButton>
-                    <RouterLink
-                      class="sl-button sl-button--secondary sl-button--sm"
-                      :to="{ path: '/experiments/new', query: { ruleset_version: row.ruleset_version } }"
-                      :data-test="`release-create-experiment-${row.ruleset_version}`"
-                    >
-                      {{ t("rules.releases.actionCreateExperiment") }}
-                    </RouterLink>
-                    <ElButton
-                      size="small"
-                      type="danger"
-                      plain
-                      :data-test="`release-rollback-${row.ruleset_version}`"
-                      @click="openRollback('ruleset', row.ruleset_version)"
-                    >
-                      {{ t("rules.releases.actionRollback") }}
-                    </ElButton>
-                  </template>
+                  <RouterLink
+                    class="sl-button sl-button--secondary sl-button--sm"
+                    :to="{ path: '/experiments/new', query: { ruleset_version: row.ruleset_version } }"
+                    :data-test="`release-create-experiment-${row.ruleset_version}`"
+                  >
+                    {{ t("rules.releases.actionCreateExperiment") }}
+                  </RouterLink>
                   <ElButton
-                    v-if="row.status === 'active'"
                     size="small"
                     type="danger"
                     plain
@@ -624,85 +799,229 @@ onMounted(async () => {
                   >
                     {{ t("rules.releases.actionRollback") }}
                   </ElButton>
-                  <ElButton
-                    v-if="row.status === 'superseded'"
-                    size="small"
-                    :loading="busyKey === row.ruleset_version"
-                    @click="activateRuleset(row.ruleset_version)"
-                  >
-                    {{ t("rules.ia.reactivateAction") }}
-                  </ElButton>
-                </div>
-              </template>
-            </ElTableColumn>
-            <template #empty>
-              <EmptyState
-                :title="t('rules.releases.empty')"
-                :description="t('rules.releases.emptyHint')"
-              />
+                </template>
+                <ElButton
+                  v-if="row.status === 'active'"
+                  size="small"
+                  type="danger"
+                  plain
+                  :data-test="`release-rollback-${row.ruleset_version}`"
+                  @click="openRollback('ruleset', row.ruleset_version)"
+                >
+                  {{ t("rules.releases.actionRollback") }}
+                </ElButton>
+                <ElButton
+                  v-if="row.status === 'superseded'"
+                  size="small"
+                  @click="openActivateConfirm('ruleset', row.ruleset_version)"
+                >
+                  {{ t("rules.ia.reactivateAction") }}
+                </ElButton>
+              </div>
             </template>
-          </ElTable>
-        </ElTabPane>
-      </ElTabs>
+          </ElTableColumn>
+          <template #empty>
+            <EmptyState
+              :title="t('rules.releases.empty')"
+              :description="t('rules.releases.emptyHint')"
+            />
+          </template>
+        </ElTable>
+      </template>
     </section>
 
-    <!-- Pipeline Detail Drawer -->
-    <ElDrawer
+    <!-- Pipeline Review Dialog (replacing Drawer) -->
+    <ElDialog
       v-model="pipelineDetailVisible"
       :title="t('rules.ia.releasesPipelineDetailTitle')"
-      size="580px"
-      data-test="pipeline-release-detail-drawer"
+      width="860px"
+      data-test="pipeline-release-detail-dialog"
     >
-      <div v-if="activePipelineRelease" class="sl-stack">
+      <div v-if="activePipelineRelease" class="sl-stack release-dialog__body">
         <div class="sl-inline sl-wrap">
           <StatusBadge :label="activePipelineRelease.pipeline_version" tone="accent" />
           <StatusBadge
             :label="statusLabel(activePipelineRelease.status)"
             :tone="statusTone(activePipelineRelease.status)"
           />
+          <span class="sl-field__hint">{{ t("rules.ia.releasesRequesterPrefix") }}{{ activePipelineRelease.approval_requested_by ?? "—" }}</span>
+          <span class="sl-field__hint">{{ t("rules.ia.releasesApproverPrefix") }}{{ activePipelineRelease.approved_by ?? "—" }}</span>
         </div>
-        <p class="sl-field__hint">{{ t("rules.ia.releasesRequesterPrefix") }}{{ activePipelineRelease.approval_requested_by ?? "—" }}</p>
-        <p class="sl-field__hint">{{ t("rules.ia.releasesApproverPrefix") }}{{ activePipelineRelease.approved_by ?? "—" }}</p>
         <p v-if="activePipelineRelease.approval_comment" class="sl-field__hint">
           {{ t("rules.ia.releasesCommentPrefix") }}{{ activePipelineRelease.approval_comment }}
         </p>
-        <pre class="sl-textarea">{{ prettyJson(activePipelineRelease.definition) }}</pre>
-      </div>
-    </ElDrawer>
 
-    <!-- Ruleset Detail Drawer -->
-    <ElDrawer
+        <section v-if="activePipelineDiff" class="sl-stack release-section">
+          <h3 class="sl-card__title">{{ t("rules.ia.diffSectionTitle") }}</h3>
+          <p v-if="!activePipelineDiff.hasBaseline" class="sl-field__hint">
+            {{ t("rules.ia.diffNoBaseline") }}
+          </p>
+          <p
+            v-else-if="
+              activePipelineDiff.added.length === 0 &&
+              activePipelineDiff.removed.length === 0 &&
+              activePipelineDiff.modified.length === 0
+            "
+            class="sl-field__hint"
+          >
+            {{ t("rules.ia.diffNoChanges") }}
+          </p>
+          <div v-for="s in activePipelineDiff.added" :key="`padd-${s.stage_id}`" class="sl-inline sl-wrap">
+            <StatusBadge :label="t('rules.ia.diffAdded')" tone="success" />
+            <strong>{{ s.stage_id }}</strong>
+            <span class="sl-field__hint">{{ stageKindLabel(s.kind) }}</span>
+          </div>
+          <div v-for="s in activePipelineDiff.modified" :key="`pmod-${s.stage_id}`" class="sl-inline sl-wrap">
+            <StatusBadge :label="t('rules.ia.diffModified')" tone="warning" />
+            <strong>{{ s.stage_id }}</strong>
+            <span class="sl-field__hint">{{ stageKindLabel(s.kind) }}</span>
+          </div>
+          <div v-for="s in activePipelineDiff.removed" :key="`prem-${s.stage_id}`" class="sl-inline sl-wrap">
+            <StatusBadge :label="t('rules.ia.diffRemoved')" tone="danger" />
+            <strong>{{ s.stage_id }}</strong>
+            <span class="sl-field__hint">{{ stageKindLabel(s.kind) }}</span>
+          </div>
+        </section>
+
+        <details>
+          <summary class="sl-field__label">{{ t("rules.ia.rawJsonDetails") }}</summary>
+          <pre class="sl-textarea" style="margin-top: 8px; overflow: auto">{{ prettyJson(activePipelineRelease.definition) }}</pre>
+        </details>
+      </div>
+      <template #footer>
+        <div v-if="activePipelineRelease" class="sl-inline sl-wrap" style="justify-content: flex-end">
+          <template v-if="activePipelineRelease.status === 'pending_approval'">
+            <ElButton
+              type="danger"
+              @click="openDecision('pipeline', 'reject', activePipelineRelease.pipeline_version)"
+            >
+              {{ t("rules.ia.releasesReject") }}
+            </ElButton>
+            <ElButton
+              type="success"
+              :disabled="isSelfRequested(activePipelineRelease)"
+              :title="isSelfRequested(activePipelineRelease) ? t('rules.ia.selfApproveDisabledHint') : undefined"
+              @click="openDecision('pipeline', 'approve', activePipelineRelease.pipeline_version)"
+            >
+              {{ t("rules.ia.releasesApprove") }}
+            </ElButton>
+          </template>
+          <ElButton
+            v-if="activePipelineRelease.status === 'published_experiment'"
+            type="primary"
+            @click="openActivateConfirm('pipeline', activePipelineRelease.pipeline_version)"
+          >
+            {{ t("rules.ia.activateFullAction") }}
+          </ElButton>
+          <ElButton @click="pipelineDetailVisible = false">{{ t("common.close") }}</ElButton>
+        </div>
+      </template>
+    </ElDialog>
+
+    <!-- Ruleset Review Dialog (replacing Drawer) -->
+    <ElDialog
       v-model="detailVisible"
       :title="t('rules.releases.detailTitle')"
-      size="580px"
-      data-test="release-detail-drawer"
+      width="860px"
+      data-test="release-detail-dialog"
     >
-      <div v-if="activeRelease" class="sl-stack">
+      <div v-if="activeRelease" class="sl-stack release-dialog__body">
         <div class="sl-inline sl-wrap">
           <StatusBadge :label="activeRelease.ruleset_version" tone="accent" />
           <StatusBadge :label="statusLabel(activeRelease.status)" :tone="statusTone(activeRelease.status)" />
+          <StatusBadge :label="verdictLabel(activeRelease.gate_verdict)" :tone="verdictTone(activeRelease.gate_verdict)" />
         </div>
-        <section class="sl-stack" data-test="release-gate-info">
-          <h3 class="sl-card__title">{{ t("rules.releases.gateInfo") }}</h3>
-          <span class="sl-field__hint">{{ t("rules.releases.gateRunId") }}: {{ activeRelease.gate_run_id ?? "—" }}</span>
-          <span class="sl-field__hint">{{ t("rules.releases.gateVerdict") }}: {{ verdictLabel(activeRelease.gate_verdict) }}</span>
+
+        <div class="release-meta-grid">
+          <section class="sl-stack" data-test="release-gate-info">
+            <h3 class="sl-card__title">{{ t("rules.releases.gateInfo") }}</h3>
+            <span class="sl-field__hint">{{ t("rules.releases.gateRunId") }}: {{ activeRelease.gate_run_id ?? "—" }}</span>
+            <span class="sl-field__hint">{{ t("rules.releases.gateVerdict") }}: {{ verdictLabel(activeRelease.gate_verdict) }}</span>
+          </section>
+          <section class="sl-stack" data-test="release-approval-info">
+            <h3 class="sl-card__title">{{ t("rules.releases.approvalInfo") }}</h3>
+            <span class="sl-field__hint">{{ t("rules.ia.releasesRequesterPrefix") }}{{ activeRelease.approval_requested_by ?? "—" }}</span>
+            <span class="sl-field__hint">{{ t("rules.ia.releasesApproverPrefix") }}{{ activeRelease.approved_by ?? "—" }}</span>
+          </section>
+        </div>
+
+        <section v-if="activeRulesetDiff" class="sl-stack release-section" data-test="release-diff-section">
+          <h3 class="sl-card__title">{{ t("rules.ia.diffSectionTitle") }}</h3>
+          <p v-if="!activeRulesetDiff.hasBaseline" class="sl-field__hint">
+            {{ t("rules.ia.diffNoBaseline") }}
+          </p>
+          <p
+            v-else-if="
+              activeRulesetDiff.added.length === 0 &&
+              activeRulesetDiff.removed.length === 0 &&
+              activeRulesetDiff.modified.length === 0
+            "
+            class="sl-field__hint"
+          >
+            {{ t("rules.ia.diffNoChanges") }}
+          </p>
+          <div v-for="r in activeRulesetDiff.added" :key="`radd-${r.rule_id}`" class="sl-inline sl-wrap">
+            <StatusBadge :label="t('rules.ia.diffAdded')" tone="success" />
+            <strong>{{ ruleTypeLabel(r.type) }}</strong>
+            <span class="sl-field__hint">{{ matchModeLabel(r.match?.mode ?? "") }} · {{ r.match?.pattern || "*" }}</span>
+            <span>{{ formatRulePayload(r, (key, params) => t(key, params ?? {})) }}</span>
+          </div>
+          <div v-for="r in activeRulesetDiff.modified" :key="`rmod-${r.rule_id}`" class="sl-inline sl-wrap">
+            <StatusBadge :label="t('rules.ia.diffModified')" tone="warning" />
+            <strong>{{ ruleTypeLabel(r.type) }}</strong>
+            <span class="sl-field__hint">{{ matchModeLabel(r.match?.mode ?? "") }} · {{ r.match?.pattern || "*" }}</span>
+            <span>{{ formatRulePayload(r, (key, params) => t(key, params ?? {})) }}</span>
+          </div>
+          <div v-for="r in activeRulesetDiff.removed" :key="`rrem-${r.rule_id}`" class="sl-inline sl-wrap">
+            <StatusBadge :label="t('rules.ia.diffRemoved')" tone="danger" />
+            <strong>{{ ruleTypeLabel(r.type) }}</strong>
+            <span class="sl-field__hint">{{ matchModeLabel(r.match?.mode ?? "") }} · {{ r.match?.pattern || "*" }}</span>
+          </div>
         </section>
-        <section class="sl-stack" data-test="release-approval-info">
-          <h3 class="sl-card__title">{{ t("rules.releases.approvalInfo") }}</h3>
-          <span class="sl-field__hint">{{ t("rules.ia.releasesRequesterPrefix") }}{{ activeRelease.approval_requested_by ?? "—" }}</span>
-          <span class="sl-field__hint">{{ t("rules.ia.releasesApproverPrefix") }}{{ activeRelease.approved_by ?? "—" }}</span>
-        </section>
-        <section class="sl-stack" data-test="release-conflict-summary">
+
+        <section class="sl-stack release-section" data-test="release-conflict-summary">
           <h3 class="sl-card__title">{{ t("rules.releases.conflictSummary") }}</h3>
-          <pre v-if="(activeRelease.conflict_summary?.blocking?.length ?? 0) + (activeRelease.conflict_summary?.warnings?.length ?? 0) + (activeRelease.conflict_summary?.conflicts?.length ?? 0) > 0" class="sl-textarea">{{ prettyJson(activeRelease.conflict_summary) }}</pre>
+          <pre
+            v-if="(activeRelease.conflict_summary?.blocking?.length ?? 0) + (activeRelease.conflict_summary?.warnings?.length ?? 0) + (activeRelease.conflict_summary?.conflicts?.length ?? 0) > 0"
+            class="sl-textarea"
+          >{{ prettyJson(activeRelease.conflict_summary) }}</pre>
           <p v-else class="sl-card__description">{{ t("rules.releases.conflictNone") }}</p>
         </section>
-        <section class="sl-stack" data-test="release-compiled-payload">
-          <h3 class="sl-card__title">{{ t("rules.releases.compiledPayload") }}</h3>
-          <pre class="sl-textarea">{{ prettyJson(activeRelease.compiled_payload) }}</pre>
-        </section>
+
+        <details data-test="release-compiled-payload">
+          <summary class="sl-field__label">{{ t("rules.releases.compiledPayload") }}</summary>
+          <pre class="sl-textarea" style="margin-top: 8px; overflow: auto">{{ prettyJson(activeRelease.compiled_payload) }}</pre>
+        </details>
       </div>
-    </ElDrawer>
+      <template #footer>
+        <div v-if="activeRelease" class="sl-inline sl-wrap" style="justify-content: flex-end">
+          <template v-if="activeRelease.status === 'pending_approval'">
+            <ElButton
+              type="danger"
+              @click="openDecision('ruleset', 'reject', activeRelease.ruleset_version)"
+            >
+              {{ t("rules.releases.actionReject") }}
+            </ElButton>
+            <ElButton
+              type="success"
+              :disabled="isSelfRequested(activeRelease)"
+              :title="isSelfRequested(activeRelease) ? t('rules.ia.selfApproveDisabledHint') : undefined"
+              @click="openDecision('ruleset', 'approve', activeRelease.ruleset_version)"
+            >
+              {{ t("rules.releases.actionApprove") }}
+            </ElButton>
+          </template>
+          <ElButton
+            v-if="activeRelease.status === 'published_experiment'"
+            type="primary"
+            @click="openActivateConfirm('ruleset', activeRelease.ruleset_version)"
+          >
+            {{ t("rules.releases.actionActivate") }}
+          </ElButton>
+          <ElButton @click="detailVisible = false">{{ t("common.close") }}</ElButton>
+        </div>
+      </template>
+    </ElDialog>
 
     <!-- Gate Dialog -->
     <ElDialog
@@ -750,6 +1069,30 @@ onMounted(async () => {
         <ElButton @click="gateVisible = false">{{ t("common.cancel") }}</ElButton>
         <ElButton type="primary" :loading="gateSubmitting" data-test="release-gate-submit" @click="submitGate">
           {{ t("rules.releases.actionRequestGate") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Activate Confirmation Dialog -->
+    <ElDialog
+      v-model="activateVisible"
+      :title="t('rules.ia.activateConfirmTitle')"
+      width="480px"
+      :close-on-click-modal="false"
+      data-test="release-activate-dialog"
+    >
+      <p class="sl-card__description">
+        {{ t("rules.ia.activateConfirmDesc", { version: activateVersion }) }}
+      </p>
+      <template #footer>
+        <ElButton @click="activateVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="activateSubmitting"
+          data-test="release-activate-confirm"
+          @click="confirmActivate"
+        >
+          {{ t("rules.ia.activateConfirmAction") }}
         </ElButton>
       </template>
     </ElDialog>
@@ -803,8 +1146,35 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.release-dialog__body {
+  max-height: 68vh;
+  overflow: auto;
+  padding-right: 4px;
+}
+.release-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.release-section {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.sl-between {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .sl-wrap {
   flex-wrap: wrap;
   gap: 6px;
+}
+@media (max-width: 720px) {
+  .release-meta-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
