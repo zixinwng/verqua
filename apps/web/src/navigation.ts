@@ -256,6 +256,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         labelKey: "nav.sidebar.admin.approvals",
         icon: "CircleCheck",
       },
+      {
+        id: "admin-telemetry",
+        to: "/admin/telemetry",
+        labelKey: "nav.sidebar.admin.telemetry",
+        icon: "DataAnalysis",
+      },
     ],
   },
 };

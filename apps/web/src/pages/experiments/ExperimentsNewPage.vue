@@ -20,6 +20,7 @@ import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { prettyJson } from "../../utils/format";
+import { joinWithSeparator } from "../../utils/separator";
 
 interface VariantTunableDraft {
   stageId: string;
@@ -168,6 +169,38 @@ const description = ref("");
 const assignmentUnit = ref<(typeof ASSIGNMENT_UNITS)[number]>("user");
 const rangeStart = ref("0");
 const rangeEnd = ref("10000");
+
+function clampPercentage(value: unknown): number {
+  const numeric = typeof value === "number" ? value : Number(String(value ?? "").trim());
+  if (!Number.isFinite(numeric)) return 0;
+  return Math.min(100, Math.max(0, numeric));
+}
+
+function percentageToBucket(value: unknown): number {
+  return Math.round(clampPercentage(value) * 100);
+}
+
+function bucketToPercentage(value: string | number): string {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "0";
+  const pct = Math.min(100, Math.max(0, numeric / 100));
+  return String(Number(pct.toFixed(2)));
+}
+
+const rangeStartPct = computed({
+  get: () => bucketToPercentage(rangeStart.value),
+  set: (value: string) => {
+    rangeStart.value = String(percentageToBucket(value));
+  },
+});
+
+const rangeEndPct = computed({
+  get: () => bucketToPercentage(rangeEnd.value),
+  set: (value: string) => {
+    rangeEnd.value = String(percentageToBucket(value));
+  },
+});
+
 const guardrailZeroResultMax = ref("");
 const querySetText = ref(initialQuerySet ? prettyJson(initialQuerySet) : "");
 const variants = ref<VariantDraft[]>([
@@ -654,7 +687,7 @@ onMounted(async () => {
               <span class="sl-field__label">{{ t("experiments.new.planSource") }}</span>
               <div class="sl-inline">
                 <StatusBadge
-                  :label="`${planResult.source} · ${planSourceLabel(planResult.source)}`"
+                  :label="joinWithSeparator([planResult.source, planSourceLabel(planResult.source)])"
                   :tone="planSourceTone(planResult.source)"
                 />
               </div>
@@ -665,7 +698,7 @@ onMounted(async () => {
             </div>
             <div class="sl-field">
               <span class="sl-field__label">{{ t("experiments.new.planAssignmentUnit") }}</span>
-              <span>{{ plan.assignment_unit }} · {{ unitLabel(plan.assignment_unit) }}</span>
+              <span>{{ joinWithSeparator([plan.assignment_unit, unitLabel(plan.assignment_unit)]) }}</span>
             </div>
             <div class="sl-field">
               <span class="sl-field__label">{{ t("experiments.new.planTrafficShare") }}</span>
@@ -691,7 +724,14 @@ onMounted(async () => {
               <StatusBadge
                 v-for="variant in plan.variants"
                 :key="variant.key"
-                :label="`${variant.key} · ${variant.name} · ${variant.share}%${variant.is_control ? ` · ${t('experiments.new.variantControlLabel')}` : ''}`"
+                :label="
+                  joinWithSeparator([
+                    variant.key,
+                    variant.name,
+                    `${variant.share}%`,
+                    variant.is_control ? t('experiments.new.variantControlLabel') : null,
+                  ])
+                "
                 :tone="variant.is_control ? 'info' : 'accent'"
               />
             </div>
@@ -759,24 +799,79 @@ onMounted(async () => {
           </select>
         </label>
         <AppInput
-          v-model="rangeStart"
-          type="number"
-          :label="t('experiments.new.rangeStartLabel')"
-          test-id="experiment-range-start"
-        />
-        <AppInput
-          v-model="rangeEnd"
-          type="number"
-          :label="t('experiments.new.rangeEndLabel')"
-          test-id="experiment-range-end"
-        />
-        <AppInput
           v-model="guardrailZeroResultMax"
           :label="t('experiments.new.guardrailZeroResultMaxLabel')"
           :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
           test-id="experiment-guardrail-zero-result-max"
         />
       </div>
+
+      <div class="sl-form-grid" data-test="experiment-range-percentage">
+        <AppInput
+          v-model="rangeStartPct"
+          type="number"
+          :label="t('experiments.new.rangeStartPctLabel')"
+          test-id="experiment-range-start-pct"
+        />
+        <AppInput
+          v-model="rangeEndPct"
+          type="number"
+          :label="t('experiments.new.rangeEndPctLabel')"
+          test-id="experiment-range-end-pct"
+        />
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.new.rangeStartSliderLabel") }}</span>
+          <input
+            v-model="rangeStartPct"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            class="experiment-range-slider"
+            data-test="experiment-range-start-slider"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.new.rangeEndSliderLabel") }}</span>
+          <input
+            v-model="rangeEndPct"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            class="experiment-range-slider"
+            data-test="experiment-range-end-slider"
+          />
+        </label>
+      </div>
+      <p class="sl-field__hint" data-test="experiment-range-conversion">
+        {{
+          t("experiments.new.rangeConversionHint", {
+            startPct: rangeStartPct,
+            endPct: rangeEndPct,
+            start: rangeStart,
+            end: rangeEnd,
+          })
+        }}
+      </p>
+      <details class="sl-card sl-stack experiment-range-advanced" data-test="experiment-range-advanced">
+        <summary class="sl-field__label">{{ t("experiments.new.rangeAdvancedSummary") }}</summary>
+        <span class="sl-field__hint">{{ t("experiments.new.rangeAdvancedHint") }}</span>
+        <div class="sl-form-grid">
+          <AppInput
+            v-model="rangeStart"
+            type="number"
+            :label="t('experiments.new.rangeStartLabel')"
+            test-id="experiment-range-start"
+          />
+          <AppInput
+            v-model="rangeEnd"
+            type="number"
+            :label="t('experiments.new.rangeEndLabel')"
+            test-id="experiment-range-end"
+          />
+        </div>
+      </details>
 
       <label class="sl-field">
         <span class="sl-field__label">{{ t("experimentsNewExtra.querySetImportLabel") }}</span>
@@ -789,7 +884,7 @@ onMounted(async () => {
         >
           <option value="">{{ t("experimentsNewExtra.querySetImportPlaceholder") }}</option>
           <option v-for="set in querySets" :key="set.id" :value="set.id">
-            {{ set.name }} · v{{ set.version }} ({{ set.kind }})
+            {{ joinWithSeparator([set.name, `v${set.version} (${set.kind})`]) }}
           </option>
         </select>
       </label>
@@ -1046,3 +1141,15 @@ onMounted(async () => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.experiment-range-slider {
+  width: 100%;
+}
+
+.experiment-range-advanced {
+  gap: 8px;
+  padding: 12px;
+  cursor: pointer;
+}
+</style>

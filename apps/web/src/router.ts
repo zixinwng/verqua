@@ -49,6 +49,7 @@ import AdminTokensPage from "./pages/admin/AdminTokensPage.vue";
 import AdminWebhooksPage from "./pages/admin/AdminWebhooksPage.vue";
 import AdminAuditPage from "./pages/admin/AdminAuditPage.vue";
 import AdminApprovalsPage from "./pages/admin/AdminApprovalsPage.vue";
+import AdminTelemetryPage from "./pages/admin/AdminTelemetryPage.vue";
 import AdminMembersPage from "./pages/admin/AdminMembersPage.vue";
 import AdminGatewaysPage from "./pages/admin/AdminGatewaysPage.vue";
 import ModuleDisabledPage from "./pages/ModuleDisabledPage.vue";
@@ -301,6 +302,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "admin/approvals",
           name: "admin-approvals",
           component: AdminApprovalsPage,
+          meta: { admin: true },
+        },
+        {
+          path: "admin/telemetry",
+          name: "admin-telemetry",
+          component: AdminTelemetryPage,
           meta: { admin: true },
         },
         {
