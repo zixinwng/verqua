@@ -1,25 +1,37 @@
+import { randomId } from "@verqua/platform";
+import type { AutopilotTriageTrack } from "@verqua/shared";
 import { RulesError } from "../errors.js";
 import {
   resolveRulesProject,
   rulesNow,
   rulesNowIso,
+  safeJson,
   serializeSuggestion,
   toRuleInputFromStored,
+  type AutopilotClusterContext,
+  type RuleApprovalRow,
   type RuleAutopilotRunRow,
+  type RuleReleaseRow,
   type RulesRuntime,
+  type StoredRule,
 } from "../model.js";
 import { acceptSuggestion, generateSuggestion } from "../ai/suggest.js";
 import { createReleaseDraft, requestGate } from "../releases.js";
 import { getActiveBlocklistEnvelope, getRulesetRow } from "../rulesets.js";
-import { previewRuleset } from "../sandbox.js";
 import { parseRuleInput } from "../rules/schemas.js";
 import { detectConflicts } from "../rules/conflicts.js";
 import type { RuleSource } from "../rules/compiler.js";
 import { compileRuleset } from "../rules/compiler.js";
+import { normalizePreviewQueries, previewAutopilotRules } from "./preview.js";
+import {
+  getAutopilotSettingsRaw,
+  isAutopilotMode,
+} from "./settings.js";
 import {
   createRunRow,
   finishStep,
   getRunRow,
+  initialSteps,
   isTerminalRunStatus,
   listRunRows,
   serializeRun,
@@ -41,6 +53,55 @@ export interface StartAutopilotInput {
   idempotency_key?: string;
   actor_id?: string;
   request_gate?: boolean;
+  mode?: string;
+  auto_adopt?: boolean;
+  force_rule?: boolean;
+  force_fallback?: boolean;
+  query_set_id?: string;
+}
+
+export interface AdvanceAutopilotOptions {
+  forceGate?: boolean;
+  resetFailed?: boolean;
+  stopAtAdoption?: boolean;
+  autoAdopt?: boolean;
+}
+
+export interface AutopilotDecisionContext {
+  release_status: string | null;
+  gate_verdict: string | null;
+  gate_run_id: string | null;
+  approval: {
+    status: string | null;
+    requested_at: string | null;
+    decided_at: string | null;
+    approver_id: string | null;
+    link: string;
+  } | null;
+  experiment: {
+    eligible: boolean;
+    blocked_reason: "approval_required" | "ruleset_missing" | null;
+    ruleset_version: string | null;
+    cluster_id: string | null;
+    query_set_id: string | null;
+    pipeline: { profile: string; version: string };
+    link: string | null;
+  };
+  links: {
+    releases: string;
+    clusters: string | null;
+    experiment: string | null;
+  };
+}
+
+export function classifyTriageTrack(category: unknown): AutopilotTriageTrack {
+  if (category === "ranking" || category === "recall") return "model";
+  if (category === "data" || category === "frontend") return "engineering";
+  return "rules";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function safeParseSteps(raw: string): AutopilotStep[] {
@@ -67,7 +128,7 @@ function failureStatusFor(step: string): string {
   }
 }
 
-async function resolveRulesetId(
+export async function resolveRulesetId(
   runtime: RulesRuntime,
   tenantId: string,
   projectId: string,
@@ -127,17 +188,218 @@ async function buildSourcesFromSuggestion(
   });
 }
 
+function previewQueriesForRun(
+  sourceRef: Record<string, unknown>,
+  row: RuleAutopilotRunRow,
+  fallback: string,
+): string[] {
+  const clusterContext = isRecord(sourceRef.cluster_context)
+    ? sourceRef.cluster_context
+    : null;
+  const reps = Array.isArray(clusterContext?.representative_queries)
+    ? clusterContext.representative_queries
+    : [];
+  const candidates: unknown[] = [
+    ...reps,
+    sourceRef.query,
+    row.source_query,
+    fallback,
+  ];
+  return normalizePreviewQueries(candidates, fallback || "search query", 5);
+}
+
+async function buildSnapshotForRun(
+  runtime: RulesRuntime,
+  tenantId: string,
+  row: RuleAutopilotRunRow,
+  sourceRef: Record<string, unknown>,
+  sources: RuleSource[],
+  fallbackQuery: string,
+) {
+  const clusterContext = isRecord(sourceRef.cluster_context) ? sourceRef.cluster_context : null;
+  const clusterId =
+    typeof sourceRef.cluster_id === "string" ? sourceRef.cluster_id : row.source_cluster_id;
+  void clusterContext;
+  void clusterId;
+  const queries = previewQueriesForRun(sourceRef, row, fallbackQuery);
+  const env =
+    sourceRef.env === "primary" || sourceRef.env === "staging"
+      ? (sourceRef.env as "primary" | "staging")
+      : undefined;
+  const preview = await previewAutopilotRules(runtime, {
+    rules: sources,
+    queries,
+    top_k: 10,
+    tenant_id: tenantId,
+    project_id: row.project_id,
+    ...(env ? { env } : {}),
+    now: rulesNow(runtime),
+  });
+  return {
+    schema_version: 2,
+    query: queries[0] ?? fallbackQuery,
+    top_k: 10,
+    ruleset: preview.ruleset,
+    conflicts: preview.conflicts,
+    result: preview.result,
+    before_items: preview.before_items,
+    queries: preview.queries,
+    representative_query_count: preview.queries.length,
+  };
+}
+
+function mergeTriage(
+  row: RuleAutopilotRunRow,
+  patch: Record<string, unknown>,
+): string {
+  const existing = row.triage_json ? safeJson<Record<string, unknown>>(row.triage_json, {}) : {};
+  return JSON.stringify({ ...existing, ...patch });
+}
+
+export async function enrichRun(
+  runtime: RulesRuntime,
+  tenantId: string,
+  row: RuleAutopilotRunRow,
+): Promise<AutopilotRunRecord> {
+  const record = serializeRun(row);
+  if (row.suggestion_id) {
+    const suggestionRow = await runtime.db.get<RuleAutopilotRunRow>(
+      "SELECT * FROM rule_autopilot_runs WHERE id = ? AND tenant_id = ? AND kind = 'suggestion'",
+      [row.suggestion_id, tenantId],
+    );
+    record.suggestion = suggestionRow
+      ? (serializeSuggestion(suggestionRow) as unknown as Record<string, unknown>)
+      : null;
+  }
+  const source = record.source;
+  const clusterContext = record.cluster_context ?? {};
+  const clusterId =
+    typeof source.cluster_id === "string"
+      ? source.cluster_id
+      : typeof clusterContext.cluster_id === "string"
+        ? clusterContext.cluster_id
+        : null;
+  const querySetId =
+    typeof source.query_set_id === "string"
+      ? source.query_set_id
+      : typeof clusterContext.query_set_id === "string"
+        ? clusterContext.query_set_id
+        : null;
+
+  let release: RuleReleaseRow | undefined;
+  if (row.ruleset_version) {
+    release = await runtime.db.get<RuleReleaseRow>(
+      "SELECT * FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
+      [tenantId, row.ruleset_version],
+    );
+  }
+  let approval: RuleApprovalRow | null = null;
+  if (row.ruleset_version) {
+    approval =
+      (await runtime.db.get<RuleApprovalRow>(
+        "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
+        [tenantId, row.ruleset_version],
+      )) ?? null;
+  }
+  let pipeline = { profile: "default", version: "pl-default-v1" };
+  if (row.ruleset_id) {
+    const bound = await runtime.db.get<{ slug: string; active_version: string | null }>(
+      `SELECT p.slug, p.active_version
+       FROM rule_pipeline_ruleset_bindings b
+       INNER JOIN rule_pipeline_profiles p ON p.id = b.profile_id
+       WHERE b.tenant_id = ? AND b.project_id = ? AND b.ruleset_id = ?
+         AND p.active_version IS NOT NULL
+       ORDER BY b.priority_order ASC, b.created_at ASC LIMIT 1`,
+      [tenantId, row.project_id, row.ruleset_id],
+    );
+    if (bound?.active_version) {
+      pipeline = { profile: bound.slug, version: bound.active_version };
+    }
+  }
+  const releaseStatus = release?.status ?? null;
+  const eligible = releaseStatus === "published_experiment" || releaseStatus === "active";
+  const blockedReason: "approval_required" | "ruleset_missing" | null = eligible
+    ? null
+    : row.ruleset_version
+      ? "approval_required"
+      : "ruleset_missing";
+  let experimentLink: string | null = null;
+  if (eligible && row.ruleset_version) {
+    const params = new URLSearchParams();
+    params.set("ruleset_version", row.ruleset_version);
+    params.set("pipeline_profile", pipeline.profile);
+    params.set("pipeline_version", pipeline.version);
+    if (clusterId) params.set("cluster_id", clusterId);
+    if (querySetId) params.set("query_set_id", querySetId);
+    params.set("autopilot_run_id", row.id);
+    experimentLink = `/experiments/new?${params.toString()}`;
+  }
+  const decisionContext: AutopilotDecisionContext = {
+    release_status: releaseStatus,
+    gate_verdict: release?.gate_verdict ?? null,
+    gate_run_id: row.gate_run_id ?? release?.gate_run_id ?? null,
+    approval: approval
+      ? {
+          status: approval.status,
+          requested_at: approval.requested_at,
+          decided_at: approval.decided_at,
+          approver_id: approval.approver_id,
+          link: "/rules/releases",
+        }
+      : release
+        ? {
+            status: "not_requested",
+            requested_at: null,
+            decided_at: null,
+            approver_id: null,
+            link: "/rules/releases",
+          }
+        : null,
+    experiment: {
+      eligible,
+      blocked_reason: blockedReason,
+      ruleset_version: row.ruleset_version,
+      cluster_id: clusterId,
+      query_set_id: querySetId,
+      pipeline,
+      link: experimentLink,
+    },
+    links: {
+      releases: "/rules/releases",
+      clusters: clusterId ? `/cases/clusters/${clusterId}` : null,
+      experiment: experimentLink,
+    },
+  };
+  record.decision_context = decisionContext as unknown as Record<string, unknown>;
+  return record;
+}
+
 export async function advanceAutopilotRun(
   runtime: RulesRuntime,
   tenantId: string,
   runId: string,
   actorId: string,
-  options: { forceGate?: boolean; resetFailed?: boolean } = {},
+  options: AdvanceAutopilotOptions = {},
 ): Promise<AutopilotRunRecord> {
   let row = await getRunRow(runtime, tenantId, runId);
   if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
-  if (row.status === "completed" || row.status === "cancelled") return serializeRun(row);
+  if (
+    row.status === "completed" ||
+    row.status === "cancelled" ||
+    row.status === "dismissed" ||
+    row.status === "model_brief_created" ||
+    row.status === "experiment_created"
+  ) {
+    return serializeRun(row);
+  }
   if (row.status === "waiting_gate" && !options.resetFailed) return serializeRun(row);
+  if (row.status === "gate_passed" && !options.resetFailed) return serializeRun(row);
+  if (row.status === "model_track_recommended" && !options.resetFailed) {
+    return serializeRun(row);
+  }
+  if (row.status === "awaiting_adoption" && !options.resetFailed && !options.autoAdopt) {
+    return serializeRun(row);
+  }
 
   let steps = safeParseSteps(row.steps_json);
   if (options.resetFailed) {
@@ -168,6 +430,15 @@ export async function advanceAutopilotRun(
       });
       return serializeRun(row);
     }
+    if (step.name === "adoption" && options.stopAtAdoption && !options.autoAdopt) {
+      row = await updateRunRow(runtime, tenantId, runId, {
+        status: "awaiting_adoption",
+        current_step: "adoption",
+        steps_json: JSON.stringify(steps),
+        error_json: null,
+      });
+      return serializeRun(row);
+    }
     const nowIso = rulesNowIso(runtime);
     steps = startStep(steps, step.name, nowIso);
     row = await updateRunRow(runtime, tenantId, runId, {
@@ -188,7 +459,7 @@ export async function advanceAutopilotRun(
           outputRef: row.suggestion_id,
         });
       } else if (step.name === "validating") {
-        const sourceRef = JSON.parse(row.source_ref_json) as Record<string, unknown>;
+        const sourceRef = safeJson<Record<string, unknown>>(row.source_ref_json, {});
         const clusterId =
           typeof sourceRef.cluster_id === "string" ? sourceRef.cluster_id : row.source_cluster_id;
         const sources = await buildSourcesFromSuggestion(
@@ -198,7 +469,7 @@ export async function advanceAutopilotRun(
           clusterId,
         );
         if (sources.length === 0) throw new Error("no rules to validate");
-        const blocklist = await getActiveBlocklistEnvelope(runtime, tenantId);
+        const blocklist = await getActiveBlocklistEnvelope(runtime, tenantId, row.project_id);
         const conflicts = detectConflicts(
           sources.map((source) => ({
             id: source.id,
@@ -222,7 +493,7 @@ export async function advanceAutopilotRun(
           outputRef: `${sources.length}_rules`,
         });
       } else if (step.name === "previewing") {
-        const sourceRef = JSON.parse(row.source_ref_json) as Record<string, unknown>;
+        const sourceRef = safeJson<Record<string, unknown>>(row.source_ref_json, {});
         const clusterId =
           typeof sourceRef.cluster_id === "string" ? sourceRef.cluster_id : row.source_cluster_id;
         const sources = await buildSourcesFromSuggestion(
@@ -232,24 +503,19 @@ export async function advanceAutopilotRun(
           clusterId,
         );
         if (sources.length === 0) throw new Error("no rules to preview");
-        const query =
+        const fallbackQuery =
           row.source_query ??
           (typeof sourceRef.query === "string" ? sourceRef.query : undefined) ??
           sources[0]?.match_pattern ??
           "";
-        const preview = await previewRuleset(runtime, {
-          rules: sources,
-          query,
-          top_k: 10,
-          ...(runtime.adapter ? { adapter: runtime.adapter } : {}),
-        });
-        const snapshot = {
-          query,
-          top_k: 10,
-          ruleset: preview.ruleset,
-          conflicts: preview.conflicts,
-          result: preview.result,
-        };
+        const snapshot = await buildSnapshotForRun(
+          runtime,
+          tenantId,
+          row,
+          sourceRef,
+          sources,
+          fallbackQuery,
+        );
         await updateRunRow(runtime, tenantId, runId, {
           preview_snapshot_json: JSON.stringify(snapshot),
         });
@@ -299,7 +565,7 @@ export async function advanceAutopilotRun(
           outputRef: release.ruleset_version,
         });
       } else if (step.name === "gate") {
-        const sourceRef = JSON.parse(row.source_ref_json) as Record<string, unknown>;
+        const sourceRef = safeJson<Record<string, unknown>>(row.source_ref_json, {});
         const requestGateEnabled =
           options.forceGate === true ||
           (sourceRef.request_gate !== false && row.status !== "version_created");
@@ -365,6 +631,37 @@ export async function advanceAutopilotRun(
   }
 }
 
+async function resolveClusterContext(
+  runtime: RulesRuntime,
+  tenantId: string,
+  projectId: string,
+  input: StartAutopilotInput,
+): Promise<Record<string, unknown> | null> {
+  let providerContext: AutopilotClusterContext | null = null;
+  const clusterId =
+    input.source_cluster_id ??
+    (isRecord(input.cluster_context) && typeof input.cluster_context.cluster_id === "string"
+      ? input.cluster_context.cluster_id
+      : undefined);
+  if (clusterId && runtime.autopilotPorts?.getCluster) {
+    providerContext = await runtime.autopilotPorts.getCluster(tenantId, projectId, clusterId);
+  }
+  const provided = isRecord(input.cluster_context) ? input.cluster_context : {};
+  const merged: Record<string, unknown> = {
+    ...(providerContext ? (providerContext as unknown as Record<string, unknown>) : {}),
+    ...provided,
+  };
+  if (clusterId) merged.cluster_id = clusterId;
+  if (input.query_set_id) merged.query_set_id = input.query_set_id;
+  return Object.keys(merged).length > 0 ? merged : null;
+}
+
+function isLowRiskGuardedRun(row: RuleAutopilotRunRow): boolean {
+  if (row.confidence_max < 0.7) return false;
+  const warnings = safeJson<string[]>(row.warnings_json, []);
+  return warnings.length === 0;
+}
+
 export async function startAutopilot(
   runtime: RulesRuntime,
   tenantId: string,
@@ -376,7 +673,7 @@ export async function startAutopilot(
      WHERE tenant_id = ? AND kind = 'run' AND idempotency_key = ?`,
     [tenantId, idempotencyKey],
   );
-  if (existing) return serializeRun(existing);
+  if (existing) return enrichRun(runtime, tenantId, existing);
 
   let projectKey = input.project_id;
   if (!projectKey && input.ruleset_id) {
@@ -384,22 +681,109 @@ export async function startAutopilot(
     projectKey = rs.project_id;
   }
   const project = await resolveRulesProject(runtime.db, tenantId, projectKey);
-  const rulesetId = await resolveRulesetId(runtime, tenantId, project.id, input.ruleset_id);
   const actorId = input.actor_id ?? "system";
+  const clusterContext = await resolveClusterContext(runtime, tenantId, project.id, input);
+  const rootCauseCategory =
+    clusterContext && typeof clusterContext.root_cause_category === "string"
+      ? clusterContext.root_cause_category
+      : null;
+  const originalTrack = classifyTriageTrack(rootCauseCategory);
+  const temporary =
+    input.force_rule === true && originalTrack !== "rules";
+  const effectiveTrack: AutopilotTriageTrack = temporary ? "rules" : originalTrack;
+  const querySetId =
+    input.query_set_id ??
+    (clusterContext && typeof clusterContext.query_set_id === "string"
+      ? clusterContext.query_set_id
+      : undefined);
+  let mode = input.mode;
+  if (mode === undefined) {
+    if (input.auto_adopt) {
+      mode = (await getAutopilotSettingsRaw(runtime, tenantId, project.id)).mode;
+    } else {
+      mode = "suggest";
+    }
+  }
+  if (!isAutopilotMode(mode)) {
+    throw new RulesError(
+      422,
+      "invalid_params",
+      "mode must be one of suggest, semi_auto, guarded_auto",
+    );
+  }
+  const requestGate = input.request_gate !== false;
+  const baseSource: Record<string, unknown> = {
+    request_gate: requestGate,
+    ...(clusterContext && typeof clusterContext.cluster_id === "string"
+      ? { cluster_id: clusterContext.cluster_id }
+      : input.source_cluster_id
+        ? { cluster_id: input.source_cluster_id }
+        : {}),
+    ...(input.source_case_id ? { case_id: input.source_case_id } : {}),
+    ...(input.query ? { query: input.query } : {}),
+    ...(clusterContext ? { cluster_context: clusterContext } : {}),
+    ...(querySetId ? { query_set_id: querySetId } : {}),
+    mode,
+    temporary,
+    force_rule: input.force_rule === true,
+    original_track: originalTrack,
+  };
+
+  const triageBase = {
+    track: effectiveTrack,
+    original_track: originalTrack,
+    root_cause_category: rootCauseCategory,
+    temporary,
+    decision: "pending",
+    reason:
+      effectiveTrack === "model"
+        ? "model_track_recommended"
+        : effectiveTrack === "engineering"
+          ? "engineering_track_recommended"
+          : temporary
+            ? "temporary_mitigation"
+            : "rule_track",
+  };
+
+  if (effectiveTrack !== "rules") {
+    const created = await createRunRow(runtime, {
+      tenantId,
+      projectId: project.id,
+      rulesetId: input.ruleset_id ?? null,
+      suggestionId: null,
+      sourceRef: baseSource,
+      idempotencyKey,
+      createdBy: actorId,
+      status: "model_track_recommended",
+      currentStep: "triage",
+      steps: initialSteps(),
+      triageJson: JSON.stringify(triageBase),
+    });
+    return enrichRun(runtime, tenantId, created);
+  }
+
+  const rulesetId = await resolveRulesetId(runtime, tenantId, project.id, input.ruleset_id);
   let suggestionId = input.suggestion_id ?? null;
+  let suggestionRecord: ReturnType<typeof serializeSuggestion> | null = null;
   if (!suggestionId) {
-    const suggestion = await generateSuggestion(runtime, tenantId, {
+    suggestionRecord = await generateSuggestion(runtime, tenantId, {
       project_id: project.id,
-      ...(input.source_cluster_id ? { source_cluster_id: input.source_cluster_id } : {}),
+      ...(clusterContext && typeof clusterContext.cluster_id === "string"
+        ? { source_cluster_id: clusterContext.cluster_id }
+        : input.source_cluster_id
+          ? { source_cluster_id: input.source_cluster_id }
+          : {}),
       ...(input.source_case_id ? { source_case_id: input.source_case_id } : {}),
       ...(input.query ? { query: input.query } : {}),
-      ...(input.cluster_context ? { cluster_context: input.cluster_context } : {}),
+      ...(clusterContext ? { cluster_context: clusterContext } : {}),
       ...(input.anomalies ? { anomalies: input.anomalies } : {}),
       ruleset_id: rulesetId,
       idempotency_key: `run-suggestion:${idempotencyKey}`,
       actor_id: actorId,
+      force_fallback: input.force_fallback === true || temporary,
+      temporary,
     });
-    suggestionId = suggestion.suggestion_id;
+    suggestionId = suggestionRecord.suggestion_id;
   } else {
     const suggestionRow = await runtime.db.get<RuleAutopilotRunRow>(
       "SELECT * FROM rule_autopilot_runs WHERE id = ? AND tenant_id = ? AND kind = 'suggestion'",
@@ -415,14 +799,14 @@ export async function startAutopilot(
         "Suggestion belongs to another project",
       );
     }
+    suggestionRecord = serializeSuggestion(suggestionRow);
   }
   const sourceRef: Record<string, unknown> = {
-    request_gate: input.request_gate !== false,
-    ...(input.source_cluster_id ? { cluster_id: input.source_cluster_id } : {}),
-    ...(input.source_case_id ? { case_id: input.source_case_id } : {}),
-    ...(input.query ? { query: input.query } : {}),
+    ...baseSource,
+    ruleset_id: rulesetId,
+    suggestion_id: suggestionId,
   };
-  await createRunRow(runtime, {
+  const created = await createRunRow(runtime, {
     tenantId,
     projectId: project.id,
     rulesetId,
@@ -430,15 +814,21 @@ export async function startAutopilot(
     sourceRef,
     idempotencyKey,
     createdBy: actorId,
+    status: "queued",
+    currentStep: "queued",
+    steps: initialSteps(),
+    triageJson: JSON.stringify(triageBase),
+    provider: suggestionRecord?.provider ?? "none",
+    model: suggestionRecord?.model ?? "none",
+    confidenceMax: suggestionRecord?.confidence_max ?? 0,
   });
-  const created = await runtime.db.get<RuleAutopilotRunRow>(
-    `SELECT * FROM rule_autopilot_runs
-     WHERE tenant_id = ? AND kind = 'run' AND idempotency_key = ?`,
-    [tenantId, idempotencyKey],
-  );
-  return advanceAutopilotRun(runtime, tenantId, created!.id, actorId, {
-    forceGate: input.request_gate !== false,
+  await advanceAutopilotRun(runtime, tenantId, created.id, actorId, {
+    stopAtAdoption: mode === "suggest",
+    autoAdopt: mode !== "suggest",
+    forceGate: mode !== "suggest" && requestGate,
   });
+  const latest = await getRunRow(runtime, tenantId, created.id);
+  return enrichRun(runtime, tenantId, latest!);
 }
 
 export async function resumeAutopilot(
@@ -450,22 +840,33 @@ export async function resumeAutopilot(
 ): Promise<AutopilotRunRecord> {
   const row = await getRunRow(runtime, tenantId, runId);
   if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
-  if (row.status === "waiting_gate") return serializeRun(row);
-  if (row.status === "completed") return serializeRun(row);
+  if (row.status === "waiting_gate") return enrichRun(runtime, tenantId, row);
+  if (row.status === "completed") return enrichRun(runtime, tenantId, row);
   if (row.status === "cancelled") {
     throw new RulesError(409, "run_cancelled", "Cannot resume a cancelled run");
   }
-  const source = JSON.parse(row.source_ref_json) as Record<string, unknown>;
+  if (
+    row.status === "awaiting_adoption" ||
+    row.status === "gate_passed" ||
+    row.status === "model_track_recommended"
+  ) {
+    return enrichRun(runtime, tenantId, row);
+  }
+  const source = safeJson<Record<string, unknown>>(row.source_ref_json, {});
   const updatedSource = { ...source, request_gate: options.forceGate === false ? false : true };
   await updateRunRow(runtime, tenantId, runId, {
     source_ref_json: JSON.stringify(updatedSource),
     status: "queued",
     error_json: null,
   });
-  return advanceAutopilotRun(runtime, tenantId, runId, actorId, {
+  await advanceAutopilotRun(runtime, tenantId, runId, actorId, {
     resetFailed: true,
+    stopAtAdoption: false,
+    autoAdopt: true,
     forceGate: options.forceGate === true || updatedSource.request_gate === true,
   });
+  const latest = await getRunRow(runtime, tenantId, runId);
+  return enrichRun(runtime, tenantId, latest!);
 }
 
 export async function getAutopilotRun(
@@ -475,7 +876,7 @@ export async function getAutopilotRun(
 ): Promise<AutopilotRunRecord> {
   const row = await getRunRow(runtime, tenantId, runId);
   if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
-  return serializeRun(row);
+  return enrichRun(runtime, tenantId, row);
 }
 
 export async function listAutopilotRuns(
@@ -484,7 +885,7 @@ export async function listAutopilotRuns(
   filters: { project_id?: string; ruleset_id?: string; status?: string; limit?: number } = {},
 ): Promise<AutopilotRunRecord[]> {
   const rows = await listRunRows(runtime, tenantId, filters);
-  return rows.map(serializeRun);
+  return Promise.all(rows.map((row) => enrichRun(runtime, tenantId, row)));
 }
 
 export async function cancelAutopilotRun(
@@ -494,12 +895,467 @@ export async function cancelAutopilotRun(
 ): Promise<AutopilotRunRecord> {
   const row = await getRunRow(runtime, tenantId, runId);
   if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
-  if (isTerminalRunStatus(row.status)) return serializeRun(row);
+  if (isTerminalRunStatus(row.status)) return enrichRun(runtime, tenantId, row);
   const updated = await updateRunRow(runtime, tenantId, runId, {
     status: "cancelled",
     current_step: "cancelled",
   });
-  return serializeRun(updated);
+  return enrichRun(runtime, tenantId, updated);
+}
+
+export interface AdoptAutopilotInput {
+  ruleset_id?: string;
+  accepted_indexes?: number[];
+  request_gate?: boolean;
+  actor_id?: string;
+}
+
+export async function adoptAutopilotRun(
+  runtime: RulesRuntime,
+  tenantId: string,
+  runId: string,
+  input: AdoptAutopilotInput = {},
+): Promise<AutopilotRunRecord> {
+  const row = await getRunRow(runtime, tenantId, runId);
+  if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
+  if (
+    row.status === "waiting_gate" ||
+    row.status === "version_created" ||
+    row.status === "gate_passed" ||
+    row.status === "experiment_created" ||
+    row.status === "completed"
+  ) {
+    return enrichRun(runtime, tenantId, row);
+  }
+  if (row.status !== "awaiting_adoption") {
+    throw new RulesError(
+      409,
+      "invalid_transition",
+      `Run must be awaiting_adoption (current: ${row.status})`,
+    );
+  }
+  if (!row.suggestion_id) {
+    throw new RulesError(409, "suggestion_missing", "Run has no linked suggestion");
+  }
+  const suggestionRow = await runtime.db.get<RuleAutopilotRunRow>(
+    "SELECT * FROM rule_autopilot_runs WHERE id = ? AND tenant_id = ? AND kind = 'suggestion'",
+    [row.suggestion_id, tenantId],
+  );
+  if (!suggestionRow) throw new RulesError(404, "suggestion_not_found", "Suggestion not found");
+  const suggestion = serializeSuggestion(suggestionRow);
+  const rulesetId = input.ruleset_id ?? row.ruleset_id ?? suggestion.ruleset_id ?? undefined;
+  const resolvedRulesetId = await resolveRulesetId(
+    runtime,
+    tenantId,
+    row.project_id,
+    rulesetId,
+  );
+  const actorId = input.actor_id ?? "system";
+  await acceptSuggestion(runtime, tenantId, row.suggestion_id, {
+    ruleset_id: resolvedRulesetId,
+    ...(input.accepted_indexes && input.accepted_indexes.length > 0
+      ? { accepted_indexes: input.accepted_indexes }
+      : {}),
+    actor_id: actorId,
+  });
+  const source = safeJson<Record<string, unknown>>(row.source_ref_json, {});
+  const requestGate = input.request_gate !== false;
+  const now = rulesNowIso(runtime);
+  await updateRunRow(runtime, tenantId, runId, {
+    ruleset_id: resolvedRulesetId,
+    source_ref_json: JSON.stringify({
+      ...source,
+      ruleset_id: resolvedRulesetId,
+      request_gate: requestGate,
+    }),
+    status: "queued",
+    error_json: null,
+    triage_json: mergeTriage(row, {
+      decision: requestGate ? "adopt_auto_gate" : "adopt",
+      decided_by: actorId,
+      decided_at: now,
+    }),
+  });
+  await advanceAutopilotRun(runtime, tenantId, runId, actorId, {
+    resetFailed: true,
+    stopAtAdoption: false,
+    autoAdopt: true,
+    forceGate: requestGate,
+  });
+  const latest = await getRunRow(runtime, tenantId, runId);
+  return enrichRun(runtime, tenantId, latest!);
+}
+
+export interface TuneRulePatch {
+  index: number;
+  enabled?: boolean;
+  priority?: number;
+  match?: { mode?: string; pattern?: string };
+  payload?: Record<string, unknown>;
+}
+
+export async function tuneAutopilotRun(
+  runtime: RulesRuntime,
+  tenantId: string,
+  runId: string,
+  input: { rules: TuneRulePatch[]; actor_id?: string },
+): Promise<AutopilotRunRecord> {
+  const row = await getRunRow(runtime, tenantId, runId);
+  if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
+  if (row.status !== "awaiting_adoption") {
+    throw new RulesError(
+      409,
+      "invalid_transition",
+      `Run must be awaiting_adoption (current: ${row.status})`,
+    );
+  }
+  if (!row.suggestion_id) {
+    throw new RulesError(409, "suggestion_missing", "Run has no linked suggestion");
+  }
+  if (!Array.isArray(input.rules)) {
+    throw new RulesError(422, "invalid_params", "rules must be an array");
+  }
+  const suggestionRow = await runtime.db.get<RuleAutopilotRunRow>(
+    "SELECT * FROM rule_autopilot_runs WHERE id = ? AND tenant_id = ? AND kind = 'suggestion'",
+    [row.suggestion_id, tenantId],
+  );
+  if (!suggestionRow) throw new RulesError(404, "suggestion_not_found", "Suggestion not found");
+  const suggestion = serializeSuggestion(suggestionRow);
+  const byIndex = new Map(suggestion.rules.map((rule) => [rule.index, rule]));
+  const patchByIndex = new Map<number, TuneRulePatch>();
+  for (const patch of input.rules) {
+    if (!isRecord(patch) || typeof patch.index !== "number" || !byIndex.has(patch.index)) {
+      throw new RulesError(422, "invalid_params", "tune references an unknown rule index");
+    }
+    patchByIndex.set(patch.index, patch);
+  }
+  const tuned: StoredRule[] = [];
+  for (const existing of suggestion.rules) {
+    const patch = patchByIndex.get(existing.index);
+    if (patch?.enabled === false) continue;
+    const mergedStored: StoredRule = patch
+      ? {
+          ...existing,
+          priority:
+            typeof patch.priority === "number" && Number.isFinite(patch.priority)
+              ? patch.priority
+              : existing.priority,
+          match: {
+            mode:
+              patch.match && typeof patch.match.mode === "string"
+                ? (patch.match.mode as StoredRule["match"]["mode"])
+                : existing.match.mode,
+            pattern:
+              patch.match && typeof patch.match.pattern === "string"
+                ? patch.match.pattern
+                : existing.match.pattern,
+          },
+          payload: patch.payload ? patch.payload : existing.payload,
+        }
+      : existing;
+    let parsed;
+    try {
+      parsed = parseRuleInput(
+        toRuleInputFromStored(mergedStored, suggestion.source_cluster_id),
+      );
+    } catch (error) {
+      throw new RulesError(
+        422,
+        "invalid_params",
+        error instanceof Error ? error.message : "invalid rule",
+      );
+    }
+    tuned.push({
+      ...mergedStored,
+      index: tuned.length,
+      type: parsed.type,
+      match: parsed.match,
+      priority: parsed.priority,
+      payload: parsed.payload as StoredRule["payload"],
+    });
+  }
+  if (tuned.length === 0) {
+    throw new RulesError(422, "invalid_params", "At least one enabled rule is required");
+  }
+  const sourceRef = safeJson<Record<string, unknown>>(row.source_ref_json, {});
+  const clusterId =
+    typeof sourceRef.cluster_id === "string" ? sourceRef.cluster_id : row.source_cluster_id;
+  const sources: RuleSource[] = tuned.map((rule) => {
+    const parsed = parseRuleInput(toRuleInputFromStored(rule, clusterId));
+    return {
+      id: `rul_${rule.index}_${rule.type}`,
+      type: parsed.type,
+      match_mode: parsed.match.mode,
+      match_pattern: parsed.match.pattern,
+      priority: parsed.priority,
+      payload: parsed.payload,
+      starts_at: parsed.starts_at,
+      expires_at: parsed.expires_at,
+      enabled: parsed.enabled,
+    };
+  });
+  const blocklist = await getActiveBlocklistEnvelope(runtime, tenantId, row.project_id);
+  const conflicts = detectConflicts(
+    sources.map((source) => ({
+      id: source.id,
+      type: source.type,
+      match_mode: source.match_mode,
+      match_pattern: source.match_pattern,
+      priority: source.priority,
+      payload: source.payload,
+      starts_at: source.starts_at,
+      expires_at: source.expires_at,
+      enabled: source.enabled,
+    })),
+    { now: rulesNow(runtime), blocklist },
+  );
+  if (conflicts.blocking.length > 0) {
+    throw new RulesError(
+      409,
+      "blocking_conflicts",
+      "Tuned rules introduce blocking conflicts",
+      conflicts,
+    );
+  }
+  const now = rulesNowIso(runtime);
+  await runtime.db.run(
+    `UPDATE rule_autopilot_runs SET rules_json = ?, updated_at = ?
+     WHERE id = ? AND tenant_id = ? AND kind = 'suggestion'`,
+    [JSON.stringify(tuned), now, row.suggestion_id, tenantId],
+  );
+  const fallbackQuery =
+    row.source_query ??
+    (typeof sourceRef.query === "string" ? sourceRef.query : undefined) ??
+    sources[0]?.match_pattern ??
+    "";
+  const snapshot = await buildSnapshotForRun(
+    runtime,
+    tenantId,
+    row,
+    sourceRef,
+    sources,
+    fallbackQuery,
+  );
+  const updated = await updateRunRow(runtime, tenantId, runId, {
+    preview_snapshot_json: JSON.stringify(snapshot),
+    triage_json: mergeTriage(row, {
+      decision: "tune",
+      decided_by: input.actor_id ?? "system",
+      decided_at: now,
+    }),
+  });
+  return enrichRun(runtime, tenantId, updated);
+}
+
+export async function dismissAutopilotRun(
+  runtime: RulesRuntime,
+  tenantId: string,
+  runId: string,
+  input: { reason?: string; actor_id?: string },
+): Promise<AutopilotRunRecord> {
+  const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+  if (!reason) {
+    throw new RulesError(422, "invalid_params", "A dismissal reason is required");
+  }
+  const row = await getRunRow(runtime, tenantId, runId);
+  if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
+  if (row.status === "dismissed") return enrichRun(runtime, tenantId, row);
+  if (
+    ![
+      "awaiting_adoption",
+      "gate_passed",
+      "model_track_recommended",
+    ].includes(row.status)
+  ) {
+    throw new RulesError(
+      409,
+      "invalid_transition",
+      `Run cannot be dismissed from ${row.status}`,
+    );
+  }
+  const now = rulesNowIso(runtime);
+  const updated = await updateRunRow(runtime, tenantId, runId, {
+    status: "dismissed",
+    current_step: "dismissed",
+    triage_json: mergeTriage(row, {
+      decision: "dismissed",
+      decision_note: reason,
+      decided_by: input.actor_id ?? "system",
+      decided_at: now,
+    }),
+  });
+  if (row.suggestion_id) {
+    await runtime.db.run(
+      `UPDATE rule_autopilot_runs SET status = 'dismissed', updated_at = ?
+       WHERE id = ? AND tenant_id = ? AND kind = 'suggestion'
+         AND status NOT IN ('accepted', 'dismissed', 'failed')`,
+      [now, row.suggestion_id, tenantId],
+    );
+  }
+  return enrichRun(runtime, tenantId, updated);
+}
+
+interface ReleaseRowLike extends RuleReleaseRow {}
+
+async function ensureReleaseApproval(
+  runtime: RulesRuntime,
+  tenantId: string,
+  release: ReleaseRowLike,
+  actorId: string,
+): Promise<RuleApprovalRow> {
+  const now = rulesNowIso(runtime);
+  if (release.status === "draft" || release.status === "pending_gate") {
+    await runtime.db.run(
+      `UPDATE rule_releases
+       SET status = 'pending_approval',
+           approval_requested_by = COALESCE(approval_requested_by, ?)
+       WHERE tenant_id = ? AND ruleset_version = ?`,
+      [actorId, tenantId, release.ruleset_version],
+    );
+  }
+  let approval = await runtime.db.get<RuleApprovalRow>(
+    "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
+    [tenantId, release.ruleset_version],
+  );
+  if (!approval) {
+    const id = randomId("apr");
+    await runtime.db.run(
+      `INSERT INTO rule_approvals (
+         id, tenant_id, project_id, ruleset_id, ruleset_version, status, requested_by,
+         requested_at, approver_id, decided_at, comment
+       ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL, NULL, NULL)`,
+      [
+        id,
+        tenantId,
+        release.project_id,
+        release.ruleset_id,
+        release.ruleset_version,
+        release.approval_requested_by ?? actorId,
+        now,
+      ],
+    );
+    approval = await runtime.db.get<RuleApprovalRow>(
+      "SELECT * FROM rule_approvals WHERE id = ?",
+      [id],
+    );
+  }
+  return approval!;
+}
+
+export async function submitAutopilotApproval(
+  runtime: RulesRuntime,
+  tenantId: string,
+  runId: string,
+  input: { actor_id?: string } = {},
+): Promise<{
+  run: AutopilotRunRecord;
+  release: {
+    ruleset_version: string;
+    status: string;
+    gate_verdict: string | null;
+    gate_run_id: string | null;
+  } | null;
+  approval: RuleApprovalRow | null;
+  links: { releases: string };
+}> {
+  const row = await getRunRow(runtime, tenantId, runId);
+  if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
+  if (row.status !== "gate_passed") {
+    throw new RulesError(
+      409,
+      "invalid_transition",
+      `Run must be gate_passed (current: ${row.status})`,
+    );
+  }
+  if (!row.ruleset_version) {
+    throw new RulesError(409, "version_missing", "Run has no ruleset version");
+  }
+  const release = await runtime.db.get<ReleaseRowLike>(
+    "SELECT * FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
+    [tenantId, row.ruleset_version],
+  );
+  if (!release) throw new RulesError(404, "release_not_found", "Release not found");
+  const actorId = input.actor_id ?? "system";
+  const approval = await ensureReleaseApproval(runtime, tenantId, release, actorId);
+  const now = rulesNowIso(runtime);
+  const existingTriage = row.triage_json
+    ? safeJson<Record<string, unknown>>(row.triage_json, {})
+    : {};
+  const updatedRow = await updateRunRow(runtime, tenantId, runId, {
+    triage_json: JSON.stringify({
+      ...existingTriage,
+      decision: "submit_approval",
+      approval_submitted_at:
+        existingTriage.approval_submitted_at ?? now,
+      approval_submitted_by:
+        existingTriage.approval_submitted_by ?? actorId,
+    }),
+  });
+  const latestRelease = await runtime.db.get<ReleaseRowLike>(
+    "SELECT * FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
+    [tenantId, row.ruleset_version],
+  );
+  return {
+    run: await enrichRun(runtime, tenantId, updatedRow),
+    release: latestRelease
+      ? {
+          ruleset_version: latestRelease.ruleset_version,
+          status: latestRelease.status,
+          gate_verdict: latestRelease.gate_verdict,
+          gate_run_id: latestRelease.gate_run_id,
+        }
+      : null,
+    approval,
+    links: { releases: "/rules/releases" },
+  };
+}
+
+export async function linkAutopilotExperiment(
+  runtime: RulesRuntime,
+  tenantId: string,
+  runId: string,
+  input: { experiment_id?: string; project_id?: string; actor_id?: string },
+): Promise<AutopilotRunRecord> {
+  const experimentId =
+    typeof input.experiment_id === "string" ? input.experiment_id.trim() : "";
+  if (!experimentId) {
+    throw new RulesError(422, "invalid_params", "experiment_id is required");
+  }
+  const row = await getRunRow(runtime, tenantId, runId);
+  if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
+  if (input.project_id && input.project_id !== row.project_id) {
+    throw new RulesError(
+      400,
+      "cross_project_operation_forbidden",
+      "Experiment project must match run project",
+    );
+  }
+  if (row.experiment_id === experimentId && row.status === "experiment_created") {
+    return enrichRun(runtime, tenantId, row);
+  }
+  if (runtime.autopilotPorts?.validateExperiment) {
+    const valid = await runtime.autopilotPorts.validateExperiment(
+      tenantId,
+      row.project_id,
+      experimentId,
+    );
+    if (!valid) {
+      throw new RulesError(404, "experiment_not_found", "Experiment not found");
+    }
+  }
+  const now = rulesNowIso(runtime);
+  const updated = await updateRunRow(runtime, tenantId, runId, {
+    experiment_id: experimentId,
+    status: "experiment_created",
+    current_step: "experiment",
+    triage_json: mergeTriage(row, {
+      decision: "experiment_created",
+      experiment_linked_at: now,
+      decided_by: input.actor_id ?? "system",
+      decided_at: now,
+    }),
+  });
+  return enrichRun(runtime, tenantId, updated);
 }
 
 export async function applyGateToAutopilotRuns(
@@ -522,11 +1378,26 @@ export async function applyGateToAutopilotRuns(
     let steps = safeParseSteps(row.steps_json);
     if (verdict === "pass") {
       steps = finishStep(steps, "gate", "succeeded", now, { outputRef: gateRunId });
+      const source = safeJson<Record<string, unknown>>(row.source_ref_json, {});
+      const guardedAuto = source.mode === "guarded_auto";
+      const triagePatch =
+        guardedAuto && isLowRiskGuardedRun(row)
+          ? {
+              decision: "submit_approval",
+              approval_submitted_at: now,
+              approval_submitted_by: "autopilot",
+              approval_mode: "guarded_auto_low_risk",
+            }
+          : {};
       await updateRunRow(runtime, tenantId, row.id, {
-        status: "completed",
-        current_step: "completed",
+        status: "gate_passed",
+        current_step: "gate",
         steps_json: JSON.stringify(steps),
         gate_run_id: gateRunId,
+        error_json: null,
+        ...(Object.keys(triagePatch).length > 0
+          ? { triage_json: mergeTriage(row, triagePatch) }
+          : {}),
       });
     } else if (verdict === "fail") {
       steps = finishStep(steps, "gate", "failed", now, {

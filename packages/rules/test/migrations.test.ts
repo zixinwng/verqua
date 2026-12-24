@@ -87,7 +87,7 @@ describe("rules dual-dialect schema and migrations", () => {
     expect(splitRulesStatements(RULES_SQLITE_SQL).length).toBeGreaterThan(12);
   });
 
-  it("defines exactly the nine rule_ tables in both dialects", () => {
+  it("defines exactly the ten rule_ tables in both dialects", () => {
     const expected = [
       "rule_sets",
       "rule_items",
@@ -95,6 +95,7 @@ describe("rules dual-dialect schema and migrations", () => {
       "rule_blocklist_entries",
       "rule_approvals",
       "rule_autopilot_runs",
+      "rule_autopilot_settings",
       "rule_pipeline_profiles",
       "rule_pipeline_versions",
       "rule_pipeline_ruleset_bindings",
@@ -140,6 +141,7 @@ describe("rules dual-dialect schema and migrations", () => {
         "rule_blocklist_entries",
         "rule_approvals",
         "rule_autopilot_runs",
+        "rule_autopilot_settings",
       ]),
     );
     await db.close();

@@ -3,6 +3,7 @@ export class ExperimentError extends Error {
     public readonly status: number,
     public readonly code: string,
     message?: string,
+    public readonly details?: unknown,
   ) {
     super(message ?? code);
     this.name = "ExperimentError";

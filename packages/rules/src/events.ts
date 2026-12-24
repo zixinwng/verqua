@@ -5,7 +5,7 @@ import {
   applyGateCompleted,
 } from "./releases.js";
 import { applyExperimentConcludedToPipeline } from "./pipelines.js";
-import { applyGateToAutopilotRuns } from "./autopilot/pipeline.js";
+import { applyGateToAutopilotRuns, startAutopilot } from "./autopilot/pipeline.js";
 import { isRecord, type RulesRuntime } from "./model.js";
 
 function firstRepresentativeCaseId(payload: Record<string, unknown>): string | undefined {
@@ -59,7 +59,8 @@ export async function handleClusterHandoff(
     ...(typeof payload.recommendation === "string" ? [payload.recommendation] : []),
     ...(typeof payload.root_cause_summary === "string" ? [payload.root_cause_summary] : []),
   ];
-  await generateSuggestion(runtime, event.tenantId, {
+  const suggestion = await generateSuggestion(runtime, event.tenantId, {
+    ...(event.projectId ? { project_id: event.projectId } : {}),
     source_cluster_id: clusterId,
     ...(caseId ? { source_case_id: caseId } : {}),
     ...(query ? { query } : {}),
@@ -68,13 +69,37 @@ export async function handleClusterHandoff(
     idempotency_key: `handoff:${clusterId}:${event.id}`,
     actor_id: typeof payload.triggered_by === "string" ? payload.triggered_by : "system",
   });
+  try {
+    await startAutopilot(runtime, event.tenantId, {
+      ...(event.projectId ? { project_id: event.projectId } : {}),
+      suggestion_id: suggestion.suggestion_id,
+      source_cluster_id: clusterId,
+      ...(caseId ? { source_case_id: caseId } : {}),
+      ...(query ? { query } : {}),
+      cluster_context: payload,
+      mode: "suggest",
+      idempotency_key: `handoff-run:${clusterId}:${event.id}`,
+      actor_id: typeof payload.triggered_by === "string" ? payload.triggered_by : "system",
+    });
+  } catch {
+    // Handoff still leaves the suggestion reviewable if run creation fails.
+  }
 }
 
 export async function handleEvalGateCompleted(
   runtime: RulesRuntime,
   event: VerquaEventEnvelope<unknown>,
-): Promise<void> {
-  if (!isRecord(event.payload)) return;
+): Promise<{
+  release: ReturnType<typeof applyGateCompleted> extends Promise<infer T>
+    ? T extends { release: infer R }
+      ? R
+      : never
+    : never;
+  verdict: string | null;
+  auto_admitted?: boolean;
+  event_id?: string;
+}> {
+  if (!isRecord(event.payload)) return { release: null, verdict: null };
   const result = await applyGateCompleted(runtime, event);
   const version =
     result.release?.ruleset_version ??
@@ -95,6 +120,7 @@ export async function handleEvalGateCompleted(
       gateRunId,
     );
   }
+  return result;
 }
 
 export async function handleExperimentConcludedEvent(

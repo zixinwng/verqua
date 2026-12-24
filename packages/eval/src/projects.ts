@@ -1,6 +1,14 @@
 import { randomId, resolveTenantProject, type PlatformDatabase, type ProjectRow } from "@verqua/platform";
 import { EvalError } from "./errors.js";
 import {
+  MAX_LLM_PROMPT_CHARS,
+  MAX_SCORING_GUIDELINES_CHARS,
+  parseJudgeConfig,
+  promptFingerprint,
+  type EvalJudgeConfig,
+  type EvalLockedPrompt,
+} from "./judge-prompt.js";
+import {
   DEFAULT_SYMPTOM_TAGS_CONFIG,
   parseSymptomTagsConfig,
   validateSymptomTagsConfig,
@@ -71,6 +79,7 @@ export interface EvalProjectConfigRow {
   qc_ratio: number;
   qc_config: string;
   symptom_tags_config: string;
+  judge_config?: string;
   created_at: string;
   updated_at: string;
 }
@@ -84,6 +93,10 @@ export interface EvalProject {
   qc_ratio: number;
   qc_config: EvalQcConfig;
   symptom_tags_config: SymptomTagsConfig;
+  scoring_guidelines: string;
+  llm_prompt: string;
+  prompt_version: string;
+  locked_prompt: EvalLockedPrompt | null;
   created_at: string;
   updated_at: string;
 }
@@ -111,6 +124,9 @@ export interface UpdateProjectInput {
   qcRatio?: number;
   qcConfig?: Partial<EvalQcConfig>;
   symptomTagsConfig?: unknown;
+  scoringGuidelines?: unknown;
+  llmPrompt?: unknown;
+  judgeConfig?: Partial<{ locked_prompt: EvalLockedPrompt | null }>;
   now?: Date;
 }
 
@@ -143,17 +159,30 @@ export function serializeProject(
   const fingerprint_fields = Array.isArray(fields)
     ? fields.filter((value): value is string => typeof value === "string")
     : [];
+  const gradingLevels = config?.grading_levels ?? 4;
+  const symptomTags = config
+    ? parseSymptomTagsConfig(config.symptom_tags_config)
+    : DEFAULT_SYMPTOM_TAGS_CONFIG;
+  const judge = parseJudgeConfig(config?.judge_config);
+  const fingerprint = promptFingerprint({
+    grading_levels: gradingLevels,
+    scoring_guidelines: judge.scoring_guidelines,
+    llm_prompt: judge.llm_prompt,
+    symptom_tags_config: symptomTags,
+  });
   return {
     id: project.id,
     tenant_id: project.tenant_id,
     name: project.name,
-    grading_levels: config?.grading_levels ?? 4,
+    grading_levels: gradingLevels,
     fingerprint_fields,
     qc_ratio: config?.qc_ratio ?? 0.1,
     qc_config: parseQcConfig(config?.qc_config),
-    symptom_tags_config: config
-      ? parseSymptomTagsConfig(config.symptom_tags_config)
-      : DEFAULT_SYMPTOM_TAGS_CONFIG,
+    symptom_tags_config: symptomTags,
+    scoring_guidelines: judge.scoring_guidelines,
+    llm_prompt: judge.llm_prompt,
+    prompt_version: fingerprint.promptVersion,
+    locked_prompt: judge.locked_prompt,
     created_at: config?.created_at ?? project.created_at,
     updated_at: config?.updated_at ?? project.updated_at,
   };
@@ -220,7 +249,7 @@ async function ensureEvalConfigRow(
   at: string,
 ): Promise<EvalProjectConfigRow> {
   const existing = await db.get<EvalProjectConfigRow>(
-    `SELECT id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, created_at, updated_at
+    `SELECT id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, judge_config, created_at, updated_at
      FROM eval_project_configs WHERE tenant_id = ? AND project_id = ?`,
     [tenantId, projectId],
   );
@@ -234,13 +263,14 @@ async function ensureEvalConfigRow(
     qc_ratio: 0.1,
     qc_config: JSON.stringify(DEFAULT_QC_CONFIG),
     symptom_tags_config: JSON.stringify(DEFAULT_SYMPTOM_TAGS_CONFIG),
+    judge_config: JSON.stringify({ scoring_guidelines: "", llm_prompt: "", locked_prompt: null }),
     created_at: at,
     updated_at: at,
   };
   await db.run(
     `INSERT INTO eval_project_configs
-      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, judge_config, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.tenant_id,
@@ -250,6 +280,7 @@ async function ensureEvalConfigRow(
       row.qc_ratio,
       row.qc_config,
       row.symptom_tags_config,
+      row.judge_config ?? "{}",
       row.created_at,
       row.updated_at,
     ],
@@ -284,7 +315,7 @@ export async function createProject(
   }
 
   const existingCfg = await db.get<EvalProjectConfigRow>(
-    `SELECT id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, created_at, updated_at
+    `SELECT id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, judge_config, created_at, updated_at
      FROM eval_project_configs WHERE tenant_id = ? AND project_id = ?`,
     [input.tenantId, platformProject.id],
   );
@@ -303,6 +334,7 @@ export async function createProject(
       qc_ratio: qcRatio,
       qc_config: qcConfigJson,
       symptom_tags_config: symptomTagsJson,
+      judge_config: existingCfg.judge_config ?? "{}",
       updated_at: now,
     };
     await db.run(
@@ -321,13 +353,14 @@ export async function createProject(
       qc_ratio: qcRatio,
       qc_config: qcConfigJson,
       symptom_tags_config: symptomTagsJson,
+      judge_config: JSON.stringify({ scoring_guidelines: "", llm_prompt: "", locked_prompt: null }),
       created_at: now,
       updated_at: now,
     };
     await db.run(
       `INSERT INTO eval_project_configs
-        (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, tenant_id, project_id, grading_levels, fingerprint_fields, qc_ratio, qc_config, symptom_tags_config, judge_config, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         cfgRow.id,
         cfgRow.tenant_id,
@@ -337,6 +370,7 @@ export async function createProject(
         cfgRow.qc_ratio,
         cfgRow.qc_config,
         cfgRow.symptom_tags_config,
+        cfgRow.judge_config ?? "{}",
         cfgRow.created_at,
         cfgRow.updated_at,
       ],
@@ -388,6 +422,44 @@ export async function updateProject(
   );
   if (!validatedTags.ok) return validatedTags;
 
+  const existingJudge = parseJudgeConfig(existingRow.judge_config);
+  let nextScoringGuidelines = existingJudge.scoring_guidelines;
+  let nextLlmPrompt = existingJudge.llm_prompt;
+  if (patch.scoringGuidelines !== undefined) {
+    if (
+      typeof patch.scoringGuidelines !== "string" ||
+      patch.scoringGuidelines.length > MAX_SCORING_GUIDELINES_CHARS
+    ) {
+      return {
+        ok: false,
+        error: "invalid_request",
+        detail: `scoring_guidelines must be a string up to ${MAX_SCORING_GUIDELINES_CHARS} characters`,
+      };
+    }
+    nextScoringGuidelines = patch.scoringGuidelines;
+  }
+  if (patch.llmPrompt !== undefined) {
+    if (
+      typeof patch.llmPrompt !== "string" ||
+      patch.llmPrompt.length > MAX_LLM_PROMPT_CHARS
+    ) {
+      return {
+        ok: false,
+        error: "invalid_request",
+        detail: `llm_prompt must be a string up to ${MAX_LLM_PROMPT_CHARS} characters`,
+      };
+    }
+    nextLlmPrompt = patch.llmPrompt;
+  }
+  const nextJudge: EvalJudgeConfig = {
+    scoring_guidelines: nextScoringGuidelines,
+    llm_prompt: nextLlmPrompt,
+    locked_prompt:
+      patch.judgeConfig?.locked_prompt !== undefined
+        ? patch.judgeConfig.locked_prompt
+        : existingJudge.locked_prompt,
+  };
+
   const mergedQcConfig =
     patch.qcConfig !== undefined
       ? parseQcConfig({ ...existing.qc_config, ...patch.qcConfig })
@@ -403,11 +475,12 @@ export async function updateProject(
     qc_ratio: patch.qcRatio ?? existingRow.qc_ratio,
     qc_config: JSON.stringify(mergedQcConfig),
     symptom_tags_config: JSON.stringify(validatedTags.config),
+    judge_config: JSON.stringify(nextJudge),
     updated_at: now,
   };
   await db.run(
     `UPDATE eval_project_configs
-     SET grading_levels = ?, fingerprint_fields = ?, qc_ratio = ?, qc_config = ?, symptom_tags_config = ?, updated_at = ?
+     SET grading_levels = ?, fingerprint_fields = ?, qc_ratio = ?, qc_config = ?, symptom_tags_config = ?, judge_config = ?, updated_at = ?
      WHERE id = ? AND tenant_id = ?`,
     [
       updatedCfg.grading_levels,
@@ -415,6 +488,7 @@ export async function updateProject(
       updatedCfg.qc_ratio,
       updatedCfg.qc_config,
       updatedCfg.symptom_tags_config,
+      updatedCfg.judge_config ?? "{}",
       updatedCfg.updated_at,
       existingRow.id,
       tenantId,

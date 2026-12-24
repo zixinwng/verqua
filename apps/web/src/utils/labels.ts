@@ -10,6 +10,8 @@ const LABEL_MAP: Record<string, string> = {
   inactive: "未生效",
   archived: "已归档",
   open: "待处理",
+  acknowledged: "已确认",
+  resolved: "已处理",
   triaging: "分诊中",
   attributed: "已归因",
   fixing: "修复中",
@@ -68,6 +70,9 @@ const LABEL_MAP: Record<string, string> = {
 
   // Alert Types
   zero_result_guardrail: "零结果护栏告警",
+  p95_latency_guardrail: "P95 延迟护栏告警",
+  ctr_drop_guardrail: "CTR 跌幅护栏告警",
+  error_rate_guardrail: "错误率护栏告警",
   guardrail_breached: "护栏指标超限",
   srm_breached: "流量分流异常 (SRM)",
   underpowered: "样本量不足",

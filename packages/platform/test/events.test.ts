@@ -59,6 +59,7 @@ describe("DomainEventBus", () => {
     expect(CORE_DOMAIN_EVENTS).toEqual([
       "eval.round.completed",
       "cases.cluster.handoff",
+      "cases.routing.ticket_created",
       "rules.gate.requested",
       "eval.gate.completed",
       "rules.ruleset.published",

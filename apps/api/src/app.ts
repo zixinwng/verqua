@@ -1,22 +1,31 @@
 import { Hono } from "hono";
-import { CasesService, createCasesRoutes } from "@verqua/cases";
-import { createEvalRoutes } from "@verqua/eval";
+import { CasesError, CasesService, createCasesRoutes } from "@verqua/cases";
+import { createEvalRoutes, createRound } from "@verqua/eval";
 import { ExperimentError, createExperimentRoutes } from "@verqua/experiments";
 import {
   ChangeRequestService,
   DomainEventBus,
   createPlatformRoutes,
   createProjectAdapterResolver,
+  ensureClusterQuerySet,
+  loadQuerySetQueries,
   type EncryptionKeyInput,
   type LlmClient,
   type PlatformDatabase,
   type PlatformEnv,
 } from "@verqua/platform";
-import { RulesService, createRulesRoutes } from "@verqua/rules";
+import {
+  RulesService,
+  createRulesRoutes,
+  type AutopilotClusterContext,
+  type AutopilotPorts,
+} from "@verqua/rules";
 import { TelemetryService, createTelemetryRoutes } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
+import { createEvalComparisonReplay } from "./eval-comparison-replay.js";
 import { createCaseAutoDiagnoser } from "./auto-diagnosis.js";
 import { buildPipelineOverview } from "./pipeline-overview.js";
+import { registerOverviewRoutes } from "./overview-command-center.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -83,15 +92,108 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       ...(deps.now ? { now: deps.now } : {}),
     });
 
+  const toClusterContext = async (
+    tenantId: string,
+    cluster: {
+      cluster_id: string;
+      title: string;
+      status: string;
+      signal_bucket: string;
+      root_cause_category: string | null;
+      root_cause_summary: string | null;
+      confidence: number | null;
+      recommendation: string | null;
+      affected_pv: number;
+      case_count: number;
+      representative_queries: Array<{
+        case_id: string;
+        query: string;
+        query_hash: string;
+        affected_pv: number;
+      }>;
+      linked_ruleset_version: string | null;
+      linked_experiment_id: string | null;
+      project_id: string;
+    },
+  ): Promise<AutopilotClusterContext> => {
+    const querySetId = await ensureClusterQuerySet(deps.db, {
+      tenantId,
+      projectId: cluster.project_id,
+      clusterId: cluster.cluster_id,
+      name: `${cluster.title} 代表查询`,
+      queries: cluster.representative_queries.map((entry) => ({
+        query: entry.query,
+        daily_pv: entry.affected_pv,
+      })),
+    }).catch(() => null);
+    return {
+      cluster_id: cluster.cluster_id,
+      title: cluster.title,
+      status: cluster.status,
+      signal_bucket: cluster.signal_bucket,
+      root_cause_category: cluster.root_cause_category,
+      root_cause_summary: cluster.root_cause_summary,
+      confidence: cluster.confidence,
+      recommendation: cluster.recommendation,
+      affected_pv: cluster.affected_pv,
+      case_count: cluster.case_count,
+      representative_queries: cluster.representative_queries.map((entry) => ({
+        query: entry.query,
+        case_id: entry.case_id,
+        query_hash: entry.query_hash,
+        affected_pv: entry.affected_pv,
+      })),
+      ...(querySetId ? { query_set_id: querySetId } : {}),
+      linked_ruleset_version: cluster.linked_ruleset_version,
+      linked_experiment_id: cluster.linked_experiment_id,
+    };
+  };
+
+  const autopilotPorts: AutopilotPorts = {
+    getCluster: async (tenantId, projectId, clusterId) => {
+      try {
+        const cluster = await casesService.getCluster(tenantId, clusterId);
+        if (cluster.project_id !== projectId) return null;
+        return await toClusterContext(tenantId, cluster);
+      } catch {
+        return null;
+      }
+    },
+    listActiveClusters: async (tenantId, projectId) => {
+      const clusters = await casesService.listClusters(tenantId, {
+        project_id: projectId,
+        status: "open,attributed,fixing",
+        sort: "affected_pv_desc",
+        limit: 200,
+      });
+      const out: AutopilotClusterContext[] = [];
+      for (const cluster of clusters) {
+        out.push(await toClusterContext(tenantId, cluster));
+      }
+      return out;
+    },
+    validateExperiment: async (tenantId, projectId, experimentId) => {
+      const row = await deps.db.get<{ id: string }>(
+        "SELECT id FROM exp_experiments WHERE id = ? AND tenant_id = ? AND project_id = ?",
+        [experimentId, tenantId, projectId],
+      );
+      return Boolean(row);
+    },
+  };
+
   const rulesService =
     deps.services?.rules ??
     new RulesService({
       db: deps.db,
       eventBus: bus,
       adapterResolver,
+      autopilotPorts,
       ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
+  if (deps.services?.rules) {
+    rulesService.runtime.autopilotPorts = autopilotPorts;
+  }
 
   const telemetryService =
     deps.services?.telemetry ??
@@ -138,6 +240,66 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     encryptionKey: deps.encryptionKey,
     adapterResolver,
     gateReplayResolver,
+    metricsReader: telemetryService.createMetricsReader(),
+    resolveClusterQueries: async ({ tenantId, projectId, clusterId }) => {
+      try {
+        const cluster = await casesService.getCluster(tenantId, clusterId);
+        if (cluster.project_id !== projectId) {
+          return { ok: false as const, reason: "cross_project" as const };
+        }
+        const members = await casesService.listCases(tenantId, {
+          project_id: projectId,
+          cluster_id: clusterId,
+          limit: 500,
+        });
+        const hashes = new Set<string>();
+        for (const member of members) {
+          if (member.query_hash) hashes.add(member.query_hash);
+        }
+        for (const rep of cluster.representative_queries ?? []) {
+          if (rep.query_hash) hashes.add(rep.query_hash);
+        }
+        return {
+          ok: true as const,
+          cluster: {
+            cluster_id: cluster.cluster_id,
+            title: cluster.title,
+            query_hashes: [...hashes],
+          },
+        };
+      } catch {
+        return { ok: false as const, reason: "not_found" as const };
+      }
+    },
+    comparisonReplay: createEvalComparisonReplay({
+      adapterResolver,
+      rulesService,
+    }),
+    pushGateRegressionsToCases: async (input) => {
+      const result = await casesService.importFromEval(
+        input.tenantId,
+        {
+          project_id: input.projectId,
+          round_id: input.roundId,
+          gate_run_id: input.gateRunId,
+          queries: input.queries.map((query) => ({
+            query: query.query,
+            query_hash: query.query_hash,
+            avg_score: query.avg_score,
+            zero_result: query.zero_result,
+            symptom_tags: query.symptom_tags,
+            reasons: query.reasons,
+            daily_pv: query.daily_pv,
+            top_k_items: query.top_k_items,
+          })),
+        },
+        { type: "system", id: "eval" },
+      );
+      return {
+        pushed: input.queries.length,
+        cluster_ids: result.ingest.cluster_ids ?? [],
+      };
+    },
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
     ...(deps.cascadeSecondaryClient !== undefined
@@ -165,6 +327,96 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       ...(deps.now ? { now: deps.now } : {}),
     }),
     metricsReader: telemetryService.createMetricsReader(),
+    verificationLinks: {
+      async resolveLinks(input) {
+        const result: {
+          ruleset_name?: string;
+          ruleset_slug?: string;
+          ruleset_status?: string;
+          experiment_name?: string;
+          experiment_status?: string;
+        } = {};
+        if (input.rulesetVersion) {
+          const release = await deps.db.get<{
+            status: string;
+            ruleset_name: string | null;
+            ruleset_slug: string | null;
+          }>(
+            `SELECT rr.status, rs.name AS ruleset_name, rs.slug AS ruleset_slug
+             FROM rule_releases rr
+             LEFT JOIN rule_sets rs ON rs.id = rr.ruleset_id AND rs.tenant_id = rr.tenant_id
+             WHERE rr.tenant_id = ? AND rr.project_id = ? AND rr.ruleset_version = ?`,
+            [input.tenantId, input.projectId, input.rulesetVersion],
+          );
+          if (release) {
+            result.ruleset_status = release.status;
+            if (release.ruleset_name) result.ruleset_name = release.ruleset_name;
+            if (release.ruleset_slug) result.ruleset_slug = release.ruleset_slug;
+          }
+        }
+        if (input.experimentId) {
+          const experiment = await deps.db.get<{ name: string; status: string }>(
+            "SELECT name, status FROM exp_experiments WHERE id = ? AND tenant_id = ? AND project_id = ?",
+            [input.experimentId, input.tenantId, input.projectId],
+          );
+          if (experiment) {
+            result.experiment_name = experiment.name;
+            result.experiment_status = experiment.status;
+          }
+        }
+        return Object.keys(result).length > 0 ? result : null;
+      },
+    },
+    evalRounds: {
+      async createRound(input) {
+        const tenantRow = await deps.db.get<{ enabled_modules: string }>(
+          "SELECT enabled_modules FROM tenants WHERE id = ?",
+          [input.tenantId],
+        );
+        let modules: string[] = [];
+        try {
+          const parsed = tenantRow ? (JSON.parse(tenantRow.enabled_modules) as unknown) : [];
+          modules = Array.isArray(parsed)
+            ? parsed.filter((value): value is string => typeof value === "string")
+            : [];
+        } catch {
+          modules = [];
+        }
+        if (!modules.includes("eval")) {
+          throw new CasesError(403, "module_disabled", "Eval module is disabled for this tenant");
+        }
+        const detail = await createRound(
+          deps.db,
+          input.tenantId,
+          input.projectId,
+          {
+            name: input.name,
+            mode: "human",
+            source_mode: "manual",
+            queries: input.queries.map((query) => ({
+              query: query.query,
+              ...(query.category !== undefined ? { category: query.category } : {}),
+              ...(query.daily_pv !== undefined && query.daily_pv !== null
+                ? { daily_pv: query.daily_pv }
+                : {}),
+              ...(query.items && query.items.length > 0
+                ? {
+                    items: query.items.map((item) => ({
+                      item_id: item.item_id,
+                      title: item.title,
+                      ...(item.category !== undefined ? { category: item.category } : {}),
+                      ...(item.price !== undefined ? { price: item.price } : {}),
+                      rank: item.rank,
+                    })),
+                  }
+                : {}),
+            })),
+          },
+          { adapterResolver },
+        );
+        return { round_id: detail.round.id, query_count: detail.queries.length };
+      },
+    },
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });
@@ -174,6 +426,35 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     eventBus: bus,
     service: rulesService,
+    sandboxBatchResolver: {
+      resolveCluster: async ({ tenantId, clusterId, limit }) => {
+        try {
+          const cluster = await casesService.getCluster(tenantId, clusterId);
+          return {
+            projectId: cluster.project_id,
+            title: cluster.title,
+            queries: cluster.representative_queries
+              .slice(0, limit)
+              .map((entry) => ({ query: entry.query })),
+          };
+        } catch {
+          return null;
+        }
+      },
+      resolveQuerySet: async ({ tenantId, querySetId, limit }) => {
+        const loaded = await loadQuerySetQueries(deps.db, tenantId, querySetId, limit);
+        if (!loaded) return null;
+        return {
+          projectId: loaded.querySet.project_id,
+          name: loaded.querySet.name,
+          slug: loaded.querySet.slug,
+          version: loaded.querySet.version,
+          queries: loaded.queries.map((query) => ({ query })),
+        };
+      },
+    },
+    autopilotPorts,
+    adapterResolver,
     pipelineOverview: (tenantId, projectId) =>
       buildPipelineOverview({
         db: deps.db,
@@ -192,6 +473,56 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     bus,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
+    validateLinkedEntities: async ({ tenantId, projectId, clusterIds, querySetId }) => {
+      if (querySetId) {
+        try {
+          const querySet = await deps.db.get<{ project_id: string }>(
+            "SELECT project_id FROM query_sets WHERE id = ? AND tenant_id = ?",
+            [querySetId, tenantId],
+          );
+          if (!querySet) {
+            throw new ExperimentError(
+              422,
+              "linked_entity_not_found",
+              `query set ${querySetId} was not found`,
+            );
+          }
+          if (querySet.project_id !== projectId) {
+            throw new ExperimentError(
+              400,
+              "cross_project_operation_forbidden",
+              `query set ${querySetId} belongs to a different project`,
+            );
+          }
+        } catch (error) {
+          if (error instanceof ExperimentError) throw error;
+        }
+      }
+      for (const clusterId of clusterIds ?? []) {
+        try {
+          const cluster = await deps.db.get<{ project_id: string }>(
+            "SELECT project_id FROM case_clusters WHERE id = ? AND tenant_id = ?",
+            [clusterId, tenantId],
+          );
+          if (!cluster) {
+            throw new ExperimentError(
+              422,
+              "linked_entity_not_found",
+              `case cluster ${clusterId} was not found`,
+            );
+          }
+          if (cluster.project_id !== projectId) {
+            throw new ExperimentError(
+              400,
+              "cross_project_operation_forbidden",
+              `case cluster ${clusterId} belongs to a different project`,
+            );
+          }
+        } catch (error) {
+          if (error instanceof ExperimentError) throw error;
+        }
+      }
+    },
     validateVariantBindings: async ({ tenantId, projectId, variants }) => {
       for (const variant of variants) {
         const rv =
@@ -337,6 +668,16 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.now ? { now: deps.now } : {}),
     adapterResolver,
     rulesService,
+  });
+
+  registerOverviewRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    telemetryService,
+    casesService,
+    rulesService,
+    changeRequests,
+    ...(deps.now ? { now: deps.now } : {}),
   });
 
   for (const prefix of ["/v1", "/api"] as const) {

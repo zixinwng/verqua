@@ -8,6 +8,10 @@ import {
   createDeterministicEvalLlmClient,
 } from "./llm.js";
 import { getProject } from "./projects.js";
+import {
+  effectiveJudgePromptForConfig,
+  promptFingerprint,
+} from "./judge-prompt.js";
 
 export interface GoldCalibrationRunInput {
   tenantId: string;
@@ -47,6 +51,9 @@ export interface CalibrationRunDto {
   kappa_threshold: number;
   sample_count: number;
   metadata: Record<string, unknown>;
+  prompt_version: string | null;
+  prompt_sha256: string | null;
+  prompt_matches_current: boolean;
   created_at: string;
   completed_at: string | null;
 }
@@ -86,7 +93,10 @@ export function computeConfusionMatrix(
   return matrix;
 }
 
-function serializeRun(row: CalibrationRow): CalibrationRunDto {
+function serializeRun(
+  row: CalibrationRow,
+  currentPromptSha: string | null = null,
+): CalibrationRunDto {
   let metadata: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(row.metadata) as unknown;
@@ -123,6 +133,15 @@ function serializeRun(row: CalibrationRow): CalibrationRunDto {
     kappa_threshold: kappaThreshold,
     sample_count: Number(row.sample_count ?? 0),
     metadata,
+    prompt_version:
+      typeof metadata.prompt_version === "string" ? metadata.prompt_version : null,
+    prompt_sha256:
+      typeof metadata.prompt_sha256 === "string" ? metadata.prompt_sha256 : null,
+    prompt_matches_current: Boolean(
+      currentPromptSha &&
+        typeof metadata.prompt_sha256 === "string" &&
+        metadata.prompt_sha256 === currentPromptSha,
+    ),
     created_at: row.created_at,
     completed_at: row.completed_at,
   };
@@ -140,7 +159,11 @@ export async function listCalibrationRuns(
      ORDER BY created_at DESC, id DESC`,
     [tenantId, projectId],
   );
-  return rows.map(serializeRun);
+  const project = await getProject(db, tenantId, projectId);
+  const currentSha = project
+    ? promptFingerprint(project).promptSha256
+    : null;
+  return rows.map((row) => serializeRun(row, currentSha));
 }
 
 /**
@@ -159,6 +182,7 @@ export async function runGoldLabelCalibration(
     throw new EvalError(422, "gold_labels_empty");
   }
   const client = input.llmClient ?? createDeterministicEvalLlmClient();
+  const prompt = effectiveJudgePromptForConfig(project);
   const threshold = input.kappaThreshold ?? project.qc_config.kappa_threshold ?? 0.6;
   const now = input.now ?? new Date();
   const startedAt = now.toISOString();
@@ -198,6 +222,7 @@ export async function runGoldLabelCalibration(
       },
       levels: project.grading_levels,
       symptomTagsConfig: project.symptom_tags_config,
+      systemPrompt: prompt.systemPrompt,
     });
     const correct = annotation.grade === label.grade;
     pairs.push({ expected: label.grade, actual: annotation.grade });
@@ -234,6 +259,12 @@ export async function runGoldLabelCalibration(
     levels: project.grading_levels,
     scope,
     items: itemResults,
+    prompt_version: prompt.promptVersion,
+    prompt_sha256: prompt.promptSha256,
+    system_prompt_sha256: prompt.systemPromptSha256,
+    system_prompt: prompt.systemPrompt,
+    scoring_guidelines: prompt.scoringGuidelines,
+    llm_prompt: prompt.llmPrompt,
   };
   await db.run(
     `UPDATE eval_calibration_runs
@@ -247,5 +278,5 @@ export async function runGoldLabelCalibration(
     [id],
   );
   if (!row) throw new EvalError(500, "calibration_run_missing");
-  return serializeRun(row);
+  return serializeRun(row, prompt.promptSha256);
 }

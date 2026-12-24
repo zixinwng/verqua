@@ -1,36 +1,60 @@
+export type NextActionKind =
+  | "alerts"
+  | "pendingApprovals"
+  | "autopilot"
+  | "attributions"
+  | "evalArbitration"
+  | "clear";
+
+export type NextActionTone = "danger" | "warn" | "accent" | "neutral";
+
 export interface NextActionSummary {
-  kind: "alerts" | "suggestions" | "attributions" | "recentRuns" | "clear";
+  kind: NextActionKind;
   priority: number;
-  title: string;
-  description: string;
-  ctaLabel: string;
+  titleKey: string;
+  descriptionKey: string;
+  ctaKey: string;
+  params: Record<string, string | number>;
   to: string;
-  tone: "danger" | "warn" | "accent" | "neutral";
+  tone: NextActionTone;
   count: number;
 }
 
 export interface NextActionInput {
   alertsCount: number;
-  suggestionsCount: number;
-  attributionsCount: number;
-  recentRunsCount: number;
+  pendingApprovalsCount?: number;
+  pendingRuleReleases?: number;
+  pendingChangeRequests?: number;
+  pendingPipelineReleases?: number;
+  pendingSuggestions?: number;
+  autopilotPendingCount?: number;
+  highPvAttributionsCount?: number;
+  attributionsCount?: number;
+  evalArbitrationCount?: number;
+  /** Legacy input kept for callers not yet migrated. */
+  suggestionsCount?: number;
+  /** Legacy input: recent runs no longer outrank actionable decisions. */
+  recentRunsCount?: number;
   firstAlertExperimentId?: string;
   firstClusterId?: string;
+  firstAutopilotClusterId?: string;
 }
 
 /**
- * Computes the single highest-priority recommended next action for the Overview
- * console in deterministic order:
- * alerts -> suggestions -> attributions -> recentRuns -> clear.
+ * Computes the single highest-priority recommended next action as i18n keys
+ * and params only (no hardcoded copy). Priority order:
+ * alerts -> pending approvals -> autopilot pending decisions ->
+ * high-PV unattributed clusters -> eval arbitration -> routine eval.
  */
 export function recommendNextAction(input: NextActionInput): NextActionSummary {
   if (input.alertsCount > 0) {
     return {
       kind: "alerts",
       priority: 1,
-      title: `处理 ${input.alertsCount} 条线上护栏告警`,
-      description: "实验指标触发护栏或异常告警，建议优先查看实验报告并确认是否回滚或调整分流。",
-      ctaLabel: "查看护栏告警",
+      titleKey: "nextAction.alerts.title",
+      descriptionKey: "nextAction.alerts.description",
+      ctaKey: "nextAction.alerts.cta",
+      params: { count: input.alertsCount },
       to: input.firstAlertExperimentId
         ? `/experiments/${input.firstAlertExperimentId}`
         : "/experiments/guardrails",
@@ -39,51 +63,99 @@ export function recommendNextAction(input: NextActionInput): NextActionSummary {
     };
   }
 
-  if (input.suggestionsCount > 0) {
+  const pipelineReleases = input.pendingPipelineReleases ?? 0;
+  let ruleReleases: number;
+  if (input.pendingRuleReleases !== undefined) {
+    ruleReleases = input.pendingRuleReleases + pipelineReleases;
+  } else if (
+    input.pendingApprovalsCount !== undefined &&
+    input.pendingChangeRequests === undefined
+  ) {
+    ruleReleases = input.pendingApprovalsCount;
+  } else {
+    ruleReleases = pipelineReleases;
+  }
+  const changeRequests = input.pendingChangeRequests ?? 0;
+  const pendingApprovals =
+    input.pendingApprovalsCount ?? ruleReleases + changeRequests;
+  if (pendingApprovals > 0) {
     return {
-      kind: "suggestions",
+      kind: "pendingApprovals",
       priority: 2,
-      title: `审核 ${input.suggestionsCount} 条待采纳规则建议`,
-      description: "AI 已生成候选规则，建议在规则沙箱中预览 Diff 并验证命中效果。",
-      ctaLabel: "前往规则沙箱",
-      to: "/rules/sandbox",
+      titleKey: "nextAction.pendingApprovals.title",
+      descriptionKey: "nextAction.pendingApprovals.description",
+      ctaKey: "nextAction.pendingApprovals.cta",
+      params: { count: pendingApprovals },
+      to:
+        ruleReleases > 0
+          ? "/rules/releases?status=pending_approval"
+          : changeRequests > 0
+            ? "/admin/approvals"
+            : "/rules/releases",
       tone: "warn",
-      count: input.suggestionsCount,
+      count: pendingApprovals,
     };
   }
 
-  if (input.attributionsCount > 0) {
+  const autopilotPending =
+    input.autopilotPendingCount ??
+    (input.pendingSuggestions ?? input.suggestionsCount ?? 0);
+  if (autopilotPending > 0) {
+    return {
+      kind: "autopilot",
+      priority: 3,
+      titleKey: "nextAction.autopilot.title",
+      descriptionKey: "nextAction.autopilot.description",
+      ctaKey: "nextAction.autopilot.cta",
+      params: { count: autopilotPending },
+      to: input.firstAutopilotClusterId
+        ? `/overview/autopilot?cluster_id=${encodeURIComponent(input.firstAutopilotClusterId)}`
+        : "/overview/autopilot",
+      tone: "warn",
+      count: autopilotPending,
+    };
+  }
+
+  const unattributed =
+    input.highPvAttributionsCount ?? input.attributionsCount ?? 0;
+  if (unattributed > 0) {
     return {
       kind: "attributions",
-      priority: 3,
-      title: `确认 ${input.attributionsCount} 个待归因问题簇`,
-      description: "问题簇已完成聚类，需人工或 AI 归因后转交规则修复。",
-      ctaLabel: "去问题簇治理",
-      to: input.firstClusterId ? `/cases/clusters/${input.firstClusterId}` : "/cases/clusters",
+      priority: 4,
+      titleKey: "nextAction.attributions.title",
+      descriptionKey: "nextAction.attributions.description",
+      ctaKey: "nextAction.attributions.cta",
+      params: { count: unattributed },
+      to: input.firstClusterId
+        ? `/cases/clusters/${input.firstClusterId}`
+        : "/cases/clusters?queue=pending_attribution",
       tone: "accent",
-      count: input.attributionsCount,
+      count: unattributed,
     };
   }
 
-  if (input.recentRunsCount > 0) {
+  const arbitration = input.evalArbitrationCount ?? 0;
+  if (arbitration > 0) {
     return {
-      kind: "recentRuns",
-      priority: 4,
-      title: `跟进 ${input.recentRunsCount} 条自动修复任务`,
-      description: "Autopilot 流水线正在推进或待人工门禁，建议检查步骤状态与发布进度。",
-      ctaLabel: "查看 Autopilot",
-      to: "/overview/autopilot",
-      tone: "neutral",
-      count: input.recentRunsCount,
+      kind: "evalArbitration",
+      priority: 5,
+      titleKey: "nextAction.evalArbitration.title",
+      descriptionKey: "nextAction.evalArbitration.description",
+      ctaKey: "nextAction.evalArbitration.cta",
+      params: { count: arbitration },
+      to: "/eval/arbitration",
+      tone: "accent",
+      count: arbitration,
     };
   }
 
   return {
     kind: "clear",
-    priority: 5,
-    title: "当前无阻塞待办，质量闭环运行平稳",
-    description: "可以发起新一轮离线评测或检查线上实验表现，持续发现潜在改进点。",
-    ctaLabel: "新建评测轮次",
+    priority: 6,
+    titleKey: "nextAction.clear.title",
+    descriptionKey: "nextAction.clear.description",
+    ctaKey: "nextAction.clear.cta",
+    params: { count: 0 },
     to: "/eval/rounds",
     tone: "neutral",
     count: 0,

@@ -2,31 +2,42 @@
 import { ElButton, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
+import { RouterLink, useRoute } from "vue-router";
 import {
   casesApi,
+  platformApi,
   rulesApi,
+  type AppliedRuleInfo,
   type CaseCluster,
   type PipelineProfile,
+  type QuerySet,
   type RuleSet,
   type RuleSuggestion,
+  type SandboxBatchPreviewResult,
+  type SandboxBatchQueryDiff,
   type SandboxPreviewResult,
+  type SandboxReleaseBody,
+  type SandboxReleaseResult,
 } from "../../api/client";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
-import DiffPanel from "../../ui-kit/DiffPanel.vue";
+import SerpQueriesDiffPanel from "../../components/rules/SerpDiffPanel.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import SerpDiffPanel from "../../ui-kit/SerpDiffPanel.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { prettyJson } from "../../utils/format";
 import { formatRulePayload } from "../../utils/ruleFormat";
+import { serpQueriesFromSandboxPreview } from "../../utils/serpDiff";
 
 const { t, te } = useI18n();
 const route = useRoute();
 const projectStore = useProjectStore();
 
 const routeClusterId = typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
+const routeQuerySetId =
+  typeof route.query.query_set_id === "string" ? route.query.query_set_id : "";
 const routePipelineProfileId =
   typeof route.query.pipeline_profile_id === "string" ? route.query.pipeline_profile_id : "";
 const routePipelineMode =
@@ -34,9 +45,13 @@ const routePipelineMode =
 const routePipelineVersion =
   typeof route.query.pipeline_version === "string" ? route.query.pipeline_version : "";
 const routeRulesetId = typeof route.query.ruleset_id === "string" ? route.query.ruleset_id : "";
+const routeQuery = typeof route.query.query === "string" ? route.query.query : "";
 
 const activeTab = ref<"replay" | "ai">(routeClusterId ? "ai" : "replay");
 const sandboxEnv = ref<"primary" | "staging">("primary");
+const replayMode = ref<"single" | "cluster" | "query_set">(
+  routeClusterId ? "cluster" : routeQuerySetId ? "query_set" : "single",
+);
 
 const rulesetsState = useAsyncData(
   () =>
@@ -60,6 +75,13 @@ const clustersState = useAsyncData(
     }),
   [] as CaseCluster[],
 );
+const querySetsState = useAsyncData(
+  () =>
+    platformApi.listQuerySets({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+    }),
+  [] as QuerySet[],
+);
 
 // Pipeline & ruleset replay config
 const selectedPipelineKey = ref(
@@ -72,13 +94,28 @@ const selectedPipelineKey = ref(
 const rulesetMode = ref<"bound" | "override" | "json">(routeRulesetId ? "override" : "bound");
 const overrideRulesetIds = ref<string[]>(routeRulesetId ? [routeRulesetId] : []);
 const rulesJsonText = ref("");
-const liveQuery = ref("");
+const liveQuery = ref(routeQuery);
 const topK = ref("10");
 const previewing = ref(false);
 const previewError = ref("");
 const previewResult = ref<SandboxPreviewResult | null>(null);
 const previewedQuery = ref("");
 const userSelectedRulesetMode = ref(Boolean(routeRulesetId || routePipelineProfileId || routePipelineVersion));
+
+// Batch replay state
+const batchClusterId = ref(routeClusterId);
+const batchQuerySetId = ref(routeQuerySetId);
+const batchLimit = ref("10");
+const batchLoading = ref(false);
+const batchError = ref("");
+const batchResult = ref<SandboxBatchPreviewResult | null>(null);
+const batchFilter = ref<"all" | "improved" | "unchanged" | "regressed" | "conflict">("all");
+const expandedBatchIndexes = ref<number[]>([]);
+
+// Release handoff state
+const handoffLoading = ref(false);
+const handoffError = ref("");
+const handoffResult = ref<SandboxReleaseResult | null>(null);
 
 // AI rule suggestion state (secondary tab)
 const aiClusterId = ref(routeClusterId);
@@ -99,6 +136,10 @@ interface PreviewItem {
   title?: unknown;
   rank?: unknown;
   previous_rank?: unknown;
+  score?: unknown;
+  category?: unknown;
+  brand?: unknown;
+  price?: unknown;
   [key: string]: unknown;
 }
 
@@ -109,6 +150,23 @@ interface ConflictView {
   mode: string;
   pattern: string;
   explanation: string;
+}
+
+interface SerpItemView {
+  item_id: string;
+  title: string;
+  before_title?: string;
+  after_title?: string;
+  category?: string;
+  brand?: string;
+  price?: number;
+  before_rank: number | null;
+  after_rank: number | null;
+  rank_delta: number | null;
+  before_score: number | null;
+  after_score: number | null;
+  score_delta: number | null;
+  movement: "up" | "down" | "new" | "blocked" | "dropped" | "same";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -125,6 +183,10 @@ function asNumber(value: unknown): number | null {
     return Number(value);
   }
   return null;
+}
+
+function roundScore(value: number): number {
+  return Math.round(value * 1_000_000) / 1_000_000;
 }
 
 const pipelineOptions = computed(() => {
@@ -163,8 +225,46 @@ const selectedProfile = computed(() => {
   return profilesState.data.value.find((p) => p.id === profileId) ?? null;
 });
 
+const clusterOptions = computed(() => {
+  const options = clustersState.data.value.map((cluster) => ({
+    value: cluster.cluster_id,
+    label: `${cluster.title} (${cluster.cluster_id})`,
+  }));
+  if (batchClusterId.value && !options.some((option) => option.value === batchClusterId.value)) {
+    options.push({ value: batchClusterId.value, label: batchClusterId.value });
+  }
+  return options;
+});
+
+const querySetOptions = computed(() => {
+  const options = querySetsState.data.value.map((querySet) => ({
+    value: querySet.id,
+    label: `${querySet.name} (${querySet.id})`,
+  }));
+  if (batchQuerySetId.value && !options.some((option) => option.value === batchQuerySetId.value)) {
+    options.push({ value: batchQuerySetId.value, label: batchQuerySetId.value });
+  }
+  return options;
+});
+
+const selectedBatchCluster = computed(() =>
+  clustersState.data.value.find((cluster) => cluster.cluster_id === batchClusterId.value) ?? null,
+);
+
+const batchAutoLoadedCount = computed(() => {
+  if (replayMode.value !== "cluster") return 0;
+  const cluster = selectedBatchCluster.value;
+  const representatives = cluster?.representative_queries;
+  return Array.isArray(representatives) ? Math.min(representatives.length, 10) : 0;
+});
+
 async function loadBase() {
-  await Promise.all([rulesetsState.run(), profilesState.run(), clustersState.run()]);
+  await Promise.all([
+    rulesetsState.run(),
+    profilesState.run(),
+    clustersState.run(),
+    querySetsState.run(),
+  ]);
   const first = rulesetsState.data.value[0]?.id ?? "";
   if (!aiRulesetId.value && first) aiRulesetId.value = first;
   if (
@@ -189,23 +289,7 @@ function parseRulesJson(): { rules?: Record<string, unknown>[]; error?: string }
   }
 }
 
-async function runPreview() {
-  previewError.value = "";
-  if (!liveQuery.value.trim()) {
-    previewError.value = t("rules.sandbox.queryRequired");
-    return;
-  }
-  const topKValue = Number(topK.value);
-  const effectiveTopK =
-    Number.isInteger(topKValue) && topKValue > 0 && topKValue <= 100 ? topKValue : 10;
-
-  const body: Parameters<typeof rulesApi.previewSandbox>[0] = {
-    ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
-    env: sandboxEnv.value,
-    query: liveQuery.value.trim(),
-    top_k: effectiveTopK,
-  };
-
+function appendPipelineSelection(body: Record<string, unknown>) {
   if (selectedPipelineKey.value.startsWith("profile:")) {
     const [, profileId, mode] = selectedPipelineKey.value.split(":");
     body.pipeline_profile_id = profileId;
@@ -215,26 +299,47 @@ async function runPreview() {
   } else {
     body.pipeline_version = "pl-default-v1";
   }
+}
 
+function appendRulesetSelection(body: Record<string, unknown>): string | null {
   if (rulesetMode.value === "json") {
     const parsed = parseRulesJson();
-    if (parsed.error || !parsed.rules) {
-      previewError.value = parsed.error ?? t("rules.sandbox.rulesJsonInvalid");
-      return;
-    }
+    if (parsed.error || !parsed.rules) return parsed.error ?? t("rules.sandbox.rulesJsonInvalid");
     body.rules = parsed.rules as never;
   } else if (rulesetMode.value === "override") {
-    if (overrideRulesetIds.value.length === 0) {
-      previewError.value = t("rules.sandbox.rulesetRequired");
-      return;
-    }
+    if (overrideRulesetIds.value.length === 0) return t("rules.sandbox.rulesetRequired");
     if (overrideRulesetIds.value.length === 1) {
       body.ruleset_id = overrideRulesetIds.value[0];
     } else {
       body.ruleset_ids = overrideRulesetIds.value;
     }
   }
+  return null;
+}
 
+function effectiveTopK(): number {
+  const topKValue = Number(topK.value);
+  return Number.isInteger(topKValue) && topKValue > 0 && topKValue <= 100 ? topKValue : 10;
+}
+
+async function runPreview() {
+  previewError.value = "";
+  if (!liveQuery.value.trim()) {
+    previewError.value = t("rules.sandbox.queryRequired");
+    return;
+  }
+  const body: Parameters<typeof rulesApi.previewSandbox>[0] = {
+    ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+    env: sandboxEnv.value,
+    query: liveQuery.value.trim(),
+    top_k: effectiveTopK(),
+  };
+  appendPipelineSelection(body as unknown as Record<string, unknown>);
+  const selectionError = appendRulesetSelection(body as unknown as Record<string, unknown>);
+  if (selectionError) {
+    previewError.value = selectionError;
+    return;
+  }
   previewing.value = true;
   try {
     previewResult.value = await rulesApi.previewSandbox(body);
@@ -243,6 +348,47 @@ async function runPreview() {
     previewError.value = t("rules.sandbox.failed");
   } finally {
     previewing.value = false;
+  }
+}
+
+async function runBatchPreview() {
+  batchError.value = "";
+  if (replayMode.value === "cluster" && !batchClusterId.value) {
+    batchError.value = t("rules.sandbox.batchSourceRequired");
+    return;
+  }
+  if (replayMode.value === "query_set" && !batchQuerySetId.value) {
+    batchError.value = t("rules.sandbox.batchSourceRequired");
+    return;
+  }
+  const limitValue = Number(batchLimit.value);
+  if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 25) {
+    batchError.value = t("rules.sandbox.batchFailed");
+    return;
+  }
+  const body: Parameters<typeof rulesApi.batchPreviewSandbox>[0] = {
+    ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+    env: sandboxEnv.value,
+    top_k: effectiveTopK(),
+    limit: limitValue,
+  };
+  appendPipelineSelection(body as unknown as Record<string, unknown>);
+  const selectionError = appendRulesetSelection(body as unknown as Record<string, unknown>);
+  if (selectionError) {
+    batchError.value = selectionError;
+    return;
+  }
+  if (replayMode.value === "cluster") body.cluster_id = batchClusterId.value;
+  else body.query_set_id = batchQuerySetId.value;
+  batchLoading.value = true;
+  try {
+    batchResult.value = await rulesApi.batchPreviewSandbox(body);
+    batchFilter.value = "all";
+    expandedBatchIndexes.value = [];
+  } catch {
+    batchError.value = t("rules.sandbox.batchFailed");
+  } finally {
+    batchLoading.value = false;
   }
 }
 
@@ -336,6 +482,9 @@ const previewView = computed(() => {
         warningCode: asString(entry.warning_code),
       }))
     : [];
+  const warnings = Array.isArray(result.warnings)
+    ? result.warnings.filter(isRecord).map((warning) => asString(warning.code)).filter(Boolean)
+    : [];
   const appliedRulesets = Array.isArray(previewResult.value?.applied_rulesets)
     ? previewResult.value!.applied_rulesets!
     : [];
@@ -343,6 +492,8 @@ const previewView = computed(() => {
   return {
     beforeText: beforeLines.join("\n"),
     afterText: afterLines.join("\n"),
+    items,
+    rawBeforeItems,
     newItems,
     upItems,
     downItems,
@@ -352,9 +503,309 @@ const previewView = computed(() => {
     pipelineVersion: asString(result.pipeline_version),
     stageTraces,
     appliedRulesets,
+    effectiveQuery,
+    expandedQueries,
+    warnings,
   };
 });
 
+const singleSerpItems = computed<SerpItemView[]>(() => {
+  const view = previewView.value;
+  if (!view) return [];
+  const beforeMap = new Map<string, PreviewItem>();
+  if (view.rawBeforeItems.length > 0) {
+    view.rawBeforeItems.forEach((entry, index) => {
+      const id = asString(entry.item_id);
+      if (!id) return;
+      beforeMap.set(id, {
+        ...entry,
+        rank: asNumber(entry.rank) ?? index + 1,
+      });
+    });
+  } else {
+    for (const entry of view.items) {
+      const id = asString(entry.item_id);
+      const previous = asNumber(entry.previous_rank);
+      if (!id || previous === null) continue;
+      beforeMap.set(id, { ...entry, rank: previous });
+    }
+  }
+  const afterMap = new Map<string, PreviewItem>();
+  for (const entry of view.items) {
+    const id = asString(entry.item_id);
+    if (!id || afterMap.has(id)) continue;
+    afterMap.set(id, entry);
+  }
+  const blocked = new Set(view.blockedIds);
+  const hasBeforeInfo = beforeMap.size > 0;
+  const rewritten = view.effectiveQuery !== previewedQuery.value || view.expandedQueries.length > 0;
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of view.items) {
+    const id = asString(entry.item_id);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(id);
+  }
+  const beforeOnly = [...beforeMap.entries()]
+    .filter(([id]) => !seen.has(id))
+    .sort((a, b) => (asNumber(a[1].rank) ?? 0) - (asNumber(b[1].rank) ?? 0));
+  for (const [id] of beforeOnly) ordered.push(id);
+
+  return ordered.map((id) => {
+    const before = beforeMap.get(id);
+    const after = afterMap.get(id);
+    let beforeRank = asNumber(before?.rank);
+    const afterRank = asNumber(after?.rank);
+    const isBlocked = blocked.has(id);
+    let movement: SerpItemView["movement"];
+    if (isBlocked) {
+      movement = "blocked";
+    } else if (!hasBeforeInfo && !rewritten && beforeRank === null) {
+      beforeRank = afterRank;
+      movement = "same";
+    } else if (beforeRank === null) {
+      movement = "new";
+    } else if (afterRank === null) {
+      movement = "dropped";
+    } else if (afterRank < beforeRank) {
+      movement = "up";
+    } else if (afterRank > beforeRank) {
+      movement = "down";
+    } else {
+      movement = "same";
+    }
+    const beforeScore = asNumber(before?.score);
+    const afterScore = asNumber(after?.score);
+    const source = after ?? before;
+    return {
+      item_id: id,
+      title: asString(source?.title) || id,
+      ...(before ? { before_title: asString(before.title) || id } : {}),
+      ...(after ? { after_title: asString(after.title) || id } : {}),
+      category: asString(source?.category),
+      brand: asString(source?.brand),
+      price: asNumber(source?.price) ?? 0,
+      before_rank: beforeRank,
+      after_rank: afterRank,
+      rank_delta: beforeRank !== null && afterRank !== null ? beforeRank - afterRank : null,
+      before_score: beforeScore,
+      after_score: afterScore,
+      score_delta:
+        beforeScore !== null && afterScore !== null ? roundScore(afterScore - beforeScore) : null,
+      movement,
+    };
+  });
+});
+
+function mapAppliedRules(rules: AppliedRuleInfo[] | undefined) {
+  return (rules ?? []).map((rule) => ({
+    rule_id: rule.rule_id,
+    type_label: ruleTypeLabel(rule.type),
+    summary: `${matchModeLabel(rule.match?.mode ?? "")} ${rule.match?.pattern || "*"}${
+      rule.group_name ? ` · ${rule.group_name}` : ""
+    }`,
+    ruleset_label:
+      rule.ruleset_slug && rule.ruleset_version
+        ? `${rule.ruleset_slug} · ${rule.ruleset_version}`
+        : undefined,
+  }));
+}
+
+const singleSerpRules = computed(() => mapAppliedRules(previewResult.value?.applied_rules));
+
+const singleSerpWarnings = computed(() =>
+  (previewView.value?.warnings ?? []).map((code) => ({
+    code,
+    label: warningCodeLabel(code),
+  })),
+);
+
+const serpLabels = computed(() => ({
+  changed: t("rules.sandbox.serp.changed"),
+  unchanged: t("rules.sandbox.serp.unchanged"),
+  before: t("rules.sandbox.serp.before"),
+  after: t("rules.sandbox.serp.after"),
+  effectiveQuery: t("rules.sandbox.serp.effectiveQuery"),
+  expandedQueries: t("rules.sandbox.serp.expandedQueries"),
+  matchedRules: t("rules.sandbox.serp.matchedRules"),
+  warnings: t("rules.sandbox.serp.warnings"),
+  blockedItems: t("rules.sandbox.serp.blockedItems"),
+  score: t("rules.sandbox.serp.score"),
+  rank: t("rules.sandbox.serp.rank"),
+  empty: t("rules.sandbox.serp.empty"),
+  movements: {
+    up: t("rules.sandbox.serp.movements.up"),
+    down: t("rules.sandbox.serp.movements.down"),
+    new: t("rules.sandbox.serp.movements.new"),
+    blocked: t("rules.sandbox.serp.movements.blocked"),
+    dropped: t("rules.sandbox.serp.movements.dropped"),
+    same: t("rules.sandbox.serp.movements.same"),
+  },
+}));
+
+const filteredBatchQueries = computed<SandboxBatchQueryDiff[]>(() => {
+  const queries = batchResult.value?.queries ?? [];
+  if (batchFilter.value === "all") return queries;
+  if (batchFilter.value === "conflict") return queries.filter((entry) => entry.has_conflict);
+  return queries.filter((entry) => entry.outcome === batchFilter.value);
+});
+
+function toggleBatchQuery(index: number) {
+  expandedBatchIndexes.value = expandedBatchIndexes.value.includes(index)
+    ? expandedBatchIndexes.value.filter((entry) => entry !== index)
+    : [...expandedBatchIndexes.value, index];
+}
+
+function outcomeLabel(outcome: string): string {
+  const key = `rules.sandbox.outcomeLabels.${outcome}`;
+  const translated = t(key);
+  return translated === key ? outcome : translated;
+}
+
+function outcomeTone(outcome: string): StatusTone {
+  if (outcome === "improved") return "success";
+  if (outcome === "regressed") return "danger";
+  return "neutral";
+}
+
+function batchQueryCountsText(diff: SandboxBatchQueryDiff): string {
+  return t("rules.sandbox.batchQueryCounts", {
+    up: diff.counts.up,
+    down: diff.counts.down,
+    new: diff.counts.new,
+    dropped: diff.counts.dropped,
+    blocked: diff.counts.blocked,
+  });
+}
+
+function batchWarnings(diff: SandboxBatchQueryDiff) {
+  const warnings = diff.warnings.map((warning) => ({
+    code: warning.code,
+    label: warningCodeLabel(warning.code),
+  }));
+  for (const code of diff.conflict_codes) {
+    if (!warnings.some((warning) => warning.code === code)) {
+      warnings.push({ code, label: conflictLabel(code) });
+    }
+  }
+  return warnings;
+}
+
+const replayCompleted = computed(() => Boolean(previewResult.value || batchResult.value));
+const activeConflicts = computed(() => {
+  if (replayMode.value === "single") return previewResult.value?.conflicts;
+  return batchResult.value?.conflicts;
+});
+const blockingConflict = computed(
+  () => (activeConflicts.value?.blocking?.length ?? 0) > 0,
+);
+const canSubmitHandoff = computed(
+  () =>
+    Boolean(acceptedRulesetId.value) &&
+    replayCompleted.value &&
+    !blockingConflict.value &&
+    !handoffLoading.value,
+);
+const handoffBlockedMessage = computed(() => {
+  if (!acceptedRulesetId.value) return t("rules.sandbox.handoff.needsAdopt");
+  if (!replayCompleted.value) return t("rules.sandbox.handoff.noReplay");
+  if (blockingConflict.value) return t("rules.sandbox.handoff.blockingConflict");
+  return "";
+});
+
+function releaseStatusLabel(status: string): string {
+  const key = `rules.releases.status.${status}`;
+  const translated = t(key);
+  return translated === key ? status : translated;
+}
+
+const handoffSuccessText = computed(() => {
+  const result = handoffResult.value;
+  if (!result) return "";
+  if (result.gate_already_requested) {
+    return t("rules.sandbox.handoff.alreadyRequested", {
+      version: result.release.ruleset_version,
+    });
+  }
+  if (result.reused_release) {
+    return t("rules.sandbox.handoff.reused", { version: result.release.ruleset_version });
+  }
+  return t("rules.sandbox.handoff.success", {
+    version: result.release.ruleset_version,
+    status: releaseStatusLabel(result.release.status),
+  });
+});
+
+async function submitHandoff() {
+  handoffError.value = "";
+  const rulesetId = acceptedRulesetId.value;
+  if (!rulesetId) {
+    handoffError.value = t("rules.sandbox.handoff.needsAdopt");
+    return;
+  }
+  if (!replayCompleted.value) {
+    handoffError.value = t("rules.sandbox.handoff.noReplay");
+    return;
+  }
+  if (blockingConflict.value) {
+    handoffError.value = t("rules.sandbox.handoff.blockingConflict");
+    return;
+  }
+  const body: SandboxReleaseBody = {
+    ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+    ruleset_id: rulesetId,
+    env: sandboxEnv.value,
+    top_k: effectiveTopK(),
+  };
+  if (selectedPipelineKey.value.startsWith("profile:")) {
+    const [, profileId, mode] = selectedPipelineKey.value.split(":");
+    body.pipeline_profile_id = profileId;
+    body.pipeline_mode = mode === "active" ? "active" : "draft";
+  } else if (selectedPipelineKey.value.startsWith("version:")) {
+    body.pipeline_version = selectedPipelineKey.value.slice("version:".length);
+  } else {
+    body.pipeline_version = "pl-default-v1";
+  }
+  if (replayMode.value === "cluster") {
+    if (batchClusterId.value) body.cluster_id = batchClusterId.value;
+  } else if (replayMode.value === "query_set") {
+    if (batchQuerySetId.value) body.query_set_id = batchQuerySetId.value;
+  } else if (aiClusterId.value || routeClusterId) {
+    body.cluster_id = aiClusterId.value || routeClusterId;
+  } else if (routeQuerySetId) {
+    body.query_set_id = routeQuerySetId;
+  } else if (previewedQuery.value) {
+    body.queries = [previewedQuery.value];
+  }
+  handoffLoading.value = true;
+  try {
+    handoffResult.value = await rulesApi.sandboxRelease(body);
+    const result = handoffResult.value;
+    ElMessage.success(
+      result.gate_already_requested
+        ? t("rules.sandbox.handoff.alreadyRequested", { version: result.release.ruleset_version })
+        : result.reused_release
+          ? t("rules.sandbox.handoff.reused", { version: result.release.ruleset_version })
+          : t("rules.sandbox.handoff.success", {
+              version: result.release.ruleset_version,
+              status: releaseStatusLabel(result.release.status),
+            }),
+    );
+  } catch {
+    handoffError.value = t("rules.sandbox.handoff.failed");
+  } finally {
+    handoffLoading.value = false;
+  }
+}
+
+const useSerpQueryPanel = computed(() =>
+  Boolean(previewResult.value?.serp_diff) || !(previewResult.value?.applied_rules?.length),
+);
+
+const serpQueries = computed(() =>
+  serpQueriesFromSandboxPreview(previewResult.value, previewedQuery.value),
+);
 function stageKindLabel(kind: string): string {
   const key = `rules.pipeline.kinds.${kind}`;
   return te(key) ? t(key) : kind;
@@ -477,6 +928,7 @@ async function acceptSelected() {
       accepted_indexes: [...selectedIndexes.value].sort((a, b) => a - b),
     });
     acceptedRulesetId.value = result.ruleset_id || targetRulesetId || "";
+    replayMode.value = "single";
     ElMessage.success(
       result.duplicate
         ? t("rules.sandbox.acceptDuplicate")
@@ -499,6 +951,7 @@ function jumpToReplayWithAccepted() {
   if (suggestion.value?.source_query) {
     liveQuery.value = suggestion.value.source_query;
   }
+  replayMode.value = "single";
   activeTab.value = "replay";
 }
 
@@ -554,13 +1007,22 @@ onMounted(async () => {
                   <option value="staging">{{ t("projectScope.envStaging") }}</option>
                 </select>
                 <StatusBadge
-                  v-if="previewResult?.connector?.name"
-                  :label="previewResult.connector.name"
+                  v-if="(replayMode === 'single' ? previewResult?.connector?.name : batchResult?.connector?.name)"
+                  :label="(replayMode === 'single' ? previewResult?.connector?.name : batchResult?.connector?.name) ?? ''"
                   tone="info"
                   data-test="sandbox-connector-badge"
                 />
               </div>
             </div>
+
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.sandbox.replayModeLabel") }}</span>
+              <select v-model="replayMode" class="sl-select" data-test="sandbox-replay-mode">
+                <option value="single">{{ t("rules.sandbox.modeSingle") }}</option>
+                <option value="cluster">{{ t("rules.sandbox.modeCluster") }}</option>
+                <option value="query_set">{{ t("rules.sandbox.modeQuerySet") }}</option>
+              </select>
+            </label>
 
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.ia.sandboxPipelineLabel") }}</span>
@@ -624,40 +1086,125 @@ onMounted(async () => {
               />
             </label>
 
-            <div class="sl-form-grid">
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("rules.sandbox.queryLabel") }}</span>
-                <input
-                  v-model="liveQuery"
-                  class="sl-input"
-                  :placeholder="t('rules.sandbox.queryPlaceholder')"
-                  data-test="sandbox-query"
-                  @keyup.enter="runPreview"
-                />
-              </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("rules.sandbox.topKLabel") }}</span>
-                <input
-                  v-model="topK"
-                  class="sl-input"
-                  type="number"
-                  min="1"
-                  max="100"
-                  data-test="sandbox-top-k"
-                />
-              </label>
-            </div>
+            <template v-if="replayMode === 'single'">
+              <div class="sl-form-grid">
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("rules.sandbox.queryLabel") }}</span>
+                  <input
+                    v-model="liveQuery"
+                    class="sl-input"
+                    :placeholder="t('rules.sandbox.queryPlaceholder')"
+                    data-test="sandbox-query"
+                    @keyup.enter="runPreview"
+                  />
+                </label>
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("rules.sandbox.topKLabel") }}</span>
+                  <input
+                    v-model="topK"
+                    class="sl-input"
+                    type="number"
+                    min="1"
+                    max="100"
+                    data-test="sandbox-top-k"
+                  />
+                </label>
+              </div>
+              <div class="sl-inline">
+                <ElButton
+                  type="primary"
+                  :loading="previewing"
+                  data-test="sandbox-run"
+                  @click="runPreview"
+                >
+                  {{ previewing ? t("rules.sandbox.previewing") : t("rules.sandbox.previewAction") }}
+                </ElButton>
+              </div>
+            </template>
 
-            <div class="sl-inline">
-              <ElButton
-                type="primary"
-                :loading="previewing"
-                data-test="sandbox-run"
-                @click="runPreview"
-              >
-                {{ previewing ? t("rules.sandbox.previewing") : t("rules.sandbox.previewAction") }}
-              </ElButton>
-            </div>
+            <template v-else>
+              <label v-if="replayMode === 'cluster'" class="sl-field">
+                <span class="sl-field__label">{{ t("rules.sandbox.batchClusterLabel") }}</span>
+                <ElSelect
+                  v-model="batchClusterId"
+                  filterable
+                  style="width: 100%"
+                  :placeholder="t('rules.sandbox.batchClusterPlaceholder')"
+                  data-test="sandbox-batch-cluster"
+                >
+                  <ElOption
+                    v-for="opt in clusterOptions"
+                    :key="opt.value"
+                    :label="opt.label"
+                    :value="opt.value"
+                  />
+                </ElSelect>
+                <span v-if="batchAutoLoadedCount > 0" class="sl-field__hint" data-test="sandbox-batch-auto-hint">
+                  {{ t("rules.sandbox.batchAutoLoadedHint", { count: batchAutoLoadedCount }) }}
+                </span>
+              </label>
+              <label v-else class="sl-field">
+                <span class="sl-field__label">{{ t("rules.sandbox.batchQuerySetLabel") }}</span>
+                <ElSelect
+                  v-model="batchQuerySetId"
+                  filterable
+                  style="width: 100%"
+                  :placeholder="t('rules.sandbox.batchQuerySetPlaceholder')"
+                  data-test="sandbox-batch-query-set"
+                >
+                  <ElOption
+                    v-for="opt in querySetOptions"
+                    :key="opt.value"
+                    :label="opt.label"
+                    :value="opt.value"
+                  />
+                </ElSelect>
+                <span
+                  v-if="querySetOptions.length === 0"
+                  class="sl-field__hint"
+                >
+                  {{ t("rules.sandbox.batchQuerySetEmpty") }}
+                </span>
+              </label>
+              <div class="sl-form-grid">
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("rules.sandbox.batchLimitLabel") }}</span>
+                  <input
+                    v-model="batchLimit"
+                    class="sl-input"
+                    type="number"
+                    min="1"
+                    max="25"
+                    data-test="sandbox-batch-limit"
+                  />
+                </label>
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("rules.sandbox.topKLabel") }}</span>
+                  <input
+                    v-model="topK"
+                    class="sl-input"
+                    type="number"
+                    min="1"
+                    max="100"
+                    data-test="sandbox-top-k"
+                  />
+                </label>
+              </div>
+              <div class="sl-inline">
+                <ElButton
+                  type="primary"
+                  :loading="batchLoading"
+                  data-test="sandbox-batch-run"
+                  @click="runBatchPreview"
+                >
+                  {{ batchLoading ? t("rules.sandbox.batchRunning") : t("rules.sandbox.batchRunAction") }}
+                </ElButton>
+              </div>
+              <p v-if="batchError" class="sl-form-error" role="alert" data-test="sandbox-batch-error">
+                {{ batchError }}
+              </p>
+            </template>
+
             <p v-if="previewError" class="sl-form-error" role="alert" data-test="sandbox-error">
               {{ previewError }}
             </p>
@@ -665,7 +1212,7 @@ onMounted(async () => {
 
           <section class="sl-card sl-stack" data-test="sandbox-result">
             <h2 class="sl-card__title">{{ t("rules.sandbox.resultTitle") }}</h2>
-            <template v-if="previewView">
+            <template v-if="replayMode === 'single' && previewView">
               <div
                 v-if="previewView.appliedRulesets.length > 0"
                 class="sl-inline sl-wrap"
@@ -679,12 +1226,23 @@ onMounted(async () => {
                 />
               </div>
 
-              <DiffPanel
+              <SerpQueriesDiffPanel
+                v-if="useSerpQueryPanel"
+                :queries="serpQueries"
+                :title="t('rules.sandbox.diffTitle')"
+              />
+              <SerpDiffPanel
+                v-else
                 :title="t('rules.sandbox.diffTitle')"
                 :before-label="t('rules.sandbox.beforeLabel')"
                 :after-label="t('rules.sandbox.afterLabel')"
-                :before="previewView.beforeText"
-                :after="previewView.afterText"
+                :effective-query="previewView.effectiveQuery"
+                :expanded-queries="previewView.expandedQueries"
+                :items="singleSerpItems"
+                :rules="singleSerpRules"
+                :warnings="singleSerpWarnings"
+                :blocked-item-ids="previewView.blockedIds"
+                :labels="serpLabels"
               />
 
               <div
@@ -755,10 +1313,167 @@ onMounted(async () => {
                 />
               </div>
             </template>
-            <pre v-else-if="previewResult" class="sl-textarea">{{ prettyJson(previewResult) }}</pre>
+
+            <template v-else-if="replayMode === 'single' && previewResult">
+              <pre class="sl-textarea">{{ prettyJson(previewResult) }}</pre>
+            </template>
+
+            <template v-else-if="replayMode !== 'single' && batchResult">
+              <div class="sl-stack" data-test="sandbox-batch-summary">
+                <div class="sl-inline sl-wrap">
+                  <h3 class="sl-card__title">{{ t("rules.sandbox.batchSummaryTitle") }}</h3>
+                  <StatusBadge :label="t('rules.sandbox.batchImproved', { count: batchResult.summary.improved })" tone="success" />
+                  <StatusBadge :label="t('rules.sandbox.batchUnchanged', { count: batchResult.summary.unchanged })" tone="neutral" />
+                  <StatusBadge :label="t('rules.sandbox.batchRegressed', { count: batchResult.summary.regressed })" tone="danger" />
+                  <StatusBadge :label="t('rules.sandbox.batchConflict', { count: batchResult.summary.conflict_queries })" tone="warning" />
+                </div>
+                <span class="sl-field__hint" data-test="sandbox-batch-coverage">
+                  {{
+                    t("rules.sandbox.batchCoverage", {
+                      matched: batchResult.summary.coverage.matched_queries,
+                      total: batchResult.summary.total,
+                      rewritten: batchResult.summary.coverage.rewritten_queries,
+                      changed: batchResult.summary.coverage.changed_queries,
+                    })
+                  }}
+                </span>
+                <div
+                  v-if="batchResult.applied_rulesets.length > 0"
+                  class="sl-inline sl-wrap"
+                  data-test="sandbox-applied-rulesets"
+                >
+                  <StatusBadge
+                    v-for="rs in batchResult.applied_rulesets"
+                    :key="rs.ruleset_id"
+                    :label="`${rs.ruleset_slug} (${rs.ruleset_version})`"
+                    tone="info"
+                  />
+                </div>
+              </div>
+
+              <div class="sl-inline sl-wrap">
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("rules.sandbox.batchFilterLabel") }}</span>
+                  <select v-model="batchFilter" class="sl-select" data-test="sandbox-batch-filter">
+                    <option value="all">{{ t("rules.sandbox.batchFilterAll") }}</option>
+                    <option value="improved">{{ t("rules.sandbox.batchFilterImproved") }}</option>
+                    <option value="unchanged">{{ t("rules.sandbox.batchFilterUnchanged") }}</option>
+                    <option value="regressed">{{ t("rules.sandbox.batchFilterRegressed") }}</option>
+                    <option value="conflict">{{ t("rules.sandbox.batchFilterConflict") }}</option>
+                  </select>
+                </label>
+                <span class="sl-field__label">{{ t("rules.sandbox.batchQueriesTitle") }}</span>
+              </div>
+
+              <p
+                v-if="filteredBatchQueries.length === 0"
+                class="sl-card__description"
+                data-test="sandbox-batch-empty"
+              >
+                {{ t("rules.sandbox.batchEmptyFiltered") }}
+              </p>
+
+              <div
+                v-for="diff in filteredBatchQueries"
+                :key="diff.index"
+                class="sl-card sl-stack"
+                :data-test="`sandbox-batch-query-${diff.index}`"
+              >
+                <div class="sl-inline sl-between">
+                  <div class="sl-inline sl-wrap">
+                    <strong>{{ diff.query }}</strong>
+                    <StatusBadge
+                      :label="outcomeLabel(diff.outcome)"
+                      :tone="outcomeTone(diff.outcome)"
+                      :data-test="`sandbox-batch-outcome-${diff.index}`"
+                    />
+                    <StatusBadge
+                      v-if="diff.has_conflict"
+                      :label="conflictSeverityLabel('warning')"
+                      tone="warning"
+                      :data-test="`sandbox-batch-conflict-${diff.index}`"
+                    />
+                    <span class="sl-field__hint">{{ batchQueryCountsText(diff) }}</span>
+                  </div>
+                  <ElButton
+                    size="small"
+                    :data-test="`sandbox-batch-query-toggle-${diff.index}`"
+                    @click="toggleBatchQuery(diff.index)"
+                  >
+                    {{
+                      expandedBatchIndexes.includes(diff.index)
+                        ? t("rules.sandbox.batchCollapse")
+                        : t("rules.sandbox.batchExpand")
+                    }}
+                  </ElButton>
+                </div>
+                <span v-if="diff.effective_query !== diff.query" class="sl-field__hint">
+                  {{ t("rules.sandbox.batchEffectiveQuery") }}: {{ diff.effective_query }}
+                </span>
+                <SerpDiffPanel
+                  v-if="expandedBatchIndexes.includes(diff.index)"
+                  :title="t('rules.sandbox.serp.title')"
+                  :before-label="t('rules.sandbox.beforeLabel')"
+                  :after-label="t('rules.sandbox.afterLabel')"
+                  :effective-query="diff.effective_query"
+                  :expanded-queries="diff.expanded_queries"
+                  :items="diff.items"
+                  :rules="mapAppliedRules(diff.applied_rules)"
+                  :warnings="batchWarnings(diff)"
+                  :blocked-item-ids="diff.blocked_item_ids"
+                  :labels="serpLabels"
+                />
+              </div>
+            </template>
+
             <p v-else class="sl-card__description">
               {{ t("rules.ia.sandboxEmptyHint") }}
             </p>
+
+            <div
+              v-if="acceptedRulesetId"
+              class="sl-card sl-stack"
+              data-test="sandbox-handoff-section"
+            >
+              <div>
+                <h3 class="sl-card__title">{{ t("rules.sandbox.handoff.action") }}</h3>
+                <p class="sl-card__description">{{ t("rules.sandbox.handoff.hint") }}</p>
+              </div>
+              <div class="sl-inline sl-wrap">
+                <ElButton
+                  type="primary"
+                  :loading="handoffLoading"
+                  :disabled="!canSubmitHandoff"
+                  data-test="sandbox-release-handoff"
+                  @click="submitHandoff"
+                >
+                  {{ handoffLoading ? t("rules.sandbox.handoff.running") : t("rules.sandbox.handoff.action") }}
+                </ElButton>
+                <span v-if="handoffBlockedMessage" class="sl-field__hint" data-test="sandbox-release-blocked-hint">
+                  {{ handoffBlockedMessage }}
+                </span>
+              </div>
+              <p v-if="handoffError" class="sl-form-error" role="alert" data-test="sandbox-release-error">
+                {{ handoffError }}
+              </p>
+              <div
+                v-if="handoffResult"
+                class="sl-banner sl-banner--success sl-inline sl-between"
+                data-test="sandbox-release-result"
+              >
+                <span>{{ handoffSuccessText }}</span>
+                <RouterLink
+                  class="sl-button sl-button--secondary sl-button--sm"
+                  :to="{
+                    path: '/rules/releases',
+                    query: { ruleset_version: handoffResult.release.ruleset_version },
+                  }"
+                  data-test="sandbox-release-link"
+                >
+                  {{ t("rules.sandbox.handoff.viewReleases") }}
+                </RouterLink>
+              </div>
+            </div>
           </section>
         </div>
       </ElTabPane>

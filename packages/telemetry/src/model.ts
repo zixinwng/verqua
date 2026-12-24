@@ -67,6 +67,7 @@ export interface TelEventRow {
   rank: number | null;
   item_id: string | null;
   dwell_ms: number | null;
+  latency_ms: number | null;
   value: number | null;
   experiment_id: string | null;
   variant_key: string | null;
@@ -90,6 +91,7 @@ export interface TelQueryMetricsRow {
   zero_result_count: number;
   clicks: number;
   conversions: number;
+  rewrite_count: number;
   updated_at: string;
 }
 

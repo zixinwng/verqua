@@ -3,24 +3,27 @@ import {
   ElButton,
   ElDialog,
   ElMessage,
-  ElMessageBox,
   ElOption,
   ElSelect,
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute, useRouter } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
+  ApiError,
   casesApi,
   experimentsApi,
+  rulesApi,
   type CaseCluster,
   type Experiment,
   type ExperimentAlert,
   type ExperimentConclusion,
+  type ExperimentConclusionClosure,
   type ExperimentConclusionDecision,
   type ExperimentInterpretation,
+  type ExperimentLifecycleEvent,
   type ExperimentMetricVariantStat,
   type ExperimentReport,
   type ExperimentSignificance,
@@ -35,6 +38,7 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
+import { joinWithSeparator } from "../../utils/separator";
 import {
   formatAlertTypeLabel,
   formatDecisionLabel,
@@ -68,11 +72,13 @@ const TREND_METRICS: ReadonlyArray<{ key: TrendMetric; labelKey: string }> = [
   { key: "cvr", labelKey: "experiments.detail.trendMetricCvr" },
   { key: "zero_result_rate", labelKey: "experiments.detail.trendMetricZero" },
 ];
+const RAMP_PRESETS = ["5", "20", "50"] as const;
 type TrendMetric = "ctr" | "cvr" | "zero_result_rate";
 
 const experiment = ref<Experiment | null>(null);
 const report = ref<ExperimentReport | null>(null);
 const alerts = ref<ExperimentAlert[]>([]);
+const lifecycleEvents = ref<ExperimentLifecycleEvent[]>([]);
 const loading = ref(false);
 const loadError = ref("");
 const reportError = ref("");
@@ -81,10 +87,25 @@ const alertsError = ref("");
 const starting = ref(false);
 const pausing = ref(false);
 const resuming = ref(false);
+const rampSubmitting = ref(false);
 const interpreting = ref(false);
 const interpretError = ref("");
 const interpretation = ref<ExperimentInterpretation | null>(null);
 const trendMetric = ref<TrendMetric>("ctr");
+const trendGranularity = ref<"day" | "hour">("day");
+const trendLoading = ref(false);
+
+const pauseDialogVisible = ref(false);
+const pauseReason = ref("");
+const pauseError = ref("");
+const resumeDialogVisible = ref(false);
+const resumeReason = ref("");
+const resumeError = ref("");
+const rampDialogVisible = ref(false);
+const rampPreset = ref<"5" | "20" | "50" | "custom">("20");
+const rampCustomPct = ref("");
+const rampReason = ref("");
+const rampError = ref("");
 
 const conclusionVisible = ref(false);
 const conclusionDecision = ref<ExperimentConclusionDecision>("rollout");
@@ -94,6 +115,7 @@ const conclusionEvidence = ref("");
 const conclusionKeyMetrics = ref("");
 const conclusionNote = ref("");
 const conclusionClusterIds = ref<string[]>([]);
+const conclusionActivateWinner = ref(true);
 const clusterOptions = ref<CaseCluster[]>([]);
 const clusterOptionsLoading = ref(false);
 const clusterOptionsError = ref("");
@@ -101,6 +123,12 @@ const conclusionError = ref("");
 const concluding = ref(false);
 const lastConclusion = ref<ExperimentConclusion | null>(null);
 const lastEventPublished = ref(false);
+const lastClosure = ref<ExperimentConclusionClosure | null>(null);
+const closureRulesetStatus = ref<string | null>(null);
+const closurePipelineStatus = ref<string | null>(null);
+const closureClusters = ref<CaseCluster[]>([]);
+const closureBusy = ref(false);
+const closureMessage = ref("");
 const activeTab = ref<"report" | "alerts" | "interpret">("report");
 
 interface VariantComparisonRow {
@@ -111,11 +139,15 @@ interface VariantComparisonRow {
   clicks: number;
   ctr_rate: number;
   ctr_relative_lift: number | null;
+  ctr_relative_ci_low: number | null;
+  ctr_relative_ci_high: number | null;
   ctr_p_value: number | null;
   ctr_significance: ExperimentSignificance;
   conversions: number;
   conversion_rate: number;
   cvr_relative_lift: number | null;
+  cvr_relative_ci_low: number | null;
+  cvr_relative_ci_high: number | null;
   cvr_p_value: number | null;
   cvr_significance: ExperimentSignificance;
   zero_result_rate: number | null;
@@ -279,11 +311,15 @@ const variantRows = computed<VariantComparisonRow[]>(() => {
       clicks: ctr?.clicks ?? ctr?.count ?? 0,
       ctr_rate: ctr?.rate ?? 0,
       ctr_relative_lift: metricRelativeLift(ctr, variant.is_control),
+      ctr_relative_ci_low: ctr?.relative_lift_ci_low ?? null,
+      ctr_relative_ci_high: ctr?.relative_lift_ci_high ?? null,
       ctr_p_value: ctr?.p_value ?? null,
       ctr_significance: resolveSignificance(ctr, variant.is_control),
       conversions: cvr?.conversions ?? cvr?.count ?? 0,
       conversion_rate: cvr?.rate ?? 0,
       cvr_relative_lift: metricRelativeLift(cvr, variant.is_control),
+      cvr_relative_ci_low: cvr?.relative_lift_ci_low ?? null,
+      cvr_relative_ci_high: cvr?.relative_lift_ci_high ?? null,
       cvr_p_value: cvr?.p_value ?? null,
       cvr_significance: resolveSignificance(cvr, variant.is_control),
       zero_result_rate: zero?.rate ?? null,
@@ -295,7 +331,51 @@ const variantRows = computed<VariantComparisonRow[]>(() => {
   });
 });
 
-const dailySeries = computed(() => report.value?.daily_series ?? []);
+const dailySeries = computed(() => {
+  const current = report.value;
+  if (!current) return [];
+  const trend = current.trend_series;
+  if (
+    trend &&
+    trend.granularity === trendGranularity.value &&
+    Array.isArray(trend.points)
+  ) {
+    const buckets = new Map<
+      string,
+      Array<{
+        variant_key: string;
+        is_control: boolean;
+        exposures: number;
+        clicks: number;
+        conversions: number;
+        zero_results: number;
+        ctr: number;
+        cvr: number;
+        zero_result_rate: number;
+      }>
+    >();
+    for (const point of trend.points) {
+      const list = buckets.get(point.bucket_start) ?? [];
+      list.push({
+        variant_key: point.variant_key,
+        is_control: point.is_control,
+        exposures: point.exposures,
+        clicks: point.clicks,
+        conversions: point.conversions,
+        zero_results: point.zero_results,
+        ctr: point.ctr,
+        cvr: point.cvr,
+        zero_result_rate: point.zero_result_rate,
+      });
+      buckets.set(point.bucket_start, list);
+    }
+    return Array.from(buckets.keys())
+      .sort()
+      .map((bucket) => ({ date: bucket, variants: buckets.get(bucket) ?? [] }));
+  }
+  if (trendGranularity.value === "hour") return [];
+  return current.daily_series ?? [];
+});
 const TREND_WIDTH = 640;
 const TREND_HEIGHT = 220;
 const TREND_PADDING = { left: 48, right: 16, top: 16, bottom: 32 };
@@ -311,6 +391,13 @@ interface TrendLine {
   key: string;
   isControl: boolean;
   points: TrendLinePoint[];
+}
+
+function bucketLabel(value: string): string {
+  if (trendGranularity.value === "hour" && value.length >= 16) {
+    return value.slice(5, 16).replace("T", " ");
+  }
+  return value.slice(5, 10);
 }
 
 const trendChart = computed(() => {
@@ -362,21 +449,38 @@ const trendChart = computed(() => {
   };
 });
 
+function formatCi(low: number | null | undefined, high: number | null | undefined): string {
+  if (
+    typeof low !== "number" ||
+    typeof high !== "number" ||
+    !Number.isFinite(low) ||
+    !Number.isFinite(high)
+  ) {
+    return "—";
+  }
+  const format = (value: number) => `${value > 0 ? "+" : ""}${(value * 100).toFixed(2)}%`;
+  return `[${format(low)}, ${format(high)}]`;
+}
+
 const overallMrr = computed(() => {
-  const variants = report.value?.variants ?? [];
-  if (variants.length === 0) return 0;
-  return (
-    variants.reduce((sum, variant) => sum + (variant.first_click_mrr ?? 0), 0) /
-    variants.length
-  );
+  const summary = report.value?.summary;
+  if (summary) return summary.first_click_mrr;
+  const rows = variantRows.value;
+  const exposures = rows.reduce((sum, row) => sum + row.exposures, 0);
+  if (exposures === 0) return 0;
+  return rows.reduce((sum, row) => sum + row.first_click_mrr * row.exposures, 0) / exposures;
 });
 const overallRewriteRate = computed(() => {
+  const summary = report.value?.summary;
+  if (summary) return summary.rewrite_rate;
   const rows = variantRows.value;
   const exposures = rows.reduce((sum, row) => sum + row.exposures, 0);
   if (exposures === 0) return 0;
   return rows.reduce((sum, row) => sum + row.rewrite_rate * row.exposures, 0) / exposures;
 });
 const overallP95Latency = computed<number | null>(() => {
+  const summary = report.value?.summary;
+  if (summary) return summary.p95_latency_ms;
   const values = variantRows.value
     .map((row) => row.p95_latency_ms)
     .filter((value): value is number => typeof value === "number");
@@ -384,6 +488,35 @@ const overallP95Latency = computed<number | null>(() => {
 });
 const segmentRows = computed(() => report.value?.segment_breakdown ?? report.value?.segments ?? []);
 const srmBreached = computed(() => Boolean(report.value?.srm?.breached));
+
+function segmentCtrLift(row: Record<string, unknown>): string {
+  const bucket = row.query_bucket;
+  const variantKey = row.variant_key;
+  const rows = segmentRows.value;
+  const control = rows.find(
+    (entry) =>
+      entry.query_bucket === bucket &&
+      entry.variant_key !== variantKey &&
+      report.value?.variants.find((v) => v.variant_key === entry.variant_key)?.is_control,
+  );
+  if (!control || control.variant_key === variantKey) return "—";
+  if (!(control.ctr > 0)) return "—";
+  const lift = (Number(row.ctr ?? 0) - control.ctr) / control.ctr;
+  return `${lift > 0 ? "+" : ""}${(lift * 100).toFixed(2)}%`;
+}
+
+const sampleSize = computed(() => report.value?.sample_size ?? null);
+const sampleProgressPercent = computed(() => {
+  const current = sampleSize.value;
+  if (!current || current.progress === null || current.progress === undefined) return 0;
+  return Math.round(Math.max(0, Math.min(1, current.progress)) * 100);
+});
+const sampleSizeUnavailable = computed(
+  () =>
+    !sampleSize.value ||
+    sampleSize.value.required_total === null ||
+    sampleSize.value.progress === null,
+);
 
 function segmentLabel(bucket: unknown): string {
   if (typeof bucket !== "string" || !bucket) return "—";
@@ -393,41 +526,50 @@ function segmentLabel(bucket: unknown): string {
 }
 
 const totalImpressions = computed(() =>
+  report.value?.summary?.exposures ??
   variantRows.value.reduce((sum, row) => sum + row.exposures, 0),
 );
 const totalClicks = computed(() =>
+  report.value?.summary?.clicks ??
   variantRows.value.reduce((sum, row) => sum + row.clicks, 0),
 );
 const totalConversions = computed(() =>
+  report.value?.summary?.conversions ??
   variantRows.value.reduce((sum, row) => sum + row.conversions, 0),
 );
 const overallCtr = computed(() =>
-  totalImpressions.value > 0 ? totalClicks.value / totalImpressions.value : 0,
+  report.value?.summary?.ctr ??
+  (totalImpressions.value > 0 ? totalClicks.value / totalImpressions.value : 0),
 );
 const overallCvr = computed(() =>
-  totalImpressions.value > 0 ? totalConversions.value / totalImpressions.value : 0,
+  report.value?.summary?.conversion_rate ??
+  (totalImpressions.value > 0 ? totalConversions.value / totalImpressions.value : 0),
 );
 
 const guardrailStateLabel = computed(() => {
-  const guardrail = report.value?.guardrail_zero_result;
-  if (guardrail === undefined || guardrail === null) {
+  const breached =
+    report.value?.guardrails?.breached ??
+    report.value?.guardrail_zero_result?.breached;
+  if (breached === undefined || breached === null) {
     return t("experiments.detail.guardrailNotConfigured");
   }
-  return guardrail.breached
+  return breached
     ? t("experiments.detail.guardrailBreached")
     : t("experiments.detail.guardrailHealthy");
 });
 
 const guardrailStateTone = computed<StatusTone>(() => {
-  const guardrail = report.value?.guardrail_zero_result;
-  if (guardrail === undefined || guardrail === null) return "info";
-  return guardrail.breached ? "danger" : "success";
+  const breached =
+    report.value?.guardrails?.breached ??
+    report.value?.guardrail_zero_result?.breached;
+  if (breached === undefined || breached === null) return "info";
+  return breached ? "danger" : "success";
 });
 
 const guardrailStateHint = computed(() => {
   const guardrail = report.value?.guardrail_zero_result;
-  if (!guardrail) return "";
-  return `${formatPercent(guardrail.threshold)}`;
+  if (guardrail) return `${formatPercent(guardrail.threshold)}`;
+  return "";
 });
 
 function zeroResultCell(value: unknown): string {
@@ -483,8 +625,11 @@ function buildInterpretBody(current: ExperimentReport) {
     0,
   );
   const guardrailBreached =
+    Boolean(current.guardrails?.breached) ||
     Boolean(current.guardrail_zero_result?.breached) ||
-    alerts.value.some((alert) => alert.alert_type === "zero_result_guardrail");
+    alerts.value.some((alert) =>
+      alert.alert_type.includes("guardrail") || alert.alert_type === "guardrail_breached",
+    );
   const srmBreached = alerts.value.some((alert) =>
     alert.alert_type.toLowerCase().includes("srm"),
   );
@@ -518,6 +663,24 @@ async function runInterpret() {
   }
 }
 
+function reportQuery(): { granularity?: "day" | "hour" } {
+  return trendGranularity.value === "hour" ? { granularity: "hour" } : {};
+}
+
+async function loadReport() {
+  trendLoading.value = true;
+  try {
+    report.value = await experimentsApi.getReport(experimentId.value, reportQuery());
+    reportError.value = "";
+    await runInterpret();
+  } catch {
+    report.value = null;
+    reportError.value = t("experiments.detail.reportLoadFailed");
+  } finally {
+    trendLoading.value = false;
+  }
+}
+
 async function loadAll() {
   loading.value = true;
   loadError.value = "";
@@ -530,9 +693,10 @@ async function loadAll() {
     loading.value = false;
     return;
   }
-  const [reportResult, alertsResult] = await Promise.allSettled([
-    experimentsApi.getReport(experimentId.value),
+  const [reportResult, alertsResult, lifecycleResult] = await Promise.allSettled([
+    experimentsApi.getReport(experimentId.value, reportQuery()),
     experimentsApi.listExperimentAlerts(experimentId.value),
+    experimentsApi.getLifecycleEvents(experimentId.value),
   ]);
   if (reportResult.status === "fulfilled") {
     report.value = reportResult.value;
@@ -547,14 +711,24 @@ async function loadAll() {
     alerts.value = [];
     alertsError.value = t("experiments.detail.alertsLoadFailed");
   }
+  lifecycleEvents.value =
+    lifecycleResult.status === "fulfilled" ? lifecycleResult.value : [];
+  if (lastConclusion.value) {
+    await loadClosureStatus();
+  }
   loading.value = false;
 }
+
+watch(trendGranularity, () => {
+  if (!loadError.value && experiment.value) void loadReport();
+});
 
 async function startExperiment() {
   starting.value = true;
   try {
     experiment.value = await experimentsApi.startExperiment(experimentId.value);
     ElMessage.success(t("experiments.detail.startDone"));
+    await loadAll();
   } catch {
     ElMessage.error(t("experiments.detail.startFailed"));
   } finally {
@@ -562,49 +736,149 @@ async function startExperiment() {
   }
 }
 
-async function pauseExperiment() {
-  const current = experiment.value;
-  if (!current) return;
-  try {
-    await ElMessageBox.confirm(
-      t("experiments.detail.pauseConfirmMessage", { name: current.name }),
-      t("experiments.detail.pauseConfirmTitle"),
-      {
-        confirmButtonText: t("common.confirm"),
-        cancelButtonText: t("common.cancel"),
-        type: "warning",
-      },
-    );
-  } catch {
+function openPauseDialog() {
+  pauseReason.value = "";
+  pauseError.value = "";
+  pauseDialogVisible.value = true;
+}
+
+async function submitPause() {
+  const reason = pauseReason.value.trim();
+  if (!reason) {
+    pauseError.value = t("experiments.detail.reasonRequired");
     return;
   }
   pausing.value = true;
+  pauseError.value = "";
   try {
-    experiment.value = await experimentsApi.pauseExperiment(experimentId.value);
+    experiment.value = await experimentsApi.pauseExperiment(experimentId.value, { reason });
+    pauseDialogVisible.value = false;
     ElMessage.success(t("experiments.detail.pauseDone"));
-  } catch {
-    ElMessage.error(t("experiments.detail.pauseFailed"));
+    await loadAll();
+  } catch (error) {
+    pauseError.value =
+      error instanceof ApiError && error.code === "invalid_state_transition"
+        ? t("experiments.detail.invalidStateTransition")
+        : t("experiments.detail.pauseFailed");
   } finally {
     pausing.value = false;
   }
 }
 
-async function resumeExperiment() {
+function openResumeDialog() {
+  resumeReason.value = "";
+  resumeError.value = "";
+  resumeDialogVisible.value = true;
+}
+
+async function submitResume() {
+  const reason = resumeReason.value.trim();
+  if (!reason) {
+    resumeError.value = t("experiments.detail.reasonRequired");
+    return;
+  }
   resuming.value = true;
+  resumeError.value = "";
   try {
-    experiment.value = await experimentsApi.resumeExperiment(experimentId.value);
+    experiment.value = await experimentsApi.resumeExperiment(experimentId.value, { reason });
+    resumeDialogVisible.value = false;
     ElMessage.success(t("experiments.detail.resumeDone"));
-  } catch {
-    ElMessage.error(t("experiments.detail.resumeFailed"));
+    await loadAll();
+  } catch (error) {
+    resumeError.value =
+      error instanceof ApiError && error.code === "bucket_conflict"
+        ? t("experiments.detail.bucketConflict")
+        : error instanceof ApiError && error.code === "invalid_state_transition"
+          ? t("experiments.detail.invalidStateTransition")
+          : t("experiments.detail.resumeFailed");
   } finally {
     resuming.value = false;
   }
 }
 
+function openRampDialog() {
+  rampPreset.value = "20";
+  rampCustomPct.value = "";
+  rampReason.value = "";
+  rampError.value = "";
+  rampDialogVisible.value = true;
+}
+
+const rampTargetPct = computed(() => {
+  if (rampPreset.value === "custom") return Number(rampCustomPct.value);
+  return Number(rampPreset.value);
+});
+
+async function submitRamp() {
+  const reason = rampReason.value.trim();
+  if (!reason) {
+    rampError.value = t("experiments.detail.reasonRequired");
+    return;
+  }
+  const pct = rampTargetPct.value;
+  if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+    rampError.value = t("experiments.detail.rampPercentInvalid");
+    return;
+  }
+  rampSubmitting.value = true;
+  rampError.value = "";
+  try {
+    const result = await experimentsApi.rampExperiment(experimentId.value, {
+      traffic_pct: pct,
+      reason,
+    });
+    experiment.value = result.experiment;
+    rampDialogVisible.value = false;
+    ElMessage.success(t("experiments.detail.rampDone"));
+    await loadAll();
+  } catch (error) {
+    rampError.value =
+      error instanceof ApiError && error.code === "bucket_conflict"
+        ? t("experiments.detail.bucketConflict")
+        : error instanceof ApiError && error.code === "invalid_range"
+          ? t("experiments.detail.rampRangeInvalid")
+          : t("experiments.detail.rampFailed");
+  } finally {
+    rampSubmitting.value = false;
+  }
+}
+
+function fallbackCluster(id: string): CaseCluster {
+  return {
+    cluster_id: id,
+    project_id: projectStore.activeProjectId ?? "",
+    title: id,
+    status: "open",
+    signal_bucket: "zero_result",
+    severity: "medium",
+    root_cause_category: null,
+    root_cause_summary: null,
+    confidence: null,
+    recommendation: null,
+    affected_pv: 0,
+    case_count: 0,
+    representative_queries: [],
+    linked_ruleset_version: null,
+    linked_experiment_id: null,
+    assignee_id: null,
+    created_at: "",
+    updated_at: "",
+  } as CaseCluster;
+}
+
+function ensureLinkedClusterOptions(ids: string[]) {
+  for (const id of ids) {
+    if (!clusterOptions.value.some((cluster) => cluster.cluster_id === id)) {
+      clusterOptions.value = [...clusterOptions.value, fallbackCluster(id)];
+    }
+  }
+}
+
 async function loadProjectClusters() {
   clusterOptionsError.value = "";
+  const linkedIds = [...(experiment.value?.linked_cluster_ids ?? [])];
   if (!tenantStore.isModuleEnabled("cases")) {
-    clusterOptions.value = [];
+    clusterOptions.value = linkedIds.map(fallbackCluster);
     clusterOptionsError.value = t("experiments.detail.clusterLoadFailed");
     return;
   }
@@ -615,11 +889,154 @@ async function loadProjectClusters() {
       ...(projectId ? { project_id: projectId } : {}),
       limit: 100,
     });
+    ensureLinkedClusterOptions(linkedIds);
   } catch {
-    clusterOptions.value = [];
+    clusterOptions.value = linkedIds.map(fallbackCluster);
     clusterOptionsError.value = t("experiments.detail.clusterLoadFailed");
   } finally {
     clusterOptionsLoading.value = false;
+  }
+}
+
+function pipelineVersionOf(variant: Experiment["variants"][number]): string | null {
+  const params = variant.algorithm_params;
+  if (!params || typeof params !== "object" || Array.isArray(params)) return null;
+  const pipeline = (params as Record<string, unknown>).pipeline;
+  if (!pipeline || typeof pipeline !== "object" || Array.isArray(pipeline)) return null;
+  const version = (pipeline as Record<string, unknown>).version;
+  return typeof version === "string" && version.trim() !== "" ? version.trim() : null;
+}
+
+const variantPolicySummaries = computed(() =>
+  (experiment.value?.variants ?? []).map((variant) => ({
+    variant_key: variant.variant_key,
+    is_control: variant.is_control,
+    ruleset_version: variant.ruleset_version,
+    pipeline_version: pipelineVersionOf(variant),
+  })),
+);
+
+const closureInfo = computed<ExperimentConclusionClosure | null>(() => {
+  const conclusion = lastConclusion.value;
+  if (!conclusion) return null;
+  if (lastClosure.value) return lastClosure.value;
+  const evidence = conclusion.evidence;
+  let evidenceClusterIds: string[] = [];
+  if (evidence && typeof evidence === "object" && !Array.isArray(evidence)) {
+    const ids = (evidence as { cluster_ids?: unknown }).cluster_ids;
+    if (Array.isArray(ids)) {
+      evidenceClusterIds = ids.filter((id): id is string => typeof id === "string");
+    }
+  }
+  const variantKey = conclusion.variant_key;
+  const variant = (experiment.value?.variants ?? []).find(
+    (entry) => entry.variant_key === variantKey,
+  );
+  const linkedIds =
+    evidenceClusterIds.length > 0
+      ? evidenceClusterIds
+      : (experiment.value?.linked_cluster_ids ?? []);
+  return {
+    variant_key: variantKey,
+    ruleset_version: conclusion.ruleset_version ?? variant?.ruleset_version ?? null,
+    pipeline_version: variant ? pipelineVersionOf(variant) : null,
+    cluster_ids: linkedIds,
+    activate_winner: true,
+  };
+});
+
+async function loadClosureStatus() {
+  const closure = closureInfo.value;
+  if (!closure) return;
+  const projectId = projectStore.activeProjectId || undefined;
+  const [rulesetResult, pipelineResult] = await Promise.allSettled([
+    closure.ruleset_version
+      ? rulesApi.getRelease(closure.ruleset_version)
+      : Promise.resolve(null),
+    closure.pipeline_version
+      ? rulesApi.listPipelineReleases({
+          ...(projectId ? { project_id: projectId } : {}),
+        })
+      : Promise.resolve([]),
+  ]);
+  if (rulesetResult.status === "fulfilled" && rulesetResult.value) {
+    closureRulesetStatus.value = rulesetResult.value.status ?? null;
+  } else {
+    closureRulesetStatus.value = null;
+  }
+  if (pipelineResult.status === "fulfilled" && closure.pipeline_version) {
+    const match = pipelineResult.value.find(
+      (version) => version.pipeline_version === closure.pipeline_version,
+    );
+    closurePipelineStatus.value = match?.status ?? null;
+  } else {
+    closurePipelineStatus.value = null;
+  }
+  if (tenantStore.isModuleEnabled("cases") && closure.cluster_ids.length > 0) {
+    const entries = await Promise.allSettled(
+      closure.cluster_ids.map((id) => casesApi.getCluster(id)),
+    );
+    closureClusters.value = entries
+      .filter(
+        (entry): entry is PromiseFulfilledResult<CaseCluster> =>
+          entry.status === "fulfilled" &&
+          Boolean(entry.value) &&
+          typeof entry.value.cluster_id === "string",
+      )
+      .map((entry) => entry.value);
+  } else {
+    closureClusters.value = [];
+  }
+}
+
+async function activateRuleset() {
+  const version = closureInfo.value?.ruleset_version;
+  if (!version) return;
+  closureBusy.value = true;
+  closureMessage.value = "";
+  try {
+    const result = await rulesApi.activateRelease(version);
+    closureRulesetStatus.value = result.release.status;
+    closureMessage.value = t("experiments.detail.closureActivateDone", { version });
+  } catch {
+    closureMessage.value = t("experiments.detail.closureActivateFailed");
+  } finally {
+    closureBusy.value = false;
+  }
+}
+
+async function activatePipeline() {
+  const version = closureInfo.value?.pipeline_version;
+  if (!version) return;
+  closureBusy.value = true;
+  closureMessage.value = "";
+  try {
+    const result = await rulesApi.activatePipelineVersionByVersion(version);
+    closurePipelineStatus.value = result.version.status;
+    closureMessage.value = t("experiments.detail.closureActivateDone", { version });
+  } catch {
+    closureMessage.value = t("experiments.detail.closureActivateFailed");
+  } finally {
+    closureBusy.value = false;
+  }
+}
+
+async function advanceClusters() {
+  const ids = closureInfo.value?.cluster_ids ?? [];
+  if (ids.length === 0) return;
+  closureBusy.value = true;
+  closureMessage.value = "";
+  try {
+    const updated: CaseCluster[] = [];
+    for (const id of ids) {
+      updated.push(await casesApi.updateClusterStatus(id, "verified"));
+    }
+    closureClusters.value = updated;
+    closureMessage.value = t("experiments.detail.closureClustersUpdated");
+  } catch {
+    closureMessage.value = t("experiments.detail.closureClustersFailed");
+  } finally {
+    closureBusy.value = false;
   }
 }
 
@@ -636,7 +1053,8 @@ function openConclusionDialog(prefill?: {
   conclusionEvidence.value = "";
   conclusionKeyMetrics.value = "";
   conclusionNote.value = "";
-  conclusionClusterIds.value = [];
+  conclusionClusterIds.value = [...(experiment.value?.linked_cluster_ids ?? [])];
+  conclusionActivateWinner.value = true;
   clusterOptions.value = [];
   conclusionError.value = "";
   conclusionVisible.value = true;
@@ -702,6 +1120,7 @@ async function submitConclusion() {
     variant_key: conclusionVariant.value || null,
     reason,
     human_confirmed: true,
+    activate_winner: conclusionActivateWinner.value,
   };
   if (Object.keys(evidence).length > 0) body.evidence = evidence;
   if (clusterIds.length > 0) body.cluster_ids = clusterIds;
@@ -710,6 +1129,15 @@ async function submitConclusion() {
     const result = await experimentsApi.confirmConclusion(experimentId.value, body);
     lastConclusion.value = result.conclusion;
     lastEventPublished.value = result.event_published;
+    lastClosure.value =
+      result.closure ?? {
+        variant_key: result.conclusion.variant_key,
+        ruleset_version: result.conclusion.ruleset_version ?? null,
+        pipeline_version: null,
+        cluster_ids: clusterIds,
+        activate_winner: conclusionActivateWinner.value,
+      };
+    closureMessage.value = "";
     conclusionVisible.value = false;
     ElMessage.success(t("experiments.detail.conclusionSubmitted"));
     await loadAll();
@@ -721,22 +1149,45 @@ async function submitConclusion() {
 }
 
 function sendToEval() {
-  const queries = parsedQuerySetQueryList(experiment.value?.query_set);
   const activeAlert = alerts.value[0];
   const variantKey =
     activeAlert?.variant_key ?? report.value?.suggested_conclusion.variant_key ?? "";
   const query: Record<string, string> = {
     experiment_id: experimentId.value,
+    create: "1",
   };
   if (experiment.value?.name) query.experiment_name = experiment.value.name;
-  if (queries.length > 0) query.queries = queries.join("\n");
   if (activeAlert?.alert_type) query.alert_type = activeAlert.alert_type;
   if (variantKey) query.variant_key = variantKey;
-  if (lastConclusion.value?.evidence && typeof lastConclusion.value.evidence === "object") {
-    const ids = (lastConclusion.value.evidence as { cluster_ids?: unknown }).cluster_ids;
-    if (Array.isArray(ids) && typeof ids[0] === "string") query.cluster_id = ids[0];
-  }
+  const clusterIds =
+    closureInfo.value?.cluster_ids.length
+      ? closureInfo.value.cluster_ids
+      : experiment.value?.linked_cluster_ids ?? [];
+  if (clusterIds.length > 0) query.cluster_id = clusterIds[0]!;
+  const querySetId =
+    experiment.value?.query_set_id ?? report.value?.query_set_id ?? "";
+  if (querySetId) query.query_set_id = querySetId;
   void router.push({ path: "/eval/rounds", query });
+}
+
+function lifecycleEventLabel(event: ExperimentLifecycleEvent): string {
+  const key = `experiments.detail.lifecycleEvents.${event.event_type}`;
+  const translated = t(key);
+  return translated === key ? event.event_type : translated;
+}
+
+function guardrailHealthLabel(status: string | null | undefined): string {
+  if (!status) return "—";
+  const key = `experiments.detail.closurePolicyStatus.${status}`;
+  const translated = t(key);
+  return translated === key ? status : translated;
+}
+
+function clusterStatusLabel(status: unknown): string {
+  if (typeof status !== "string" || !status) return "—";
+  const key = `experiments.detail.closureClusterStatus.${status}`;
+  const translated = t(key);
+  return translated === key ? status : translated;
 }
 
 onMounted(loadAll);
@@ -786,7 +1237,7 @@ onMounted(loadAll);
           size="sm"
           :loading="pausing"
           test-id="experiment-pause"
-          @click="pauseExperiment"
+          @click="openPauseDialog"
         >
           {{ pausing ? t("experiments.detail.pausing") : t("experiments.detail.pauseAction") }}
         </AppButton>
@@ -796,9 +1247,18 @@ onMounted(loadAll);
           size="sm"
           :loading="resuming"
           test-id="experiment-resume"
-          @click="resumeExperiment"
+          @click="openResumeDialog"
         >
           {{ resuming ? t("experiments.detail.resuming") : t("experiments.detail.resumeAction") }}
+        </AppButton>
+        <AppButton
+          v-if="experiment?.status === 'running' || experiment?.status === 'paused'"
+          variant="secondary"
+          size="sm"
+          test-id="experiment-ramp"
+          @click="openRampDialog"
+        >
+          {{ t("experiments.detail.rampAction") }}
         </AppButton>
         <AppButton
           variant="secondary"
@@ -855,6 +1315,156 @@ onMounted(loadAll);
           </span>
         </div>
         <span class="sl-field__hint">{{ t("experiments.detail.conclusionSubmitted") }}</span>
+      </section>
+
+      <section
+        v-if="closureInfo && lastConclusion && (lastConclusion.decision === 'rollout' || lastConclusion.decision === 'rollback')"
+        class="sl-card sl-stack"
+        data-test="experiment-closure-panel"
+      >
+        <h2 class="sl-card__title">{{ t("experiments.detail.closureTitle") }}</h2>
+        <p class="sl-card__description">{{ t("experiments.detail.closureHint") }}</p>
+        <div class="sl-form-grid">
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.closureVariant") }}</span>
+            <span>{{ closureInfo.variant_key ?? "—" }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.closureRuleset") }}</span>
+            <div class="sl-inline" style="flex-wrap: wrap">
+              <span>{{ closureInfo.ruleset_version ?? "—" }}</span>
+              <StatusBadge
+                v-if="closureInfo.ruleset_version"
+                :label="guardrailHealthLabel(closureRulesetStatus)"
+                :tone="closureRulesetStatus === 'active' ? 'success' : closureRulesetStatus === 'published_experiment' ? 'warning' : 'info'"
+              />
+              <AppButton
+                v-if="closureInfo.ruleset_version && closureRulesetStatus === 'published_experiment'"
+                variant="primary"
+                size="sm"
+                :loading="closureBusy"
+                test-id="closure-activate-ruleset"
+                @click="activateRuleset"
+              >
+                {{ t("experiments.detail.closureActivateAction") }}
+              </AppButton>
+              <RouterLink
+                v-if="closureInfo.ruleset_version && closureRulesetStatus !== 'active' && closureRulesetStatus !== 'published_experiment'"
+                class="sl-button sl-button--secondary sl-button--sm"
+                to="/rules/releases"
+                data-test="closure-ruleset-link"
+              >
+                {{ t("experiments.detail.closureGoReleases") }}
+              </RouterLink>
+              <RouterLink
+                v-if="closureInfo.ruleset_version && closureRulesetStatus === 'published_experiment'"
+                class="sl-button sl-button--secondary sl-button--sm"
+                to="/rules/releases"
+                data-test="closure-ruleset-link"
+              >
+                {{ t("experiments.detail.closureGoReleases") }}
+              </RouterLink>
+            </div>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.closurePipeline") }}</span>
+            <div class="sl-inline" style="flex-wrap: wrap">
+              <span>{{ closureInfo.pipeline_version ?? "—" }}</span>
+              <StatusBadge
+                v-if="closureInfo.pipeline_version"
+                :label="guardrailHealthLabel(closurePipelineStatus)"
+                :tone="closurePipelineStatus === 'active' ? 'success' : closurePipelineStatus === 'published_experiment' ? 'warning' : 'info'"
+              />
+              <AppButton
+                v-if="closureInfo.pipeline_version && closurePipelineStatus === 'published_experiment'"
+                variant="primary"
+                size="sm"
+                :loading="closureBusy"
+                test-id="closure-activate-pipeline"
+                @click="activatePipeline"
+              >
+                {{ t("experiments.detail.closureActivateAction") }}
+              </AppButton>
+              <RouterLink
+                v-if="closureInfo.pipeline_version && closurePipelineStatus !== 'active' && closurePipelineStatus !== 'published_experiment'"
+                class="sl-button sl-button--secondary sl-button--sm"
+                to="/rules/releases"
+                data-test="closure-pipeline-link"
+              >
+                {{ t("experiments.detail.closureGoReleases") }}
+              </RouterLink>
+              <RouterLink
+                v-if="closureInfo.pipeline_version && closurePipelineStatus === 'published_experiment'"
+                class="sl-button sl-button--secondary sl-button--sm"
+                to="/rules/releases"
+                data-test="closure-pipeline-link"
+              >
+                {{ t("experiments.detail.closureGoReleases") }}
+              </RouterLink>
+            </div>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.closureClusters") }}</span>
+            <div class="sl-inline" style="flex-wrap: wrap">
+              <template v-if="closureClusters.length > 0">
+                <StatusBadge
+                  v-for="cluster in closureClusters"
+                  :key="cluster.cluster_id"
+                  :label="
+                    joinWithSeparator([
+                      `${cluster.title} (${cluster.cluster_id})`,
+                      clusterStatusLabel(cluster.status),
+                    ])
+                  "
+                  :tone="cluster.status === 'verified' || cluster.status === 'closed' ? 'success' : 'warning'"
+                />
+              </template>
+              <StatusBadge
+                v-for="id in closureClusters.length > 0 ? [] : closureInfo.cluster_ids"
+                :key="id"
+                :label="id"
+                tone="info"
+              />
+              <AppButton
+                v-if="closureInfo.cluster_ids.length > 0"
+                variant="secondary"
+                size="sm"
+                :loading="closureBusy"
+                test-id="closure-advance-clusters"
+                @click="advanceClusters"
+              >
+                {{ t("experiments.detail.closureAdvanceClustersAction") }}
+              </AppButton>
+            </div>
+          </div>
+        </div>
+        <p v-if="closureMessage" class="sl-field__hint" data-test="closure-message">
+          {{ closureMessage }}
+        </p>
+      </section>
+
+      <section class="sl-card sl-stack" data-test="experiment-lifecycle-events">
+        <h2 class="sl-card__title">{{ t("experiments.detail.lifecycleTitle") }}</h2>
+        <p v-if="lifecycleEvents.length === 0" class="sl-card__description">
+          {{ t("experiments.detail.lifecycleEmpty") }}
+        </p>
+        <div v-else class="sl-stack">
+          <div
+            v-for="event in lifecycleEvents"
+            :key="event.id"
+            class="sl-inline"
+            style="flex-wrap: wrap; gap: 8px"
+            :data-test="`experiment-lifecycle-event-${event.event_type}`"
+          >
+            <StatusBadge :label="lifecycleEventLabel(event)" tone="info" />
+            <span>{{ formatTime(event.created_at) }}</span>
+            <span v-if="event.range_start !== null && event.range_end !== null" class="sl-field__hint">
+              {{ event.range_start }}-{{ event.range_end }}
+            </span>
+            <span v-if="event.reason" class="sl-field__hint">{{ event.reason }}</span>
+            <span v-if="event.actor_id" class="sl-field__hint">{{ event.actor_id }}</span>
+          </div>
+        </div>
       </section>
 
       <div class="sl-toolbar" data-test="experiment-detail-tabs">
@@ -956,6 +1566,63 @@ onMounted(loadAll);
             />
           </div>
 
+          <section class="sl-card sl-stack" data-test="experiment-sample-progress">
+            <h3 class="sl-card__title">{{ t("experiments.detail.sampleSizeTitle") }}</h3>
+            <template v-if="sampleSize">
+              <div class="sl-inline" style="flex-wrap: wrap; gap: 12px">
+                <span class="sl-field__hint">
+                  {{
+                    t("experiments.detail.sampleSizeCurrent", {
+                      current: sampleSize.current_total,
+                      required: sampleSize.required_total ?? "—",
+                    })
+                  }}
+                </span>
+                <span class="sl-field__hint">
+                  {{ t("experiments.detail.sampleSizeParams", {
+                    alpha: sampleSize.alpha,
+                    power: sampleSize.power,
+                    mde: sampleSize.mde_rel,
+                  }) }}
+                </span>
+                <StatusBadge
+                  :label="
+                    sampleSize.source === 'planner'
+                      ? t('experiments.detail.sampleSizeSourcePlanner')
+                      : t('experiments.detail.sampleSizeSourceDefault')
+                  "
+                  tone="info"
+                />
+              </div>
+              <template v-if="!sampleSizeUnavailable">
+                <div class="experiment-sample-progress__track">
+                  <div
+                    class="experiment-sample-progress__fill"
+                    :style="{ width: `${sampleProgressPercent}%` }"
+                  />
+                </div>
+                <span class="sl-field__hint" data-test="experiment-sample-progress-value">
+                  {{ sampleProgressPercent }}% ·
+                  {{
+                    t("experiments.detail.sampleSizeRemaining", {
+                      remaining: sampleSize.remaining_total ?? 0,
+                    })
+                  }}
+                </span>
+              </template>
+              <span
+                v-else
+                class="sl-field__hint"
+                data-test="experiment-sample-progress-unavailable"
+              >
+                {{ t("experiments.detail.sampleSizeUnavailable") }}
+              </span>
+            </template>
+            <span v-else class="sl-field__hint">
+              {{ t("experiments.detail.sampleSizeUnavailable") }}
+            </span>
+          </section>
+
           <section class="sl-card sl-stack">
             <h3 class="sl-card__title">{{ t("experiments.detail.variantTableTitle") }}</h3>
             <ElTable
@@ -1016,6 +1683,16 @@ onMounted(loadAll);
                       <span class="sl-field__hint">
                         {{ t("experiments.detail.pValueLabel", { value: formatPValue(row.ctr_p_value) }) }}
                       </span>
+                      <span
+                        class="sl-field__hint"
+                        :data-test="`experiment-ctr-ci-${row.variant_key}`"
+                      >
+                        {{
+                          t("experiments.detail.ciLabel", {
+                            value: formatCi(row.ctr_relative_ci_low, row.ctr_relative_ci_high),
+                          })
+                        }}
+                      </span>
                     </template>
                   </div>
                 </template>
@@ -1048,6 +1725,16 @@ onMounted(loadAll);
                       />
                       <span class="sl-field__hint">
                         {{ t("experiments.detail.pValueLabel", { value: formatPValue(row.cvr_p_value) }) }}
+                      </span>
+                      <span
+                        class="sl-field__hint"
+                        :data-test="`experiment-cvr-ci-${row.variant_key}`"
+                      >
+                        {{
+                          t("experiments.detail.ciLabel", {
+                            value: formatCi(row.cvr_relative_ci_low, row.cvr_relative_ci_high),
+                          })
+                        }}
                       </span>
                     </template>
                   </div>
@@ -1085,6 +1772,22 @@ onMounted(loadAll);
                   @click="trendMetric = metric.key"
                 >
                   {{ t(metric.labelKey) }}
+                </AppButton>
+                <AppButton
+                  :variant="trendGranularity === 'day' ? 'primary' : 'secondary'"
+                  size="sm"
+                  test-id="experiment-trend-granularity-day"
+                  @click="trendGranularity = 'day'"
+                >
+                  {{ t("experiments.detail.trendGranularityDay") }}
+                </AppButton>
+                <AppButton
+                  :variant="trendGranularity === 'hour' ? 'primary' : 'secondary'"
+                  size="sm"
+                  test-id="experiment-trend-granularity-hour"
+                  @click="trendGranularity = 'hour'"
+                >
+                  {{ t("experiments.detail.trendGranularityHour") }}
                 </AppButton>
               </div>
             </div>
@@ -1189,7 +1892,7 @@ onMounted(loadAll);
                   :y="trendChart.height - 10"
                   text-anchor="middle"
                 >
-                  {{ label.date.slice(5) }}
+                  {{ bucketLabel(label.date) }}
                 </text>
               </svg>
             </template>
@@ -1217,6 +1920,9 @@ onMounted(loadAll);
               </ElTableColumn>
               <ElTableColumn :label="t('p2.experimentDetail.colCtr')" width="100">
                 <template #default="{ row }">{{ formatPercent(row.ctr) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('experiments.detail.colSegmentCtrLift')" width="130">
+                <template #default="{ row }">{{ segmentCtrLift(row) }}</template>
               </ElTableColumn>
               <ElTableColumn :label="t('p2.experimentDetail.colMrr')" width="100">
                 <template #default="{ row }">{{ Number(row.first_click_mrr).toFixed(3) }}</template>
@@ -1385,6 +2091,23 @@ onMounted(loadAll);
             </option>
           </select>
         </label>
+        <div class="sl-field" data-test="conclusion-variant-versions">
+          <span class="sl-field__label">{{ t("experiments.detail.conclusionVariantVersions") }}</span>
+          <div class="sl-inline" style="flex-wrap: wrap">
+            <StatusBadge
+              v-for="entry in variantPolicySummaries"
+              :key="entry.variant_key"
+              :label="
+                joinWithSeparator([
+                  entry.variant_key,
+                  entry.ruleset_version,
+                  entry.pipeline_version,
+                ])
+              "
+              :tone="entry.is_control ? 'info' : 'accent'"
+            />
+          </div>
+        </div>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("experiments.detail.reasonLabel") }}</span>
           <textarea
@@ -1457,6 +2180,14 @@ onMounted(loadAll);
             />
           </label>
         </details>
+        <label v-if="conclusionDecision === 'rollout'" class="sl-inline">
+          <input
+            v-model="conclusionActivateWinner"
+            type="checkbox"
+            data-test="conclusion-activate-winner"
+          />
+          <span>{{ t("experiments.detail.conclusionActivateWinnerLabel") }}</span>
+        </label>
         <p class="sl-field__hint">{{ t("experiments.detail.humanConfirmHint") }}</p>
         <p v-if="conclusionError" class="sl-form-error" role="alert" data-test="conclusion-error">
           {{ conclusionError }}
@@ -1474,6 +2205,148 @@ onMounted(loadAll);
                 ? t("experiments.detail.conclusionSubmitting")
                 : t("experiments.detail.conclusionSubmit")
             }}
+          </ElButton>
+        </div>
+      </div>
+    </ElDialog>
+
+    <ElDialog
+      v-model="pauseDialogVisible"
+      :title="t('experiments.detail.pauseConfirmTitle')"
+      width="480px"
+      align-center
+      :close-on-click-modal="false"
+    >
+      <div class="sl-stack" data-test="experiment-pause-dialog">
+        <p class="sl-card__description">
+          {{ t("experiments.detail.pauseConfirmMessage", { name: experiment?.name ?? "" }) }}
+        </p>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.detail.reasonLabel") }}</span>
+          <textarea
+            v-model="pauseReason"
+            class="sl-textarea"
+            :placeholder="t('experiments.detail.pauseReasonPlaceholder')"
+            data-test="pause-reason"
+          />
+        </label>
+        <p v-if="pauseError" class="sl-form-error" role="alert" data-test="pause-error">
+          {{ pauseError }}
+        </p>
+        <div class="sl-inline" style="justify-content: flex-end">
+          <ElButton @click="pauseDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+          <ElButton
+            type="primary"
+            :loading="pausing"
+            data-test="pause-confirm"
+            @click="submitPause"
+          >
+            {{ t("common.confirm") }}
+          </ElButton>
+        </div>
+      </div>
+    </ElDialog>
+
+    <ElDialog
+      v-model="resumeDialogVisible"
+      :title="t('experiments.detail.resumeConfirmTitle')"
+      width="480px"
+      align-center
+      :close-on-click-modal="false"
+    >
+      <div class="sl-stack" data-test="experiment-resume-dialog">
+        <p class="sl-card__description">
+          {{ t("experiments.detail.resumeConfirmMessage", { name: experiment?.name ?? "" }) }}
+        </p>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.detail.reasonLabel") }}</span>
+          <textarea
+            v-model="resumeReason"
+            class="sl-textarea"
+            :placeholder="t('experiments.detail.resumeReasonPlaceholder')"
+            data-test="resume-reason"
+          />
+        </label>
+        <p v-if="resumeError" class="sl-form-error" role="alert" data-test="resume-error">
+          {{ resumeError }}
+        </p>
+        <div class="sl-inline" style="justify-content: flex-end">
+          <ElButton @click="resumeDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+          <ElButton
+            type="primary"
+            :loading="resuming"
+            data-test="resume-confirm"
+            @click="submitResume"
+          >
+            {{ t("common.confirm") }}
+          </ElButton>
+        </div>
+      </div>
+    </ElDialog>
+
+    <ElDialog
+      v-model="rampDialogVisible"
+      :title="t('experiments.detail.rampTitle')"
+      width="520px"
+      align-center
+      :close-on-click-modal="false"
+    >
+      <div class="sl-stack" data-test="experiment-ramp-dialog">
+        <p class="sl-card__description">
+          {{ t("experiments.detail.rampHint", { start: experiment?.range_start ?? 0 }) }}
+        </p>
+        <div class="sl-inline" style="flex-wrap: wrap">
+          <AppButton
+            v-for="preset in RAMP_PRESETS"
+            :key="preset"
+            :variant="rampPreset === preset ? 'primary' : 'secondary'"
+            size="sm"
+            :test-id="`ramp-preset-${preset}`"
+            @click="rampPreset = preset"
+          >
+            {{ preset }}%
+          </AppButton>
+          <AppButton
+            :variant="rampPreset === 'custom' ? 'primary' : 'secondary'"
+            size="sm"
+            test-id="ramp-preset-custom"
+            @click="rampPreset = 'custom'"
+          >
+            {{ t("experiments.detail.rampCustom") }}
+          </AppButton>
+        </div>
+        <label v-if="rampPreset === 'custom'" class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.detail.rampCustomLabel") }}</span>
+          <input
+            v-model="rampCustomPct"
+            class="sl-input"
+            type="number"
+            min="1"
+            max="100"
+            data-test="ramp-custom-pct"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.detail.reasonLabel") }}</span>
+          <textarea
+            v-model="rampReason"
+            class="sl-textarea"
+            :placeholder="t('experiments.detail.rampReasonPlaceholder')"
+            data-test="ramp-reason"
+          />
+        </label>
+        <p v-if="rampError" class="sl-form-error" role="alert" data-test="ramp-error">
+          {{ rampError }}
+        </p>
+        <div class="sl-inline" style="justify-content: flex-end">
+          <ElButton @click="rampDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+          <ElButton
+            type="primary"
+            :loading="rampSubmitting"
+            data-test="ramp-confirm"
+            @click="submitRamp"
+          >
+            {{ t("common.confirm") }}
           </ElButton>
         </div>
       </div>
@@ -1591,5 +2464,19 @@ onMounted(loadAll);
 
 .experiment-conclusion-advanced .sl-field {
   margin-top: 12px;
+}
+
+.experiment-sample-progress__track {
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+}
+
+.experiment-sample-progress__fill {
+  height: 100%;
+  background: var(--accent);
 }
 </style>

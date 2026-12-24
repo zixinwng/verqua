@@ -396,6 +396,7 @@ describe("experiment HTTP routes", () => {
     const pausedRes = await app.request(`/experiments/${experimentId}/pause`, {
       method: "POST",
       headers: auth(token),
+      body: JSON.stringify({ reason: "线上止血" }),
     });
     expect(pausedRes.status).toBe(200);
     expect(await pausedRes.json()).toMatchObject({
@@ -445,6 +446,7 @@ describe("experiment HTTP routes", () => {
     const pauseAgain = await app.request(`/experiments/${experimentId}/pause`, {
       method: "POST",
       headers: auth(token),
+      body: JSON.stringify({ reason: "再次暂停" }),
     });
     expect(pauseAgain.status).toBe(409);
     expect(await pauseAgain.json()).toMatchObject({ error: "invalid_state_transition" });
@@ -452,6 +454,7 @@ describe("experiment HTTP routes", () => {
     const resumedRes = await app.request(`/experiments/${experimentId}/resume`, {
       method: "POST",
       headers: auth(token),
+      body: JSON.stringify({ reason: "恢复观察" }),
     });
     expect(resumedRes.status).toBe(200);
     expect(await resumedRes.json()).toMatchObject({
@@ -486,6 +489,7 @@ describe("experiment HTTP routes", () => {
     const resumeRunning = await app.request(`/experiments/${experimentId}/resume`, {
       method: "POST",
       headers: auth(token),
+      body: JSON.stringify({ reason: "恢复观察" }),
     });
     expect(resumeRunning.status).toBe(409);
     expect(await resumeRunning.json()).toMatchObject({ error: "invalid_state_transition" });
@@ -507,6 +511,7 @@ describe("experiment HTTP routes", () => {
     const pauseDraft = await app.request(`/experiments/${draft.id}/pause`, {
       method: "POST",
       headers: auth(token),
+      body: JSON.stringify({ reason: "草稿不能暂停" }),
     });
     expect(pauseDraft.status).toBe(409);
     expect(await pauseDraft.json()).toMatchObject({ error: "invalid_state_transition" });

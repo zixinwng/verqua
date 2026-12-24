@@ -1,8 +1,14 @@
-import { randomId, type VerquaEventEnvelope } from "@verqua/platform";
+import {
+  appendAudit,
+  getProjectApprovalPolicy,
+  randomId,
+  type VerquaEventEnvelope,
+} from "@verqua/platform";
 import type {
   CompiledRulesetEnvelope,
   RuleType,
 } from "@verqua/shared";
+import { assertHumanApprovalActor, type ApprovalActorOptions } from "./approval.js";
 import { RulesError } from "./errors.js";
 import {
   isRecord,
@@ -77,7 +83,15 @@ export async function listReleases(
   filters: { project_id?: string; ruleset_id?: string; statuses?: string[] } = {},
 ) {
   const rows = await listReleaseRows(runtime, tenantId, filters);
-  return rows.map((row) => serializeRelease(row));
+  const out = [];
+  for (const row of rows) {
+    const approval = await runtime.db.get<RuleApprovalRow>(
+      "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
+      [tenantId, row.ruleset_version],
+    );
+    out.push(serializeRelease(row, { approval: approval ?? null }));
+  }
+  return out;
 }
 
 export async function getRelease(runtime: RulesRuntime, tenantId: string, version: string) {
@@ -141,7 +155,11 @@ export async function createReleaseDraft(
   runtime: RulesRuntime,
   tenantId: string,
   rulesetId: string,
-  options: { target?: string; status?: ReleaseStatus } = {},
+  options: {
+    target?: string;
+    status?: ReleaseStatus;
+    previewSnapshot?: unknown;
+  } = {},
 ) {
   const ruleset = await getRulesetRow(runtime, tenantId, rulesetId);
   const project = await resolveRulesProject(runtime.db, tenantId, ruleset.project_id);
@@ -178,7 +196,7 @@ export async function createReleaseDraft(
          compiled_payload_json, conflict_summary_json, preview_snapshot_json,
          gate_run_id, gate_mode, gate_verdict, gate_result_json, linked_experiment_id,
          approval_requested_by, approved_by, published_by, created_at, published_at, rolled_back_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, NULL)`,
       [
         randomId("rel"),
         tenantId,
@@ -191,6 +209,7 @@ export async function createReleaseDraft(
         status,
         JSON.stringify(compiled),
         JSON.stringify(conflicts),
+        options.previewSnapshot === undefined ? null : JSON.stringify(options.previewSnapshot),
         nowIso,
       ],
     );
@@ -333,10 +352,125 @@ async function ensureApprovalRequest(
   return updated;
 }
 
+async function autoAdmitRelease(
+  runtime: RulesRuntime,
+  tenantId: string,
+  row: RuleReleaseRow,
+  gateRunId: string,
+  gateMode: string,
+  gateVerdict: string,
+  gateResult: unknown,
+  nowIso: string,
+): Promise<{ eventId?: string }> {
+  const version = row.ruleset_version;
+  const effectiveGateRunId = gateRunId || row.gate_run_id || "";
+  const requestedBy = row.approval_requested_by ?? "system";
+  await runtime.db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE rule_releases SET
+         status = 'published_experiment', gate_run_id = ?, gate_mode = ?, gate_verdict = ?,
+         gate_result_json = ?, approved_by = NULL, published_by = NULL, published_at = ?,
+         approval_requested_by = COALESCE(approval_requested_by, ?)
+       WHERE tenant_id = ? AND ruleset_version = ?`,
+      [
+        gateRunId || row.gate_run_id,
+        gateMode,
+        gateVerdict,
+        JSON.stringify(gateResult),
+        nowIso,
+        requestedBy,
+        tenantId,
+        version,
+      ],
+    );
+    const existing = await tx.get<RuleApprovalRow>(
+      "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
+      [tenantId, version],
+    );
+    if (existing) {
+      await tx.run(
+        `UPDATE rule_approvals
+         SET status = 'auto_admitted', approver_id = NULL, decided_at = ?, comment = 'gate_auto_admit'
+         WHERE tenant_id = ? AND ruleset_version = ?`,
+        [nowIso, tenantId, version],
+      );
+    } else {
+      await tx.run(
+        `INSERT INTO rule_approvals (
+           id, tenant_id, project_id, ruleset_id, ruleset_version, status, requested_by, requested_at,
+           approver_id, decided_at, comment
+         ) VALUES (?, ?, ?, ?, ?, 'auto_admitted', ?, ?, NULL, ?, 'gate_auto_admit')`,
+        [
+          randomId("apr"),
+          tenantId,
+          row.project_id,
+          row.ruleset_id,
+          version,
+          requestedBy,
+          nowIso,
+          nowIso,
+        ],
+      );
+    }
+  });
+  const refs = await collectSourceRefs(runtime, tenantId, row.ruleset_id);
+  let eventId: string | undefined;
+  if (runtime.eventBus) {
+    const result = await runtime.eventBus.publish({
+      type: "rules.ruleset.published",
+      tenantId,
+      projectId: row.project_id,
+      source: "rules",
+      payload: {
+        event: "ruleset.published",
+        project_id: row.project_id,
+        ruleset_id: row.ruleset_id,
+        ruleset_slug: row.ruleset_slug,
+        ruleset_version: version,
+        target: row.target,
+        cluster_ids: refs.cluster_ids,
+        source_cluster_id: refs.cluster_ids[0] ?? null,
+        case_ids: refs.case_ids,
+        published_at: nowIso,
+        auto_admitted: true,
+        policy_mode: "gate_auto_admit",
+        gate_run_id: effectiveGateRunId,
+        gate_mode: gateMode,
+        gate_verdict: gateVerdict,
+      },
+    });
+    eventId = result.event.id;
+  }
+  await appendAudit(runtime.db, {
+    tenantId,
+    actorId: "system",
+    actorType: "system",
+    action: "rules.release.auto_admitted",
+    resourceType: "rule_release",
+    resourceId: version,
+    detail: {
+      project_id: row.project_id,
+      ruleset_id: row.ruleset_id,
+      ruleset_version: version,
+      policy_mode: "gate_auto_admit",
+      gate_run_id: effectiveGateRunId,
+      gate_mode: gateMode,
+      gate_verdict: gateVerdict,
+    },
+    now: rulesNow(runtime),
+  });
+  return { ...(eventId ? { eventId } : {}) };
+}
+
 export async function applyGateCompleted(
   runtime: RulesRuntime,
   event: VerquaEventEnvelope<unknown>,
-): Promise<{ release: ReturnType<typeof serializeRelease> | null; verdict: string | null }> {
+): Promise<{
+  release: ReturnType<typeof serializeRelease> | null;
+  verdict: string | null;
+  auto_admitted?: boolean;
+  event_id?: string;
+}> {
   if (!isRecord(event.payload)) return { release: null, verdict: null };
   const payload = event.payload;
   const gateRunId =
@@ -375,6 +509,32 @@ export async function applyGateCompleted(
     : payload.result ?? { verdict };
   if (verdict === "pass") {
     if (row.status === "pending_gate" || row.status === "draft") {
+      const policy = await getProjectApprovalPolicy(runtime.db, event.tenantId, row.project_id);
+      const conflicts = safeJson<ConflictSummary>(row.conflict_summary_json, {
+        blocking: [],
+        warnings: [],
+        conflicts: [],
+      });
+      const zeroConflicts =
+        (conflicts.blocking?.length ?? 0) === 0 && (conflicts.warnings?.length ?? 0) === 0;
+      if (policy.mode === "gate_auto_admit" && zeroConflicts) {
+        const admitted = await autoAdmitRelease(
+          runtime,
+          event.tenantId,
+          row,
+          gateRunId || row.gate_run_id || "",
+          gateMode,
+          verdict,
+          gateResult,
+          rulesNowIso(runtime),
+        );
+        return {
+          release: await getRelease(runtime, event.tenantId, row.ruleset_version),
+          verdict,
+          auto_admitted: true,
+          ...(admitted.eventId ? { event_id: admitted.eventId } : {}),
+        };
+      }
       const updated = await ensureApprovalRequest(
         runtime,
         event.tenantId,
@@ -419,10 +579,12 @@ export async function approveRelease(
   version: string,
   approverId: string,
   comment?: string,
+  options: ApprovalActorOptions = {},
 ): Promise<{
   release: ReturnType<typeof serializeRelease>;
   event_id?: string;
 }> {
+  assertHumanApprovalActor(options);
   const row = await getReleaseRow(runtime, tenantId, version);
   if (row.status !== "pending_approval") {
     throw new RulesError(
@@ -444,10 +606,10 @@ export async function approveRelease(
   if (approval.status !== "pending") {
     throw new RulesError(409, "approval_already_decided", "Approval has already been decided");
   }
-  if (
-    approverId === approval.requested_by ||
-    approverId === row.approval_requested_by
-  ) {
+  const policy = await getProjectApprovalPolicy(runtime.db, tenantId, row.project_id);
+  const selfRequested =
+    approverId === approval.requested_by || approverId === row.approval_requested_by;
+  if (selfRequested && policy.mode !== "self_review") {
     throw new RulesError(
       409,
       "dual_approval_required",
@@ -491,6 +653,22 @@ export async function approveRelease(
     });
     eventId = result.event.id;
   }
+  await appendAudit(runtime.db, {
+    tenantId,
+    actorId: approverId,
+    actorType: "user",
+    action: selfRequested ? "rules.release.self_approved" : "rules.release.approved",
+    resourceType: "rule_release",
+    resourceId: version,
+    detail: {
+      project_id: row.project_id,
+      ruleset_id: row.ruleset_id,
+      ruleset_version: version,
+      policy_mode: policy.mode,
+      self_approved: selfRequested,
+    },
+    now: rulesNow(runtime),
+  });
   return {
     release: await getRelease(runtime, tenantId, version),
     ...(eventId ? { event_id: eventId } : {}),
@@ -681,7 +859,7 @@ export async function applyExperimentConcluded(
     await updateReleaseFields(runtime, event.tenantId, row.ruleset_version, {
       linked_experiment_id: experimentId || row.linked_experiment_id,
     });
-    if (row.status === "published_experiment") {
+    if (payload.activate_winner !== false && row.status === "published_experiment") {
       await activateRelease(runtime, event.tenantId, row.ruleset_version);
     }
   } else if (row.status === "published_experiment" || row.status === "active") {

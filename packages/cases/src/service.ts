@@ -9,24 +9,34 @@ import {
 import { organizeCases, type OrganizeClustersInput, type OrganizeClustersResult } from "./organize.js";
 import {
   attributeCluster,
+  confirmClusterAttribution,
   handoffCluster,
   type ClusterAttributionResult,
   type ClusterHandoffPayload,
+  type ConfirmAttributionResult,
 } from "./attribution.js";
 import {
   getCluster,
   getClusterRow,
   listClusters,
+  listClustersPage,
   mergeClusters,
   reclusterCluster,
   splitCluster,
   type ClusterListFilters,
+  type ClusterPageResult,
 } from "./clustering.js";
 import {
+  handleAutopilotTriageBrief,
   handleEvalRoundCompleted,
   handleExperimentConcluded,
   handleRulesetEvent,
 } from "./events.js";
+import {
+  getCasesLoopFunnel,
+  type CasesLoopFunnel,
+} from "./funnel.js";
+import { AUTOPILOT_TRIAGE_BRIEF_EVENT } from "@verqua/shared";
 import {
   inClause,
   runtimeNow,
@@ -40,16 +50,129 @@ import {
   type IngestBatchResult,
 } from "./model.js";
 import {
+  CASE_SEVERITIES,
+  CASE_SIGNAL_TYPES,
+} from "./db/schema.shared.js";
+import {
   autoDiagnoseBadcase,
   type AutoDiagnoseResult,
   type CaseAutoDiagnoser,
 } from "./auto-diagnose.js";
 import { CasesError } from "./errors.js";
+import {
+  confirmClusterClosure,
+  getClusterVerification,
+  sampleClusterSerp,
+  type ClusterVerificationLinkResolver,
+  type ClusterVerificationSummary,
+} from "./verification.js";
+import {
+  createActionTicket,
+  createClusterQuerySet,
+  exportClusterBrief,
+  exportClusterSamples,
+  getClusterRouting,
+  listActionTickets,
+  updateActionTicket,
+} from "./routing.js";
+import {
+  confirmMergeSuggestion,
+  generateMergeSuggestions,
+  ignoreMergeSuggestion,
+  listMergeSuggestions,
+  type MergeSuggestionPage,
+} from "./merge-suggestions.js";
+import {
+  batchAssignCluster,
+  batchCloseCases,
+  batchCreateEval,
+  type CaseEvalRoundCreator,
+} from "./batch.js";
+import {
+  scanTelemetryBadcases,
+  type TelemetryScanInput,
+  type TelemetryScanResult,
+} from "./telemetry-scan.js";
+import { escapeLikePattern } from "./filters.js";
 
 export interface CasesRouteDeps extends CasesRuntime {
   sessionSecret: string;
   autoDiagnosis?: CaseAutoDiagnoser;
   metricsReader?: CasesOverviewOptions["metricsReader"];
+  evalRounds?: CaseEvalRoundCreator;
+  verificationLinks?: ClusterVerificationLinkResolver;
+}
+
+export interface CaseListFilters {
+  project_id?: string;
+  status?: string;
+  cluster_id?: string;
+  query_hash?: string;
+  search?: string;
+  signal_type?: string;
+  severity?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface CasePageResult {
+  items: CaseDto[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export function buildCaseListFilters(
+  tenantId: string,
+  filters: CaseListFilters,
+): { clauses: string[]; params: unknown[] } {
+  const clauses = ["tenant_id = ?"];
+  const params: unknown[] = [tenantId];
+  if (filters.project_id) {
+    clauses.push("project_id = ?");
+    params.push(filters.project_id);
+  }
+  if (filters.status) {
+    const statuses = filters.status.split(",").map((value) => value.trim()).filter(Boolean);
+    if (statuses.length > 0) {
+      clauses.push(`status IN (${inClause(statuses.length)})`);
+      params.push(...statuses);
+    }
+  }
+  if (filters.cluster_id) {
+    clauses.push("cluster_id = ?");
+    params.push(filters.cluster_id);
+  }
+  if (filters.query_hash) {
+    clauses.push("query_hash = ?");
+    params.push(filters.query_hash);
+  }
+  if (filters.signal_type) {
+    if (!(CASE_SIGNAL_TYPES as readonly string[]).includes(filters.signal_type)) {
+      throw new CasesError(422, "invalid_params", "signal_type is invalid");
+    }
+    clauses.push("signal_type = ?");
+    params.push(filters.signal_type);
+  }
+  if (filters.severity) {
+    if (!(CASE_SEVERITIES as readonly string[]).includes(filters.severity)) {
+      throw new CasesError(422, "invalid_params", "severity is invalid");
+    }
+    clauses.push("severity = ?");
+    params.push(filters.severity);
+  }
+  const search = filters.search?.trim();
+  if (search) {
+    if (search.length > 200) {
+      throw new CasesError(422, "invalid_params", "search exceeds 200 characters");
+    }
+    const pattern = `%${escapeLikePattern(search.toLowerCase())}%`;
+    clauses.push(
+      `(LOWER(query) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(title, '')) LIKE ? ESCAPE '\\' OR LOWER(id) LIKE ? ESCAPE '\\')`,
+    );
+    params.push(pattern, pattern, pattern);
+  }
+  return { clauses, params };
 }
 
 export interface CasesServiceDeps extends CasesRuntime {}
@@ -87,6 +210,11 @@ export class CasesService {
       bus.on(
         "experiments.concluded",
         (event) => handleExperimentConcluded(this.runtime, event).catch(() => undefined),
+        "cases",
+      ),
+      bus.on(
+        AUTOPILOT_TRIAGE_BRIEF_EVENT,
+        (event) => handleAutopilotTriageBrief(this.runtime, event).catch(() => undefined),
         "cases",
       ),
     );
@@ -141,6 +269,63 @@ export class CasesService {
     return autoDiagnoseBadcase(this.runtime, diagnoser, input);
   }
 
+  batchAssignCluster(
+    tenantId: string,
+    raw: unknown,
+    actor: CasesActor,
+  ) {
+    return batchAssignCluster(this.runtime, tenantId, raw, actor);
+  }
+
+  batchCloseCases(tenantId: string, raw: unknown, actor: CasesActor) {
+    return batchCloseCases(this.runtime, tenantId, raw, actor);
+  }
+
+  batchCreateEval(
+    tenantId: string,
+    raw: unknown,
+    actor: CasesActor,
+    evalCreator?: CaseEvalRoundCreator,
+  ) {
+    return batchCreateEval(this.runtime, tenantId, raw, actor, evalCreator);
+  }
+
+  scanTelemetry(
+    tenantId: string,
+    raw: unknown,
+    actor: CasesActor = { type: "system", id: "telemetry_scan" },
+    options: { metricsReader?: TelemetryScanInput["metricsReader"] } = {},
+  ): Promise<TelemetryScanResult> {
+    const body =
+      raw && typeof raw === "object" && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
+    const projectKey =
+      typeof body.project_id === "string" && body.project_id.trim()
+        ? body.project_id.trim()
+        : undefined;
+    const days = body.days as number | undefined;
+    const env = body.env as string | undefined;
+    const thresholds = body.thresholds as TelemetryScanInput["thresholds"];
+    const minPv = body.min_pv as number | undefined;
+    const limit = body.limit as number | undefined;
+    const dryRun = body.dry_run as boolean | undefined;
+    const idempotencyKey = body.idempotency_key as string | undefined;
+    return scanTelemetryBadcases(this.runtime, {
+      tenantId,
+      ...(projectKey ? { projectKey } : {}),
+      ...(days !== undefined ? { days } : {}),
+      ...(env !== undefined ? { env } : {}),
+      ...(thresholds !== undefined ? { thresholds } : {}),
+      ...(minPv !== undefined ? { min_pv: minPv } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(dryRun !== undefined ? { dryRun } : {}),
+      ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+      ...(options.metricsReader ? { metricsReader: options.metricsReader } : {}),
+      actor,
+    });
+  }
+
   getOverview(
     tenantId: string,
     projectId: string,
@@ -151,48 +336,35 @@ export class CasesService {
 
   listCases(
     tenantId: string,
-    filters: {
-      project_id?: string;
-      status?: string;
-      cluster_id?: string;
-      query_hash?: string;
-      limit?: number;
-      offset?: number;
-    } = {},
+    filters: CaseListFilters = {},
   ): Promise<CaseDto[]> {
-    const clauses = ["tenant_id = ?"];
-    const params: unknown[] = [tenantId];
-    if (filters.project_id) {
-      clauses.push("project_id = ?");
-      params.push(filters.project_id);
-    }
-    if (filters.status) {
-      const statuses = filters.status.split(",").map((value) => value.trim()).filter(Boolean);
-      if (statuses.length > 0) {
-        clauses.push(`status IN (${inClause(statuses.length)})`);
-        params.push(...statuses);
-      }
-    }
-    if (filters.cluster_id) {
-      clauses.push("cluster_id = ?");
-      params.push(filters.cluster_id);
-    }
-    if (filters.query_hash) {
-      clauses.push("query_hash = ?");
-      params.push(filters.query_hash);
-    }
+    return this.listCasesPage(tenantId, filters).then((page) => page.items);
+  }
+
+  async listCasesPage(
+    tenantId: string,
+    filters: CaseListFilters = {},
+  ): Promise<CasePageResult> {
+    const { clauses, params } = buildCaseListFilters(tenantId, filters);
     const limit = Math.min(Math.max(filters.limit ?? 100, 1), 500);
     const offset = Math.max(filters.offset ?? 0, 0);
-    params.push(limit, offset);
-    return this.runtime.db
-      .all<CaseItemRow>(
-        `SELECT * FROM case_items
-         WHERE ${clauses.join(" AND ")}
-         ORDER BY affected_pv DESC, created_at DESC, id ASC
-         LIMIT ? OFFSET ?`,
-        params,
-      )
-      .then((rows) => rows.map(serializeCase));
+    const countRow = await this.runtime.db.get<{ total: number | string }>(
+      `SELECT COUNT(*) AS total FROM case_items WHERE ${clauses.join(" AND ")}`,
+      params,
+    );
+    const rows = await this.runtime.db.all<CaseItemRow>(
+      `SELECT * FROM case_items
+       WHERE ${clauses.join(" AND ")}
+       ORDER BY affected_pv DESC, created_at DESC, id ASC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset],
+    );
+    return {
+      items: rows.map(serializeCase),
+      total: Number(countRow?.total ?? 0),
+      limit,
+      offset,
+    };
   }
 
   async getCase(tenantId: string, caseId: string): Promise<CaseDto> {
@@ -242,8 +414,53 @@ export class CasesService {
     return listClusters(this.runtime, tenantId, filters);
   }
 
+  listClustersPage(tenantId: string, filters: ClusterListFilters = {}): Promise<ClusterPageResult> {
+    return listClustersPage(this.runtime, tenantId, filters);
+  }
+
+  getLoopFunnel(
+    tenantId: string,
+    projectId: string,
+    options: { days?: number; now?: Date } = {},
+  ): Promise<CasesLoopFunnel> {
+    return getCasesLoopFunnel(this.runtime, tenantId, projectId, options);
+  }
+
   getCluster(tenantId: string, clusterId: string): Promise<ClusterDto> {
     return getCluster(this.runtime, tenantId, clusterId);
+  }
+
+  listMergeSuggestions(
+    tenantId: string,
+    filters: { project_id?: string; limit?: number; offset?: number } = {},
+  ): Promise<MergeSuggestionPage> {
+    return listMergeSuggestions(this.runtime, tenantId, filters);
+  }
+
+  refreshMergeSuggestions(
+    tenantId: string,
+    input: { project_id?: string; threshold?: number } = {},
+  ) {
+    return generateMergeSuggestions(this.runtime, tenantId, {
+      ...(input.project_id ? { projectId: input.project_id } : {}),
+      ...(input.threshold !== undefined ? { threshold: input.threshold } : {}),
+    });
+  }
+
+  confirmMergeSuggestion(
+    tenantId: string,
+    suggestionId: string,
+    input: { projectKey?: unknown; actor?: CasesActor } = {},
+  ) {
+    return confirmMergeSuggestion(this.runtime, tenantId, suggestionId, input);
+  }
+
+  ignoreMergeSuggestion(
+    tenantId: string,
+    suggestionId: string,
+    input: { projectKey?: unknown; actor?: CasesActor } = {},
+  ) {
+    return ignoreMergeSuggestion(this.runtime, tenantId, suggestionId, input);
   }
 
   mergeClusters(
@@ -270,6 +487,87 @@ export class CasesService {
     options: { forceRule?: boolean } = {},
   ): Promise<ClusterAttributionResult> {
     return attributeCluster(this.runtime, tenantId, clusterId, options);
+  }
+
+  confirmClusterAttribution(
+    tenantId: string,
+    clusterId: string,
+    raw: unknown,
+    actor: CasesActor = { type: "system", id: "cases" },
+  ): Promise<ConfirmAttributionResult> {
+    return confirmClusterAttribution(this.runtime, tenantId, clusterId, raw, actor);
+  }
+
+  getClusterVerification(
+    tenantId: string,
+    clusterId: string,
+    options: {
+      days?: number;
+      env?: "primary" | "staging";
+      metricsReader?: CasesRouteDeps["metricsReader"];
+      linkResolver?: ClusterVerificationLinkResolver;
+    } = {},
+  ): Promise<ClusterVerificationSummary> {
+    return getClusterVerification(this.runtime, tenantId, clusterId, options);
+  }
+
+  sampleClusterSerp(
+    tenantId: string,
+    clusterId: string,
+    raw: unknown,
+    diagnoser: CasesRouteDeps["autoDiagnosis"],
+    actor: CasesActor = { type: "system", id: "cases" },
+  ) {
+    return sampleClusterSerp(this.runtime, diagnoser, tenantId, clusterId, raw, actor);
+  }
+
+  confirmClusterClosure(
+    tenantId: string,
+    clusterId: string,
+    raw: unknown,
+    actor: CasesActor = { type: "system", id: "cases" },
+    options: {
+      metricsReader?: CasesRouteDeps["metricsReader"];
+      linkResolver?: ClusterVerificationLinkResolver;
+    } = {},
+  ) {
+    return confirmClusterClosure(this.runtime, tenantId, clusterId, raw, actor, options);
+  }
+
+  getClusterRouting(tenantId: string, clusterId: string) {
+    return getClusterRouting(this.runtime, tenantId, clusterId);
+  }
+
+  createClusterQuerySet(tenantId: string, clusterId: string, raw: unknown, actor?: CasesActor) {
+    return createClusterQuerySet(this.runtime, tenantId, clusterId, raw, actor);
+  }
+
+  createActionTicket(tenantId: string, clusterId: string, raw: unknown, actor?: CasesActor) {
+    return createActionTicket(this.runtime, tenantId, clusterId, raw, actor);
+  }
+
+  listActionTickets(tenantId: string, clusterId: string) {
+    return listActionTickets(this.runtime, tenantId, clusterId);
+  }
+
+  updateActionTicket(tenantId: string, ticketId: string, raw: unknown, actor?: CasesActor) {
+    return updateActionTicket(this.runtime, tenantId, ticketId, raw, actor);
+  }
+
+  exportClusterSamples(
+    tenantId: string,
+    clusterId: string,
+    options: { format?: string; projectKey?: string } = {},
+  ) {
+    return exportClusterSamples(this.runtime, tenantId, clusterId, options);
+  }
+
+  exportClusterBrief(
+    tenantId: string,
+    clusterId: string,
+    options: { format?: string; ticketId?: string; projectKey?: string } = {},
+  ) {
+    return exportClusterBrief(this.runtime, tenantId, clusterId, options);
   }
 
   handoffCluster(

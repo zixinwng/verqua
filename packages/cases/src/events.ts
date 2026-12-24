@@ -1,4 +1,5 @@
 import type { VerquaEventEnvelope } from "@verqua/platform";
+import { AUTOPILOT_TRIAGE_BRIEF_EVENT } from "@verqua/shared";
 import type { CaseSeverity, CaseSignalType } from "./db/schema.shared.js";
 import { ingestBadcases } from "./ingest.js";
 import {
@@ -107,6 +108,64 @@ export async function handleEvalRoundCompleted(
   } catch {
     // Organization is best-effort; deterministic clustering remains intact.
   }
+}
+
+export async function handleAutopilotTriageBrief(
+  runtime: CasesRuntime,
+  event: VerquaEventEnvelope<unknown>,
+): Promise<void> {
+  if (event.type !== AUTOPILOT_TRIAGE_BRIEF_EVENT) return;
+  if (!isRecord(event.payload)) return;
+  const payload = event.payload;
+  const brief = isRecord(payload.brief) ? payload.brief : payload;
+  const briefId = typeof brief.brief_id === "string" ? brief.brief_id.trim() : "";
+  if (!briefId) return;
+  const clusterId =
+    typeof payload.cluster_id === "string" && payload.cluster_id.trim()
+      ? payload.cluster_id.trim()
+      : typeof brief.cluster_id === "string"
+        ? brief.cluster_id
+        : "";
+  if (!clusterId) return;
+  const projectId = event.projectId;
+  const cluster = await runtime.db.get<CaseClusterRow>(
+    projectId
+      ? "SELECT * FROM case_clusters WHERE id = ? AND tenant_id = ? AND project_id = ?"
+      : "SELECT * FROM case_clusters WHERE id = ? AND tenant_id = ?",
+    projectId ? [clusterId, event.tenantId, projectId] : [clusterId, event.tenantId],
+  );
+  if (!cluster) return;
+  const existing = await runtime.db.get<{ id: string }>(
+    `SELECT id FROM case_history_events
+     WHERE tenant_id = ? AND cluster_id = ? AND kind = 'brief' AND payload_json LIKE ?
+     LIMIT 1`,
+    [event.tenantId, clusterId, `%"brief_id":"${briefId}"%`],
+  );
+  if (existing) return;
+  const now = runtimeNow(runtime);
+  await insertHistory(runtime, {
+    tenantId: event.tenantId,
+    projectId: cluster.project_id,
+    clusterId,
+    actorType: "system",
+    actorId: typeof brief.generated_by === "string" ? brief.generated_by : null,
+    kind: "brief",
+    payload: {
+      type: "autopilot.triage_brief",
+      brief_id: briefId,
+      run_id: typeof payload.run_id === "string" ? payload.run_id : brief.run_id ?? null,
+      track: typeof payload.track === "string" ? payload.track : brief.track ?? null,
+      title: typeof brief.title === "string" ? brief.title : null,
+      summary: typeof brief.summary === "string" ? brief.summary : null,
+      root_cause_category:
+        typeof brief.root_cause_category === "string" ? brief.root_cause_category : null,
+      affected_pv: typeof brief.affected_pv === "number" ? brief.affected_pv : null,
+      recommended_actions: stringArray(brief.recommended_actions),
+      source: typeof brief.source === "string" ? brief.source : null,
+      detail: brief,
+    },
+    createdAt: now,
+  });
 }
 
 export async function handleRulesetEvent(
@@ -273,9 +332,10 @@ export async function handleExperimentConcluded(
     for (const cluster of clusters) {
       await runtime.db.run(
         `UPDATE case_clusters
-         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id), updated_at = ?
+         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id),
+             linked_ruleset_version = COALESCE(?, linked_ruleset_version), updated_at = ?
          WHERE id = ? AND tenant_id = ?`,
-        [nextStatus, experimentId || null, now, cluster.id, event.tenantId],
+        [nextStatus, experimentId || null, rulesetVersion || null, now, cluster.id, event.tenantId],
       );
       await insertHistory(runtime, {
         tenantId: event.tenantId,
@@ -291,6 +351,7 @@ export async function handleExperimentConcluded(
           decision,
           experiment_id: experimentId || null,
           ruleset_version: rulesetVersion || null,
+          ...(typeof payload.reason === "string" ? { reason: payload.reason } : {}),
         },
         createdAt: now,
       });
@@ -325,9 +386,10 @@ export async function handleExperimentConcluded(
     for (const row of cases) {
       await runtime.db.run(
         `UPDATE case_items
-         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id), updated_at = ?
+         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id),
+             linked_ruleset_version = COALESCE(?, linked_ruleset_version), updated_at = ?
          WHERE id = ? AND tenant_id = ?`,
-        [nextStatus, experimentId || null, now, row.id, event.tenantId],
+        [nextStatus, experimentId || null, rulesetVersion || null, now, row.id, event.tenantId],
       );
       await insertHistory(runtime, {
         tenantId: event.tenantId,
@@ -343,6 +405,7 @@ export async function handleExperimentConcluded(
           decision,
           experiment_id: experimentId || null,
           ruleset_version: rulesetVersion || null,
+          ...(typeof payload.reason === "string" ? { reason: payload.reason } : {}),
         },
         createdAt: now,
       });

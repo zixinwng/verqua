@@ -71,6 +71,14 @@ describe("telemetry contracts", () => {
     ]);
   });
 
+  it("validates optional non-negative latency_ms", () => {
+    expect(validateTelemetryEventShape(validEvent({ latency_ms: 120 }))).toEqual([]);
+    const fields = validateTelemetryEventShape(validEvent({ latency_ms: -1 })).map(
+      (issue) => issue.field,
+    );
+    expect(fields).toContain("latency_ms");
+  });
+
   it("declares a provenance-aware MetricsReader contract", () => {
     const reader: MetricsReader = {
       async getQueryMetrics(input) {

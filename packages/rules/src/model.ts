@@ -14,6 +14,47 @@ import type { AuthoringPayload } from "./rules/schemas.js";
 import type { RuleInput } from "./rules/schemas.js";
 import type { ConflictSummary } from "./rules/conflicts.js";
 
+export interface AutopilotClusterQuery {
+  query: string;
+  case_id?: string | null;
+  query_hash?: string | null;
+  affected_pv?: number | null;
+}
+
+export interface AutopilotClusterContext {
+  cluster_id: string;
+  title?: string;
+  status?: string;
+  signal_bucket?: string;
+  root_cause_category?: string | null;
+  root_cause_summary?: string | null;
+  confidence?: number | null;
+  recommendation?: string | null;
+  affected_pv?: number;
+  case_count?: number;
+  representative_queries?: AutopilotClusterQuery[];
+  query_set_id?: string | null;
+  linked_ruleset_version?: string | null;
+  linked_experiment_id?: string | null;
+}
+
+export interface AutopilotPorts {
+  getCluster?: (
+    tenantId: string,
+    projectId: string,
+    clusterId: string,
+  ) => Promise<AutopilotClusterContext | null>;
+  listActiveClusters?: (
+    tenantId: string,
+    projectId: string,
+  ) => Promise<AutopilotClusterContext[]>;
+  validateExperiment?: (
+    tenantId: string,
+    projectId: string,
+    experimentId: string,
+  ) => Promise<boolean>;
+}
+
 export interface RulesRuntime {
   db: PlatformDatabase;
   eventBus?: DomainEventBus;
@@ -21,6 +62,7 @@ export interface RulesRuntime {
   now?: () => Date;
   adapter?: SearchAdapter;
   adapterResolver?: ProjectAdapterResolver;
+  autopilotPorts?: AutopilotPorts;
 }
 
 export interface RuleSetRow {
@@ -135,8 +177,21 @@ export interface RuleAutopilotRunRow {
   gate_run_id: string | null;
   experiment_id: string | null;
   error_json: string | null;
+  triage_json: string | null;
   idempotency_key: string | null;
   created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RuleAutopilotSettingsRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  mode: string;
+  last_patrol_at: string | null;
+  last_patrol_summary_json: string | null;
+  updated_by: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -279,6 +334,7 @@ export function serializeRelease(
       ? {}
       : {
           approval_status: extra.approval?.status ?? null,
+          auto_admitted: extra.approval?.status === "auto_admitted",
           approval: extra.approval
             ? {
                 id: extra.approval.id,

@@ -5,7 +5,9 @@ import type {
   ChangePasswordResponse,
   AssignmentResolveResponse,
   AuditLog,
+  AutopilotPatrolResult,
   AutopilotRun,
+  AutopilotSettingsDto,
   CaseAttribution,
   CaseCluster,
   CaseHistoryEvent,
@@ -16,6 +18,26 @@ import type {
   CaseEvalImportResult,
   CaseAutoDiagnoseResult,
   CaseOrganizeResult,
+  CaseBatchAssignResult,
+  CaseBatchCloseResult,
+  CaseBatchEvalResult,
+  CaseListPage,
+  ClusterListPage,
+  ClusterRoutingResult,
+  ClusterExportResult,
+  ClusterQuerySetResult,
+  ClusterSerpSample,
+  ClusterVerificationSummary,
+  ConfirmAttributionBody,
+  ConfirmAttributionResult,
+  ConfirmClosureResult,
+  ActionTicket,
+  ActionTicketCreateResult,
+  MergeSuggestionCard,
+  MergeSuggestionDecisionResult,
+  MergeSuggestionPage,
+  TelemetryScanRequest,
+  TelemetryScanResult,
   CasesOverviewResult,
   ChangeRequest,
   CreateChangeRequestBody,
@@ -28,6 +50,12 @@ import type {
   DeliveryRulesetSummary,
   EvalAiInsights,
   EvalArbitrationCaseResponse,
+  EvalComparisonTarget,
+  TelemetryQuerySetCreateBody,
+  TelemetryQuerySetCreateResult,
+  TelemetryQuerySetPreview,
+  TelemetryQuerySetRequest,
+  WorkbenchSummary,
   EvalExamNextResponse,
   EvalExamStatus,
   EvalGateRun,
@@ -50,8 +78,11 @@ import type {
   ExperimentConclusionResponse,
   ExperimentInterpretation,
   ExperimentLayer,
+  ExperimentLayerOccupancy,
+  ExperimentLifecycleEvent,
   ExperimentPlanResult,
   ExperimentReport,
+  ExperimentSummary,
   ExperimentTelemetryIngestResult,
   ListResponse,
   LlmProvider,
@@ -59,6 +90,8 @@ import type {
   LoginResponse,
   MeResponse,
   OutboundWebhook,
+  OverviewResponse,
+  ProjectMetricsSummaryResult,
   EligibleOptionsResponse,
   PipelineCatalogResponse,
   PipelineDefinition,
@@ -75,7 +108,10 @@ import type {
   RuleRelease,
   RuleSet,
   RuleSuggestion,
+  SandboxBatchPreviewResult,
   SandboxPreviewResult,
+  SandboxReleaseBody,
+  SandboxReleaseResult,
   Tenant,
   UserRole,
   EvalGoldLabel,
@@ -667,6 +703,8 @@ export interface UpdateEvalProjectConfigBody {
   qc_ratio?: number;
   qc_config?: Partial<EvalQcConfig>;
   symptom_tags_config?: unknown;
+  scoring_guidelines?: string;
+  llm_prompt?: string;
 }
 
 export interface CreateEvalRoundBody {
@@ -678,6 +716,7 @@ export interface CreateEvalRoundBody {
   top_k?: number;
   query_set_id?: string | null;
   reuse_gold_labels?: boolean;
+  comparison_target?: EvalComparisonTarget | null;
   config?: Record<string, unknown>;
   status?: EvalRound["status"];
   queries?: Array<
@@ -717,6 +756,36 @@ export const evalApi = {
   },
   createRound(projectId: string, body: CreateEvalRoundBody) {
     return apiRequest<EvalRoundDetail>(`/api/eval/projects/${seg(projectId)}/rounds`, {
+      method: "POST",
+      body,
+    });
+  },
+  previewTelemetryQuerySet(projectId: string, body: TelemetryQuerySetRequest) {
+    return apiRequest<TelemetryQuerySetPreview>(
+      `/api/eval/projects/${seg(projectId)}/query-sets/telemetry/preview`,
+      { method: "POST", body },
+    );
+  },
+  createTelemetryQuerySet(projectId: string, body: TelemetryQuerySetCreateBody) {
+    return apiRequest<TelemetryQuerySetCreateResult>(
+      `/api/eval/projects/${seg(projectId)}/query-sets/telemetry`,
+      { method: "POST", body },
+    );
+  },
+  saveRoundQuerySet(
+    id: string,
+    body: {
+      name?: string;
+      description?: string;
+      kind?: QuerySetKind;
+      slug?: string;
+      queries?: string[];
+      query_ids?: string[];
+      max_score?: number;
+      symptom_tag?: string;
+    } = {},
+  ) {
+    return apiRequest<QuerySetDetailResponse>(`/api/eval/rounds/${seg(id)}/query-sets`, {
       method: "POST",
       body,
     });
@@ -822,12 +891,26 @@ export const evalApi = {
   },
   pushToCases(
     id: string,
-    body: { queries?: string[]; max_score?: number; symptom_tag?: string } = {},
+    body: {
+      queries?: string[];
+      query_ids?: string[];
+      max_score?: number;
+      symptom_tag?: string;
+    } = {},
   ) {
     return apiRequest<EvalPushToCasesResult>(`/api/eval/rounds/${seg(id)}/push-to-cases`, {
       method: "POST",
       body,
     });
+  },
+  pushGateRegressedToCases(
+    gateRunId: string,
+    body: { queries?: string[] } = {},
+  ) {
+    return apiRequest<EvalPushToCasesResult>(
+      `/api/eval/gates/${seg(gateRunId)}/push-to-cases`,
+      { method: "POST", body },
+    );
   },
   submitJudgment(body: {
     round_id: string;
@@ -1002,6 +1085,23 @@ export const evalApi = {
       { method: "POST", body },
     );
   },
+  lockCalibrationPrompt(projectId: string, runId: string) {
+    return apiRequest<EvalProject>(
+      `/api/eval/projects/${seg(projectId)}/calibrations/${seg(runId)}/lock`,
+      { method: "POST", body: {} },
+    );
+  },
+  unlockCalibrationPrompt(projectId: string) {
+    return apiRequest<EvalProject>(
+      `/api/eval/projects/${seg(projectId)}/calibrations/lock`,
+      { method: "DELETE" },
+    );
+  },
+  getWorkbenchSummary(projectId: string) {
+    return apiRequest<WorkbenchSummary>(
+      `/api/eval/projects/${seg(projectId)}/workbench/summary`,
+    );
+  },
   getBlindPairs(roundId: string, baselineRoundId?: string) {
     return apiRequest<BlindPairsResponse>(
       `/api/eval/rounds/${seg(roundId)}/blind-pairs`,
@@ -1081,6 +1181,47 @@ export const casesApi = {
   getCasesOverview(query: { project_id?: string; days?: number } = {}) {
     return apiRequest<CasesOverviewResult>("/api/cases/overview", { query });
   },
+  scanTelemetry(body: TelemetryScanRequest) {
+    return apiRequest<TelemetryScanResult>("/api/cases/scan/telemetry", {
+      method: "POST",
+      body,
+    });
+  },
+  listCasesPage(
+    query: {
+      project_id?: string;
+      status?: string;
+      cluster_id?: string;
+      query_hash?: string;
+      search?: string;
+      signal_type?: string;
+      severity?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) {
+    return apiRequest<CaseListPage>("/api/cases/cases", { query });
+  },
+  listClustersPage(
+    query: {
+      project_id?: string;
+      status?: string;
+      attention?: string | number | boolean;
+      queue?: string;
+      sort?: string;
+      search?: string;
+      signal?: string;
+      signal_bucket?: string;
+      signal_type?: string;
+      root_cause?: string;
+      root_cause_category?: string;
+      severity?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) {
+    return apiRequest<ClusterListPage>("/api/cases/clusters", { query });
+  },
   async listClusters(
     query: {
       project_id?: string;
@@ -1088,6 +1229,13 @@ export const casesApi = {
       attention?: string | number | boolean;
       queue?: string;
       sort?: string;
+      search?: string;
+      signal?: string;
+      signal_bucket?: string;
+      signal_type?: string;
+      root_cause?: string;
+      root_cause_category?: string;
+      severity?: string;
       limit?: number;
       offset?: number;
     } = {},
@@ -1105,6 +1253,37 @@ export const casesApi = {
       source_cluster_ids?: string[];
     }>("/api/cases/clusters/merge", { method: "POST", body });
   },
+  listMergeSuggestions(
+    query: { project_id?: string; limit?: number; offset?: number } = {},
+  ) {
+    return apiRequest<MergeSuggestionPage>("/api/cases/clusters/merge-suggestions", { query });
+  },
+  refreshMergeSuggestions(body: { project_id?: string; threshold?: number } = {}) {
+    return apiRequest<{
+      generated: number;
+      items: MergeSuggestionCard[];
+      total: number;
+      project_id: string;
+    }>("/api/cases/clusters/merge-suggestions/refresh", { method: "POST", body });
+  },
+  confirmMergeSuggestion(id: string, body: { project_id?: string } = {}) {
+    return apiRequest<MergeSuggestionDecisionResult>(
+      `/api/cases/clusters/merge-suggestions/${seg(id)}/confirm`,
+      { method: "POST", body },
+    );
+  },
+  ignoreMergeSuggestion(id: string, body: { project_id?: string } = {}) {
+    return apiRequest<MergeSuggestionDecisionResult>(
+      `/api/cases/clusters/merge-suggestions/${seg(id)}/ignore`,
+      { method: "POST", body },
+    );
+  },
+  confirmClusterAttribution(clusterId: string, body: ConfirmAttributionBody) {
+    return apiRequest<ConfirmAttributionResult>(
+      `/api/cases/clusters/${seg(clusterId)}/attribution/confirm`,
+      { method: "POST", body },
+    );
+  },
   attributeCluster(clusterId: string, body: { force_rule?: boolean } = {}) {
     return apiRequest<
       CaseCluster & {
@@ -1121,6 +1300,94 @@ export const casesApi = {
       published: boolean;
       event_id?: string;
     }>(`/api/cases/clusters/${seg(clusterId)}/handoff`, { method: "POST" });
+  },
+  getClusterRouting(clusterId: string) {
+    return apiRequest<ClusterRoutingResult>(
+      `/api/cases/clusters/${seg(clusterId)}/routing`,
+    );
+  },
+  createClusterTicket(
+    clusterId: string,
+    body: {
+      project_id?: string;
+      kind?: "model_optimization" | "data_engineering";
+      title?: string;
+      assignee_id?: string | null;
+      note?: string;
+      persist_query_set?: boolean;
+      query_set_name?: string;
+    },
+  ) {
+    return apiRequest<ActionTicketCreateResult>(
+      `/api/cases/clusters/${seg(clusterId)}/tickets`,
+      { method: "POST", body },
+    );
+  },
+  async listClusterTickets(clusterId: string) {
+    return unwrapItems<ActionTicket>(
+      await apiRequest(`/api/cases/clusters/${seg(clusterId)}/tickets`),
+    );
+  },
+  updateActionTicket(
+    ticketId: string,
+    body: {
+      status?: ActionTicket["status"];
+      assignee_id?: string | null;
+      external_ref?: string | null;
+    },
+  ) {
+    return apiRequest<{ ticket: ActionTicket }>(`/api/cases/tickets/${seg(ticketId)}`, {
+      method: "PATCH",
+      body,
+    });
+  },
+  createClusterQuerySet(clusterId: string, body: { project_id?: string; name?: string } = {}) {
+    return apiRequest<ClusterQuerySetResult>(
+      `/api/cases/clusters/${seg(clusterId)}/query-set`,
+      { method: "POST", body },
+    );
+  },
+  exportClusterSamples(
+    clusterId: string,
+    query: { format?: "jsonl" | "csv"; project_id?: string } = {},
+  ) {
+    return apiRequest<ClusterExportResult>(
+      `/api/cases/clusters/${seg(clusterId)}/exports/samples`,
+      { query },
+    );
+  },
+  exportClusterBrief(
+    clusterId: string,
+    query: { format?: "markdown" | "json"; project_id?: string; ticket_id?: string } = {},
+  ) {
+    return apiRequest<ClusterExportResult>(
+      `/api/cases/clusters/${seg(clusterId)}/exports/brief`,
+      { query },
+    );
+  },
+  getClusterVerification(
+    clusterId: string,
+    query: { days?: number; env?: "primary" | "staging" } = {},
+  ) {
+    return apiRequest<ClusterVerificationSummary>(
+      `/api/cases/clusters/${seg(clusterId)}/verification`,
+      { query },
+    );
+  },
+  sampleClusterSerp(
+    clusterId: string,
+    body: { query?: string; env?: "primary" | "staging" } = {},
+  ) {
+    return apiRequest<ClusterSerpSample>(
+      `/api/cases/clusters/${seg(clusterId)}/verification/serp`,
+      { method: "POST", body },
+    );
+  },
+  confirmClusterClosure(clusterId: string, body: { note?: string } = {}) {
+    return apiRequest<ConfirmClosureResult>(
+      `/api/cases/clusters/${seg(clusterId)}/confirm-closure`,
+      { method: "POST", body },
+    );
   },
   splitCluster(
     clusterId: string,
@@ -1156,12 +1423,43 @@ export const casesApi = {
     );
     return unwrapItems<CaseHistoryEvent>(payload as ListResponse<CaseHistoryEvent>);
   },
+  batchAssignCluster(body: { project_id?: string; case_ids: string[]; cluster_id: string }) {
+    return apiRequest<CaseBatchAssignResult>("/api/cases/cases/batch/assign-cluster", {
+      method: "POST",
+      body,
+    });
+  },
+  batchCloseCases(body: {
+    project_id?: string;
+    case_ids: string[];
+    mode?: "close" | "ignore";
+    reason?: string;
+  }) {
+    return apiRequest<CaseBatchCloseResult>("/api/cases/cases/batch/close", {
+      method: "POST",
+      body,
+    });
+  },
+  batchCreateEval(body: {
+    project_id?: string;
+    case_ids: string[];
+    name?: string;
+    mode?: string;
+  }) {
+    return apiRequest<CaseBatchEvalResult>("/api/cases/cases/batch/eval", {
+      method: "POST",
+      body,
+    });
+  },
   async listCases(
     query: {
       project_id?: string;
       status?: string;
       cluster_id?: string;
       query_hash?: string;
+      search?: string;
+      signal_type?: string;
+      severity?: string;
       limit?: number;
       offset?: number;
     } = {},
@@ -1487,6 +1785,32 @@ export const rulesApi = {
       body,
     });
   },
+  batchPreviewSandbox(body: {
+    project_id?: string;
+    env?: "primary" | "staging";
+    connector_id?: string;
+    top_k?: number;
+    limit?: number;
+    pipeline_profile_id?: string;
+    pipeline_mode?: "draft" | "active";
+    pipeline_version?: string;
+    ruleset_id?: string;
+    ruleset_ids?: string[];
+    rules?: RuleInputBody[];
+    cluster_id?: string;
+    query_set_id?: string;
+  }) {
+    return apiRequest<SandboxBatchPreviewResult>("/api/rules/sandbox/batch-preview", {
+      method: "POST",
+      body,
+    });
+  },
+  sandboxRelease(body: SandboxReleaseBody) {
+    return apiRequest<SandboxReleaseResult>("/api/rules/sandbox/release", {
+      method: "POST",
+      body,
+    });
+  },
   generateSuggestion(body: Record<string, unknown>) {
     return apiRequest<RuleSuggestion>("/api/rules/ai/suggestions", {
       method: "POST",
@@ -1562,6 +1886,94 @@ export const rulesApi = {
   cancelAutopilotRun(id: string) {
     return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/cancel`, {
       method: "POST",
+    });
+  },
+  getAutopilotSettings(query: { project_id?: string } = {}) {
+    return apiRequest<AutopilotSettingsDto>("/api/rules/autopilot/settings", { query });
+  },
+  updateAutopilotSettings(body: {
+    project_id?: string;
+    mode: AutopilotSettingsDto["mode"];
+  }) {
+    return apiRequest<AutopilotSettingsDto>("/api/rules/autopilot/settings", {
+      method: "PATCH",
+      body,
+    });
+  },
+  patrolAutopilot(body: { project_id?: string; cluster_ids?: string[] } = {}) {
+    return apiRequest<AutopilotPatrolResult>("/api/rules/autopilot/patrol", {
+      method: "POST",
+      body,
+    });
+  },
+  adoptAutopilotRun(
+    id: string,
+    body: {
+      ruleset_id?: string;
+      accepted_indexes?: number[];
+      request_gate?: boolean;
+    } = {},
+  ) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/adopt`, {
+      method: "POST",
+      body,
+    });
+  },
+  tuneAutopilotRun(
+    id: string,
+    body: {
+      rules: Array<{
+        index: number;
+        enabled?: boolean;
+        priority?: number;
+        match?: { mode?: string; pattern?: string };
+        payload?: Record<string, unknown>;
+      }>;
+    },
+  ) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/tune`, {
+      method: "POST",
+      body,
+    });
+  },
+  dismissAutopilotRun(id: string, body: { reason: string }) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/dismiss`, {
+      method: "POST",
+      body,
+    });
+  },
+  submitAutopilotApproval(id: string) {
+    return apiRequest<{
+      run: AutopilotRun;
+      release: {
+        ruleset_version: string;
+        status: string;
+        gate_verdict: string | null;
+        gate_run_id: string | null;
+      } | null;
+      approval: Record<string, unknown> | null;
+      links: { releases: string };
+    }>(`/api/rules/autopilot/runs/${seg(id)}/submit-approval`, {
+      method: "POST",
+      body: {},
+    });
+  },
+  triageAutopilotRun(
+    id: string,
+    body: { action: "generate_brief" | "temporary_rule"; note?: string },
+  ) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/triage`, {
+      method: "POST",
+      body,
+    });
+  },
+  linkAutopilotExperiment(
+    id: string,
+    body: { experiment_id: string; project_id?: string },
+  ) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/experiment-link`, {
+      method: "POST",
+      body,
     });
   },
   async listDeliveryRulesets(query: { status?: string } = {}) {
@@ -1691,6 +2103,17 @@ export const telemetryApi = {
   }) {
     return apiRequest<QueryMetricsResult>("/api/telemetry/metrics/queries", { query });
   },
+  getMetricsOverview(query: { project_id: string; days?: number; env?: string }) {
+    return apiRequest<ProjectMetricsSummaryResult>("/api/telemetry/metrics/overview", {
+      query,
+    });
+  },
+};
+
+export const overviewApi = {
+  getOverview(query: { project_id?: string; scope?: "project" | "all"; days?: number } = {}) {
+    return apiRequest<OverviewResponse>("/api/overview", { query });
+  },
 };
 
 /* ------------------------------------------------------------------ */
@@ -1718,15 +2141,56 @@ export const experimentsApi = {
       method: "POST",
     });
   },
-  pauseExperiment(id: string) {
+  pauseExperiment(id: string, body: { reason: string } = { reason: "" }) {
     return apiRequest<Experiment>(`/api/experiments/experiments/${seg(id)}/pause`, {
       method: "POST",
+      body,
     });
   },
-  resumeExperiment(id: string) {
+  resumeExperiment(id: string, body: { reason: string } = { reason: "" }) {
     return apiRequest<Experiment>(`/api/experiments/experiments/${seg(id)}/resume`, {
       method: "POST",
+      body,
     });
+  },
+  rampExperiment(
+    id: string,
+    body: {
+      reason: string;
+      traffic_pct?: number;
+      range_start?: number;
+      range_end?: number;
+    },
+  ) {
+    return apiRequest<{
+      experiment: Experiment;
+      lifecycle_event: ExperimentLifecycleEvent;
+      event_published: boolean;
+    }>(`/api/experiments/experiments/${seg(id)}/ramp`, {
+      method: "POST",
+      body,
+    });
+  },
+  getLayerOccupancy(
+    layerId: string,
+    query: { project_id?: string; width?: number } = {},
+  ) {
+    return apiRequest<ExperimentLayerOccupancy>(
+      `/api/experiments/layers/${seg(layerId)}/occupancy`,
+      { query },
+    );
+  },
+  async getLifecycleEvents(id: string) {
+    return unwrapItems<ExperimentLifecycleEvent>(
+      await apiRequest(`/api/experiments/experiments/${seg(id)}/lifecycle-events`),
+    );
+  },
+  async getExperimentSummaries(
+    query: { project_id?: string; layer_id?: string } = {},
+  ) {
+    return unwrapItems<ExperimentSummary>(
+      await apiRequest("/api/experiments/summaries", { query }),
+    );
   },
   getAssignmentConfig(query: { layer_id: string; capabilities?: string }) {
     return apiRequest<AssignmentConfigEnvelope>("/api/experiments/assignment/config", {
@@ -1761,16 +2225,45 @@ export const experimentsApi = {
       body,
     });
   },
-  getReport(id: string) {
-    return apiRequest<ExperimentReport>(`/api/experiments/experiments/${seg(id)}/report`);
+  getReport(id: string, query: { granularity?: "day" | "hour" } = {}) {
+    return apiRequest<ExperimentReport>(
+      `/api/experiments/experiments/${seg(id)}/report`,
+      query.granularity ? { query: { granularity: query.granularity } } : {},
+    );
   },
   async listExperimentAlerts(id: string) {
     return unwrapItems<ExperimentAlert>(
       await apiRequest(`/api/experiments/experiments/${seg(id)}/alerts`),
     );
   },
-  async listAlerts(query: { project_id?: string } = {}) {
+  async listAlerts(query: {
+    project_id?: string;
+    experiment_id?: string;
+    status?: string;
+    severity?: string;
+    alert_type?: string;
+  } = {}) {
     return unwrapItems<ExperimentAlert>(await apiRequest("/api/experiments/alerts", { query }));
+  },
+  updateAlert(
+    alertId: string,
+    body: { status: "open" | "acknowledged" | "resolved"; note?: string | null },
+  ) {
+    return apiRequest<{ alert: ExperimentAlert; event_published: boolean }>(
+      `/api/experiments/alerts/${seg(alertId)}`,
+      { method: "PATCH", body },
+    );
+  },
+  pauseExperimentFromAlert(alertId: string, body: { reason?: string } = {}) {
+    return apiRequest<{
+      alert: ExperimentAlert;
+      experiment: Experiment;
+      paused: boolean;
+      event_published: boolean;
+    }>(`/api/experiments/alerts/${seg(alertId)}/pause-experiment`, {
+      method: "POST",
+      body,
+    });
   },
   confirmConclusion(experimentId: string, body: Record<string, unknown>) {
     return apiRequest<ExperimentConclusionResponse>(

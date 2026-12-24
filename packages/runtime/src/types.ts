@@ -192,7 +192,7 @@ export interface LocalAssignment {
 /* Telemetry events (CONTRACTS.md v2.0.1 §3.5.C)                       */
 /* ------------------------------------------------------------------ */
 
-export type TelemetryEventName = "exposure" | "zero_result" | "click" | "conversion";
+export type TelemetryEventName = "exposure" | "zero_result" | "click" | "conversion" | "error";
 
 export interface TelemetryEvent {
   event: TelemetryEventName;

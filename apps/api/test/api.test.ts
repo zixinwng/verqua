@@ -46,6 +46,7 @@ const ALL_TABLES = [
   "exp_variants",
   "exp_events",
   "exp_alerts",
+  "exp_lifecycle_events",
   "exp_conclusions",
 ];
 

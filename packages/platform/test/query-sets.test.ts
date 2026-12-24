@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   createPlatformRoutes,
+  loadQuerySetQueries,
   signSessionToken,
   type PlatformDatabase,
 } from "../src/index.js";
@@ -123,6 +124,34 @@ describe("platform query sets", () => {
     expect(removeSet.status).toBe(200);
     const gone = await ctx.app.request(`/query-sets/${setId}`, { headers: ctx.headers });
     expect(gone.status).toBe(404);
+  });
+
+  it("loads ordered query-set queries with an optional limit for read-only consumers", async () => {
+    const create = await ctx.app.request("/query-sets", {
+      method: "POST",
+      headers: ctx.headers,
+      body: JSON.stringify({
+        project_id: "proj_main",
+        name: "Batch Set",
+        slug: "batch-set",
+        kind: "regression",
+        queries: ["first", "second", "third"],
+      }),
+    });
+    expect(create.status).toBe(201);
+    const created = (await create.json()) as { item: { id: string } };
+
+    const ordered = await ctx.db.all<{ query: string }>(
+      "SELECT query FROM query_set_items WHERE query_set_id = ? ORDER BY created_at ASC, id ASC",
+      [created.item.id],
+    );
+    const all = await loadQuerySetQueries(ctx.db, TENANT_ID, created.item.id);
+    expect(all?.queries).toEqual(ordered.map((row) => row.query));
+    expect(all?.queries).toHaveLength(3);
+    const limited = await loadQuerySetQueries(ctx.db, TENANT_ID, created.item.id, 2);
+    expect(limited?.queries).toEqual(ordered.slice(0, 2).map((row) => row.query));
+    expect(limited?.querySet.item_count).toBe(3);
+    expect(await loadQuerySetQueries(ctx.db, TENANT_ID, "missing")).toBeNull();
   });
 
   it("rejects duplicate slugs, invalid kinds, and cross-project listing leakage", async () => {

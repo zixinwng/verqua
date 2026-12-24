@@ -5,12 +5,15 @@ export interface NavItem {
   icon?: string;
   badge?: number | string | null;
   exact?: boolean;
+  aliases?: string[];
 }
 
 export interface NavSection {
   id: string;
   label: string;
   items: NavItem[];
+  collapsible?: boolean;
+  defaultCollapsed?: boolean;
 }
 
 export interface BreadcrumbItem {

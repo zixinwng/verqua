@@ -25,6 +25,7 @@ export const TELEMETRY_LIMITS = {
   maxContextBytes: 4096,
   maxResultCount: 1_000_000,
   maxDwellMs: 24 * 60 * 60 * 1000,
+  maxLatencyMs: 10 * 60 * 1000,
   defaultRetentionDays: 30,
 } as const;
 
@@ -42,6 +43,8 @@ export interface TelemetryEventV1 {
   rank?: number;
   item_id?: string;
   dwell_ms?: number;
+  /** Optional end-to-end search latency in milliseconds. */
+  latency_ms?: number;
   value?: number;
   experiment_id?: string;
   variant_key?: string;
@@ -212,6 +215,12 @@ export function validateTelemetryEventShape(
     { min: 0, max: TELEMETRY_LIMITS.maxDwellMs },
     issues,
   );
+  optionalNumber(
+    value,
+    "latency_ms",
+    { min: 0, max: TELEMETRY_LIMITS.maxLatencyMs },
+    issues,
+  );
   optionalNumber(value, "value", { min: 0 }, issues);
   optionalNumber(value, "sample_weight", { min: 0 }, issues);
   optionalObject(value, "props", TELEMETRY_LIMITS.maxPropsBytes, issues);
@@ -234,6 +243,8 @@ export interface QueryMetricsBucket {
   ctr: number;
   cvr: number;
   zero_result_rate: number;
+  rewrite_count?: number;
+  rewrite_rate?: number;
   source: string;
   updated_at: string;
 }
@@ -268,6 +279,64 @@ export interface QueryMetricsInput {
   source?: string;
 }
 
+export interface ProjectMetricsWindowInput {
+  tenantId: string;
+  projectId?: string;
+  days?: number;
+  now?: Date;
+  env?: string;
+}
+
+export interface ProjectMetricsWindowRange {
+  from: string;
+  to: string;
+  days: number;
+  granularity: "day";
+}
+
+export interface ProjectMetricsSnapshot {
+  known: boolean;
+  pv: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  zero_results: number | null;
+  ctr: number | null;
+  cvr: number | null;
+  zero_result_rate: number | null;
+  p95_latency_ms: number | null;
+  latency_known: boolean;
+  latency_samples: number;
+  sources: string[];
+  updated_at: string | null;
+}
+
+export interface ProjectMetricDelta {
+  absolute: number | null;
+  percent: number | null;
+}
+
+export interface ProjectMetricsDeltas {
+  pv: ProjectMetricDelta;
+  ctr: ProjectMetricDelta;
+  cvr: ProjectMetricDelta;
+  zero_result_rate: ProjectMetricDelta;
+  p95_latency_ms: ProjectMetricDelta;
+}
+
+export interface ProjectMetricsSummaryResult {
+  window: ProjectMetricsWindowRange;
+  previous_window: ProjectMetricsWindowRange;
+  known: boolean;
+  metrics_known: boolean;
+  latency_known: boolean;
+  current: ProjectMetricsSnapshot;
+  previous: ProjectMetricsSnapshot | null;
+  deltas: ProjectMetricsDeltas;
+  sources: string[];
+  updated_at: string | null;
+  reason?: "no_data" | "metrics_unavailable";
+}
+
 /**
  * Provenance-aware metrics read interface. Implementations MUST return
  * `known: false` with no buckets when no metric rows exist, and MUST NOT
@@ -275,4 +344,7 @@ export interface QueryMetricsInput {
  */
 export interface MetricsReader {
   getQueryMetrics(input: QueryMetricsInput): Promise<QueryMetricsResult>;
+  getProjectMetricsSummary?(
+    input: ProjectMetricsWindowInput,
+  ): Promise<ProjectMetricsSummaryResult>;
 }

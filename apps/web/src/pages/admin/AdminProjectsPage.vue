@@ -10,6 +10,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   platformApi,
+  type ApprovalPolicyMode,
   type Connector,
   type SearchProject,
 } from "../../api/client";
@@ -42,7 +43,23 @@ const form = reactive({
   staging_connector_id: "",
   status: "active" as "active" | "archived",
   is_default: false,
+  approval_policy: "dual_review" as ApprovalPolicyMode,
 });
+
+const POLICY_MODES: ApprovalPolicyMode[] = ["dual_review", "self_review", "gate_auto_admit"];
+
+function policyLabel(mode: ApprovalPolicyMode | undefined): string {
+  const resolved = mode ?? "dual_review";
+  if (resolved === "self_review") return t("admin.projects.policySelfReview");
+  if (resolved === "gate_auto_admit") return t("admin.projects.policyGateAutoAdmit");
+  return t("admin.projects.policyDualReview");
+}
+
+function policyDescription(mode: ApprovalPolicyMode): string {
+  if (mode === "self_review") return t("admin.projects.policySelfReviewDesc");
+  if (mode === "gate_auto_admit") return t("admin.projects.policyGateAutoAdmitDesc");
+  return t("admin.projects.policyDualReviewDesc");
+}
 
 const connectorMap = computed(() => new Map(connectors.value.map((c) => [c.id, c])));
 
@@ -78,6 +95,7 @@ function openCreate() {
   form.staging_connector_id = "";
   form.status = "active";
   form.is_default = projects.value.length === 0;
+  form.approval_policy = "dual_review";
   formError.value = "";
   dialogVisible.value = true;
 }
@@ -91,6 +109,7 @@ function openEdit(row: SearchProject) {
   form.staging_connector_id = row.staging_connector_id ?? "";
   form.status = row.status;
   form.is_default = row.is_default;
+  form.approval_policy = row.approval_policy?.mode ?? "dual_review";
   formError.value = "";
   dialogVisible.value = true;
 }
@@ -115,6 +134,7 @@ async function saveProject() {
         staging_connector_id: form.staging_connector_id || null,
         status: form.status,
         is_default: form.is_default,
+        approval_policy: { mode: form.approval_policy },
       });
       ElMessage.success(t("admin.projects.updated"));
     } else {
@@ -126,6 +146,7 @@ async function saveProject() {
         staging_connector_id: form.staging_connector_id || null,
         status: form.status,
         is_default: form.is_default,
+        approval_policy: { mode: form.approval_policy },
       });
       ElMessage.success(t("admin.projects.created"));
     }
@@ -199,6 +220,13 @@ onMounted(loadAll);
             <StatusBadge v-if="row.is_default" :label="t('admin.projects.defaultBadge')" tone="accent" />
           </template>
         </ElTableColumn>
+        <ElTableColumn :label="t('admin.projects.colApprovalPolicy')" min-width="190">
+          <template #default="{ row }">
+            <span :data-test="`admin-projects-policy-${row.slug}`">
+              {{ policyLabel((row as SearchProject).approval_policy?.mode) }}
+            </span>
+          </template>
+        </ElTableColumn>
         <ElTableColumn :label="t('admin.projects.colActions')" width="110">
           <template #default="{ row }">
             <ElButton
@@ -267,6 +295,19 @@ onMounted(loadAll);
         <label class="sl-inline">
           <input v-model="form.is_default" type="checkbox" data-test="admin-project-default" />
           <span>{{ t("admin.projects.formDefault") }}</span>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("admin.projects.formApprovalPolicy") }}</span>
+          <select
+            v-model="form.approval_policy"
+            class="sl-select"
+            data-test="admin-project-approval-policy"
+          >
+            <option v-for="mode in POLICY_MODES" :key="mode" :value="mode">
+              {{ policyLabel(mode) }}
+            </option>
+          </select>
+          <span class="sl-field__hint">{{ policyDescription(form.approval_policy) }}</span>
         </label>
         <p v-if="formError" class="sl-form-error" role="alert">{{ formError }}</p>
         <div class="sl-toolbar">

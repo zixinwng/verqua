@@ -12,7 +12,12 @@ import { randomId } from "./ids.js";
 import { hashPassword, validatePasswordStrength, verifyPassword } from "./password.js";
 import { signSessionToken, SESSION_TTL_SECONDS } from "./session.js";
 import { generateApiToken, parseTokenScopes } from "./tokens.js";
-import { resolveTenantProject, serializeProject } from "./projects.js";
+import {
+  normalizeProjectApprovalPolicy,
+  parseProjectApprovalPolicyInput,
+  resolveTenantProject,
+  serializeProject,
+} from "./projects.js";
 import { mountQuerySetRoutes } from "./query-sets.js";
 import { mountRbacRoutes, resolveProjectRole } from "./rbac.js";
 import { mountGatewayRoutes } from "./gateways.js";
@@ -757,7 +762,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     }
     const rows = await db.all<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
        FROM projects
        WHERE ${where.join(" AND ")}
        ORDER BY is_default DESC, created_at ASC, id ASC`,
@@ -776,6 +781,14 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     }
     if (body.field_mapping !== undefined && !isRecord(body.field_mapping)) {
       return c.json({ error: "invalid_request", field: "field_mapping" }, 400);
+    }
+    let createPolicyJson = "{}";
+    if (body.approval_policy !== undefined) {
+      const parsedPolicy = parseProjectApprovalPolicyInput(body.approval_policy);
+      if (!parsedPolicy) {
+        return c.json({ error: "invalid_request", field: "approval_policy" }, 400);
+      }
+      createPolicyJson = JSON.stringify(parsedPolicy);
     }
     const status: ProjectStatus =
       body.status === undefined
@@ -826,8 +839,8 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     await db.run(
       `INSERT INTO projects
         (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-         field_mapping_json, status, is_default, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         tenant.id,
@@ -837,6 +850,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
         primaryConnectorId,
         stagingConnectorId,
         JSON.stringify(body.field_mapping ?? {}),
+        createPolicyJson,
         status,
         isDefault,
         at,
@@ -845,7 +859,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     );
     const created = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
        FROM projects WHERE id = ?`,
       [id],
     );
@@ -867,7 +881,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     const id = c.req.param("id");
     const existing = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
        FROM projects WHERE id = ? AND tenant_id = ?`,
       [id, tenant.id],
     );
@@ -943,6 +957,19 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       sets.push("field_mapping_json = ?");
       params.push(JSON.stringify(body.field_mapping));
     }
+    const previousApprovalMode = normalizeProjectApprovalPolicy(
+      existing.approval_policy_json,
+    ).mode;
+    let nextApprovalMode: string | null = null;
+    if (body.approval_policy !== undefined) {
+      const parsedPolicy = parseProjectApprovalPolicyInput(body.approval_policy);
+      if (!parsedPolicy) {
+        return c.json({ error: "invalid_request", field: "approval_policy" }, 400);
+      }
+      nextApprovalMode = parsedPolicy.mode;
+      sets.push("approval_policy_json = ?");
+      params.push(JSON.stringify(parsedPolicy));
+    }
     if (body.status !== undefined) {
       if (body.status !== "active" && body.status !== "archived") {
         return c.json({ error: "invalid_request", field: "status" }, 400);
@@ -977,11 +1004,28 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     );
     const updated = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
        FROM projects WHERE id = ?`,
       [id],
     );
     await audit(c, "project.updated", "project", id);
+    if (nextApprovalMode !== null && nextApprovalMode !== previousApprovalMode) {
+      const actor = c.get("auth");
+      await appendAudit(db, {
+        tenantId: tenant.id,
+        actorId: actor.userId ?? actor.id,
+        actorType: actor.type,
+        action: "project.approval_policy_updated",
+        resourceType: "project",
+        resourceId: id,
+        detail: {
+          project_id: id,
+          before: previousApprovalMode,
+          after: nextApprovalMode,
+        },
+        now: now(),
+      });
+    }
     return c.json({ item: serializeProject(updated!) });
   });
 
@@ -990,7 +1034,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     const id = c.req.param("id");
     const existing = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
        FROM projects WHERE id = ? AND tenant_id = ?`,
       [id, tenant.id],
     );

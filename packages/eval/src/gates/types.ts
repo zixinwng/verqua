@@ -10,6 +10,7 @@ export interface GateSourceRef {
   ruleset_id: string;
   ruleset_version: string;
   cluster_ids?: string[];
+  query_set_id?: string;
 }
 
 export interface GateItem {

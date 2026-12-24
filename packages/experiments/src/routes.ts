@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
+import type { MiddlewareHandler } from "hono";
 import {
-  appendAudit,
   requireAuth,
   requireModule,
   requireScope,
@@ -12,27 +12,42 @@ import {
 } from "@verqua/platform";
 import { interpretConclusion, planExperiment } from "./ai.js";
 import {
+  pauseExperimentFromAlert,
+  updateAlertStatus,
+  type AlertStatus,
+} from "./alerts.js";
+import {
   compileAssignmentConfig,
   createExperiment,
   createLayer,
   getExperiment,
+  getLayerOccupancy,
   listExperiments,
   listLayers,
-  pauseExperiment,
   resolveAssignment,
   resolveServerAssignment,
-  resumeExperiment,
-  updateExperimentStatus,
   type CreateExperimentInput,
+  type ExperimentAnalysisParams,
   type ExperimentStatus,
   type ExperimentVariantInput,
 } from "./assignment.js";
 import { confirmConclusion } from "./conclusions.js";
 import { ExperimentError } from "./errors.js";
-import { computeExperimentReport } from "./report.js";
 import {
+  listLifecycleEvents,
+  pauseExperiment,
+  rampExperiment,
+  resumeExperiment,
+  startExperiment,
+  type LifecycleActor,
+} from "./lifecycle.js";
+import { computeExperimentReport } from "./report.js";
+import { listExperimentSummaries } from "./summary.js";
+import {
+  ALERT_COLUMNS,
   ingestEvents,
   serializeAlert,
+  type RawAlertRow,
 } from "./telemetry.js";
 
 export interface ExperimentRoutesDeps {
@@ -45,6 +60,12 @@ export interface ExperimentRoutesDeps {
     tenantId: string;
     projectId: string;
     variants: ExperimentVariantInput[];
+  }) => Promise<void>;
+  validateLinkedEntities?: (input: {
+    tenantId: string;
+    projectId: string;
+    clusterIds?: string[];
+    querySetId?: string;
   }) => Promise<void>;
 }
 
@@ -67,12 +88,38 @@ function handleError(c: Context, error: unknown): Response {
       {
         error: error.code,
         ...(error.message && error.message !== error.code ? { detail: error.message } : {}),
+        ...(error.details !== undefined ? { details: error.details } : {}),
       },
       error.status as 400 | 401 | 403 | 404 | 409 | 422,
     );
   }
   throw error;
 }
+
+function actorOf(c: Context<PlatformEnv>): LifecycleActor {
+  const auth = c.get("auth");
+  return {
+    type: auth.type === "user" ? "user" : "token",
+    id: auth.userId ?? auth.id,
+  };
+}
+
+const requireExperimentWrite: MiddlewareHandler<PlatformEnv> = async (c, next) => {
+  const actor = c.get("auth");
+  if (!actor) return c.json({ error: "unauthorized" }, 401);
+  if (actor.type === "user") {
+    if (actor.role === "viewer") {
+      return c.json({ error: "forbidden", reason: "insufficient_role" }, 403);
+    }
+    await next();
+    return;
+  }
+  const scopes = actor.scopes ?? [];
+  if (!scopes.includes("experiments:write") && !scopes.includes("*")) {
+    return c.json({ error: "insufficient_scope", scope: "experiments:write" }, 403);
+  }
+  await next();
+};
 
 function mapVariantInput(value: unknown): ExperimentVariantInput {
   if (!isRecord(value)) return {};
@@ -107,6 +154,79 @@ function mapVariantInput(value: unknown): ExperimentVariantInput {
   };
 }
 
+function pickFirst(body: Record<string, unknown>, keys: readonly string[]): {
+  present: boolean;
+  value: unknown;
+} {
+  for (const key of keys) {
+    if (body[key] !== undefined) return { present: true, value: body[key] };
+  }
+  return { present: false, value: undefined };
+}
+
+function optionalNumberField(
+  body: Record<string, unknown>,
+  keys: readonly string[],
+  field: string,
+): number | null | undefined {
+  const picked = pickFirst(body, keys);
+  if (!picked.present) return undefined;
+  if (picked.value === null) return null;
+  if (typeof picked.value !== "number" || !Number.isFinite(picked.value)) {
+    throw new ExperimentError(400, "invalid_request", `${field} must be a number`);
+  }
+  return picked.value;
+}
+
+function optionalBooleanField(
+  body: Record<string, unknown>,
+  keys: readonly string[],
+  field: string,
+): boolean | undefined {
+  const picked = pickFirst(body, keys);
+  if (!picked.present) return undefined;
+  if (typeof picked.value !== "boolean") {
+    throw new ExperimentError(400, "invalid_request", `${field} must be a boolean`);
+  }
+  return picked.value;
+}
+
+function optionalStringField(
+  body: Record<string, unknown>,
+  keys: readonly string[],
+  field: string,
+): string | null | undefined {
+  const picked = pickFirst(body, keys);
+  if (!picked.present) return undefined;
+  if (picked.value === null) return null;
+  if (typeof picked.value !== "string") {
+    throw new ExperimentError(400, "invalid_request", `${field} must be a string`);
+  }
+  return picked.value;
+}
+
+function optionalStringArrayField(
+  body: Record<string, unknown>,
+  keys: readonly string[],
+  field: string,
+): string[] | undefined {
+  const picked = pickFirst(body, keys);
+  if (!picked.present) return undefined;
+  if (picked.value === null) return [];
+  if (!Array.isArray(picked.value) || picked.value.some((entry) => typeof entry !== "string")) {
+    throw new ExperimentError(400, "invalid_request", `${field} must be an array of strings`);
+  }
+  return picked.value as string[];
+}
+
+function splitFilter(value: string | undefined): string[] {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
 export function createExperimentRoutes(
   deps: ExperimentRoutesDeps,
 ): Hono<PlatformEnv> {
@@ -128,7 +248,37 @@ export function createExperimentRoutes(
     return c.json({ items, layers: items });
   });
 
-  app.post("/layers", async (c) => {
+  app.get("/layers/:id/occupancy", async (c) => {
+    const tenant = c.get("tenant");
+    const projectKey = c.req.query("project_id");
+    let resolvedProjectId: string | undefined;
+    if (projectKey !== undefined && projectKey.trim() !== "") {
+      const project = await resolveTenantProject(deps.db, tenant.id, projectKey);
+      if (!project) return c.json({ error: "not_found" }, 404);
+      resolvedProjectId = project.id;
+    }
+    const widthRaw = c.req.query("width");
+    let width: number | undefined;
+    if (widthRaw !== undefined && widthRaw !== "") {
+      width = Number(widthRaw);
+      if (!Number.isInteger(width)) {
+        return c.json({ error: "invalid_request", detail: "width must be an integer" }, 400);
+      }
+    }
+    try {
+      const occupancy = await getLayerOccupancy(deps.db, tenant.id, c.req.param("id"), {
+        ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+        ...(width !== undefined ? { width } : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      if (!occupancy) return c.json({ error: "not_found" }, 404);
+      return c.json(occupancy);
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.post("/layers", requireExperimentWrite, async (c) => {
     const tenant = c.get("tenant");
     const body = await readJson(c);
     if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
@@ -162,11 +312,82 @@ export function createExperimentRoutes(
     return c.json({ items, experiments: items });
   });
 
-  app.post("/experiments", async (c) => {
+  app.get("/summaries", async (c) => {
+    const tenant = c.get("tenant");
+    const projectKey = c.req.query("project_id");
+    let resolvedProjectId: string | undefined;
+    if (projectKey !== undefined && projectKey.trim() !== "") {
+      const project = await resolveTenantProject(deps.db, tenant.id, projectKey);
+      if (!project) return c.json({ items: [] });
+      resolvedProjectId = project.id;
+    }
+    const layerId = c.req.query("layer_id");
+    const items = await listExperimentSummaries(deps.db, tenant.id, {
+      ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+      ...(layerId !== undefined && layerId !== "" ? { layerId } : {}),
+      ...(deps.now ? { now: deps.now() } : {}),
+    });
+    return c.json({ items });
+  });
+
+  app.post("/experiments", requireExperimentWrite, async (c) => {
     const tenant = c.get("tenant");
     const body = await readJson(c);
     if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
     try {
+      const guardrailZeroResultMax = optionalNumberField(
+        body,
+        ["guardrail_zero_result_max", "guardrailZeroResultMax"],
+        "guardrail_zero_result_max",
+      );
+      const guardrailP95LatencyMaxMs = optionalNumberField(
+        body,
+        ["guardrail_p95_latency_max_ms", "guardrailP95LatencyMaxMs"],
+        "guardrail_p95_latency_max_ms",
+      );
+      const guardrailCtrDropMaxRel = optionalNumberField(
+        body,
+        ["guardrail_ctr_drop_max_rel", "guardrailCtrDropMaxRel"],
+        "guardrail_ctr_drop_max_rel",
+      );
+      const guardrailErrorRateMax = optionalNumberField(
+        body,
+        ["guardrail_error_rate_max", "guardrailErrorRateMax"],
+        "guardrail_error_rate_max",
+      );
+      const guardrailAutoPause = optionalBooleanField(
+        body,
+        ["guardrail_auto_pause", "guardrailAutoPause"],
+        "guardrail_auto_pause",
+      );
+      const querySetId = optionalStringField(
+        body,
+        ["query_set_id", "querySetId"],
+        "query_set_id",
+      );
+      const clusterId = optionalStringField(
+        body,
+        ["cluster_id", "clusterId"],
+        "cluster_id",
+      );
+      const clusterIds = optionalStringArrayField(
+        body,
+        ["cluster_ids", "clusterIds"],
+        "cluster_ids",
+      );
+      const analysisRaw =
+        body.analysis_params !== undefined
+          ? body.analysis_params
+          : body.analysisParams !== undefined
+            ? body.analysisParams
+            : undefined;
+      if (
+        analysisRaw !== undefined &&
+        analysisRaw !== null &&
+        (!isRecord(analysisRaw))
+      ) {
+        throw new ExperimentError(400, "invalid_request", "analysis_params must be an object");
+      }
       const input: CreateExperimentInput = {
         tenantId: tenant.id,
         ...(typeof body.project_id === "string" ? { projectId: body.project_id } : {}),
@@ -208,26 +429,68 @@ export function createExperimentRoutes(
           : body.querySet !== undefined
             ? { querySet: body.querySet }
             : {}),
-        ...(typeof body.guardrail_zero_result_max === "number"
-          ? { guardrailZeroResultMax: body.guardrail_zero_result_max }
-          : body.guardrail_zero_result_max === null
-            ? { guardrailZeroResultMax: null }
-            : typeof body.guardrailZeroResultMax === "number"
-              ? { guardrailZeroResultMax: body.guardrailZeroResultMax }
-              : {}),
+        ...(guardrailZeroResultMax !== undefined
+          ? { guardrailZeroResultMax }
+          : {}),
+        ...(guardrailP95LatencyMaxMs !== undefined
+          ? { guardrailP95LatencyMaxMs }
+          : {}),
+        ...(guardrailCtrDropMaxRel !== undefined
+          ? { guardrailCtrDropMaxRel }
+          : {}),
+        ...(guardrailErrorRateMax !== undefined
+          ? { guardrailErrorRateMax }
+          : {}),
+        ...(guardrailAutoPause !== undefined ? { guardrailAutoPause } : {}),
+        ...(querySetId !== undefined ? { querySetId } : {}),
+        ...(clusterId !== undefined ? { clusterId } : {}),
+        ...(clusterIds !== undefined ? { clusterIds } : {}),
+        ...(analysisRaw !== undefined
+          ? { analysisParams: analysisRaw as ExperimentAnalysisParams | null }
+          : {}),
         ...(typeof body.created_by === "string" ? { createdBy: body.created_by } : {}),
         variants: Array.isArray(body.variants)
           ? body.variants.map(mapVariantInput)
           : [],
         ...(deps.now ? { now: deps.now() } : {}),
       };
-      if (deps.validateVariantBindings && input.variants.length > 0) {
+      const layer = await deps.db.get<{ project_id: string }>(
+        "SELECT project_id FROM exp_layers WHERE id = ? AND tenant_id = ?",
+        [input.layerId, tenant.id],
+      );
+      let resolvedProjectId: string | undefined;
+      if (input.projectId) {
         const project = await resolveTenantProject(deps.db, tenant.id, input.projectId);
-        if (project) {
+        if (project) resolvedProjectId = project.id;
+      } else if (layer) {
+        resolvedProjectId = layer.project_id;
+      }
+      if (resolvedProjectId) {
+        if (deps.validateVariantBindings && input.variants.length > 0) {
           await deps.validateVariantBindings({
             tenantId: tenant.id,
-            projectId: project.id,
+            projectId: resolvedProjectId,
             variants: input.variants,
+          });
+        }
+        const linkedClusters = Array.from(
+          new Set(
+            [clusterId ?? "", ...(clusterIds ?? [])]
+              .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+              .filter(Boolean),
+          ),
+        );
+        if (
+          deps.validateLinkedEntities &&
+          (linkedClusters.length > 0 || (querySetId && querySetId.trim() !== ""))
+        ) {
+          await deps.validateLinkedEntities({
+            tenantId: tenant.id,
+            projectId: resolvedProjectId,
+            ...(linkedClusters.length > 0 ? { clusterIds: linkedClusters } : {}),
+            ...(querySetId && querySetId.trim() !== ""
+              ? { querySetId: querySetId.trim() }
+              : {}),
           });
         }
       }
@@ -245,15 +508,34 @@ export function createExperimentRoutes(
     return c.json(detail);
   });
 
-  app.post("/experiments/:id/start", async (c) => {
+  app.post("/experiments/:id/start", requireExperimentWrite, async (c) => {
     const tenant = c.get("tenant");
     try {
-      const detail = await updateExperimentStatus(
+      const detail = await startExperiment(deps.db, tenant.id, c.req.param("id"), {
+        actor: actorOf(c),
+        ...(deps.now ? { now: deps.now() } : {}),
+        ...(deps.bus ? { bus: deps.bus } : {}),
+      });
+      return c.json(detail);
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.post("/experiments/:id/pause", requireExperimentWrite, async (c) => {
+    const tenant = c.get("tenant");
+    const body = (await readJson(c)) ?? {};
+    try {
+      const detail = await pauseExperiment(
         deps.db,
         tenant.id,
         c.req.param("id"),
-        "running",
-        deps.now ? deps.now() : new Date(),
+        typeof body.reason === "string" ? body.reason : "",
+        {
+          actor: actorOf(c),
+          ...(deps.now ? { now: deps.now() } : {}),
+          ...(deps.bus ? { bus: deps.bus } : {}),
+        },
       );
       return c.json(detail);
     } catch (error) {
@@ -261,90 +543,74 @@ export function createExperimentRoutes(
     }
   });
 
-  app.post("/experiments/:id/pause", async (c) => {
+  app.post("/experiments/:id/resume", requireExperimentWrite, async (c) => {
     const tenant = c.get("tenant");
-    const actor = c.get("auth");
-    const now = deps.now ? deps.now() : new Date();
-    const nowIso = now.toISOString();
-    const experimentId = c.req.param("id");
+    const body = (await readJson(c)) ?? {};
     try {
-      const detail = await pauseExperiment(deps.db, tenant.id, experimentId, now);
-      const actorId = actor.userId ?? actor.id;
-      await appendAudit(deps.db, {
-        tenantId: tenant.id,
-        actorId,
-        actorType: actor.type,
-        action: "experiment.paused",
-        resourceType: "experiment",
-        resourceId: detail.id,
-        detail: { from: "running", to: "paused", project_id: detail.project_id },
-        now,
-      });
-      if (deps.bus) {
-        await deps.bus.publish({
-          type: "experiments.experiment.paused",
-          tenantId: tenant.id,
-          projectId: detail.project_id,
-          source: "experiments",
-          occurredAt: nowIso,
-          payload: {
-            experiment_id: detail.id,
-            experiment_name: detail.name,
-            project_id: detail.project_id,
-            status: detail.status,
-            previous_status: "running",
-            actor_id: actorId,
-            occurred_at: nowIso,
-          },
-        });
-      }
+      const detail = await resumeExperiment(
+        deps.db,
+        tenant.id,
+        c.req.param("id"),
+        typeof body.reason === "string" ? body.reason : "",
+        {
+          actor: actorOf(c),
+          ...(deps.now ? { now: deps.now() } : {}),
+          ...(deps.bus ? { bus: deps.bus } : {}),
+        },
+      );
       return c.json(detail);
     } catch (error) {
       return handleError(c, error);
     }
   });
 
-  app.post("/experiments/:id/resume", async (c) => {
+  app.post("/experiments/:id/ramp", requireExperimentWrite, async (c) => {
     const tenant = c.get("tenant");
-    const actor = c.get("auth");
-    const now = deps.now ? deps.now() : new Date();
-    const nowIso = now.toISOString();
-    const experimentId = c.req.param("id");
+    const body = (await readJson(c)) ?? {};
     try {
-      const detail = await resumeExperiment(deps.db, tenant.id, experimentId, now);
-      const actorId = actor.userId ?? actor.id;
-      await appendAudit(deps.db, {
-        tenantId: tenant.id,
-        actorId,
-        actorType: actor.type,
-        action: "experiment.resumed",
-        resourceType: "experiment",
-        resourceId: detail.id,
-        detail: { from: "paused", to: "running", project_id: detail.project_id },
-        now,
-      });
-      if (deps.bus) {
-        await deps.bus.publish({
-          type: "experiments.experiment.resumed",
-          tenantId: tenant.id,
-          projectId: detail.project_id,
-          source: "experiments",
-          occurredAt: nowIso,
-          payload: {
-            experiment_id: detail.id,
-            experiment_name: detail.name,
-            project_id: detail.project_id,
-            status: detail.status,
-            previous_status: "paused",
-            actor_id: actorId,
-            occurred_at: nowIso,
-          },
-        });
-      }
-      return c.json(detail);
+      const trafficPct = optionalNumberField(
+        body,
+        ["traffic_pct", "trafficPct"],
+        "traffic_pct",
+      );
+      const rangeStart = optionalNumberField(
+        body,
+        ["range_start", "rangeStart"],
+        "range_start",
+      );
+      const rangeEnd = optionalNumberField(
+        body,
+        ["range_end", "rangeEnd"],
+        "range_end",
+      );
+      const result = await rampExperiment(
+        deps.db,
+        tenant.id,
+        c.req.param("id"),
+        {
+          reason: typeof body.reason === "string" ? body.reason : "",
+          ...(trafficPct !== undefined && trafficPct !== null ? { trafficPct } : {}),
+          ...(rangeStart !== undefined && rangeStart !== null ? { rangeStart } : {}),
+          ...(rangeEnd !== undefined && rangeEnd !== null ? { rangeEnd } : {}),
+        },
+        {
+          actor: actorOf(c),
+          ...(deps.now ? { now: deps.now() } : {}),
+          ...(deps.bus ? { bus: deps.bus } : {}),
+        },
+      );
+      return c.json(result);
     } catch (error) {
       return handleError(c, error);
     }
+  });
+
+  app.get("/experiments/:id/lifecycle-events", async (c) => {
+    const tenant = c.get("tenant");
+    const experiment = await getExperiment(deps.db, tenant.id, c.req.param("id"));
+    if (!experiment) return c.json({ error: "not_found" }, 404);
+    const items = await listLifecycleEvents(deps.db, tenant.id, experiment.id);
+    return c.json({ items });
   });
 
   app.get(
@@ -440,7 +706,10 @@ export function createExperimentRoutes(
       try {
         const result = await ingestEvents(
           deps.db,
-          { ...(deps.now ? { now: deps.now } : {}) },
+          {
+            ...(deps.now ? { now: deps.now } : {}),
+            ...(deps.bus ? { bus: deps.bus } : {}),
+          },
           tenant.id,
           body,
         );
@@ -453,11 +722,20 @@ export function createExperimentRoutes(
 
   app.get("/experiments/:id/report", async (c) => {
     const tenant = c.get("tenant");
+    const granularityRaw = c.req.query("granularity");
+    let granularity: "day" | "hour" = "day";
+    if (granularityRaw !== undefined && granularityRaw !== "") {
+      if (granularityRaw !== "day" && granularityRaw !== "hour") {
+        return c.json({ error: "invalid_params", field: "granularity" }, 400);
+      }
+      granularity = granularityRaw;
+    }
     const report = await computeExperimentReport(
       deps.db,
       tenant.id,
       c.req.param("id"),
       deps.now ? deps.now() : new Date(),
+      { granularity },
     );
     if (!report) return c.json({ error: "not_found" }, 404);
     return c.json(report);
@@ -465,92 +743,128 @@ export function createExperimentRoutes(
 
   app.get("/alerts", async (c) => {
     const tenant = c.get("tenant");
+    const clauses = ["tenant_id = ?"];
+    const params: unknown[] = [tenant.id];
     const projectKey = c.req.query("project_id");
-    let resolvedProjectId: string | undefined;
     if (projectKey !== undefined && projectKey.trim() !== "") {
       const project = await resolveTenantProject(deps.db, tenant.id, projectKey);
       if (!project) return c.json({ items: [] });
-      resolvedProjectId = project.id;
+      clauses.push("project_id = ?");
+      params.push(project.id);
     }
-    const rows = resolvedProjectId
-      ? await deps.db.all<{
-          id: string;
-          tenant_id: string;
-          project_id: string;
-          experiment_id: string;
-          alert_type: string;
-          severity: string;
-          variant_key: string | null;
-          message: string;
-          details: string;
-          suggested_conclusion: string | null;
-          status: string;
-          created_at: string;
-          updated_at: string;
-        }>(
-          `SELECT id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
-           FROM exp_alerts WHERE tenant_id = ? AND project_id = ? ORDER BY created_at DESC, id DESC`,
-          [tenant.id, resolvedProjectId],
-        )
-      : await deps.db.all<{
-          id: string;
-          tenant_id: string;
-          project_id: string;
-          experiment_id: string;
-          alert_type: string;
-          severity: string;
-          variant_key: string | null;
-          message: string;
-          details: string;
-          suggested_conclusion: string | null;
-          status: string;
-          created_at: string;
-          updated_at: string;
-        }>(
-          `SELECT id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
-           FROM exp_alerts WHERE tenant_id = ? ORDER BY created_at DESC, id DESC`,
-          [tenant.id],
-        );
+    const experimentId = c.req.query("experiment_id");
+    if (experimentId !== undefined && experimentId.trim() !== "") {
+      clauses.push("experiment_id = ?");
+      params.push(experimentId.trim());
+    }
+    const alertType = c.req.query("alert_type");
+    if (alertType !== undefined && alertType.trim() !== "") {
+      clauses.push("alert_type = ?");
+      params.push(alertType.trim());
+    }
+    const statuses = splitFilter(c.req.query("status"));
+    if (statuses.length > 0) {
+      clauses.push(`status IN (${statuses.map(() => "?").join(", ")})`);
+      params.push(...statuses);
+    }
+    const severities = splitFilter(c.req.query("severity"));
+    if (severities.length > 0) {
+      clauses.push(`severity IN (${severities.map(() => "?").join(", ")})`);
+      params.push(...severities);
+    }
+    const rows = await deps.db.all<RawAlertRow>(
+      `SELECT ${ALERT_COLUMNS} FROM exp_alerts
+       WHERE ${clauses.join(" AND ")}
+       ORDER BY created_at DESC, id DESC`,
+      params,
+    );
     return c.json({ items: rows.map(serializeAlert) });
+  });
+
+  app.patch("/alerts/:id", requireExperimentWrite, async (c) => {
+    const tenant = c.get("tenant");
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+    try {
+      const result = await updateAlertStatus(
+        deps.db,
+        tenant.id,
+        c.req.param("id"),
+        {
+          status: body.status as AlertStatus,
+          ...(typeof body.note === "string" || body.note === null
+            ? { note: body.note as string | null }
+            : {}),
+        },
+        {
+          actor: actorOf(c),
+          ...(deps.now ? { now: deps.now() } : {}),
+          ...(deps.bus ? { bus: deps.bus } : {}),
+        },
+      );
+      return c.json(result);
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.post("/alerts/:id/pause-experiment", requireExperimentWrite, async (c) => {
+    const tenant = c.get("tenant");
+    const body = (await readJson(c)) ?? {};
+    try {
+      const result = await pauseExperimentFromAlert(
+        deps.db,
+        tenant.id,
+        c.req.param("id"),
+        { ...(typeof body.reason === "string" ? { reason: body.reason } : {}) },
+        {
+          actor: actorOf(c),
+          ...(deps.now ? { now: deps.now() } : {}),
+          ...(deps.bus ? { bus: deps.bus } : {}),
+        },
+      );
+      return c.json(result);
+    } catch (error) {
+      return handleError(c, error);
+    }
   });
 
   app.get("/experiments/:id/alerts", async (c) => {
     const tenant = c.get("tenant");
     const experiment = await getExperiment(deps.db, tenant.id, c.req.param("id"));
     if (!experiment) return c.json({ error: "not_found" }, 404);
-    const rows = await deps.db.all<{
-      id: string;
-      tenant_id: string;
-      project_id: string;
-      experiment_id: string;
-      alert_type: string;
-      severity: string;
-      variant_key: string | null;
-      message: string;
-      details: string;
-      suggested_conclusion: string | null;
-      status: string;
-      created_at: string;
-      updated_at: string;
-    }>(
-      `SELECT id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
-       FROM exp_alerts WHERE experiment_id = ? AND tenant_id = ? ORDER BY created_at DESC, id DESC`,
+    const rows = await deps.db.all<RawAlertRow>(
+      `SELECT ${ALERT_COLUMNS} FROM exp_alerts
+       WHERE experiment_id = ? AND tenant_id = ?
+       ORDER BY created_at DESC, id DESC`,
       [experiment.id, tenant.id],
     );
     return c.json({ items: rows.map(serializeAlert) });
   });
 
-  app.post("/experiments/:id/conclusions", async (c) => {
+  app.post("/experiments/:id/conclusions", requireExperimentWrite, async (c) => {
     const tenant = c.get("tenant");
     const body = await readJson(c);
     if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
-    const actor = c.get("auth");
     try {
+      const clusterIds = optionalStringArrayField(
+        body,
+        ["cluster_ids", "clusterIds"],
+        "cluster_ids",
+      );
+      const activateWinner = optionalBooleanField(
+        body,
+        ["activate_winner", "activateWinner"],
+        "activate_winner",
+      );
       const result = await confirmConclusion(
         deps.db,
         {
           ...(deps.bus ? { bus: deps.bus } : {}),
           ...(deps.now ? { now: deps.now } : {}),
+          ...(deps.validateLinkedEntities
+            ? { validateLinkedEntities: deps.validateLinkedEntities }
+            : {}),
         },
         {
           tenantId: tenant.id,
@@ -566,12 +880,19 @@ export function createExperimentRoutes(
           decidedBy:
             typeof body.decided_by === "string"
               ? body.decided_by
-              : actor.userId ?? actor.id,
+              : c.get("auth").userId ?? c.get("auth").id,
           ...(body.evidence !== undefined ? { evidence: body.evidence } : {}),
+          ...(clusterIds !== undefined ? { clusterIds } : {}),
+          ...(activateWinner !== undefined ? { activateWinner } : {}),
+          actor: actorOf(c),
         },
       );
       return c.json(
-        { conclusion: result.conclusion, event_published: result.event_published },
+        {
+          conclusion: result.conclusion,
+          event_published: result.event_published,
+          closure: result.closure,
+        },
         201,
       );
     } catch (error) {

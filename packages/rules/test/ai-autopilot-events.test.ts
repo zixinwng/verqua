@@ -139,8 +139,9 @@ describe("rules AI cockpit and autopilot orchestration", () => {
     const run = await service.startAutopilot(TENANT_ID, {
       ruleset_id: ruleset.id,
       query: "iphone16pro",
+      mode: "semi_auto",
       cluster_context: {
-        root_cause_category: "recall",
+        root_cause_category: "synonym",
         representative_queries: [{ query: "iphone16pro" }],
       },
       idempotency_key: "run-idem-1",
@@ -156,6 +157,7 @@ describe("rules AI cockpit and autopilot orchestration", () => {
     const duplicate = await service.startAutopilot(TENANT_ID, {
       ruleset_id: ruleset.id,
       query: "iphone16pro",
+      mode: "semi_auto",
       idempotency_key: "run-idem-1",
       actor_id: "usr_owner",
     });
@@ -180,7 +182,7 @@ describe("rules AI cockpit and autopilot orchestration", () => {
       },
     });
     const completed = await service.getAutopilotRun(TENANT_ID, run.run_id);
-    expect(completed.status).toBe("completed");
+    expect(completed.status).toBe("gate_passed");
     expect(completed.gate_run_id).toBe("gate_auto_1");
     expect(completed.steps.every((step) => step.status === "succeeded")).toBe(true);
     const awaiting = await service.getRelease(TENANT_ID, "rp-main-search-main-v1");

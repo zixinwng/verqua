@@ -9,3 +9,4 @@ export {
 } from "./hmac.js";
 export * from "./types.js";
 export * from "./telemetry.js";
+export * from "./autopilot.js";

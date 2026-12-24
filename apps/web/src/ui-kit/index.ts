@@ -9,6 +9,7 @@ export { default as CoverageBar } from "./CoverageBar.vue";
 export { default as DataTable } from "./DataTable.vue";
 export { default as DemoStatusChip } from "./DemoStatusChip.vue";
 export { default as DiffPanel } from "./DiffPanel.vue";
+export { default as SerpDiffPanel } from "./SerpDiffPanel.vue";
 export { default as EmptyState } from "./EmptyState.vue";
 export { default as ErrorState } from "./ErrorState.vue";
 export { default as FilterBar } from "./FilterBar.vue";

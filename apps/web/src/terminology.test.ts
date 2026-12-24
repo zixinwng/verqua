@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import zhCN from "./locales/zh-CN";
 import { ALL_MODULES } from "./api/client";
-import { SIDEBAR_NAV, TOP_NAV } from "./navigation";
+import { SIDEBAR_NAV, TOP_NAV, flattenSidebarItems } from "./navigation";
 
 const SRC_ROOT = join(process.cwd(), "src");
 
@@ -86,7 +86,12 @@ describe("terminology guard (zh-CN single source)", () => {
     for (const area of Object.keys(SIDEBAR_NAV) as Array<keyof typeof SIDEBAR_NAV>) {
       const section = SIDEBAR_NAV[area];
       expect(resolveKey(zhCN, section.headingKey)).toEqual(expect.any(String));
-      for (const item of section.items) {
+      for (const group of section.groups ?? []) {
+        const groupLabel = resolveKey(zhCN, group.labelKey);
+        expect(typeof groupLabel, group.labelKey).toBe("string");
+        expect((groupLabel as string).length).toBeGreaterThan(0);
+      }
+      for (const item of flattenSidebarItems(section)) {
         const value = resolveKey(zhCN, item.labelKey);
         expect(typeof value, item.labelKey).toBe("string");
         expect((value as string).length).toBeGreaterThan(0);

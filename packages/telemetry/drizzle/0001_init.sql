@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS "tel_events" (
   "rank" integer,
   "item_id" text,
   "dwell_ms" integer,
+  "latency_ms" real,
   "value" real,
   "experiment_id" text,
   "variant_key" text,
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS "tel_query_metrics_hourly" (
   "zero_result_count" integer NOT NULL DEFAULT 0,
   "clicks" integer NOT NULL DEFAULT 0,
   "conversions" integer NOT NULL DEFAULT 0,
+  "rewrite_count" integer NOT NULL DEFAULT 0,
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint
@@ -80,6 +82,7 @@ CREATE TABLE IF NOT EXISTS "tel_query_metrics_daily" (
   "zero_result_count" integer NOT NULL DEFAULT 0,
   "clicks" integer NOT NULL DEFAULT 0,
   "conversions" integer NOT NULL DEFAULT 0,
+  "rewrite_count" integer NOT NULL DEFAULT 0,
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint

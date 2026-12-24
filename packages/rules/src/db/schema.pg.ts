@@ -180,6 +180,7 @@ export const ruleAutopilotRuns = pgTable(
     gateRunId: text("gate_run_id"),
     experimentId: text("experiment_id"),
     errorJson: text("error_json"),
+    triageJson: text("triage_json"),
     idempotencyKey: text("idempotency_key"),
     createdBy: text("created_by").notNull(),
     createdAt: text("created_at").notNull(),
@@ -192,6 +193,28 @@ export const ruleAutopilotRuns = pgTable(
     ),
     index("rule_autopilot_runs_tenant_kind_idx").on(t.tenantId, t.kind),
     index("rule_autopilot_runs_tenant_project_idx").on(t.tenantId, t.projectId),
+  ],
+);
+
+export const ruleAutopilotSettings = pgTable(
+  "rule_autopilot_settings",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    mode: text("mode").notNull().default("suggest"),
+    lastPatrolAt: text("last_patrol_at"),
+    lastPatrolSummaryJson: text("last_patrol_summary_json"),
+    updatedBy: text("updated_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("rule_autopilot_settings_tenant_project_unique").on(
+      t.tenantId,
+      t.projectId,
+    ),
+    index("rule_autopilot_settings_tenant_project_idx").on(t.tenantId, t.projectId),
   ],
 );
 

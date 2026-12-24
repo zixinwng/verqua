@@ -1,13 +1,15 @@
-import { randomId, type PlatformDatabase } from "@verqua/platform";
+import { randomId, type DomainEventBus, type PlatformDatabase } from "@verqua/platform";
 import { ExperimentError } from "./errors.js";
+import { autoPauseExperiment } from "./lifecycle.js";
 
-export type TelemetryEventName = "exposure" | "zero_result" | "click" | "conversion";
+export type TelemetryEventName = "exposure" | "zero_result" | "click" | "conversion" | "error";
 
 const EVENT_NAMES: readonly TelemetryEventName[] = [
   "exposure",
   "zero_result",
   "click",
   "conversion",
+  "error",
 ];
 
 export interface ExperimentAlert {
@@ -22,11 +24,16 @@ export interface ExperimentAlert {
   details: Record<string, unknown>;
   suggested_conclusion: string | null;
   status: string;
+  acknowledged_by: string | null;
+  acknowledged_at: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  resolution_note: string | null;
   created_at: string;
   updated_at: string;
 }
 
-interface RawAlertRow {
+export interface RawAlertRow {
   id: string;
   tenant_id: string;
   project_id: string;
@@ -38,9 +45,17 @@ interface RawAlertRow {
   details: string;
   suggested_conclusion: string | null;
   status: string;
+  acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  resolution_note?: string | null;
   created_at: string;
   updated_at: string;
 }
+
+export const ALERT_COLUMNS =
+  "id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, acknowledged_by, acknowledged_at, resolved_by, resolved_at, resolution_note, created_at, updated_at";
 
 export function serializeAlert(row: RawAlertRow): ExperimentAlert {
   let details: Record<string, unknown> = {};
@@ -52,7 +67,34 @@ export function serializeAlert(row: RawAlertRow): ExperimentAlert {
   } catch {
     details = {};
   }
-  return { ...row, details };
+  return {
+    ...row,
+    acknowledged_by: row.acknowledged_by ?? null,
+    acknowledged_at: row.acknowledged_at ?? null,
+    resolved_by: row.resolved_by ?? null,
+    resolved_at: row.resolved_at ?? null,
+    resolution_note: row.resolution_note ?? null,
+    details,
+  };
+}
+
+export async function listProjectAlerts(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId?: string,
+): Promise<ExperimentAlert[]> {
+  const clauses = ["tenant_id = ?"];
+  const params: unknown[] = [tenantId];
+  if (projectId) {
+    clauses.push("project_id = ?");
+    params.push(projectId);
+  }
+  const rows = await db.all<RawAlertRow>(
+    `SELECT ${ALERT_COLUMNS}
+     FROM exp_alerts WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC`,
+    params,
+  );
+  return rows.map(serializeAlert);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -290,23 +332,146 @@ function validateEvent(raw: unknown, nowIso: string): EventValidation {
   };
 }
 
-export async function evaluateZeroResultGuardrail(
+function p95Of(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((left, right) => left - right);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * 0.95) - 1));
+  return sorted[index]!;
+}
+
+interface GuardrailCandidate {
+  alertType: string;
+  variantKey: string;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+async function upsertGuardrailAlert(
+  db: PlatformDatabase,
+  input: {
+    tenantId: string;
+    projectId: string;
+    experimentId: string;
+    candidate: GuardrailCandidate;
+    nowIso: string;
+  },
+): Promise<ExperimentAlert> {
+  const { candidate } = input;
+  const existing = await db.get<RawAlertRow>(
+    `SELECT ${ALERT_COLUMNS}
+     FROM exp_alerts
+     WHERE experiment_id = ? AND alert_type = ? AND variant_key = ?
+       AND status IN ('open', 'acknowledged')
+     ORDER BY created_at ASC, id ASC
+     LIMIT 1`,
+    [input.experimentId, candidate.alertType, candidate.variantKey],
+  );
+  if (existing) {
+    await db.run(
+      `UPDATE exp_alerts SET severity = ?, message = ?, details = ?, suggested_conclusion = ?, updated_at = ? WHERE id = ?`,
+      [
+        "critical",
+        candidate.message,
+        JSON.stringify(candidate.details),
+        "rollback",
+        input.nowIso,
+        existing.id,
+      ],
+    );
+    return serializeAlert({
+      ...existing,
+      severity: "critical",
+      message: candidate.message,
+      details: JSON.stringify(candidate.details),
+      suggested_conclusion: "rollback",
+      updated_at: input.nowIso,
+    });
+  }
+  const row: RawAlertRow = {
+    id: randomId("expa"),
+    tenant_id: input.tenantId,
+    project_id: input.projectId,
+    experiment_id: input.experimentId,
+    alert_type: candidate.alertType,
+    severity: "critical",
+    variant_key: candidate.variantKey,
+    message: candidate.message,
+    details: JSON.stringify(candidate.details),
+    suggested_conclusion: "rollback",
+    status: "open",
+    acknowledged_by: null,
+    acknowledged_at: null,
+    resolved_by: null,
+    resolved_at: null,
+    resolution_note: null,
+    created_at: input.nowIso,
+    updated_at: input.nowIso,
+  };
+  await db.run(
+    `INSERT INTO exp_alerts
+      (id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      row.id,
+      row.tenant_id,
+      row.project_id,
+      row.experiment_id,
+      row.alert_type,
+      row.severity,
+      row.variant_key,
+      row.message,
+      row.details,
+      row.suggested_conclusion,
+      row.status,
+      row.created_at,
+      row.updated_at,
+    ],
+  );
+  return serializeAlert(row);
+}
+
+export interface GuardrailEvaluationResult {
+  alerts: ExperimentAlert[];
+  auto_paused: boolean;
+}
+
+export async function evaluateExperimentGuardrails(
   db: PlatformDatabase,
   tenantId: string,
   experimentId: string,
   now: Date = new Date(),
-): Promise<ExperimentAlert[]> {
+  options: { bus?: DomainEventBus; onlyZeroResult?: boolean } = {},
+): Promise<GuardrailEvaluationResult> {
   const experiment = await db.get<{
     id: string;
     project_id: string;
     name: string;
+    status: string;
     guardrail_zero_result_max: number | null;
+    guardrail_p95_latency_max_ms: number | null;
+    guardrail_ctr_drop_max_rel: number | null;
+    guardrail_error_rate_max: number | null;
+    guardrail_auto_pause: number | boolean;
   }>(
-    `SELECT id, project_id, name, guardrail_zero_result_max FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
+    `SELECT id, project_id, name, status, guardrail_zero_result_max,
+            guardrail_p95_latency_max_ms, guardrail_ctr_drop_max_rel,
+            guardrail_error_rate_max, guardrail_auto_pause
+     FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
     [experimentId, tenantId],
   );
-  if (!experiment || experiment.guardrail_zero_result_max === null) return [];
-  const threshold = experiment.guardrail_zero_result_max;
+  if (!experiment) return { alerts: [], auto_paused: false };
+  const zeroThreshold = experiment.guardrail_zero_result_max;
+  const p95Threshold = options.onlyZeroResult ? null : experiment.guardrail_p95_latency_max_ms;
+  const ctrDropThreshold = options.onlyZeroResult ? null : experiment.guardrail_ctr_drop_max_rel;
+  const errorRateThreshold = options.onlyZeroResult ? null : experiment.guardrail_error_rate_max;
+  if (
+    zeroThreshold === null &&
+    p95Threshold === null &&
+    ctrDropThreshold === null &&
+    errorRateThreshold === null
+  ) {
+    return { alerts: [], auto_paused: false };
+  }
   const variants = await db.all<{
     variant_key: string;
     is_control: number | boolean;
@@ -314,7 +479,8 @@ export async function evaluateZeroResultGuardrail(
     `SELECT variant_key, is_control FROM exp_variants WHERE experiment_id = ?`,
     [experimentId],
   );
-  if (variants.length === 0) return [];
+  if (variants.length === 0) return { alerts: [], auto_paused: false };
+  const controlVariant = variants.find((variant) => Boolean(variant.is_control));
 
   const exposureRows = await db.all<{ variant_key: string | null; n: number }>(
     `SELECT variant_key, COUNT(*) AS n FROM exp_events
@@ -326,6 +492,18 @@ export async function evaluateZeroResultGuardrail(
   for (const row of exposureRows) {
     if (row.variant_key === null) continue;
     exposureCounts.set(row.variant_key, Number(row.n));
+  }
+
+  const clickRows = await db.all<{ variant_key: string | null; n: number }>(
+    `SELECT variant_key, COUNT(*) AS n FROM exp_events
+     WHERE experiment_id = ? AND event_name = ?
+     GROUP BY variant_key`,
+    [experimentId, "click"],
+  );
+  const clickCounts = new Map<string, number>();
+  for (const row of clickRows) {
+    if (row.variant_key === null) continue;
+    clickCounts.set(row.variant_key, Number(row.n));
   }
 
   const zeroRows = await db.all<{ variant_key: string | null; props: string }>(
@@ -347,85 +525,164 @@ export async function evaluateZeroResultGuardrail(
     zeroCounts.set(row.variant_key, (zeroCounts.get(row.variant_key) ?? 0) + 1);
   }
 
-  const nowIso = now.toISOString();
-  const alerts: ExperimentAlert[] = [];
+  const errorRows = await db.all<{ variant_key: string | null; n: number }>(
+    `SELECT variant_key, COUNT(*) AS n FROM exp_events
+     WHERE experiment_id = ? AND event_name = ?
+     GROUP BY variant_key`,
+    [experimentId, "error"],
+  );
+  const errorCounts = new Map<string, number>();
+  for (const row of errorRows) {
+    if (row.variant_key === null) continue;
+    errorCounts.set(row.variant_key, Number(row.n));
+  }
+
+  const latencyRows = await db.all<{ variant_key: string | null; latency_ms: number }>(
+    `SELECT variant_key, latency_ms FROM exp_events
+     WHERE experiment_id = ? AND latency_ms IS NOT NULL`,
+    [experimentId],
+  );
+  const latenciesByVariant = new Map<string, number[]>();
+  for (const row of latencyRows) {
+    if (row.variant_key === null) continue;
+    if (typeof row.latency_ms !== "number" || !Number.isFinite(row.latency_ms)) continue;
+    const list = latenciesByVariant.get(row.variant_key) ?? [];
+    list.push(Number(row.latency_ms));
+    latenciesByVariant.set(row.variant_key, list);
+  }
+
+  const controlExposures = controlVariant
+    ? (exposureCounts.get(controlVariant.variant_key) ?? 0)
+    : 0;
+  const controlClicks = controlVariant
+    ? (clickCounts.get(controlVariant.variant_key) ?? 0)
+    : 0;
+  const controlCtr =
+    controlExposures > 0 ? controlClicks / controlExposures : null;
+
+  const candidates: GuardrailCandidate[] = [];
   for (const variant of variants) {
     if (Boolean(variant.is_control)) continue;
     const exposures = exposureCounts.get(variant.variant_key) ?? 0;
-    const zeroResults = zeroCounts.get(variant.variant_key) ?? 0;
-    const rate =
-      exposures > 0 ? zeroResults / exposures : zeroResults > 0 ? 1 : 0;
-    if (!(rate > threshold)) continue;
-    const details = {
-      threshold,
-      rate,
-      exposure_count: exposures,
-      zero_result_count: zeroResults,
-      variant_key: variant.variant_key,
-    };
-    const message = `Zero-result rate ${(rate * 100).toFixed(2)}% exceeds guardrail ${(threshold * 100).toFixed(2)}% for variant ${variant.variant_key}`;
-    const existing = await db.get<RawAlertRow>(
-      `SELECT id, tenant_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at
-       FROM exp_alerts
-       WHERE experiment_id = ? AND alert_type = ? AND variant_key = ? AND status = ?
-       LIMIT 1`,
-      [experimentId, "zero_result_guardrail", variant.variant_key, "open"],
-    );
-    if (existing) {
-      await db.run(
-        `UPDATE exp_alerts SET severity = ?, message = ?, details = ?, suggested_conclusion = ?, updated_at = ? WHERE id = ?`,
-        ["critical", message, JSON.stringify(details), "rollback", nowIso, existing.id],
-      );
-      alerts.push(
-        serializeAlert({
-          ...existing,
-          severity: "critical",
-          message,
-          details: JSON.stringify(details),
-          suggested_conclusion: "rollback",
-          updated_at: nowIso,
-        }),
-      );
-    } else {
-      const row: RawAlertRow = {
-        id: randomId("expa"),
-        tenant_id: tenantId,
-        project_id: experiment.project_id,
-        experiment_id: experimentId,
-        alert_type: "zero_result_guardrail",
-        severity: "critical",
-        variant_key: variant.variant_key,
-        message,
-        details: JSON.stringify(details),
-        suggested_conclusion: "rollback",
-        status: "open",
-        created_at: nowIso,
-        updated_at: nowIso,
-      };
-      await db.run(
-        `INSERT INTO exp_alerts
-          (id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key, message, details, suggested_conclusion, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          row.id,
-          row.tenant_id,
-          row.project_id,
-          row.experiment_id,
-          row.alert_type,
-          row.severity,
-          row.variant_key,
-          row.message,
-          row.details,
-          row.suggested_conclusion,
-          row.status,
-          row.created_at,
-          row.updated_at,
-        ],
-      );
-      alerts.push(serializeAlert(row));
+    if (zeroThreshold !== null) {
+      const zeroResults = zeroCounts.get(variant.variant_key) ?? 0;
+      const rate = exposures > 0 ? zeroResults / exposures : zeroResults > 0 ? 1 : 0;
+      if (rate > zeroThreshold) {
+        candidates.push({
+          alertType: "zero_result_guardrail",
+          variantKey: variant.variant_key,
+          message: `Zero-result rate ${(rate * 100).toFixed(2)}% exceeds guardrail ${(zeroThreshold * 100).toFixed(2)}% for variant ${variant.variant_key}`,
+          details: {
+            threshold: zeroThreshold,
+            rate,
+            exposure_count: exposures,
+            zero_result_count: zeroResults,
+            variant_key: variant.variant_key,
+          },
+        });
+      }
+    }
+    if (p95Threshold !== null) {
+      const latencies = latenciesByVariant.get(variant.variant_key) ?? [];
+      const value = p95Of(latencies);
+      if (latencies.length > 0 && value !== null && value > p95Threshold) {
+        candidates.push({
+          alertType: "p95_latency_guardrail",
+          variantKey: variant.variant_key,
+          message: `P95 latency ${value}ms exceeds guardrail ${p95Threshold}ms for variant ${variant.variant_key}`,
+          details: {
+            threshold_ms: p95Threshold,
+            p95_latency_ms: value,
+            samples: latencies.length,
+            variant_key: variant.variant_key,
+          },
+        });
+      }
+    }
+    if (ctrDropThreshold !== null && controlCtr !== null && controlCtr > 0 && exposures > 0) {
+      const clicks = clickCounts.get(variant.variant_key) ?? 0;
+      const rate = clicks / exposures;
+      const relativeDrop = 1 - rate / controlCtr;
+      if (relativeDrop > ctrDropThreshold) {
+        candidates.push({
+          alertType: "ctr_drop_guardrail",
+          variantKey: variant.variant_key,
+          message: `CTR drop ${(relativeDrop * 100).toFixed(2)}% exceeds guardrail ${(ctrDropThreshold * 100).toFixed(2)}% for variant ${variant.variant_key}`,
+          details: {
+            threshold_rel: ctrDropThreshold,
+            control_rate: controlCtr,
+            rate,
+            relative_drop: relativeDrop,
+            exposure_count: exposures,
+            variant_key: variant.variant_key,
+          },
+        });
+      }
+    }
+    if (errorRateThreshold !== null && exposures > 0) {
+      const errors = errorCounts.get(variant.variant_key) ?? 0;
+      const rate = errors / exposures;
+      if (rate > errorRateThreshold) {
+        candidates.push({
+          alertType: "error_rate_guardrail",
+          variantKey: variant.variant_key,
+          message: `Error rate ${(rate * 100).toFixed(2)}% exceeds guardrail ${(errorRateThreshold * 100).toFixed(2)}% for variant ${variant.variant_key}`,
+          details: {
+            threshold: errorRateThreshold,
+            rate,
+            exposure_count: exposures,
+            error_count: errors,
+            variant_key: variant.variant_key,
+          },
+        });
+      }
     }
   }
-  return alerts;
+
+  const nowIso = now.toISOString();
+  const alerts: ExperimentAlert[] = [];
+  for (const candidate of candidates) {
+    alerts.push(
+      await upsertGuardrailAlert(db, {
+        tenantId,
+        projectId: experiment.project_id,
+        experimentId,
+        candidate,
+        nowIso,
+      }),
+    );
+  }
+
+  let autoPaused = false;
+  if (
+    !options.onlyZeroResult &&
+    Boolean(experiment.guardrail_auto_pause) &&
+    experiment.status === "running" &&
+    candidates.length > 0
+  ) {
+    const reason = `护栏严重越界：${candidates
+      .map((candidate) => `${candidate.alertType}:${candidate.variantKey}`)
+      .join(", ")}`;
+    const result = await autoPauseExperiment(db, tenantId, experimentId, reason, {
+      now,
+      ...(options.bus ? { bus: options.bus } : {}),
+    });
+    autoPaused = true;
+    void result;
+  }
+  return { alerts, auto_paused: autoPaused };
+}
+
+export async function evaluateZeroResultGuardrail(
+  db: PlatformDatabase,
+  tenantId: string,
+  experimentId: string,
+  now: Date = new Date(),
+): Promise<ExperimentAlert[]> {
+  const result = await evaluateExperimentGuardrails(db, tenantId, experimentId, now, {
+    onlyZeroResult: true,
+  });
+  return result.alerts;
 }
 
 export interface EventIngestResult {
@@ -434,11 +691,12 @@ export interface EventIngestResult {
   duplicates: number;
   invalid_samples: Array<{ index: number; reason: string }>;
   alerts: ExperimentAlert[];
+  auto_paused_experiments: string[];
 }
 
 export async function ingestEvents(
   db: PlatformDatabase,
-  options: { now?: () => Date },
+  options: { now?: () => Date; bus?: DomainEventBus },
   tenantId: string,
   body: unknown,
 ): Promise<EventIngestResult> {
@@ -460,7 +718,7 @@ export async function ingestEvents(
   let accepted = 0;
   let duplicates = 0;
   const invalidSamples: Array<{ index: number; reason: string }> = [];
-  const touchedZeroResult = new Set<string>();
+  const touchedExperiments = new Set<string>();
 
   for (let index = 0; index < rawEvents.length; index += 1) {
     const validated = validateEvent(rawEvents[index], nowIso);
@@ -528,17 +786,21 @@ export async function ingestEvents(
       throw error;
     }
     accepted += 1;
-    if (
-      event.eventName === "zero_result" &&
-      event.props.policy_blocked !== true
-    ) {
-      touchedZeroResult.add(event.experimentId);
-    }
+    touchedExperiments.add(event.experimentId);
   }
 
   const alerts: ExperimentAlert[] = [];
-  for (const experimentId of touchedZeroResult) {
-    alerts.push(...(await evaluateZeroResultGuardrail(db, tenantId, experimentId, now)));
+  const autoPausedExperiments: string[] = [];
+  for (const experimentId of touchedExperiments) {
+    const evaluation = await evaluateExperimentGuardrails(
+      db,
+      tenantId,
+      experimentId,
+      now,
+      { ...(options.bus ? { bus: options.bus } : {}) },
+    );
+    alerts.push(...evaluation.alerts);
+    if (evaluation.auto_paused) autoPausedExperiments.push(experimentId);
   }
   return {
     accepted,
@@ -546,5 +808,6 @@ export async function ingestEvents(
     duplicates,
     invalid_samples: invalidSamples,
     alerts,
+    auto_paused_experiments: autoPausedExperiments,
   };
 }

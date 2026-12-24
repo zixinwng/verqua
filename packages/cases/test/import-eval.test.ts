@@ -194,6 +194,7 @@ describe("eval import into cases with AI organization", () => {
         {
           project_id: PROJECT_ID,
           round_id: "evr_fallback",
+          gate_run_id: "gate_9",
           queries: [{ query: "蓝牙耳机", avg_score: 0.8, daily_pv: 80 }],
         },
         token,
@@ -208,6 +209,11 @@ describe("eval import into cases with AI organization", () => {
       source: "deterministic",
       fallback: true,
     });
+    const importedRow = await db.get<{ metadata_json: string }>(
+      "SELECT metadata_json FROM case_items WHERE batch_id = ? AND query = ?",
+      ["eval_round_evr_fallback", "蓝牙耳机"],
+    );
+    expect(JSON.parse(importedRow!.metadata_json)).toMatchObject({ gate_run_id: "gate_9" });
 
     const organize = await app.request(
       "/organize",

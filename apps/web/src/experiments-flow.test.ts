@@ -103,6 +103,8 @@ function experimentFixture(overrides: Record<string, unknown> = {}) {
     targeting: {},
     trigger: { type: "always" },
     query_set: { queries: [{ query: "降噪耳机" }] },
+    query_set_id: "qs-1",
+    linked_cluster_ids: ["clu-1"],
     config_version: 1,
     guardrail_zero_result_max: 0.08,
     decision: null,
@@ -404,14 +406,45 @@ describe("Wave 6E experiments closed-loop flow", () => {
         createBody = JSON.parse(String(init.body)) as Record<string, unknown>;
         return { body: experimentFixture({ id: "exp-created" }), status: 201 };
       }
+      if (url === "/api/platform/query-sets/qset-ux" && method === "GET") {
+        return {
+          body: {
+            item: {
+              id: "qset-ux",
+              project_id: "proj_demo_main",
+              name: "降噪查询集",
+              slug: "noise-cancel",
+              kind: "regression",
+              version: 1,
+              method: "telemetry",
+              spec: {},
+              description: null,
+              item_count: 1,
+              created_at: "2026-12-15T08:00:00.000Z",
+              updated_at: "2026-12-15T08:00:00.000Z",
+            },
+            items: [
+              {
+                id: "qsi-ux",
+                query_set_id: "qset-ux",
+                query: "降噪耳机",
+                query_hash: "h-noise",
+                category: "数码",
+                daily_pv: 120,
+                tags: [],
+                created_at: "2026-12-15T08:00:00.000Z",
+              },
+            ],
+          },
+        };
+      }
       return defaultMockHandler(url);
     });
 
-    const querySet = JSON.stringify({ queries: [{ query: "降噪耳机" }] });
     const ctx = createTestApp();
     const wrapper = await mountAt(
       ctx,
-      `/experiments/new?ruleset_version=rp-main-v1&query_set=${encodeURIComponent(querySet)}&cluster_id=clu-9`,
+      "/experiments/new?ruleset_version=rp-main-v1&query_set_id=qset-ux&cluster_id=clu-9",
     );
     await flushPromises();
 
@@ -480,7 +513,12 @@ describe("Wave 6E experiments closed-loop flow", () => {
       range_start: 0,
       range_end: 2000,
       guardrail_zero_result_max: 0.08,
-      query_set: { queries: [{ query: "降噪耳机" }] },
+      query_set: {
+        query_set_id: "qset-ux",
+        name: "降噪查询集",
+        version: 1,
+        queries: [{ query: "降噪耳机", category: "数码", daily_pv: 120 }],
+      },
     });
     expect(createBody?.variants).toEqual([
       {
@@ -665,7 +703,8 @@ describe("Wave 6E experiments closed-loop flow", () => {
     const clusterSelect = wrapper.find('[data-test="conclusion-cluster-ids"]');
     expect(clusterSelect.exists()).toBe(true);
     const clusterRoot = clusterSelect.element as HTMLElement;
-    for (const label of ["降噪场景缺失", "排序偏差"]) {
+    expect(clusterRoot.textContent).toContain("clu-1");
+    for (const label of ["排序偏差"]) {
       const trigger = clusterRoot.querySelector(".el-select__wrapper") ?? clusterRoot;
       (trigger as HTMLElement).click();
       await flushPromises();
@@ -697,7 +736,10 @@ describe("Wave 6E experiments closed-loop flow", () => {
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/eval/rounds");
     expect(ctx.router.currentRoute.value.query.experiment_id).toBe("exp-1");
-    expect(String(ctx.router.currentRoute.value.query.queries)).toContain("降噪耳机");
+    expect(ctx.router.currentRoute.value.query.query_set_id).toBe("qs-1");
+    expect(ctx.router.currentRoute.value.query.cluster_id).toBe("clu-1");
+    expect(ctx.router.currentRoute.value.query.create).toBe("1");
+    expect(ctx.router.currentRoute.value.query.queries).toBeUndefined();
   });
 
   it("renders guardrail alerts with experiment names, alert types and detail links", async () => {

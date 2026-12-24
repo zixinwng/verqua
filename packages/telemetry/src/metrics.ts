@@ -9,6 +9,7 @@ import {
 import { TEL_DEFAULT_ENV } from "./db/schema.shared.js";
 import { TelemetryError } from "./errors.js";
 import type { TelQueryMetricsRow, TelemetryRuntime } from "./model.js";
+import { getProjectMetricsSummary } from "./overview.js";
 
 const QUERY_HASH_RE = /^[a-f0-9]{64}$/u;
 
@@ -36,6 +37,7 @@ function buildBucket(row: TelQueryMetricsRow): QueryMetricsBucket {
   const zeroResultCount = Number(row.zero_result_count ?? 0);
   const clicks = Number(row.clicks ?? 0);
   const conversions = Number(row.conversions ?? 0);
+  const rewriteCount = Number(row.rewrite_count ?? 0);
   return {
     bucket_start: row.bucket_start,
     pv,
@@ -45,6 +47,8 @@ function buildBucket(row: TelQueryMetricsRow): QueryMetricsBucket {
     ctr: pv > 0 ? clicks / pv : 0,
     cvr: pv > 0 ? conversions / pv : 0,
     zero_result_rate: pv > 0 ? zeroResultCount / pv : 0,
+    rewrite_count: rewriteCount,
+    rewrite_rate: pv > 0 ? rewriteCount / pv : 0,
     source: row.source,
     updated_at: row.updated_at,
   };
@@ -149,5 +153,6 @@ export async function queryQueryMetrics(
 export function createEmbeddedMetricsReader(runtime: TelemetryRuntime): MetricsReader {
   return {
     getQueryMetrics: (input) => queryQueryMetrics(runtime, input),
+    getProjectMetricsSummary: (input) => getProjectMetricsSummary(runtime, input),
   };
 }

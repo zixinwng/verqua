@@ -9,6 +9,8 @@ export * from "./fingerprint.js";
 export * from "./rounds.js";
 export * from "./low-score.js";
 export * from "./llm.js";
+export * from "./judge-prompt.js";
+export * from "./telemetry-query-sets.js";
 export * from "./queries.js";
 export * from "./sampling.js";
 export * from "./gold-labels.js";

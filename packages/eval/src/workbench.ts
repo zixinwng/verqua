@@ -681,6 +681,34 @@ export async function findProjectDisagreements(
   return out;
 }
 
+export interface EvalPendingCounts {
+  arbitration_pending: number;
+  manual_review_pending: number;
+}
+
+/**
+ * Side-effect free pending work counts for the overview inbox. Never creates
+ * golden assignments or mutates any eval state.
+ */
+export async function getEvalPendingCounts(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId: string,
+  userId?: string | null,
+): Promise<EvalPendingCounts> {
+  const disagreements = await findProjectDisagreements(db, tenantId, projectId);
+  const regular = await loadPendingRegularItems(
+    db,
+    tenantId,
+    projectId,
+    userId ?? "__anonymous__",
+  );
+  return {
+    arbitration_pending: disagreements.length,
+    manual_review_pending: regular.length,
+  };
+}
+
 export async function getNextArbitrationCase(
   db: PlatformDatabase,
   tenantId: string,
@@ -719,5 +747,67 @@ export async function getNextArbitrationCase(
       ],
     },
     pending_count: all.length,
+  };
+}
+
+export interface WorkbenchSummary {
+  project_id: string;
+  pending_tasks: number;
+  pending_arbitrations: number;
+  total_pending: number;
+}
+
+/**
+ * Pure read model for sidebar badges. Never creates golden assignments,
+ * resample tasks or any other rows.
+ */
+export async function getWorkbenchSummary(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId: string,
+  userId: string,
+  options: { roundId?: string } = {},
+): Promise<WorkbenchSummary> {
+  const project = await getProject(db, tenantId, projectId);
+  if (!project) throw new EvalError(404, "project_not_found");
+  const regular = await loadPendingRegularItems(
+    db,
+    tenantId,
+    project.id,
+    userId,
+    options.roundId,
+  );
+  const resampleRows = options.roundId
+    ? await db.all<{ round_id: string; item_row_id: string }>(
+        `SELECT round_id, item_row_id FROM eval_resample_tasks
+         WHERE tenant_id = ? AND project_id = ? AND round_id = ? AND status = 'pending'`,
+        [tenantId, project.id, options.roundId],
+      )
+    : await db.all<{ round_id: string; item_row_id: string }>(
+        `SELECT round_id, item_row_id FROM eval_resample_tasks
+         WHERE tenant_id = ? AND project_id = ? AND status = 'pending'`,
+        [tenantId, project.id],
+      );
+  let pendingResample = 0;
+  for (const row of resampleRows) {
+    const already = await db.get<{ id: string }>(
+      `SELECT id FROM eval_judgments WHERE round_id = ? AND item_row_id = ? AND annotator_id = ? LIMIT 1`,
+      [row.round_id, row.item_row_id, userId],
+    );
+    if (!already) pendingResample += 1;
+  }
+  const disagreements = await findProjectDisagreements(
+    db,
+    tenantId,
+    project.id,
+    options.roundId,
+  );
+  const pendingTasks = regular.length + pendingResample;
+  const pendingArbitrations = disagreements.length;
+  return {
+    project_id: project.id,
+    pending_tasks: pendingTasks,
+    pending_arbitrations: pendingArbitrations,
+    total_pending: pendingTasks + pendingArbitrations,
   };
 }

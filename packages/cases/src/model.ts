@@ -77,6 +77,8 @@ export interface CaseClusterRow {
   assignee_id: string | null;
   linked_ruleset_version: string | null;
   linked_experiment_id: string | null;
+  severity: CaseSeverity;
+  severity_source: string;
   created_at: string;
   updated_at: string;
 }
@@ -173,6 +175,8 @@ export interface ClusterDto {
   linked_ruleset_version: string | null;
   linked_experiment_id: string | null;
   assignee_id: string | null;
+  severity: CaseSeverity;
+  severity_source: string;
   created_at: string;
   updated_at: string;
 }
@@ -298,6 +302,8 @@ export function serializeCluster(
     linked_ruleset_version: row.linked_ruleset_version,
     linked_experiment_id: row.linked_experiment_id,
     assignee_id: row.assignee_id,
+    severity: (row.severity ?? "medium") as CaseSeverity,
+    severity_source: row.severity_source ?? "derived",
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

@@ -32,13 +32,28 @@ describe("two-level navigation (top nav + sidebar)", () => {
     expect(sidebar).toEqual(["健康度总览", "Query 诊断工作台", "AI 自动修复驾驶舱"]);
   });
 
+  it("keeps the overview sidebar on the /overview/autopilot route", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview/autopilot");
+    await flushPromises();
+
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
+      "健康度总览",
+      "Query 诊断工作台",
+      "AI 自动修复驾驶舱",
+    ]);
+    expect(wrapper.find('[data-test="topnav-overview"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="topnav-rules"]').classes()).not.toContain("is-active");
+  });
+
   it("switches sidebar items when navigating between top-level modules", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/overview");
 
     const expectations: Array<[string, string[]]> = [
-      ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "查询集", "标准题库与校准", "回归门禁", "评测设置"]],
+      ["/eval/rounds", ["评测轮次", "标注与仲裁", "回归门禁"]],
       ["/cases/overview", ["问题概览", "发现问题", "问题簇"]],
       ["/rules/pipeline", ["管线总览", "规则集管理", "沙箱测试", "发布与审批", "全局黑名单"]],
       ["/experiments/list", ["实验列表", "AI 建实验向导", "护栏与结题"]],

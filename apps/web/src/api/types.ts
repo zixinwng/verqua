@@ -122,6 +122,12 @@ export interface ConnectorTestResult {
   error?: string;
 }
 
+export type ApprovalPolicyMode = "dual_review" | "self_review" | "gate_auto_admit";
+
+export interface ProjectApprovalPolicy {
+  mode: ApprovalPolicyMode;
+}
+
 export interface SearchProject {
   id: string;
   tenant_id: string;
@@ -131,6 +137,7 @@ export interface SearchProject {
   primary_connector_id: string | null;
   staging_connector_id: string | null;
   field_mapping: Record<string, unknown>;
+  approval_policy?: ProjectApprovalPolicy;
   status: "active" | "archived";
   is_default: boolean;
   created_at: string;
@@ -144,6 +151,7 @@ export interface CreateSearchProjectBody {
   primary_connector_id?: string | null;
   staging_connector_id?: string | null;
   field_mapping?: Record<string, unknown>;
+  approval_policy?: ProjectApprovalPolicy;
   status?: "active" | "archived";
   is_default?: boolean;
 }
@@ -154,6 +162,7 @@ export interface UpdateSearchProjectBody {
   primary_connector_id?: string | null;
   staging_connector_id?: string | null;
   field_mapping?: Record<string, unknown>;
+  approval_policy?: ProjectApprovalPolicy;
   status?: "active" | "archived";
   is_default?: boolean;
 }
@@ -274,6 +283,17 @@ export interface EvalQcConfig {
   breaker_action: "alert" | "suspend";
 }
 
+export interface EvalLockedPrompt {
+  calibration_run_id: string;
+  llm_config_id: string | null;
+  model: string;
+  prompt_version: string;
+  prompt_sha256: string;
+  kappa: number;
+  kappa_threshold: number;
+  locked_at: string;
+}
+
 export interface EvalProject {
   id: string;
   tenant_id: string;
@@ -283,8 +303,35 @@ export interface EvalProject {
   qc_ratio: number;
   qc_config: EvalQcConfig;
   symptom_tags_config: SymptomTagsConfig;
+  scoring_guidelines?: string;
+  llm_prompt?: string;
+  prompt_version?: string;
+  locked_prompt?: EvalLockedPrompt | null;
   created_at: string;
   updated_at: string;
+}
+
+export type EvalComparisonTarget =
+  | {
+      type: "ruleset";
+      ruleset_id?: string;
+      ruleset_version: string;
+    }
+  | {
+      type: "pipeline";
+      profile: string;
+      version: string;
+      profile_id?: string;
+    };
+
+export interface EvalRoundComparison {
+  target: EvalComparisonTarget;
+  baseline_round_id?: string;
+  candidate_round_id?: string;
+  env?: "primary" | "staging";
+  top_k?: number;
+  role?: "candidate" | "baseline";
+  failed_queries?: Array<{ query: string; error: string }>;
 }
 
 export interface EvalRound {
@@ -399,6 +446,7 @@ export interface EvalRoundDetail {
   round: EvalRound;
   queries: Array<EvalQuery & { items: EvalItem[] }>;
   judgments?: EvalJudgment[];
+  comparison?: EvalRoundComparison | null;
 }
 
 export interface EvalJudgment {
@@ -457,6 +505,11 @@ export interface EvalPreannotateResult {
   judged: number;
   remaining: number;
   progress: number;
+  prompt_version?: string;
+  prompt_source?: "locked" | "config";
+  prompt_sha256?: string;
+  baseline_round_id?: string;
+  baseline_annotated?: number;
 }
 
 export interface EvalAiInsights {
@@ -473,6 +526,90 @@ export interface EvalAiInsights {
 export interface EvalPushToCasesResult {
   pushed: number;
   cluster_ids: string[];
+}
+
+export interface WorkbenchSummary {
+  project_id: string;
+  pending_tasks: number;
+  pending_arbitrations: number;
+  total_pending: number;
+}
+
+export const TELEMETRY_QUERY_SET_PRESETS = [
+  "top_pv",
+  "zero_result",
+  "low_ctr",
+] as const;
+export type TelemetryQuerySetPreset =
+  (typeof TELEMETRY_QUERY_SET_PRESETS)[number];
+
+export interface TelemetryQuerySetRequest {
+  from: string;
+  to: string;
+  granularity?: "hour" | "day";
+  env?: string;
+  source?: string;
+  preset: TelemetryQuerySetPreset;
+  limit?: number;
+  min_pv?: number;
+  min_zero_result_rate?: number;
+  max_ctr?: number;
+  cluster_id?: string;
+}
+
+export interface TelemetryQuerySetCreateBody extends TelemetryQuerySetRequest {
+  name: string;
+  description?: string;
+  kind?: QuerySetKind;
+  slug?: string;
+}
+
+export interface TelemetryQuerySetCandidate {
+  query: string;
+  query_hash: string;
+  category: string | null;
+  daily_pv: number;
+  window_pv: number;
+  zero_result_count: number;
+  zero_result_rate: number;
+  clicks: number;
+  conversions: number;
+  ctr: number;
+  cvr: number;
+  known: true;
+  source: string;
+  provenance: { sources: string[]; updated_at: string | null };
+}
+
+export interface TelemetryQuerySetPreview {
+  project_id: string;
+  window: {
+    from: string;
+    to: string;
+    granularity: "hour" | "day";
+    env: string;
+    source: string | null;
+    days: number;
+  };
+  filter: {
+    preset: TelemetryQuerySetPreset;
+    limit: number;
+    min_pv: number;
+    min_zero_result_rate: number | null;
+    max_ctr: number | null;
+    cluster_id: string | null;
+  };
+  known: boolean;
+  items: TelemetryQuerySetCandidate[];
+  total_known: number;
+  unknown_count: number;
+  provenance: { sources: string[]; updated_at: string | null };
+  cluster: { cluster_id: string; title: string } | null;
+  generated_at: string;
+}
+
+export interface TelemetryQuerySetCreateResult extends QuerySetDetailResponse {
+  summary: TelemetryQuerySetPreview;
 }
 
 export type GateMode = "fast_llm" | "hybrid_async";
@@ -528,6 +665,7 @@ export interface EvalGateRun {
 
 export interface CaseCluster {
   cluster_id: string;
+  project_id?: string;
   title: string;
   status: "open" | "attributed" | "fixing" | "verified" | "closed";
   signal_bucket: "zero_result" | "low_relevance" | "low_ctr" | "feedback" | "mixed";
@@ -555,6 +693,9 @@ export interface CaseCluster {
   linked_ruleset_version: string | null;
   linked_experiment_id: string | null;
   assignee_id: string | null;
+  severity: "low" | "medium" | "high" | "critical";
+  severity_source?: "derived" | "human" | string;
+  attributions?: CaseAttribution[];
   created_at: string;
   updated_at: string;
 }
@@ -816,6 +957,387 @@ export interface CasesOverviewResult {
   top_clusters: CasesOverviewTopCluster[];
 }
 
+export interface CaseListPage {
+  items: CaseItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ClusterQueueCounts {
+  all: number;
+  pending_attribution: number;
+  merge_suggestion: number;
+  handoff_sent: number;
+  to_verify: number;
+}
+
+export interface ClusterListPage {
+  items: CaseCluster[];
+  total: number;
+  limit: number;
+  offset: number;
+  queue_counts: ClusterQueueCounts;
+}
+
+export interface CaseBatchAssignResult {
+  batch_id: string;
+  target_cluster_id: string;
+  updated: number;
+  skipped: number;
+  case_ids: string[];
+  affected_cluster_ids: string[];
+}
+
+export interface CaseBatchCloseResult {
+  batch_id: string;
+  mode: "close" | "ignore";
+  updated: number;
+  skipped: number;
+  case_ids: string[];
+}
+
+export interface CaseBatchEvalResult {
+  batch_id: string;
+  round_id: string;
+  query_count: number;
+  updated: number;
+  case_ids: string[];
+}
+
+export interface TelemetryScanThresholds {
+  zero_result_rate?: number;
+  low_ctr_ratio?: number;
+  high_rewrite_rate?: number;
+}
+
+export interface TelemetryScanRequest {
+  project_id?: string;
+  days?: number;
+  env?: "primary" | "staging";
+  thresholds?: TelemetryScanThresholds;
+  min_pv?: number;
+  limit?: number;
+  dry_run?: boolean;
+  idempotency_key?: string;
+}
+
+export interface TelemetryAnomalyFlag {
+  code: "zero_result_rate" | "low_ctr_ratio" | "high_rewrite_rate";
+  value: number;
+  threshold: number;
+}
+
+export interface TelemetryScanCandidate {
+  query: string;
+  query_hash: string;
+  signal_type: CaseItem["signal_type"];
+  severity: CaseItem["severity"];
+  affected_pv: number;
+  pv: number;
+  clicks: number;
+  conversions: number;
+  zero_result_count: number;
+  ctr: number;
+  zero_result_rate: number;
+  rewrite_count: number | null;
+  rewrite_rate: number | null;
+  sources: string[];
+  updated_at: string | null;
+  anomaly_flags: TelemetryAnomalyFlag[];
+  reasons: string[];
+  title: string;
+  description: string;
+  duplicate?: boolean;
+}
+
+export interface TelemetryScanResult {
+  project_id: string;
+  generated_at: string;
+  window: { from: string; to: string; days: number; granularity: "day"; env?: string };
+  thresholds: Required<TelemetryScanThresholds>;
+  baseline_ctr: number;
+  scan_key: string;
+  scan: {
+    scanned: number;
+    known: number;
+    unknown: number;
+    skipped_no_query: number;
+    eligible: number;
+    skipped_duplicates: number;
+    reason?: string;
+  };
+  candidates: TelemetryScanCandidate[];
+  ingested: number;
+  deduplicated: number;
+  reopened?: number;
+  skipped_duplicates: number;
+  skipped_unknown: number;
+  cluster_ids: string[];
+  batch_id: string;
+  dry_run: boolean;
+}
+
+export interface MergeSuggestionCard {
+  suggestion_id: string;
+  status: "pending";
+  similarity: number | null;
+  reason_code: string | null;
+  reason: string | null;
+  target_cluster_id: string;
+  created_at: string;
+  a: CaseCluster;
+  b: CaseCluster;
+}
+
+export interface MergeSuggestionPage {
+  items: MergeSuggestionCard[];
+  total: number;
+}
+
+export interface MergeSuggestionDecisionResult {
+  suggestion_id: string;
+  status: "accepted" | "ignored";
+  merge?: {
+    target: CaseCluster;
+    moved_cases: number;
+    source_cluster_ids: string[];
+  };
+}
+
+export interface ConfirmAttributionBody {
+  root_cause_category?: CaseCluster["root_cause_category"];
+  severity?: CaseCluster["severity"];
+  root_cause_summary?: string;
+  recommendation?: string | null;
+  assignee_id?: string | null;
+  note?: string;
+}
+
+export interface ConfirmAttributionResult extends CaseCluster {
+  attribution: CaseAttribution;
+  changed_fields: string[];
+  override: boolean;
+}
+
+export interface CaseSampleItem {
+  item_id: string;
+  title: string;
+  rank: number | null;
+  score: number | null;
+  category: string | null;
+  price: string | number | null;
+  grade: number | null;
+}
+
+export interface ModelOptimizationBrief {
+  track: "model";
+  problem_pattern: string;
+  root_cause_category: Exclude<CaseCluster["root_cause_category"], null>;
+  root_cause_summary: string | null;
+  recommendation: string | null;
+  representative_queries: Array<{
+    case_id: string;
+    query: string;
+    query_hash: string;
+    affected_pv: number;
+    symptom_tags: string[];
+  }>;
+  sample_pairs: Array<{
+    case_id: string;
+    query: string;
+    query_hash: string;
+    positive: CaseSampleItem[];
+    negative: CaseSampleItem[];
+    label_source: "grade" | "rank_score_heuristic";
+  }>;
+  feature_evidence: Array<{
+    case_id: string;
+    query: string;
+    item_id: string;
+    title: string;
+    rank: number | null;
+    score: number | null;
+    category: string | null;
+    price: string | number | null;
+    sample_kind: "positive" | "negative" | "unlabeled";
+  }>;
+  expected_pv: number;
+  sample_count: number;
+  query_count: number;
+}
+
+export interface DataEngineeringBrief {
+  track: "data_engineering";
+  problem_pattern: string;
+  root_cause_category: Exclude<CaseCluster["root_cause_category"], null>;
+  root_cause_summary: string | null;
+  recommendation: string | null;
+  abnormal_items: Array<{
+    case_id: string;
+    query: string;
+    item_id: string;
+    title: string;
+    rank: number | null;
+    score: number | null;
+    category: string | null;
+  }>;
+  serp_snapshots: Array<{
+    case_id: string;
+    query: string;
+    captured_at: string;
+    snapshot_items: Array<Record<string, unknown>>;
+  }>;
+  repro_queries: Array<{
+    case_id: string;
+    query: string;
+    query_hash: string;
+    affected_pv: number;
+    symptom_tags: string[];
+  }>;
+  expected_pv: number;
+  query_count: number;
+}
+
+export type DispositionTrack = "rules" | "model" | "data_engineering" | "pending";
+
+export interface ActionTicket {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  cluster_id: string;
+  kind: "model_optimization" | "data_engineering";
+  title: string;
+  status: "open" | "in_progress" | "resolved" | "closed";
+  assignee_id: string | null;
+  external_ref: string | null;
+  brief: Record<string, unknown>;
+  query_set_id: string | null;
+  outbound_event_id: string | null;
+  webhook_scheduled: number;
+  created_by: string | null;
+  created_by_type: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ClusterRoutingResult {
+  cluster_id: string;
+  project_id: string;
+  status: string;
+  root_cause_category: CaseCluster["root_cause_category"];
+  severity: CaseCluster["severity"];
+  severity_source: string;
+  assignee_id: string | null;
+  affected_pv: number;
+  routing: { track: DispositionTrack; ready: boolean };
+  rules: { handoff_available: boolean; sandbox_path: string; autopilot_path: string };
+  model_brief: ModelOptimizationBrief | null;
+  data_brief: DataEngineeringBrief | null;
+  mitigation: {
+    available: boolean;
+    handoff_available: boolean;
+    sandbox_path: string;
+    autopilot_path: string;
+  };
+  tickets: ActionTicket[];
+}
+
+export interface ActionTicketCreateResult {
+  ticket: ActionTicket;
+  routing: ClusterRoutingResult;
+  query_set?: { query_set_id: string; name: string; item_count: number };
+  webhook: { event_id?: string; scheduled: number };
+}
+
+export interface ClusterQuerySetResult {
+  query_set_id: string;
+  name: string;
+  item_count: number;
+}
+
+export interface ClusterExportResult {
+  filename: string;
+  format: string;
+  content: string;
+  row_count?: number;
+}
+
+export interface ClusterSerpSample {
+  type?: string;
+  query: string;
+  query_hash: string;
+  env: string;
+  sampled_at: string;
+  result_count: number;
+  effective_query?: string;
+  expanded_queries?: string[];
+  matched_rules?: Array<Record<string, unknown>>;
+  connector?: { name?: string; type?: string } | null;
+  ruleset_version?: string | null;
+  warnings?: unknown[];
+  snapshot_items: Array<Record<string, unknown>>;
+}
+
+export interface ClusterVerificationMetrics {
+  known: boolean;
+  coverage: number;
+  pv: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  ctr: number | null;
+  cvr: number | null;
+  zero_result_rate: number | null;
+  sources: string[];
+  updated_at: string | null;
+  reason?: string;
+}
+
+export interface ClusterVerificationTrendDay {
+  date: string;
+  known: boolean;
+  pv: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  zero_result_count: number | null;
+  ctr: number | null;
+  cvr: number | null;
+  zero_result_rate: number | null;
+  sources: string[];
+  updated_at: string | null;
+}
+
+export interface ClusterVerificationSummary {
+  cluster_id: string;
+  project_id: string;
+  status: string;
+  root_cause_category: CaseCluster["root_cause_category"];
+  severity: CaseCluster["severity"];
+  assignee_id: string | null;
+  stored_affected_pv: number;
+  linked: {
+    ruleset_version: string | null;
+    experiment_id: string | null;
+    links?: {
+      ruleset_name?: string;
+      ruleset_slug?: string;
+      ruleset_status?: string;
+      experiment_name?: string;
+      experiment_status?: string;
+    };
+  };
+  window: { from: string; to: string; days: number; granularity: "day"; env?: string };
+  metrics: ClusterVerificationMetrics;
+  trend: ClusterVerificationTrendDay[];
+  latest_serp_sample: ClusterSerpSample | null;
+}
+
+export interface ConfirmClosureResult {
+  cluster: CaseCluster;
+  verification: ClusterVerificationSummary;
+  already_closed: boolean;
+}
+
 /* ------------------------------------------------------------------ */
 /* Rules                                                               */
 /* ------------------------------------------------------------------ */
@@ -900,6 +1422,7 @@ export interface RuleRelease {
   approved_by: string | null;
   published_by: string | null;
   approval_status?: string | null;
+  auto_admitted?: boolean;
   approval?: {
     id: string;
     status: string;
@@ -975,14 +1498,184 @@ export interface AppliedRulesetInfo {
   binding_order: number;
 }
 
+export interface AppliedRuleInfo {
+  rule_id: string;
+  type: string;
+  match: { mode: string; pattern: string };
+  priority: number;
+  group_name: string | null;
+  ruleset_id?: string;
+  ruleset_slug?: string;
+  ruleset_version?: string;
+}
+
+export interface SerpRuleHit {
+  rule_id: string;
+  type: string;
+  match_mode: string;
+  match_pattern: string;
+  priority: number;
+  scope: "query" | "item" | "warning";
+}
+
+export interface SerpItemDiff {
+  item_id: string;
+  title: string;
+  category: string;
+  brand: string;
+  shop_id: string;
+  price: number;
+  image_url: string;
+  before_rank: number | null;
+  after_rank: number | null;
+  movement: "up" | "down" | "new" | "same" | "blocked";
+  rank_delta: number | null;
+  before_score: number | null;
+  after_score: number | null;
+  score_delta: number | null;
+  matched_rules: SerpRuleHit[];
+}
+
+export interface SerpQueryDiff {
+  query: string;
+  effective_query: string;
+  expanded_queries: string[];
+  items: SerpItemDiff[];
+  blocked_items: SerpItemDiff[];
+  matched_rules: SerpRuleHit[];
+  conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
+  warnings: Array<Record<string, unknown>>;
+  policy_blocked: boolean;
+}
+
 export interface SandboxPreviewResult {
   ruleset: Record<string, unknown>;
   blocklist: RuleBlocklistEnvelope;
   conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
   result: SandboxResult;
   before_items?: Array<Record<string, unknown>>;
+  serp_diff?: SerpQueryDiff;
   applied_rulesets?: AppliedRulesetInfo[];
+  applied_rule_ids?: string[];
+  applied_rules?: AppliedRuleInfo[];
   connector?: { id: string; name: string; type: string };
+}
+
+export interface SandboxRuntimeWarning {
+  code: string;
+  rule_id?: string;
+  item_id?: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface SandboxDiffItem {
+  item_id: string;
+  title: string;
+  before_title?: string;
+  after_title?: string;
+  category: string;
+  brand: string;
+  price: number;
+  before_rank: number | null;
+  after_rank: number | null;
+  rank_delta: number | null;
+  before_score: number | null;
+  after_score: number | null;
+  score_delta: number | null;
+  movement: "up" | "down" | "new" | "blocked" | "dropped" | "same";
+}
+
+export interface SandboxQueryCounts {
+  up: number;
+  down: number;
+  new: number;
+  dropped: number;
+  blocked: number;
+}
+
+export interface SandboxBatchQueryDiff {
+  index: number;
+  query: string;
+  effective_query: string;
+  expanded_queries: string[];
+  outcome: "improved" | "unchanged" | "regressed";
+  has_conflict: boolean;
+  conflict_codes: string[];
+  counts: SandboxQueryCounts;
+  coverage: {
+    rewritten: boolean;
+    expanded: boolean;
+    applied_rules_count: number;
+  };
+  applied_rules: AppliedRuleInfo[];
+  items: SandboxDiffItem[];
+  blocked_item_ids: string[];
+  warnings: SandboxRuntimeWarning[];
+}
+
+export interface SandboxBatchSummary {
+  total: number;
+  improved: number;
+  unchanged: number;
+  regressed: number;
+  conflict_queries: number;
+  coverage: {
+    changed_queries: number;
+    rewritten_queries: number;
+    matched_queries: number;
+    expanded_queries: number;
+  };
+  totals: SandboxQueryCounts;
+}
+
+export interface SandboxBatchPreviewResult {
+  source: {
+    type: "cluster" | "query_set";
+    id: string;
+    project_id: string;
+    title?: string;
+    name?: string;
+    slug?: string;
+    version?: number;
+    query_count: number;
+    requested_limit: number;
+  };
+  pipeline: { pipeline_id: string; pipeline_version: string };
+  applied_rulesets: AppliedRulesetInfo[];
+  conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
+  summary: SandboxBatchSummary;
+  queries: SandboxBatchQueryDiff[];
+  generated_at: string;
+  connector?: { id: string; name: string; type: string };
+}
+
+export interface SandboxReleaseBody {
+  project_id?: string;
+  ruleset_id: string;
+  cluster_id?: string;
+  query_set_id?: string;
+  queries?: string[];
+  target?: "trafficlab" | "production";
+  env?: "primary" | "staging";
+  top_k?: number;
+  gate?: { mode?: "fast_llm" | "hybrid_async"; baseline_round_id?: string };
+  pipeline_profile_id?: string;
+  pipeline_version?: string;
+  pipeline_mode?: "draft" | "active";
+  idempotency_key?: string;
+}
+
+export interface SandboxReleaseResult {
+  release: RuleRelease;
+  reused_release: boolean;
+  gate_already_requested: boolean;
+  source: {
+    cluster_id?: string;
+    query_set_id?: string;
+    query_count: number;
+    kind: "explicit" | "cluster" | "query_set" | "rule_patterns";
+  };
+  event_id?: string;
 }
 
 export interface PipelineTunableSpec {
@@ -1233,6 +1926,101 @@ export interface RuleSuggestion {
   created_at: string;
 }
 
+export interface AutopilotClusterContext {
+  cluster_id: string;
+  title?: string;
+  status?: string;
+  signal_bucket?: string;
+  root_cause_category?: string | null;
+  root_cause_summary?: string | null;
+  confidence?: number | null;
+  recommendation?: string | null;
+  affected_pv?: number;
+  case_count?: number;
+  representative_queries?: Array<{
+    query: string;
+    case_id?: string | null;
+    query_hash?: string | null;
+    affected_pv?: number | null;
+  }>;
+  query_set_id?: string | null;
+  linked_ruleset_version?: string | null;
+  linked_experiment_id?: string | null;
+}
+
+export interface AutopilotTriageBrief {
+  brief_id: string;
+  run_id: string;
+  project_id: string;
+  cluster_id: string | null;
+  track: "rules" | "model" | "engineering";
+  root_cause_category: string | null;
+  root_cause_summary: string | null;
+  title: string;
+  summary: string;
+  problem_patterns: string[];
+  affected_pv: number;
+  case_count: number;
+  representative_queries: string[];
+  evidence: Array<{ label: string; detail: string }>;
+  recommended_actions: string[];
+  temporary_mitigation: boolean;
+  source: "llm" | "heuristic";
+  model?: string;
+  generated_at: string;
+  generated_by: string;
+}
+
+export interface AutopilotTriage {
+  track?: "rules" | "model" | "engineering";
+  original_track?: "rules" | "model" | "engineering";
+  root_cause_category?: string | null;
+  temporary?: boolean;
+  decision?: string;
+  decision_note?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  reason?: string;
+  brief?: AutopilotTriageBrief | null;
+  brief_sync?: {
+    status: "pending" | "synced" | "skipped" | "failed";
+    event_id?: string;
+    synced_at?: string;
+  } | null;
+  brief_warning?: string;
+  approval_submitted_at?: string | null;
+  approval_submitted_by?: string | null;
+  approval_mode?: string;
+  experiment_linked_at?: string | null;
+}
+
+export interface AutopilotDecisionContext {
+  release_status: string | null;
+  gate_verdict: string | null;
+  gate_run_id: string | null;
+  approval: {
+    status: string | null;
+    requested_at: string | null;
+    decided_at: string | null;
+    approver_id: string | null;
+    link: string;
+  } | null;
+  experiment: {
+    eligible: boolean;
+    blocked_reason: "approval_required" | "ruleset_missing" | null;
+    ruleset_version: string | null;
+    cluster_id: string | null;
+    query_set_id: string | null;
+    pipeline: { profile: string; version: string };
+    link: string | null;
+  };
+  links: {
+    releases: string;
+    clusters: string | null;
+    experiment: string | null;
+  };
+}
+
 export interface AutopilotRun {
   run_id: string;
   ruleset_id: string | null;
@@ -1255,9 +2043,37 @@ export interface AutopilotRun {
   gate_run_id: string | null;
   experiment_id: string | null;
   error: Record<string, unknown> | null;
+  triage?: AutopilotTriage | null;
+  cluster_context?: AutopilotClusterContext | null;
+  suggestion?: RuleSuggestion | null;
+  decision_context?: AutopilotDecisionContext | null;
   created_by: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface AutopilotSettingsDto {
+  project_id: string;
+  mode: "suggest" | "semi_auto" | "guarded_auto";
+  last_patrol_at: string | null;
+  last_patrol_summary: Record<string, unknown> | null;
+  llm_available: boolean;
+  updated_at: string | null;
+}
+
+export interface AutopilotPatrolResult {
+  project_id: string;
+  mode: string;
+  last_patrol_at: string;
+  summary: {
+    scanned: number;
+    created: number;
+    skipped_existing: number;
+    skipped_needs_attribution: number;
+    by_track: { rules: number; model: number; engineering: number };
+    run_ids: string[];
+  };
+  runs: AutopilotRun[];
 }
 
 export interface DeliveryRulesetSummary {
@@ -1286,9 +2102,19 @@ export interface ExperimentVariant {
   created_at: string;
 }
 
+export interface ExperimentAnalysisParams {
+  alpha?: number;
+  power?: number;
+  mde_rel?: number;
+  primary_metric_id?: string | null;
+  variance_reduction?: "none" | "cuped";
+  multiple_testing?: "holm" | "bonferroni" | "bh" | "none";
+}
+
 export interface Experiment {
   id: string;
   tenant_id: string;
+  project_id?: string;
   layer_id: string;
   name: string;
   description: string | null;
@@ -1302,6 +2128,13 @@ export interface Experiment {
   query_set: unknown;
   config_version: number;
   guardrail_zero_result_max: number | null;
+  guardrail_p95_latency_max_ms?: number | null;
+  guardrail_ctr_drop_max_rel?: number | null;
+  guardrail_error_rate_max?: number | null;
+  guardrail_auto_pause?: boolean;
+  analysis_params?: ExperimentAnalysisParams | null;
+  query_set_id?: string | null;
+  linked_cluster_ids?: string[];
   decision: string | null;
   created_by: string | null;
   started_at: string | null;
@@ -1314,6 +2147,7 @@ export interface Experiment {
 export interface ExperimentLayer {
   id: string;
   tenant_id: string;
+  project_id?: string;
   name: string;
   description: string | null;
   salt: string;
@@ -1325,6 +2159,7 @@ export interface ExperimentLayer {
 export interface ExperimentAlert {
   id: string;
   tenant_id: string;
+  project_id?: string;
   experiment_id: string;
   alert_type: string;
   severity: string;
@@ -1333,8 +2168,99 @@ export interface ExperimentAlert {
   details: Record<string, unknown>;
   suggested_conclusion: string | null;
   status: string;
+  acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  resolution_note?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ExperimentLifecycleEvent {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  experiment_id: string;
+  event_type: "started" | "paused" | "resumed" | "ramped" | "auto_paused" | "concluded";
+  actor_type: string;
+  actor_id: string | null;
+  reason: string;
+  from_status: string | null;
+  to_status: string | null;
+  range_start: number | null;
+  range_end: number | null;
+  payload: unknown;
+  created_at: string;
+}
+
+export interface LayerOccupancySegment {
+  start: number;
+  end: number;
+  kind: "occupied" | "free";
+  experiment_id?: string;
+  experiment_name?: string;
+  status?: string;
+}
+
+export interface ExperimentLayerOccupancy {
+  layer_id: string;
+  project_id: string;
+  total_buckets: number;
+  experiments: Array<{
+    id: string;
+    name: string;
+    status: string;
+    range_start: number;
+    range_end: number;
+  }>;
+  segments: LayerOccupancySegment[];
+  free_ranges: Array<{ start: number; end: number }>;
+  suggested_range: { start: number; end: number } | null;
+  generated_at: string;
+}
+
+export interface ExperimentLiftPreview {
+  metric: "ctr" | "conversion_rate";
+  variant_key: string;
+  control_variant_key: string;
+  relative_lift: number | null;
+  absolute_lift: number | null;
+  absolute_lift_ci_low?: number | null;
+  absolute_lift_ci_high?: number | null;
+  relative_lift_ci_low?: number | null;
+  relative_lift_ci_high?: number | null;
+  p_value: number | null;
+  significance: ExperimentSignificance;
+  direction: "up" | "down" | "flat" | "control";
+  exposures: number;
+}
+
+export interface ExperimentSummary {
+  experiment_id: string;
+  project_id: string;
+  layer_id: string;
+  status: string;
+  started_at: string | null;
+  concluded_at: string | null;
+  running_days: number | null;
+  bound_policy_versions: {
+    ruleset_versions: string[];
+    pipeline_versions: string[];
+  };
+  primary_metric: "ctr" | "conversion_rate";
+  lift_preview: ExperimentLiftPreview | null;
+  guardrail_health: "not_configured" | "healthy" | "warning" | "critical";
+  guardrail_breaches: string[];
+  open_alert_count: number;
+  highest_open_alert_severity: string | null;
+  thresholds: {
+    zero_result_max: number | null;
+    p95_latency_max_ms: number | null;
+    ctr_drop_max_rel: number | null;
+    error_rate_max: number | null;
+    auto_pause: boolean;
+  };
 }
 
 export interface AssignmentConfigVariant {
@@ -1411,11 +2337,117 @@ export interface ExperimentMetricVariantStat {
   control_rate: number | null;
   absolute_lift: number | null;
   relative_lift: number | null;
+  absolute_lift_ci_low?: number | null;
+  absolute_lift_ci_high?: number | null;
+  relative_lift_ci_low?: number | null;
+  relative_lift_ci_high?: number | null;
   z: number | null;
   p_value: number | null;
   significant: boolean;
   direction: "up" | "down" | "flat" | "control";
   significance?: ExperimentSignificance;
+}
+
+export interface ExperimentSummaryMetrics {
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  ctr: number;
+  conversion_rate: number;
+  first_click_mrr: number;
+  rewrite_rate: number;
+  p95_latency_ms: number | null;
+  error_rate: number;
+}
+
+export interface ExperimentSampleSize {
+  primary_metric: "ctr" | "conversion_rate";
+  alpha: number;
+  power: number;
+  mde_rel: number;
+  source: "planner" | "default";
+  baseline_rate: number | null;
+  required_per_arm: number | null;
+  required_total: number | null;
+  current_per_arm: Record<string, number>;
+  current_total: number;
+  remaining_total: number | null;
+  progress: number | null;
+  min_sample_per_arm: number;
+}
+
+export interface ExperimentTrendSeriesPoint {
+  bucket_start: string;
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  zero_results: number;
+  errors: number;
+  ctr: number;
+  cvr: number;
+  zero_result_rate: number;
+  error_rate: number;
+}
+
+export interface ExperimentTrendSeries {
+  granularity: "day" | "hour";
+  points: ExperimentTrendSeriesPoint[];
+}
+
+export interface ExperimentP95LatencyGuardrail {
+  threshold_ms: number;
+  variants: Array<{
+    variant_key: string;
+    is_control: boolean;
+    samples: number;
+    p95_latency_ms: number | null;
+    breached: boolean;
+  }>;
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export interface ExperimentCtrDropGuardrail {
+  threshold_rel: number;
+  control_variant_key: string | null;
+  control_rate: number | null;
+  variants: Array<{
+    variant_key: string;
+    is_control: boolean;
+    exposures: number;
+    rate: number;
+    relative_drop: number | null;
+    breached: boolean;
+  }>;
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export interface ExperimentErrorRateGuardrail {
+  threshold: number;
+  variants: Array<{
+    variant_key: string;
+    is_control: boolean;
+    exposures: number;
+    errors: number;
+    rate: number;
+    breached: boolean;
+  }>;
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export interface ExperimentGuardrailsReport {
+  zero_result: ExperimentZeroResultGuardrail | null;
+  p95_latency: ExperimentP95LatencyGuardrail | null;
+  ctr_drop: ExperimentCtrDropGuardrail | null;
+  error_rate: ExperimentErrorRateGuardrail | null;
+  auto_pause_on_critical: boolean;
+  breached: boolean;
+  breaching_variants: string[];
+  breached_types: string[];
 }
 
 export interface ExperimentDailyVariantMetrics {
@@ -1507,9 +2539,13 @@ export interface ExperimentReport {
   ctr: ExperimentMetricReport;
   conversion_rate: ExperimentMetricReport;
   guardrail_zero_result: ExperimentZeroResultGuardrail | null;
+  guardrails?: ExperimentGuardrailsReport;
+  summary?: ExperimentSummaryMetrics;
+  sample_size?: ExperimentSampleSize;
   segment_breakdown?: ExperimentSegmentBreakdownRow[];
   segments?: ExperimentSegmentBreakdownRow[];
   daily_series?: ExperimentDailySeriesPoint[];
+  trend_series?: ExperimentTrendSeries;
   srm?: ExperimentSrmReport;
   alerts: ExperimentAlert[];
   suggested_conclusion: {
@@ -1517,6 +2553,9 @@ export interface ExperimentReport {
     variant_key?: string;
     reason: string;
   };
+  analysis_params?: ExperimentAnalysisParams | null;
+  query_set_id?: string | null;
+  linked_cluster_ids?: string[];
   computed_at: string;
 }
 
@@ -1583,9 +2622,18 @@ export interface ExperimentConclusion {
   created_at: string;
 }
 
+export interface ExperimentConclusionClosure {
+  variant_key: string | null;
+  ruleset_version: string | null;
+  pipeline_version: string | null;
+  cluster_ids: string[];
+  activate_winner: boolean;
+}
+
 export interface ExperimentConclusionResponse {
   conclusion: ExperimentConclusion;
   event_published: boolean;
+  closure?: ExperimentConclusionClosure;
 }
 
 export interface ExperimentTelemetryIngestResult {
@@ -1617,7 +2665,7 @@ export interface QuerySet {
   slug: string;
   kind: QuerySetKind;
   version: number;
-  method?: "manual" | "random" | "stratified" | "pps";
+  method?: "manual" | "random" | "stratified" | "pps" | "telemetry" | "low_score";
   spec?: Record<string, unknown> | null;
   description: string | null;
   created_by?: string | null;
@@ -1865,6 +2913,9 @@ export interface EvalCalibrationRun {
   kappa_threshold: number;
   sample_count: number;
   metadata: Record<string, unknown>;
+  prompt_version?: string | null;
+  prompt_sha256?: string | null;
+  prompt_matches_current?: boolean;
   created_at: string;
   completed_at: string | null;
 }
@@ -2175,4 +3226,119 @@ export interface QueryMetricsItem {
 
 export interface QueryMetricsResult {
   items: QueryMetricsItem[];
+}
+
+export interface ProjectMetricsSnapshot {
+  known: boolean;
+  pv: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  zero_results: number | null;
+  ctr: number | null;
+  cvr: number | null;
+  zero_result_rate: number | null;
+  p95_latency_ms: number | null;
+  latency_known: boolean;
+  latency_samples: number;
+  sources: string[];
+  updated_at: string | null;
+}
+
+export interface ProjectMetricDelta {
+  absolute: number | null;
+  percent: number | null;
+}
+
+export interface ProjectMetricsSummaryResult {
+  window: { from: string; to: string; days: number; granularity: "day" };
+  previous_window: { from: string; to: string; days: number; granularity: "day" };
+  known: boolean;
+  metrics_known: boolean;
+  latency_known: boolean;
+  current: ProjectMetricsSnapshot;
+  previous: ProjectMetricsSnapshot | null;
+  deltas: {
+    pv: ProjectMetricDelta;
+    ctr: ProjectMetricDelta;
+    cvr: ProjectMetricDelta;
+    zero_result_rate: ProjectMetricDelta;
+    p95_latency_ms: ProjectMetricDelta;
+  };
+  sources: string[];
+  updated_at: string | null;
+  reason?: "no_data" | "metrics_unavailable";
+}
+
+export interface OverviewFunnelStage {
+  key:
+    | "pending_governance"
+    | "attributed_pending"
+    | "gate_or_approval"
+    | "experiments_running"
+    | "closed_recent";
+  count: number;
+  route: string;
+  recovered_pv?: number;
+  breakdown?: Record<string, number>;
+}
+
+export interface OverviewActiveExperiment {
+  experiment_id: string;
+  name: string;
+  status: string;
+  traffic_pct: number;
+  range_start: number;
+  range_end: number;
+  core_lift: {
+    metric: "ctr" | "cvr";
+    relative_lift: number | null;
+    significant: boolean;
+    direction: string;
+  } | null;
+  guardrail_status: "ok" | "warning" | "critical";
+  guardrail_open_alerts: number;
+}
+
+export interface OverviewInboxItem {
+  key:
+    | "pending_approvals"
+    | "autopilot"
+    | "alerts"
+    | "attributions"
+    | "eval_arbitration"
+    | "eval_manual_review";
+  count: number;
+  route: string;
+  tone: "danger" | "warning" | "accent" | "neutral";
+  breakdown?: Record<string, number>;
+  links?: Array<{ key: string; to: string; count: number }>;
+  context?: Record<string, unknown>;
+}
+
+export interface OverviewResponse {
+  project_id: string | null;
+  scope: "project" | "all";
+  generated_at: string;
+  window: { from: string; to: string; days: number; granularity: "day" };
+  modules: { eval: boolean; cases: boolean; rules: boolean; experiments: boolean };
+  health: {
+    telemetry: ProjectMetricsSummaryResult;
+    offline_eval: {
+      enabled: boolean;
+      known: boolean;
+      latest_ndcg: number | null;
+      baseline_ndcg: number | null;
+      ndcg_delta: number | null;
+      gate_run_id: string | null;
+      gate_status: string | null;
+      verdict: string | null;
+      created_at: string | null;
+      tone: "success" | "danger" | "warning" | "neutral";
+    };
+  };
+  funnel: { stages: OverviewFunnelStage[] };
+  active_experiments: OverviewActiveExperiment[];
+  inbox: { items: OverviewInboxItem[]; total: number };
+  degraded_sections: string[];
+  llm_available: boolean;
 }
