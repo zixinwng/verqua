@@ -27,6 +27,7 @@ import {
   listPipelineReleases,
   listPipelineVersions,
   rejectPipelineVersion,
+  resolvePipelineProfileByIdOrSlug,
   rollbackPipelineVersion,
   setPipelineRulesets,
   submitPipelineApproval,
@@ -597,15 +598,24 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     let selectedPipeline: PipelineDefinition | undefined;
     let pipelineProjectId: string | undefined;
     let pipelineBoundRulesetIds: string[] = [];
+    const explicitProjectId =
+      typeof body.project_id === "string" && body.project_id.trim() !== ""
+        ? body.project_id.trim()
+        : undefined;
 
     const pipelineVersionParam =
       typeof body.pipeline_version === "string" && body.pipeline_version.trim() !== ""
         ? body.pipeline_version.trim()
         : undefined;
-    const pipelineProfileIdParam =
+    const explicitProfileIdParam =
       typeof body.pipeline_profile_id === "string" && body.pipeline_profile_id.trim() !== ""
         ? body.pipeline_profile_id.trim()
         : undefined;
+    const pipelineAliasIdParam =
+      typeof body.pipeline_id === "string" && body.pipeline_id.trim() !== ""
+        ? body.pipeline_id.trim()
+        : undefined;
+    const pipelineProfileIdParam = explicitProfileIdParam ?? pipelineAliasIdParam;
     const pipelineMode = body.pipeline_mode === "active" ? "active" : "draft";
 
     if (pipelineVersionParam) {
@@ -624,11 +634,14 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
           : [];
       }
     } else if (pipelineProfileIdParam) {
-      const profile = await getPipelineProfile(
-        service.runtime,
-        tenantIdOf(c),
-        pipelineProfileIdParam,
-      );
+      const profile = explicitProfileIdParam
+        ? await getPipelineProfile(service.runtime, tenantIdOf(c), explicitProfileIdParam)
+        : await resolvePipelineProfileByIdOrSlug(
+            service.runtime,
+            tenantIdOf(c),
+            pipelineProfileIdParam,
+            explicitProjectId,
+          );
       pipelineProjectId = profile.project_id;
       if (pipelineMode === "active" && profile.active_version) {
         const versionRow = await getPipelineVersionByVersion(
@@ -758,10 +771,6 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     if (!rules) {
       throw new RulesError(422, "invalid_params", "rules or ruleset_id is required");
     }
-    const explicitProjectId =
-      typeof body.project_id === "string" && body.project_id.trim() !== ""
-        ? body.project_id.trim()
-        : undefined;
     if (explicitProjectId && rulesetProjectId && explicitProjectId !== rulesetProjectId) {
       throw new RulesError(
         400,

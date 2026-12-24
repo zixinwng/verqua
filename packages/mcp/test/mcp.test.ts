@@ -163,6 +163,191 @@ describe("verqua-mcp server", () => {
     });
   });
 
+  it("forwards project_id for project-scoped tools", async () => {
+    const { server, calls } = makeServer(() => ({ ok: true }));
+
+    await server.callTool("list_clusters", { project_id: "prj_1", status: "open" });
+    await server.callTool("ingest_badcases", {
+      project_id: "prj_1",
+      items: [{ query: "iphone16pro" }],
+    });
+    await server.callTool("suggest_rules", {
+      project_id: "prj_1",
+      query: "iphone16pro",
+    });
+    await server.callTool("preview_sandbox", {
+      project_id: "prj_1",
+      query: "iphone16pro",
+      rules: [],
+    });
+    await server.callTool("create_experiment", {
+      project_id: "prj_1",
+      layer_id: "lyr_1",
+      name: "Ranking",
+      variants: [{ variant_key: "control", is_control: true }],
+    });
+
+    expect(calls[0]).toMatchObject({
+      url: "https://api.verqua.test/v1/cases/clusters?project_id=prj_1&status=open",
+      method: "GET",
+    });
+    expect(calls[1]!.body).toMatchObject({
+      project_id: "prj_1",
+      items: [{ query: "iphone16pro" }],
+    });
+    expect(calls[2]!.body).toMatchObject({ project_id: "prj_1", query: "iphone16pro" });
+    expect(calls[3]!.body).toMatchObject({ project_id: "prj_1", query: "iphone16pro" });
+    expect(calls[4]!.body).toMatchObject({ project_id: "prj_1", layer_id: "lyr_1" });
+  });
+
+  it("exposes and dispatches the closed-loop agent tools", async () => {
+    const { server, calls } = makeServer((url) => ({ ok: true, url }));
+
+    expect(MCP_TOOLS).toEqual(
+      expect.arrayContaining([
+        "list_projects",
+        "auto_diagnose_query",
+        "get_query_metrics",
+        "get_eligible_options",
+        "start_autopilot_run",
+        "get_autopilot_run",
+        "list_change_requests",
+      ]),
+    );
+
+    await server.callTool("list_projects", {});
+    await server.callTool("list_projects", { status: "active" });
+    await server.callTool("auto_diagnose_query", {
+      query: "iphone16pro",
+      project_id: "prj_1",
+      env: "primary",
+    });
+    const queryHash = "a".repeat(64);
+    await server.callTool("get_query_metrics", {
+      project_id: "prj_1",
+      from: "2026-12-01T00:00:00Z",
+      to: "2026-12-08T00:00:00Z",
+      granularity: "day",
+      query: "iphone",
+      query_hash: queryHash,
+      env: "primary",
+      source: "embedded",
+    });
+    await server.callTool("get_eligible_options", { project_id: "prj_1" });
+    await server.callTool("start_autopilot_run", {
+      project_id: "prj_1",
+      query: "iphone16pro",
+      request_gate: true,
+      idempotency_key: "auto-1",
+    });
+    await server.callTool("get_autopilot_run", { run_id: "run_1" });
+    await server.callTool("list_change_requests", {
+      project_id: "prj_1",
+      status: "pending",
+      kind: "telemetry.source.activate",
+      limit: 10,
+      offset: 0,
+    });
+
+    expect(calls[0]).toMatchObject({
+      url: "https://api.verqua.test/v1/platform/projects",
+      method: "GET",
+    });
+    expect(calls[1]).toMatchObject({
+      url: "https://api.verqua.test/v1/platform/projects?status=active",
+      method: "GET",
+    });
+    expect(calls[2]).toMatchObject({
+      url: "https://api.verqua.test/v1/cases/auto-diagnose",
+      method: "POST",
+      body: { query: "iphone16pro", project_id: "prj_1", env: "primary" },
+    });
+    expect(calls[3]).toMatchObject({
+      url: expect.stringContaining("https://api.verqua.test/v1/telemetry/metrics/queries?"),
+      method: "GET",
+    });
+    const metricsParams = new URL(calls[3]!.url).searchParams;
+    expect(metricsParams.get("project_id")).toBe("prj_1");
+    expect(metricsParams.get("from")).toBe("2026-12-01T00:00:00Z");
+    expect(metricsParams.get("to")).toBe("2026-12-08T00:00:00Z");
+    expect(metricsParams.get("granularity")).toBe("day");
+    expect(metricsParams.get("query")).toBe("iphone");
+    expect(metricsParams.get("query_hash")).toBe(queryHash);
+    expect(metricsParams.get("env")).toBe("primary");
+    expect(metricsParams.get("source")).toBe("embedded");
+    expect(calls[4]).toMatchObject({
+      url: "https://api.verqua.test/v1/rules/eligible-options?project_id=prj_1",
+      method: "GET",
+    });
+    expect(calls[5]).toMatchObject({
+      url: "https://api.verqua.test/v1/rules/autopilot/runs",
+      method: "POST",
+      body: {
+        project_id: "prj_1",
+        query: "iphone16pro",
+        request_gate: true,
+        idempotency_key: "auto-1",
+      },
+    });
+    expect(calls[6]).toMatchObject({
+      url: "https://api.verqua.test/v1/rules/autopilot/runs/run_1",
+      method: "GET",
+    });
+    expect(calls[7]).toMatchObject({
+      url: "https://api.verqua.test/v1/platform/change-requests?project_id=prj_1&status=pending&kind=telemetry.source.activate&limit=10&offset=0",
+      method: "GET",
+    });
+
+    await expect(
+      server.callTool("get_query_metrics", { from: "2026-12-01T00:00:00Z", to: "2026-12-02T00:00:00Z" }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("supports pipeline_id and pipeline_version in preview_sandbox", async () => {
+    const { server, calls } = makeServer(() => ({ ok: true }));
+    await server.callTool("preview_sandbox", {
+      query: "iphone16pro",
+      rules: [],
+      pipeline_id: "rpp_1",
+      pipeline_version: "pl-default-v1",
+    });
+    expect(calls[0]).toMatchObject({
+      url: "https://api.verqua.test/v1/rules/sandbox/preview",
+      method: "POST",
+    });
+    expect(calls[0]!.body).toEqual({
+      query: "iphone16pro",
+      rules: [],
+      pipeline_id: "rpp_1",
+      pipeline_version: "pl-default-v1",
+    });
+  });
+
+  it("documents ruleset_version and algorithm_params.pipeline in create_experiment schema", async () => {
+    const { server } = makeServer(() => ({}));
+    const def = server.toolDefinitions.find((tool) => tool.name === "create_experiment");
+    expect(def).toBeDefined();
+    const props = def!.inputSchema.properties as Record<string, any>;
+    expect(props.project_id).toBeDefined();
+    expect(props.ruleset_version?.type).toBe("string");
+    expect(props.ruleset_version?.description).toMatch(/ruleset/i);
+    expect(props.guardrail_zero_result_max).toBeDefined();
+    expect(props.query_set).toBeDefined();
+    const variantProps = props.variants.items.properties as Record<string, any>;
+    expect(variantProps.ruleset_version?.type).toBe("string");
+    expect(variantProps.ruleset_version?.description).toBeTruthy();
+    const pipeline = variantProps.algorithm_params.properties.pipeline;
+    expect(pipeline.type).toBe("object");
+    expect(pipeline.description).toMatch(/pipeline/i);
+    expect(pipeline.properties.profile.type).toBe("string");
+    expect(pipeline.properties.version.type).toBe("string");
+    expect(pipeline.properties.tunables.type).toBe("object");
+    expect(pipeline.required).toContain("profile");
+    expect(def!.inputSchema.required).toEqual(
+      expect.arrayContaining(["layer_id", "name", "variants"]),
+    );
+  });
+
   it("maps tools/call success and failures to MCP content results", async () => {
     const { server } = makeServer((url) => {
       if (url.includes("missing")) {

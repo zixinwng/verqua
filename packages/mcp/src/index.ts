@@ -16,6 +16,13 @@ export const MCP_TOOLS = [
   "preview_sandbox",
   "create_experiment",
   "conclude_experiment",
+  "list_projects",
+  "auto_diagnose_query",
+  "get_query_metrics",
+  "get_eligible_options",
+  "start_autopilot_run",
+  "get_autopilot_run",
+  "list_change_requests",
 ] as const;
 
 export type McpToolName = (typeof MCP_TOOLS)[number];
@@ -85,6 +92,10 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug scope; defaults to the tenant default project.",
+        },
         source: { type: "string" },
         batch_id: { type: "string" },
         items: { type: "array" },
@@ -95,10 +106,14 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: "list_clusters",
     description:
-      "List badcase clusters with optional status/attention filters (GET /v1/cases/clusters).",
+      "List badcase clusters with optional project/status/attention filters (GET /v1/cases/clusters).",
     inputSchema: {
       type: "object",
       properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug filter, sent as the project_id query parameter.",
+        },
         status: { type: "string" },
         attention: { type: "boolean" },
         sort: { type: "string" },
@@ -124,6 +139,10 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug scope; forwarded in the request body.",
+        },
         source_cluster_id: { type: "string" },
         source_case_id: { type: "string" },
         query: { type: "string" },
@@ -136,13 +155,33 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: "preview_sandbox",
     description:
-      "Run a deterministic sandbox preview (POST /v1/rules/sandbox/preview).",
+      "Run a deterministic sandbox preview using explicit rules, a ruleset, a pipeline version or a pipeline profile (POST /v1/rules/sandbox/preview).",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string" },
         rules: { type: "array" },
         ruleset_id: { type: "string" },
+        ruleset_ids: { type: "array", items: { type: "string" } },
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug scope; forwarded in the request body.",
+        },
+        pipeline_id: {
+          type: "string",
+          description:
+            "Pipeline profile id to preview (accepted as alias of pipeline_profile_id by the rules preview API).",
+        },
+        pipeline_profile_id: {
+          type: "string",
+          description: "Pipeline profile id to preview (draft or active based on pipeline_mode).",
+        },
+        pipeline_version: {
+          type: "string",
+          description: "Published pipeline version to preview (e.g. pl-default-v1).",
+        },
+        pipeline_mode: { type: "string", enum: ["draft", "active"] },
+        env: { type: "string", enum: ["primary", "staging"] },
         top_k: { type: "number" },
       },
       required: ["query"],
@@ -151,14 +190,115 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: "create_experiment",
     description:
-      "Create an online experiment (POST /v1/experiments/experiments).",
+      "Create an online experiment (POST /v1/experiments/experiments). Variants may bind approved ruleset versions via ruleset_version and pipeline profile/version/tunables overrides via algorithm_params.pipeline.",
     inputSchema: {
       type: "object",
       properties: {
-        layer_id: { type: "string" },
-        name: { type: "string" },
-        status: { type: "string" },
-        variants: { type: "array" },
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug scope; forwarded as body.project_id.",
+        },
+        layer_id: {
+          type: "string",
+          description: "Experiment layer id (GET /v1/experiments/layers).",
+        },
+        name: { type: "string", description: "Experiment name." },
+        description: { type: "string", description: "Optional experiment description." },
+        status: {
+          type: "string",
+          enum: ["draft", "running", "paused", "concluded", "archived"],
+          description: "Initial experiment status (defaults to running).",
+        },
+        assignment_unit: {
+          type: "string",
+          enum: ["user", "session", "query", "request"],
+          description: "Traffic assignment unit.",
+        },
+        range_start: {
+          type: "integer",
+          minimum: 0,
+          maximum: 10000,
+          description: "Traffic range start in basis points (0-10000).",
+        },
+        range_end: {
+          type: "integer",
+          minimum: 0,
+          maximum: 10000,
+          description: "Traffic range end in basis points (0-10000).",
+        },
+        guardrail_zero_result_max: {
+          type: ["number", "null"],
+          description: "Maximum allowed zero-result rate (0-1) for the guardrail, or null to disable.",
+        },
+        ruleset_version: {
+          type: "string",
+          description:
+            "Optional default approved ruleset version (from get_eligible_options.rulesets[].ruleset_version) for the experiment; per-variant overrides use variant.ruleset_version.",
+        },
+        query_set: {
+          type: "object",
+          description: "Optional query set selector object describing the experiment query pool.",
+        },
+        variants: {
+          type: "array",
+          description: "Non-empty variant list with exactly one control variant.",
+          items: {
+            type: "object",
+            properties: {
+              variant_key: {
+                type: "string",
+                description: "Unique variant key (e.g. control, treatment).",
+              },
+              name: { type: "string", description: "Display name of the variant." },
+              weight: {
+                type: "number",
+                description: "Relative traffic weight within the experiment range.",
+              },
+              is_control: {
+                type: "boolean",
+                description: "Exactly one variant must be the control.",
+              },
+              ruleset_version: {
+                type: "string",
+                description:
+                  "Approved/published ruleset version (from get_eligible_options.rulesets[].ruleset_version) applied to this variant; replaces same-name pipeline bindings or appends an unbound ruleset.",
+              },
+              algorithm_params: {
+                type: "object",
+                description:
+                  "Algorithm overrides for this variant, including pipeline binding.",
+                properties: {
+                  pipeline: {
+                    type: "object",
+                    description:
+                      "Pipeline override selecting an approved pipeline profile/version and optional stage tunables.",
+                    properties: {
+                      profile: {
+                        type: "string",
+                        description:
+                          "Pipeline profile slug or id (from get_eligible_options.pipelines[].slug / profile_id, or system preset default).",
+                      },
+                      version: {
+                        type: "string",
+                        description:
+                          "Approved pipeline version (from get_eligible_options.pipelines[].version); omit to use the active/profile default.",
+                      },
+                      tunables: {
+                        type: "object",
+                        description:
+                          "Stage tunables keyed by stage_id, e.g. { rank: { top_n: 20 } }.",
+                        additionalProperties: { type: "object" },
+                      },
+                    },
+                    required: ["profile"],
+                  },
+                },
+              },
+              payload: { type: "object", description: "Optional variant payload." },
+            },
+            required: ["variant_key"],
+          },
+        },
       },
       required: ["layer_id", "name", "variants"],
     },
@@ -180,6 +320,168 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["experiment_id", "decision", "reason"],
     },
   },
+  {
+    name: "list_projects",
+    description:
+      "List search projects in the tenant with optional status filter (GET /v1/platform/projects).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: {
+          type: "string",
+          enum: ["active", "archived"],
+          description: "Optional project status filter.",
+        },
+      },
+    },
+  },
+  {
+    name: "auto_diagnose_query",
+    description:
+      "Diagnose a query using the live connector/rules snapshot and telemetry metrics, then create a badcase from the analysis (POST /v1/cases/auto-diagnose).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Search query text to diagnose.",
+        },
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug scope; forwarded as body.project_id.",
+        },
+        env: {
+          type: "string",
+          enum: ["primary", "staging"],
+          description: "Optional target search environment.",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "get_query_metrics",
+    description:
+      "Read provenance-aware query metrics (PV, CTR, CVR, zero-result rate) for a project and time window (GET /v1/telemetry/metrics/queries).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Project id/slug scope required by the metrics API.",
+        },
+        from: {
+          type: "string",
+          description: "Window start ISO-8601 timestamp.",
+        },
+        to: {
+          type: "string",
+          description: "Window end ISO-8601 timestamp.",
+        },
+        granularity: {
+          type: "string",
+          enum: ["hour", "day"],
+          description: "Bucket granularity (API defaults to day).",
+        },
+        query: {
+          type: "string",
+          description: "Optional query text filter.",
+        },
+        query_hash: {
+          type: "string",
+          description: "Optional 64-character hex query hash filter.",
+        },
+        env: {
+          type: "string",
+          description: "Optional environment filter (e.g. primary, staging).",
+        },
+        source: {
+          type: "string",
+          description: "Optional metrics source filter (e.g. embedded, pull:<source_id>).",
+        },
+      },
+      required: ["project_id", "from", "to"],
+    },
+  },
+  {
+    name: "get_eligible_options",
+    description:
+      "List approved/active ruleset versions and pipeline profile versions eligible for experiments (GET /v1/rules/eligible-options).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug scope, sent as the project_id query parameter.",
+        },
+      },
+    },
+  },
+  {
+    name: "start_autopilot_run",
+    description:
+      "Start an Autopilot run that generates/accepts a suggestion, sandbox-verifies and optionally requests a release gate (POST /v1/rules/autopilot/runs). Production activation still requires human approval.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string", description: "Optional project id/slug scope." },
+        ruleset_id: { type: "string", description: "Target ruleset id." },
+        suggestion_id: {
+          type: "string",
+          description: "Existing AI rule suggestion id to drive the run.",
+        },
+        source_cluster_id: { type: "string", description: "Source badcase cluster id." },
+        source_case_id: { type: "string", description: "Source badcase id." },
+        query: { type: "string", description: "Query text to optimize." },
+        cluster_context: { type: "object", description: "Optional cluster context payload." },
+        anomalies: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional anomaly identifiers or notes.",
+        },
+        idempotency_key: { type: "string", description: "Optional idempotency key." },
+        request_gate: {
+          type: "boolean",
+          description:
+            "Whether to create a release gate request after sandbox validation; the release still needs human approval.",
+        },
+      },
+    },
+  },
+  {
+    name: "get_autopilot_run",
+    description:
+      "Fetch an Autopilot run by id including its step timeline and linked suggestions (GET /v1/rules/autopilot/runs/:id).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        run_id: { type: "string", description: "Autopilot run id." },
+      },
+      required: ["run_id"],
+    },
+  },
+  {
+    name: "list_change_requests",
+    description:
+      "List production change requests with optional project/status/kind filters (GET /v1/platform/change-requests). Read-only; approvals require a human owner/admin or project admin.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug filter.",
+        },
+        status: {
+          type: "string",
+          description:
+            "Optional status filter (e.g. pending, approved, rejected, applied, failed, expired; comma-separated supported).",
+        },
+        kind: { type: "string", description: "Optional change request kind filter." },
+        limit: { type: "number", description: "Optional page size." },
+        offset: { type: "number", description: "Optional page offset." },
+      },
+    },
+  },
 ];
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -194,6 +496,14 @@ function requiredString(args: Record<string, unknown>, ...keys: string[]): strin
     if (typeof value === "string" && value.trim() !== "") return value;
   }
   throw new McpToolError("invalid_request", `${keys[0]} is required`);
+}
+
+function optionalString(args: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return undefined;
 }
 
 function omit(args: Record<string, unknown>, ...keys: string[]): Record<string, unknown> {
@@ -246,6 +556,7 @@ export function createMcpServer(options: VerquaMcpOptions): McpServer {
       case "list_clusters": {
         return client.request("GET", "/cases/clusters", {
           query: {
+            project_id: optionalString(args, "project_id", "projectId"),
             status: typeof args.status === "string" ? args.status : undefined,
             attention:
               typeof args.attention === "boolean"
@@ -291,6 +602,59 @@ export function createMcpServer(options: VerquaMcpOptions): McpServer {
           `/experiments/experiments/${encodeURIComponent(experimentId)}/conclusions`,
           { body },
         );
+      }
+      case "list_projects": {
+        return client.request("GET", "/platform/projects", {
+          query: {
+            status: optionalString(args, "status"),
+          },
+        });
+      }
+      case "auto_diagnose_query": {
+        requiredString(args, "query");
+        return client.request("POST", "/cases/auto-diagnose", { body: args });
+      }
+      case "get_query_metrics": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const from = requiredString(args, "from");
+        const to = requiredString(args, "to");
+        return client.request("GET", "/telemetry/metrics/queries", {
+          query: {
+            project_id: projectId,
+            from,
+            to,
+            granularity: optionalString(args, "granularity"),
+            query: optionalString(args, "query"),
+            query_hash: optionalString(args, "query_hash", "queryHash"),
+            env: optionalString(args, "env"),
+            source: optionalString(args, "source"),
+          },
+        });
+      }
+      case "get_eligible_options": {
+        return client.request("GET", "/rules/eligible-options", {
+          query: {
+            project_id: optionalString(args, "project_id", "projectId"),
+          },
+        });
+      }
+      case "start_autopilot_run": {
+        return client.request("POST", "/rules/autopilot/runs", { body: args });
+      }
+      case "get_autopilot_run": {
+        const runId = requiredString(args, "run_id", "runId", "id");
+        return client.request("GET", `/rules/autopilot/runs/${encodeURIComponent(runId)}`);
+      }
+      case "list_change_requests": {
+        return client.request("GET", "/platform/change-requests", {
+          query: {
+            project_id: optionalString(args, "project_id", "projectId"),
+            status: optionalString(args, "status"),
+            kind: optionalString(args, "kind"),
+            limit: typeof args.limit === "number" ? args.limit : undefined,
+            offset: typeof args.offset === "number" ? args.offset : undefined,
+          },
+        });
       }
     }
     throw new McpToolError("unknown_tool", `Unknown tool: ${name}`);

@@ -155,6 +155,229 @@ describe("verqua CLI", () => {
     });
   });
 
+  it("resolves global --project / VERQUA_PROJECT_ID and forwards it to project-scoped commands", async () => {
+    const { fetchImpl, calls } = jsonFetch((url) => ({ url }));
+    const env = {
+      VERQUA_BASE_URL: "https://api.example.com",
+      VERQUA_TOKEN: "tok",
+      VERQUA_PROJECT_ID: "prj_env",
+    };
+    const variants = JSON.stringify([
+      { variant_key: "control", is_control: true },
+      { variant_key: "treatment", weight: 1 },
+    ]);
+    const commands = [
+      ["cluster", "list", "--status", "open", "--json"],
+      ["cluster", "ingest", "--query", "iphone", "--json"],
+      ["rule", "list", "--json"],
+      ["rule", "suggest", "--query", "iphone", "--json"],
+      ["rule", "preview", "--query", "iphone", "--ruleset", "rs_1", "--json"],
+      ["rule", "gate", "rp-proj-rs-v1", "--request", "{}", "--json"],
+      ["exp", "list", "--layer", "lyr_1", "--json"],
+      ["exp", "create", "--layer", "lyr_1", "--name", "Test", "--variants", variants, "--json"],
+    ];
+    for (const args of commands) {
+      const io = capture();
+      expect(await runCli(args, { stdout: io.stdout, stderr: io.stderr, fetchImpl, env })).toBe(0);
+      expect(io.err).toBe("");
+    }
+
+    const parsedUrls = calls.map((call) => new URL(call.url));
+    expect(parsedUrls[0]!.pathname).toBe("/v1/cases/clusters");
+    expect(parsedUrls[0]!.searchParams.get("project_id")).toBe("prj_env");
+    expect(parsedUrls[0]!.searchParams.get("status")).toBe("open");
+    expect(calls[1]!.body).toMatchObject({
+      project_id: "prj_env",
+      source: "manual",
+      items: [{ query: "iphone" }],
+    });
+    expect(parsedUrls[2]!.pathname).toBe("/v1/rules/rulesets");
+    expect(parsedUrls[2]!.searchParams.get("project_id")).toBe("prj_env");
+    expect(calls[3]!.body).toMatchObject({ project_id: "prj_env", query: "iphone" });
+    expect(calls[4]!.body).toMatchObject({
+      project_id: "prj_env",
+      query: "iphone",
+      ruleset_id: "rs_1",
+    });
+    expect(calls[5]!.body).toMatchObject({ project_id: "prj_env", request: {} });
+    expect(parsedUrls[6]!.pathname).toBe("/v1/experiments/experiments");
+    expect(parsedUrls[6]!.searchParams.get("project_id")).toBe("prj_env");
+    expect(parsedUrls[6]!.searchParams.get("layer_id")).toBe("lyr_1");
+    expect(calls[7]!.body).toMatchObject({
+      project_id: "prj_env",
+      layer_id: "lyr_1",
+      name: "Test",
+    });
+
+    const flagIo = capture();
+    expect(
+      await runCli(["cluster", "list", "--project", "prj_flag", "--status", "open", "--json"], {
+        stdout: flagIo.stdout,
+        stderr: flagIo.stderr,
+        fetchImpl,
+        env,
+      }),
+    ).toBe(0);
+    const flagUrl = new URL(calls[calls.length - 1]!.url);
+    expect(flagUrl.searchParams.get("project_id")).toBe("prj_flag");
+  });
+
+  it("supports project list, case diagnose and metrics queries", async () => {
+    const { fetchImpl, calls } = jsonFetch((url) => ({ url }));
+    const env = {
+      VERQUA_BASE_URL: "https://api.example.com",
+      VERQUA_TOKEN: "tok",
+      VERQUA_PROJECT_ID: "prj_env",
+    };
+    const queryHash = "b".repeat(64);
+
+    const projectIo = capture();
+    expect(
+      await runCli(["project", "list", "--status", "active", "--json"], {
+        stdout: projectIo.stdout,
+        stderr: projectIo.stderr,
+        fetchImpl,
+        env,
+      }),
+    ).toBe(0);
+    expect(calls[0]).toMatchObject({
+      url: "https://api.example.com/v1/platform/projects?status=active",
+      method: "GET",
+    });
+
+    const diagnoseIo = capture();
+    expect(
+      await runCli(
+        ["case", "diagnose", "iphone16pro", "--project", "prj_1", "--env", "primary", "--json"],
+        { stdout: diagnoseIo.stdout, stderr: diagnoseIo.stderr, fetchImpl, env },
+      ),
+    ).toBe(0);
+    expect(calls[1]).toMatchObject({
+      url: "https://api.example.com/v1/cases/auto-diagnose",
+      method: "POST",
+      body: { query: "iphone16pro", project_id: "prj_1", env: "primary" },
+    });
+
+    const diagnoseEnvIo = capture();
+    expect(
+      await runCli(["case", "diagnose", "耳机", "--json"], {
+        stdout: diagnoseEnvIo.stdout,
+        stderr: diagnoseEnvIo.stderr,
+        fetchImpl,
+        env,
+      }),
+    ).toBe(0);
+    expect(calls[2]!.body).toEqual({ query: "耳机", project_id: "prj_env" });
+
+    const metricsIo = capture();
+    expect(
+      await runCli(
+        [
+          "metrics",
+          "queries",
+          "--project",
+          "prj_1",
+          "--from",
+          "2026-12-01T00:00:00Z",
+          "--to",
+          "2026-12-08T00:00:00Z",
+          "--granularity",
+          "day",
+          "--query",
+          "iphone",
+          "--query-hash",
+          queryHash,
+          "--env",
+          "primary",
+          "--source",
+          "embedded",
+          "--json",
+        ],
+        { stdout: metricsIo.stdout, stderr: metricsIo.stderr, fetchImpl, env },
+      ),
+    ).toBe(0);
+    const metricsCall = calls[3]!;
+    expect(metricsCall.method).toBe("GET");
+    const metricsUrl = new URL(metricsCall.url);
+    expect(metricsUrl.pathname).toBe("/v1/telemetry/metrics/queries");
+    expect(metricsUrl.searchParams.get("project_id")).toBe("prj_1");
+    expect(metricsUrl.searchParams.get("from")).toBe("2026-12-01T00:00:00Z");
+    expect(metricsUrl.searchParams.get("to")).toBe("2026-12-08T00:00:00Z");
+    expect(metricsUrl.searchParams.get("granularity")).toBe("day");
+    expect(metricsUrl.searchParams.get("query")).toBe("iphone");
+    expect(metricsUrl.searchParams.get("query_hash")).toBe(queryHash);
+    expect(metricsUrl.searchParams.get("env")).toBe("primary");
+    expect(metricsUrl.searchParams.get("source")).toBe("embedded");
+
+    const envMetricsIo = capture();
+    expect(
+      await runCli(
+        ["metrics", "queries", "--from", "2026-12-01T00:00:00Z", "--to", "2026-12-02T00:00:00Z", "--json"],
+        { stdout: envMetricsIo.stdout, stderr: envMetricsIo.stderr, fetchImpl, env },
+      ),
+    ).toBe(0);
+    const envMetricsUrl = new URL(calls[4]!.url);
+    expect(envMetricsUrl.searchParams.get("project_id")).toBe("prj_env");
+    expect(envMetricsUrl.searchParams.has("granularity")).toBe(false);
+
+    const usageIo = capture();
+    expect(await runCli(["--help"], { stdout: usageIo.stdout, stderr: usageIo.stderr })).toBe(0);
+    for (const expected of [
+      "--project",
+      "VERQUA_PROJECT_ID",
+      "project list",
+      "case diagnose",
+      "metrics queries",
+    ]) {
+      expect(usageIo.out).toContain(expected);
+    }
+  });
+
+  it("returns usage errors for new command validation", async () => {
+    const { fetchImpl } = jsonFetch(() => ({}));
+    const env = { VERQUA_BASE_URL: "https://api.example.com" };
+    const run = async (args: string[]) => {
+      const io = capture();
+      const code = await runCli(args, {
+        stdout: io.stdout,
+        stderr: io.stderr,
+        fetchImpl,
+        env,
+      });
+      return { code, err: io.err };
+    };
+
+    const missingProject = await run(["metrics", "queries", "--from", "2026-12-01", "--to", "2026-12-02"]);
+    expect(missingProject.code).toBe(2);
+    expect(missingProject.err).toContain("VERQUA_PROJECT_ID");
+
+    const missingTo = await run(["metrics", "queries", "--project", "prj_1", "--from", "2026-12-01"]);
+    expect(missingTo.code).toBe(2);
+    expect(missingTo.err).toContain("--to");
+
+    const badGranularity = await run([
+      "metrics",
+      "queries",
+      "--project",
+      "prj_1",
+      "--from",
+      "2026-12-01",
+      "--to",
+      "2026-12-02",
+      "--granularity",
+      "week",
+    ]);
+    expect(badGranularity.code).toBe(2);
+    expect(badGranularity.err).toContain("--granularity");
+
+    const missingQuery = await run(["case", "diagnose"]);
+    expect(missingQuery.code).toBe(2);
+
+    const badEnv = await run(["case", "diagnose", "iphone", "--env", "prod"]);
+    expect(badEnv.code).toBe(2);
+    expect(badEnv.err).toContain("--env");
+  });
+
   it("renders a deterministic local demo without network access", async () => {
     const io = capture();
     const code = await runCli(["demo", "--query", "iphone16pro", "--top-k", "2", "--json"], {
