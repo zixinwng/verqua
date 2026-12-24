@@ -49,12 +49,46 @@ describe("pipeline overview read model", () => {
       });
       expect(createProfile.status).toBe(201);
       const profile = (await createProfile.json()) as { id: string };
-      const publish = await api.app.request(
-        `/v1/rules/pipeline/profiles/${profile.id}/publish`,
+      const relRes = await api.app.request(
+        `/v1/rules/pipeline/profiles/${profile.id}/releases`,
         { method: "POST", headers },
       );
-      expect(publish.status).toBe(201);
+      expect(relRes.status).toBe(201);
+      const reviewerLogin = await api.app.request("/api/platform/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: "reviewer@verqua.dev",
+          password: DEMO_ADMIN_PASSWORD,
+          tenant_slug: DEMO_TENANT_SLUG,
+        }),
+      });
+      const reviewerToken = ((await reviewerLogin.json()) as { token: string }).token;
+      const reviewerHeaders = {
+        authorization: `Bearer ${reviewerToken}`,
+        "content-type": "application/json",
+      };
+      const subRes = await api.app.request(
+        "/v1/rules/pipeline/versions/pl-rerank-v2-v1/submit-approval",
+        { method: "POST", headers: reviewerHeaders },
+      );
+      expect(subRes.status).toBe(200);
+      const appRes = await api.app.request(
+        "/v1/rules/pipeline/versions/pl-rerank-v2-v1/approve",
+        { method: "POST", headers },
+      );
+      expect(appRes.status).toBe(200);
+      const actRes = await api.app.request(
+        "/v1/rules/pipeline/versions/pl-rerank-v2-v1/activate",
+        { method: "POST", headers },
+      );
+      expect(actRes.status).toBe(200);
 
+      // Publish v2 ruleset release so admission guard accepts it for the experiment branch
+      await api.db.run(
+        "UPDATE rule_releases SET status = 'published_experiment' WHERE ruleset_version = ?",
+        ["rp-main-search-main-v2"],
+      );
       const layerRes = await api.app.request("/v1/experiments/layers", {
         method: "POST",
         headers,
@@ -185,13 +219,18 @@ describe("pipeline overview read model", () => {
   it("marks a branch requesting an unknown profile as fallback to the default pipeline", async () => {
     const { api, headers } = await setup();
     try {
+      // Publish v2 ruleset release so admission guard accepts it for the experiment branch
+      await api.db.run(
+        "UPDATE rule_releases SET status = 'published_experiment' WHERE ruleset_version = ?",
+        ["rp-main-search-main-v2"],
+      );
       const layerRes = await api.app.request("/v1/experiments/layers", {
         method: "POST",
         headers,
         body: JSON.stringify({ project_id: PROJECT_ID, name: "Fallback Layer" }),
       });
       const layer = (await layerRes.json()) as { id: string };
-      await api.app.request("/v1/experiments/experiments", {
+      const created = await api.app.request("/v1/experiments/experiments", {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -205,11 +244,18 @@ describe("pipeline overview read model", () => {
               name: "对照",
               weight: 100,
               is_control: true,
-              algorithm_params: { pipeline: { profile: "missing-profile" } },
+              algorithm_params: { pipeline: { profile: "default" } },
             },
           ],
         }),
       });
+      expect(created.status).toBe(201);
+      const exp = (await created.json()) as { id: string };
+      // Simulate a legacy/removed pipeline profile reference already persisted on the variant
+      await api.db.run(
+        "UPDATE exp_variants SET algorithm_params_json = ? WHERE experiment_id = ?",
+        [JSON.stringify({ pipeline: { profile: "missing-profile" } }), exp.id],
+      );
       const response = await api.app.request(
         `/api/rules/pipeline/overview?project_id=${PROJECT_ID}`,
         { headers },

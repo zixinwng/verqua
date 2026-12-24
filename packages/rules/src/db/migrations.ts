@@ -169,6 +169,14 @@ CREATE TABLE IF NOT EXISTS "rule_pipeline_versions" (
   "seq" integer NOT NULL,
   "definition_json" text NOT NULL,
   "status" text NOT NULL,
+  "approval_requested_by" text,
+  "approved_by" text,
+  "approval_comment" text,
+  "requested_at" text,
+  "decided_at" text,
+  "published_at" text,
+  "rolled_back_at" text,
+  "linked_experiment_id" text,
   "created_by" text,
   "created_at" text NOT NULL,
   "activated_at" text
@@ -179,6 +187,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_versions_tenant_version_unique"
 CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_versions_tenant_profile_seq_unique" ON "rule_pipeline_versions" ("tenant_id", "profile_id", "seq");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "rule_pipeline_versions_tenant_project_idx" ON "rule_pipeline_versions" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "rule_pipeline_ruleset_bindings" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "profile_id" text NOT NULL,
+  "ruleset_id" text NOT NULL,
+  "priority_order" integer NOT NULL DEFAULT 0,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile_ruleset_unique" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "profile_id", "ruleset_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile_order_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "profile_id", "priority_order");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_ruleset_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "ruleset_id");
 `;
 
 export const RULES_PG_SQL = `CREATE TABLE IF NOT EXISTS "rule_sets" (
@@ -348,6 +372,14 @@ CREATE TABLE IF NOT EXISTS "rule_pipeline_versions" (
   "seq" integer NOT NULL,
   "definition_json" text NOT NULL,
   "status" text NOT NULL,
+  "approval_requested_by" text,
+  "approved_by" text,
+  "approval_comment" text,
+  "requested_at" text,
+  "decided_at" text,
+  "published_at" text,
+  "rolled_back_at" text,
+  "linked_experiment_id" text,
   "created_by" text,
   "created_at" text NOT NULL,
   "activated_at" text
@@ -358,6 +390,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_versions_tenant_version_unique"
 CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_versions_tenant_profile_seq_unique" ON "rule_pipeline_versions" ("tenant_id", "profile_id", "seq");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "rule_pipeline_versions_tenant_project_idx" ON "rule_pipeline_versions" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "rule_pipeline_ruleset_bindings" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "profile_id" text NOT NULL,
+  "ruleset_id" text NOT NULL,
+  "priority_order" integer NOT NULL DEFAULT 0,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile_ruleset_unique" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "profile_id", "ruleset_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile_order_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "profile_id", "priority_order");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_ruleset_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "ruleset_id");
 `;
 
 export const RULES_MIGRATION_SQL: Record<Dialect, string> = {

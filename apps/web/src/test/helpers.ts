@@ -132,5 +132,36 @@ export const defaultMockHandler = (url: string): MockRoute => {
       },
     };
   }
+  if (url.includes("/api/rules/eligible-options")) {
+    return {
+      body: {
+        pipelines: [
+          {
+            profile_id: null,
+            slug: "default",
+            name: "系统默认管线",
+            version: "pl-default-v1",
+            status: "system_preset",
+            is_system_preset: true,
+            tunables_by_stage: {},
+          },
+        ],
+        rulesets: [],
+      },
+    };
+  }
+  if (url.includes("/api/rules/blocklist/active")) {
+    return {
+      body: {
+        schema_version: "2.0",
+        blocklist_version: "gb-v0",
+        compiled_at: "2026-12-16T00:00:00.000Z",
+        blocked_queries: [],
+        blocked_items: [],
+        blocked_categories: [],
+        blocked_shops: [],
+      },
+    };
+  }
   return { body: { items: [] } };
 };

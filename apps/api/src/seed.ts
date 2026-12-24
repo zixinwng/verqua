@@ -1663,6 +1663,142 @@ async function insertRulesDemoData(
       at,
     ],
   );
+
+  await insertPipelineDemoData(tx, tenantId, adminId, reviewerId, at);
+}
+
+async function insertPipelineDemoData(
+  tx: PlatformDatabase,
+  tenantId: string,
+  adminId: string,
+  reviewerId: string,
+  at: string,
+): Promise<void> {
+  const existing = await tx.get<{ id: string }>(
+    "SELECT id FROM rule_pipeline_profiles WHERE tenant_id = ? LIMIT 1",
+    [tenantId],
+  );
+  if (existing) return;
+
+  const profileId = "rpp_demo_semantic";
+  const stagesV1 = [
+    { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
+    { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
+    { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
+    { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
+    {
+      stage_id: "baseline_rank",
+      kind: "rank",
+      provider: "baseline",
+      timeout_ms: 80,
+      tunables: { top_n: { type: "number", default: 20, min: 1, max: 100 } },
+    },
+    { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
+  ];
+  const stagesV2 = [
+    ...stagesV1.slice(0, 5),
+    {
+      stage_id: "semantic_rerank",
+      kind: "rerank",
+      provider: "rest_json",
+      failure_policy: "fail_open",
+      timeout_ms: 120,
+      tunables: { rerank_top_n: { type: "number", default: 30, min: 5, max: 100 } },
+    },
+    stagesV1[5]!,
+  ];
+  const defV1 = {
+    schema_version: "1.0",
+    pipeline_id: "semantic-rerank",
+    pipeline_version: "pl-semantic-rerank-v1",
+    stages: stagesV1,
+    ruleset_bindings: [DEMO_RULESET_ID],
+  };
+  const defV2 = {
+    schema_version: "1.0",
+    pipeline_id: "semantic-rerank",
+    pipeline_version: "pl-semantic-rerank-v2",
+    stages: stagesV2,
+    ruleset_bindings: [DEMO_RULESET_ID],
+  };
+  const defDraft = {
+    schema_version: "1.0",
+    pipeline_id: "semantic-rerank",
+    pipeline_version: "pl-semantic-rerank-v3",
+    stages: stagesV2,
+    ruleset_bindings: [DEMO_RULESET_ID],
+  };
+
+  await tx.run(
+    `INSERT INTO rule_pipeline_profiles
+      (id, tenant_id, project_id, slug, name, description, draft_definition_json, active_version, next_seq, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      profileId,
+      tenantId,
+      DEMO_PROJECT_ID,
+      "semantic-rerank",
+      "语义重排管线",
+      "绑定主搜核心规则集，支持语义重排阶段与灰度实验验证。",
+      JSON.stringify(defDraft),
+      "pl-semantic-rerank-v1",
+      3,
+      adminId,
+      at,
+      at,
+    ],
+  );
+  await tx.run(
+    `INSERT INTO rule_pipeline_ruleset_bindings
+      (id, tenant_id, project_id, profile_id, ruleset_id, priority_order, created_at)
+     VALUES (?, ?, ?, ?, ?, 0, ?)`,
+    ["rpb_demo_001", tenantId, DEMO_PROJECT_ID, profileId, DEMO_RULESET_ID, at],
+  );
+  await tx.run(
+    `INSERT INTO rule_pipeline_versions
+      (id, tenant_id, project_id, profile_id, slug, pipeline_version, seq, definition_json, status,
+       approval_requested_by, approved_by, approval_comment, requested_at, decided_at, published_at, rolled_back_at, linked_experiment_id,
+       created_by, created_at, activated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'active', ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+    [
+      "rpv_demo_semantic_v1",
+      tenantId,
+      DEMO_PROJECT_ID,
+      profileId,
+      "semantic-rerank",
+      "pl-semantic-rerank-v1",
+      JSON.stringify(defV1),
+      reviewerId,
+      adminId,
+      "演示审批通过并生效",
+      at,
+      at,
+      at,
+      reviewerId,
+      at,
+      at,
+    ],
+  );
+  await tx.run(
+    `INSERT INTO rule_pipeline_versions
+      (id, tenant_id, project_id, profile_id, slug, pipeline_version, seq, definition_json, status,
+       approval_requested_by, approved_by, approval_comment, requested_at, decided_at, published_at, rolled_back_at, linked_experiment_id,
+       created_by, created_at, activated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 2, ?, 'pending_approval', ?, NULL, NULL, ?, NULL, NULL, NULL, NULL, ?, ?, NULL)`,
+    [
+      "rpv_demo_semantic_v2",
+      tenantId,
+      DEMO_PROJECT_ID,
+      profileId,
+      "semantic-rerank",
+      "pl-semantic-rerank-v2",
+      JSON.stringify(defV2),
+      reviewerId,
+      at,
+      reviewerId,
+      at,
+    ],
+  );
 }
 
 async function insertExperimentsDemoData(

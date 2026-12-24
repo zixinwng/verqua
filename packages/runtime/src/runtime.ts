@@ -1,6 +1,6 @@
 import { normalizeQuery, queryHash } from "./query-hash.js";
 import { SearchError } from "./errors.js";
-import { isValidRulesetVersion } from "./rules.js";
+import { isValidRulesetVersion, mergeCompiledRulesets, type BoundRulesetEntry } from "./rules.js";
 import {
   createCaseLoopClient,
   type CaseLoopClient,
@@ -171,13 +171,14 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     request: RuntimeSearchRequest,
     assignment: LocalAssignment | null,
     warnings: SearchWarning[],
+    boundRulesetIds?: readonly string[],
   ): Promise<CompiledRuleset | null> {
     if (!rulepilot) return null;
 
-    let version: string | null = null;
+    let overrideVersion: string | null = null;
     if (request.override_ruleset_version) {
       if (isValidRulesetVersion(request.override_ruleset_version)) {
-        version = request.override_ruleset_version;
+        overrideVersion = request.override_ruleset_version;
       } else {
         warnings.push(
           normalizeWarning(
@@ -188,9 +189,9 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
         return null;
       }
     }
-    if (!version && assignment?.ruleset_version) {
+    if (!overrideVersion && assignment?.ruleset_version) {
       if (isValidRulesetVersion(assignment.ruleset_version)) {
-        version = assignment.ruleset_version;
+        overrideVersion = assignment.ruleset_version;
       } else {
         warnings.push(
           normalizeWarning(
@@ -201,6 +202,71 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
         return null;
       }
     }
+
+    if (boundRulesetIds && boundRulesetIds.length > 0) {
+      const boundEntries = await Promise.all(
+        boundRulesetIds.map(async (rulesetId, bindingOrder): Promise<BoundRulesetEntry | null> => {
+          const activeVer = await rulepilot.getActiveRulesetVersionFor({ rulesetId });
+          if (!activeVer) return null;
+          try {
+            const loaded = await rulepilot.getRuleset(activeVer, { fallbackToLatest: false });
+            return { binding_order: bindingOrder, ruleset: loaded };
+          } catch (error) {
+            const code = error instanceof SearchError ? error.code : "RULESET_UNAVAILABLE";
+            warnings.push(
+              normalizeWarning(
+                code === "RULESET_INVALID" || code === "RULE_CONFLICT"
+                  ? "RULESET_INVALID"
+                  : "RULESET_UNAVAILABLE",
+                `ruleset ${activeVer} could not be used: ${error instanceof Error ? error.message : String(error)}`,
+              ),
+            );
+            logger?.warn?.("runtime.ruleset_skipped", { version: activeVer, code });
+            return null;
+          }
+        }),
+      );
+      const resolvedEntries = boundEntries.filter(
+        (entry): entry is BoundRulesetEntry => entry !== null,
+      );
+      if (overrideVersion) {
+        try {
+          const overrideEnvelope = await rulepilot.getRuleset(overrideVersion, {
+            fallbackToLatest: false,
+          });
+          const matchIndex = resolvedEntries.findIndex(
+            (entry) =>
+              entry.ruleset.ruleset_id === overrideEnvelope.ruleset_id ||
+              entry.ruleset.ruleset_slug === overrideEnvelope.ruleset_slug,
+          );
+          if (matchIndex >= 0) {
+            resolvedEntries[matchIndex] = {
+              binding_order: resolvedEntries[matchIndex]!.binding_order,
+              ruleset: overrideEnvelope,
+            };
+          } else {
+            resolvedEntries.push({
+              binding_order: boundRulesetIds.length,
+              ruleset: overrideEnvelope,
+            });
+          }
+        } catch (error) {
+          const code = error instanceof SearchError ? error.code : "RULESET_UNAVAILABLE";
+          warnings.push(
+            normalizeWarning(
+              code === "RULESET_INVALID" || code === "RULE_CONFLICT"
+                ? "RULESET_INVALID"
+                : "RULESET_UNAVAILABLE",
+              `ruleset ${overrideVersion} could not be used: ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          );
+          logger?.warn?.("runtime.ruleset_skipped", { version: overrideVersion, code });
+        }
+      }
+      return mergeCompiledRulesets(resolvedEntries);
+    }
+
+    let version = overrideVersion;
     if (!version) {
       version = await rulepilot.getActiveRulesetVersion();
     }
@@ -237,9 +303,11 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
 
     const assignment = await assignmentFor(request, traceId, hash);
     let deliveredPipelines: Record<string, PipelineDefinition> | null = null;
+    let experimentPipelines: Record<string, PipelineDefinition> | null = null;
     if (rulepilot) {
       try {
         deliveredPipelines = await rulepilot.getActivePipelines();
+        experimentPipelines = rulepilot.getCachedExperimentPipelines();
       } catch (error) {
         logger?.warn?.("runtime.pipeline_profiles_unavailable", {
           error: error instanceof Error ? error.message : String(error),
@@ -253,6 +321,7 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
       effectiveProfiles,
       defaultProfileId,
       assignment?.algorithm_params,
+      experimentPipelines,
     );
     for (const warning of pipelineResolution.warnings) {
       warnings.push(normalizeWarning(warning.code, warning.message));
@@ -279,7 +348,12 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     if (blocklist && isBlockedQuery(blocklist, normalizedQuery)) {
       policyBlocked = true;
     } else {
-      ruleset = await resolveRuleset(request, assignment, warnings);
+      ruleset = await resolveRuleset(
+        request,
+        assignment,
+        warnings,
+        pipelineResolution.definition.ruleset_bindings,
+      );
       const result = await executePipeline({
         definition: pipelineResolution.definition,
         request,

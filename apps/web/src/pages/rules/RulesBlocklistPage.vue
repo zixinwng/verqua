@@ -192,7 +192,10 @@ async function submitEntry() {
   }
 }
 
-onMounted(state.run);
+onMounted(async () => {
+  if (!projectStore.loaded) await projectStore.load();
+  await state.run();
+});
 watch([() => projectStore.activeProjectId, blocklistScope], () => {
   void state.run();
 });
@@ -221,6 +224,10 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
         </div>
       </template>
     </PageHeader>
+
+    <p class="sl-banner sl-banner--warning" data-test="blocklist-global-notice">
+      {{ t("rules.ia.blocklistGlobalNotice") }}
+    </p>
 
     <ErrorState
       v-if="state.error.value"

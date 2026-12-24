@@ -183,7 +183,7 @@ describe("core pages render", () => {
     await wrapper.find('[data-test="sandbox-run"]').trigger("click");
     await flushPromises();
 
-    expect(wrapper.find("h1").text()).toBe("沙箱预览");
+    expect(wrapper.find("h1").text()).toBe("沙箱测试");
     expect(wrapper.find('[data-test="sandbox-result"]').text()).toContain("rewritten_query");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/rules/sandbox/preview",

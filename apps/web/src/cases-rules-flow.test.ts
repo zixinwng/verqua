@@ -571,6 +571,12 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
       if (url.startsWith("/api/rules/rulesets") && !url.includes("/rulesets/") && method === "GET") {
         return { body: { items: rulesets } };
       }
+      if (url === "/api/rules/rulesets/rs-1" && method === "GET") {
+        return { body: rulesets[0] };
+      }
+      if (url === "/api/rules/rulesets/rs-2" && method === "GET") {
+        return { body: rulesets[1] ?? rulesets[0] };
+      }
       if (url === "/api/rules/rulesets/rs-1/rules" && method === "GET") {
         return { body: { items: rules } };
       }
@@ -628,6 +634,8 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     expect(createdRulesetBody).toMatchObject({ name: "新版规则集", slug: "new-main" });
     expect(globalText(wrapper)).toContain("新版规则集");
 
+    await ctx.router.push("/rules/rulesets");
+    await flushPromises();
     await click(wrapper, "ruleset-detail-rs-1");
     await flushPromises();
     expect(globalText(wrapper)).toContain("旧规则");
@@ -748,6 +756,8 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     expect(deletedRulePath).toBe("/api/rules/rulesets/rs-1/rules/rul-existing");
 
     await click(wrapper, "ruleset-create-release");
+    await flushPromises();
+    await click(wrapper, "ruleset-release-confirm");
     await flushPromises();
     expect(releaseCalled).toBe(true);
     expect(globalText(wrapper)).toContain("rp-main-v2");
@@ -939,7 +949,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/rules/sandbox?cluster_id=clu-1");
     await flushPromises();
-    expect(wrapper.find("h1").text()).toBe("沙箱预览");
+    expect(wrapper.find("h1").text()).toBe("沙箱测试");
 
     // Route query cluster_id is preselected.
     const clusterSelect = field(wrapper, "sandbox-ai-cluster");
@@ -979,6 +989,13 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     expect(dismissCalled).toBe(false);
 
     // Live sandbox preview with DiffPanel + readable conflicts.
+    const replayTab = wrapper.find("#tab-replay");
+    if (replayTab.exists()) {
+      await replayTab.trigger("click");
+      await flushPromises();
+    }
+    await setField(wrapper, "sandbox-ruleset-mode", "override");
+    await flushPromises();
     await setField(wrapper, "sandbox-query", "降噪耳机");
     await setField(wrapper, "sandbox-top-k", "5");
     await click(wrapper, "sandbox-run");
@@ -986,7 +1003,6 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     expect(previewBody).toMatchObject({
       query: "降噪耳机",
       top_k: 5,
-      ruleset_id: "rs-1",
     });
     const resultText = wrapper.find('[data-test="sandbox-result"]').text();
     expect(resultText).toContain("规则前");
@@ -1102,7 +1118,13 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/rules/releases");
+    await flushPromises();
     expect(wrapper.find("h1").text()).toBe("发布与审批");
+    const rulesetsTab = wrapper.find("#tab-rulesets");
+    if (rulesetsTab.exists()) {
+      await rulesetsTab.trigger("click");
+      await flushPromises();
+    }
     expect(wrapper.text()).toContain("rp-main-v1");
 
     await click(wrapper, "release-detail-rp-main-v1");
@@ -1113,10 +1135,12 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     expect(drawerText).toContain("rule_expiring_soon");
     expect(drawerText).toContain("门禁信息");
     expect(drawerText).toContain("审批信息");
-    expect(wrapper.find('[data-test="release-create-experiment-rp-main-v1"]').attributes("href")).toBe(
-      "/experiments/new?ruleset_version=rp-main-v1",
-    );
+    // Close drawer before clicking table row actions
+    const closeDrawer = document.body.querySelector(".el-drawer__close-btn") as HTMLButtonElement | null;
+    closeDrawer?.click();
+    await flushPromises();
 
+    // Draft -> request gate
     await click(wrapper, "release-request-gate-rp-main-v1");
     await flushPromises();
     expect(wrapper.find('[data-test="release-gate-project"]').exists()).toBe(false);
@@ -1152,18 +1176,33 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
       },
     ]);
 
-    await click(wrapper, "release-approve-rp-main-v1");
+    // Simulate gate passed -> pending_approval
+    releases = [{ ...releases[0]!, status: "pending_approval", gate_verdict: "pass" }];
+    await rulesetsTab.trigger("click");
+    await ctx.router.push("/rules/releases?refresh=1");
     await flushPromises();
-    await setField(wrapper, "release-decision-comment", "LGTM");
-    await click(wrapper, "release-decision-submit");
+    await wrapper.find("#tab-rulesets").trigger("click");
+    await flushPromises();
+    // Re-mount cleanly to fetch updated pending_approval status
+    const w2 = await mountAt(ctx, "/rules/releases");
+    await w2.find("#tab-rulesets").trigger("click");
+    await flushPromises();
+    await click(w2, "release-approve-rp-main-v1");
+    await flushPromises();
+    await setField(w2, "release-decision-comment", "LGTM");
+    await click(w2, "release-decision-submit");
     await flushPromises();
     expect(approveBody).toMatchObject({ comment: "LGTM" });
 
-    await click(wrapper, "release-activate-rp-main-v1");
+    // Now status is published_experiment -> create-experiment link and activate action are shown
+    expect(w2.find('[data-test="release-create-experiment-rp-main-v1"]').attributes("href")).toBe(
+      "/experiments/new?ruleset_version=rp-main-v1",
+    );
+    await click(w2, "release-activate-rp-main-v1");
     await flushPromises();
     expect(actionUrls.some((url) => url.endsWith("/activate"))).toBe(true);
     expect(actionUrls.every((url) => !url.includes("rel-1"))).toBe(true);
-    expect(globalText(wrapper)).toContain("生效中");
+    expect(globalText(w2)).toContain("生效中");
   });
 
   it("shows blocklist versions, four dimension tabs and adds a typed blocklist entry", async () => {

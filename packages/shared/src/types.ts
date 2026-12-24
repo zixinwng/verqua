@@ -145,6 +145,7 @@ export interface CompiledRule {
   expires_at: string | null;
   payload: RulePayload;
   conditions?: RuleConditions;
+  source_ruleset_version?: string;
 }
 
 export interface CompiledRulesetEnvelope {

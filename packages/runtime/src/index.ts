@@ -9,9 +9,11 @@ export {
   isValidRulesetVersion,
   itemMatchesFields,
   matchQuery,
+  mergeCompiledRulesets,
   ruleMatchesQuery,
   validateBlocklist,
   validateRuleset,
+  type BoundRulesetEntry,
 } from "./rules.js";
 export {
   createSearchLabRuntime,

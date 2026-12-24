@@ -22,6 +22,7 @@ import {
   createRuleset,
   deleteRule,
   getActiveBlocklistEnvelope,
+  getRulesetDetail,
   getRulesetRow,
   listRules,
   listRulesets,
@@ -113,6 +114,10 @@ export class RulesService {
 
   getRuleset(tenantId: string, rulesetId: string): Promise<RuleSetRow> {
     return getRulesetRow(this.runtime, tenantId, rulesetId);
+  }
+
+  getRulesetDetail(tenantId: string, rulesetId: string) {
+    return getRulesetDetail(this.runtime, tenantId, rulesetId);
   }
 
   addRule(tenantId: string, rulesetId: string, rawRule: unknown) {

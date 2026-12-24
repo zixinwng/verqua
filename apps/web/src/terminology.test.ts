@@ -58,11 +58,11 @@ describe("terminology guard (zh-CN single source)", () => {
       import: "多源导入",
     });
     expect(zhCN.nav.sidebar.rules).toMatchObject({
+      pipeline: "管线总览",
       rulesets: "规则集管理",
-      pipeline: "阶段管线",
-      sandbox: "沙箱预览",
-      blocklist: "全局黑名单",
+      sandbox: "沙箱测试",
       releases: "发布与审批",
+      blocklist: "全局黑名单",
     });
     expect(zhCN.nav.sidebar.experiments).toMatchObject({
       list: "实验列表",

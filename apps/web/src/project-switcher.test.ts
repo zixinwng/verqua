@@ -146,7 +146,8 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
     await flushPromises();
 
     await wrapper.find('[data-test="sandbox-env-select"]').setValue("staging");
-    await wrapper.find('[data-test="sandbox-ruleset"]').setValue("rs_1");
+    await wrapper.find('[data-test="sandbox-ruleset-mode"]').setValue("override");
+    await flushPromises();
     await wrapper.find('[data-test="sandbox-query"]').setValue("耳机");
     await wrapper.find('[data-test="sandbox-run"]').trigger("click");
     await flushPromises();

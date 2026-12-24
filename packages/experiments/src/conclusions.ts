@@ -100,14 +100,33 @@ export async function confirmConclusion(
   if (!experiment) throw new ExperimentError(404, "not_found");
 
   let rulesetVersion: string | null = null;
+  let pipelineVersion: string | null = null;
   const variantKey = input.variantKey ?? null;
   if (variantKey !== null) {
-    const variant = await db.get<{ ruleset_version: string | null }>(
-      `SELECT ruleset_version FROM exp_variants WHERE experiment_id = ? AND variant_key = ?`,
+    const variant = await db.get<{
+      ruleset_version: string | null;
+      algorithm_params_json?: string;
+    }>(
+      `SELECT ruleset_version, algorithm_params_json FROM exp_variants WHERE experiment_id = ? AND variant_key = ?`,
       [input.experimentId, variantKey],
     );
     if (!variant) throw new ExperimentError(400, "invalid_variant");
     rulesetVersion = variant.ruleset_version;
+    if (variant.algorithm_params_json) {
+      try {
+        const params = JSON.parse(variant.algorithm_params_json) as unknown;
+        if (
+          isRecord(params) &&
+          isRecord(params.pipeline) &&
+          typeof params.pipeline.version === "string" &&
+          params.pipeline.version.trim() !== ""
+        ) {
+          pipelineVersion = params.pipeline.version.trim();
+        }
+      } catch {
+        pipelineVersion = null;
+      }
+    }
   }
 
   const now = deps.now ? deps.now() : new Date();
@@ -177,6 +196,7 @@ export async function confirmConclusion(
         decision: input.decision,
         variant_key: variantKey,
         ruleset_version: rulesetVersion,
+        ...(pipelineVersion ? { pipeline_version: pipelineVersion } : {}),
         reason: row.reason,
         config_version: experiment.config_version,
         human_confirmed: true,

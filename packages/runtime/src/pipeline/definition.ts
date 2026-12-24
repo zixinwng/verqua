@@ -251,6 +251,30 @@ export function validatePipelineDefinition(raw: unknown): PipelineDefinition {
     });
   }
   const budget = validateBudget(raw.budget, issues);
+  let ruleset_bindings: string[] | undefined;
+  if (raw.ruleset_bindings !== undefined) {
+    if (!Array.isArray(raw.ruleset_bindings)) {
+      issues.push("ruleset_bindings must be an array of non-empty strings");
+    } else {
+      const seenBindings = new Set<string>();
+      const normalizedBindings: string[] = [];
+      for (let i = 0; i < raw.ruleset_bindings.length; i += 1) {
+        const entry = raw.ruleset_bindings[i];
+        if (typeof entry !== "string" || entry.trim() === "") {
+          issues.push(`ruleset_bindings[${i}] must be a non-empty string`);
+          continue;
+        }
+        const trimmed = entry.trim();
+        if (seenBindings.has(trimmed)) {
+          issues.push(`duplicate ruleset_bindings entry: ${trimmed}`);
+          continue;
+        }
+        seenBindings.add(trimmed);
+        normalizedBindings.push(trimmed);
+      }
+      if (normalizedBindings.length > 0) ruleset_bindings = normalizedBindings;
+    }
+  }
   if (issues.length > 0) throw new PipelineDefinitionError(issues);
   return {
     schema_version: "1.0",
@@ -258,6 +282,7 @@ export function validatePipelineDefinition(raw: unknown): PipelineDefinition {
     pipeline_version: raw.pipeline_version as string,
     stages,
     ...(budget ? { budget } : {}),
+    ...(ruleset_bindings ? { ruleset_bindings } : {}),
   };
 }
 
@@ -285,6 +310,7 @@ export function clonePipelineDefinition(definition: PipelineDefinition): Pipelin
       ...(stage.config ? { config: { ...stage.config } } : {}),
     })),
     ...(definition.budget ? { budget: { ...definition.budget } } : {}),
+    ...(definition.ruleset_bindings ? { ruleset_bindings: [...definition.ruleset_bindings] } : {}),
   };
 }
 
@@ -332,6 +358,7 @@ export function resolvePipelineForAssignment(
   profiles: Record<string, PipelineDefinition>,
   defaultProfileId: string,
   algorithmParams: unknown,
+  experimentVersions?: Record<string, PipelineDefinition> | null,
 ): PipelineResolution {
   const warnings: PipelineResolutionWarning[] = [];
   const defaultProfile =
@@ -346,7 +373,34 @@ export function resolvePipelineForAssignment(
     isRecord(algorithmParams) && isRecord(algorithmParams.pipeline)
       ? algorithmParams.pipeline
       : null;
-  if (rawPipeline?.profile !== undefined) {
+  const requestedProfile =
+    typeof rawPipeline?.profile === "string" && rawPipeline.profile.trim() !== ""
+      ? rawPipeline.profile.trim()
+      : undefined;
+  const requestedVersion =
+    typeof rawPipeline?.version === "string" && rawPipeline.version.trim() !== ""
+      ? rawPipeline.version.trim()
+      : undefined;
+
+  if (requestedVersion !== undefined) {
+    const fromExp = experimentVersions?.[requestedVersion];
+    const fromProfiles = Object.values(profiles).find(
+      (entry) => entry.pipeline_version === requestedVersion,
+    );
+    const candidate = fromExp ?? fromProfiles;
+    const profileMatches =
+      candidate !== undefined &&
+      (requestedProfile === undefined || candidate.pipeline_id === requestedProfile);
+    if (candidate && profileMatches) {
+      selected = candidate;
+      selectedId = candidate.pipeline_id;
+    } else {
+      warnings.push({
+        code: "PIPELINE_PROFILE_UNKNOWN",
+        message: `unknown pipeline version: ${requestedVersion}; using ${selectedId}`,
+      });
+    }
+  } else if (rawPipeline?.profile !== undefined) {
     const requested = rawPipeline.profile;
     if (typeof requested === "string" && profiles[requested]) {
       selected = profiles[requested];

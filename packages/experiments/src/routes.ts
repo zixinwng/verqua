@@ -38,6 +38,11 @@ export interface ExperimentRoutesDeps {
   now?: () => Date;
   bus?: DomainEventBus;
   llmClient?: LlmClient | null;
+  validateVariantBindings?: (input: {
+    tenantId: string;
+    projectId: string;
+    variants: ExperimentVariantInput[];
+  }) => Promise<void>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -213,6 +218,16 @@ export function createExperimentRoutes(
           : [],
         ...(deps.now ? { now: deps.now() } : {}),
       };
+      if (deps.validateVariantBindings && input.variants.length > 0) {
+        const project = await resolveTenantProject(deps.db, tenant.id, input.projectId);
+        if (project) {
+          await deps.validateVariantBindings({
+            tenantId: tenant.id,
+            projectId: project.id,
+            variants: input.variants,
+          });
+        }
+      }
       const detail = await createExperiment(deps.db, input);
       return c.json(detail, 201);
     } catch (error) {
