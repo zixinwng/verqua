@@ -49,10 +49,12 @@ import type {
   LoginResponse,
   MeResponse,
   OutboundWebhook,
+  EligibleOptionsResponse,
   PipelineCatalogResponse,
   PipelineDefinition,
   PipelineOverviewResponse,
   PipelineProfile,
+  PipelineRulesetBinding,
   PipelineStageDefinition,
   PipelineVersion,
   RuleBlocklistEnvelope,
@@ -1108,6 +1110,7 @@ export const rulesApi = {
     description?: string | null;
     stages?: PipelineStageDefinition[];
     budget?: PipelineDefinition["budget"];
+    ruleset_ids?: string[];
   }) {
     return apiRequest<PipelineProfile>("/api/rules/pipeline/profiles", {
       method: "POST",
@@ -1121,6 +1124,7 @@ export const rulesApi = {
       description?: string | null;
       stages?: PipelineStageDefinition[];
       budget?: PipelineDefinition["budget"] | null;
+      ruleset_ids?: string[];
     },
   ) {
     return apiRequest<PipelineProfile>(
@@ -1134,11 +1138,69 @@ export const rulesApi = {
       { method: "DELETE" },
     );
   },
-  publishPipelineProfile(profileId: string) {
+  async getPipelineRulesets(profileId: string) {
+    return unwrapItems<PipelineRulesetBinding>(
+      await apiRequest(`/api/rules/pipeline/profiles/${seg(profileId)}/rulesets`),
+    );
+  },
+  async setPipelineRulesets(profileId: string, rulesetIds: string[]) {
+    return unwrapItems<PipelineRulesetBinding>(
+      await apiRequest(`/api/rules/pipeline/profiles/${seg(profileId)}/rulesets`, {
+        method: "PUT",
+        body: { ruleset_ids: rulesetIds },
+      }),
+    );
+  },
+  createPipelineRelease(profileId: string) {
     return apiRequest<{ profile: PipelineProfile; version: PipelineVersion }>(
-      `/api/rules/pipeline/profiles/${seg(profileId)}/publish`,
+      `/api/rules/pipeline/profiles/${seg(profileId)}/releases`,
       { method: "POST" },
     );
+  },
+  async listPipelineReleases(
+    query: { project_id?: string; profile_id?: string; status?: string } = {},
+  ) {
+    return unwrapItems<PipelineVersion>(
+      await apiRequest("/api/rules/pipeline/releases", { query }),
+    );
+  },
+  submitPipelineApproval(version: string) {
+    return apiRequest<{ version: PipelineVersion }>(
+      `/api/rules/pipeline/versions/${seg(version)}/submit-approval`,
+      { method: "POST" },
+    );
+  },
+  approvePipelineVersion(version: string, comment?: string) {
+    return apiRequest<{ version: PipelineVersion; event_id?: string }>(
+      `/api/rules/pipeline/versions/${seg(version)}/approve`,
+      { method: "POST", body: { comment } },
+    );
+  },
+  rejectPipelineVersion(version: string, comment?: string) {
+    return apiRequest<{ version: PipelineVersion }>(
+      `/api/rules/pipeline/versions/${seg(version)}/reject`,
+      { method: "POST", body: { comment } },
+    );
+  },
+  activatePipelineVersionByVersion(version: string) {
+    return apiRequest<{ profile: PipelineProfile; version: PipelineVersion }>(
+      `/api/rules/pipeline/versions/${seg(version)}/activate`,
+      { method: "POST" },
+    );
+  },
+  rollbackPipelineVersion(version: string, reason?: string) {
+    return apiRequest<{
+      profile: PipelineProfile;
+      version: PipelineVersion;
+      reverted_to: string | null;
+      event_id?: string;
+    }>(`/api/rules/pipeline/versions/${seg(version)}/rollback`, {
+      method: "POST",
+      body: { reason },
+    });
+  },
+  getEligibleOptions(query: { project_id?: string } = {}) {
+    return apiRequest<EligibleOptionsResponse>("/api/rules/eligible-options", { query });
   },
   async listPipelineVersions(profileId: string) {
     return unwrapItems<PipelineVersion>(
@@ -1153,6 +1215,9 @@ export const rulesApi = {
   },
   async listRulesets(query: { project_id?: string } = {}) {
     return unwrapItems<RuleSet>(await apiRequest("/api/rules/rulesets", { query }));
+  },
+  getRuleset(rulesetId: string) {
+    return apiRequest<RuleSet>(`/api/rules/rulesets/${seg(rulesetId)}`);
   },
   createRuleset(body: { project_id?: string; name: string; slug?: string }) {
     return apiRequest<RuleSet>("/api/rules/rulesets", { method: "POST", body });
@@ -1270,6 +1335,10 @@ export const rulesApi = {
     rules?: RuleInputBody[];
     ruleset_id?: string;
     rulesetId?: string;
+    ruleset_ids?: string[];
+    pipeline_profile_id?: string;
+    pipeline_mode?: "draft" | "active";
+    pipeline_version?: string;
     top_k?: number;
   }) {
     return apiRequest<SandboxPreviewResult>("/api/rules/sandbox/preview", {

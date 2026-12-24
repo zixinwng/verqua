@@ -124,10 +124,6 @@ export async function buildPipelineOverview(
   const versionsByProfile = new Map<string, PipelineVersionView[]>();
   await Promise.all(
     profiles.map(async (profile) => {
-      if (!profile.active_version) {
-        versionsByProfile.set(profile.id, []);
-        return;
-      }
       versionsByProfile.set(
         profile.id,
         await listPipelineVersions(runtime, tenantId, profile.id),
@@ -138,9 +134,20 @@ export async function buildPipelineOverview(
     profiles.map((profile) => [profile.slug, profile]),
   );
   const delivered: Record<string, PipelineDefinition> = {};
+  const experimentVersions: Record<string, PipelineDefinition> = {};
+  const pendingCountByProfile = new Map<string, number>();
   for (const profile of profiles) {
-    if (!profile.active_version) continue;
     const versions = versionsByProfile.get(profile.id) ?? [];
+    pendingCountByProfile.set(
+      profile.id,
+      versions.filter((v) => v.status === "pending_approval" || v.status === "draft").length,
+    );
+    for (const version of versions) {
+      if (version.status === "published_experiment") {
+        experimentVersions[version.pipeline_version] = version.definition;
+      }
+    }
+    if (!profile.active_version) continue;
     const active = versions.find(
       (version) => version.pipeline_version === profile.active_version,
     );
@@ -150,6 +157,13 @@ export async function buildPipelineOverview(
     default: DEFAULT_PIPELINE,
     ...delivered,
   };
+  const rulesetById = new Map(rulesets.map((rs) => [rs.id, rs]));
+  const rulesetByVersion = new Map<string, { id: string; name: string }>();
+  for (const rs of rulesets) {
+    if (rs.active_ruleset_version) {
+      rulesetByVersion.set(rs.active_ruleset_version, { id: rs.id, name: rs.name });
+    }
+  }
 
   const rulesByVersion = new Map<string, PipelineOverviewRuleSummary[]>();
   async function loadRulesForVersion(version: string): Promise<PipelineOverviewRuleSummary[]> {
@@ -158,6 +172,7 @@ export async function buildPipelineOverview(
     let rules: PipelineOverviewRuleSummary[] = [];
     try {
       const release = await rulesService.getRelease(tenantId, version);
+      rulesetByVersion.set(version, { id: release.ruleset_id, name: rulesetById.get(release.ruleset_id)?.name ?? release.ruleset_slug });
       const payload = release.compiled_payload;
       if (isRecord(payload) && Array.isArray(payload.rules)) {
         rules = payload.rules
@@ -196,27 +211,36 @@ export async function buildPipelineOverview(
   function branchPipeline(
     algorithmParams: unknown,
   ): {
+    pipeline_profile_id: string | null;
     pipeline_profile: string;
     pipeline_version: string;
     pipeline_name: string;
     pipeline_origin: "system_preset" | "control_plane";
     requested_profile: string | null;
     fallback_reason: string | null;
+    bound_versions: string[];
   } {
     const resolution = resolvePipelineForAssignment(
       baseProfiles,
       "default",
       algorithmParams,
+      experimentVersions,
     );
     const requested = requestedProfileOf(algorithmParams);
     const profile = profileBySlug.get(resolution.profile_id);
     const isControlDefault =
-      resolution.profile_id === "default" && !Object.prototype.hasOwnProperty.call(delivered, "default");
+      resolution.profile_id === "default" &&
+      !Object.prototype.hasOwnProperty.call(delivered, "default") &&
+      !Object.prototype.hasOwnProperty.call(experimentVersions, resolution.effective_version);
     const fallbackReason =
       requested && requested !== resolution.profile_id
         ? `requested profile "${requested}" is not active; runtime falls back to "${resolution.profile_id}"`
         : null;
+    const boundVersions = (resolution.definition.ruleset_bindings ?? [])
+      .map((rsId) => rulesetById.get(rsId)?.active_ruleset_version ?? null)
+      .filter((v): v is string => Boolean(v));
     return {
+      pipeline_profile_id: profile?.id ?? null,
       pipeline_profile: resolution.profile_id,
       pipeline_version: resolution.effective_version,
       pipeline_name:
@@ -225,6 +249,7 @@ export async function buildPipelineOverview(
       pipeline_origin: isControlDefault ? "system_preset" : "control_plane",
       requested_profile: requested,
       fallback_reason: fallbackReason,
+      bound_versions: boundVersions,
     };
   }
 
@@ -264,13 +289,20 @@ export async function buildPipelineOverview(
         const end = clampBucket(variant.sub_end);
         if (end <= start) continue;
         const sharePct = round2((end - start) / 100);
-        const pipeline = branchPipeline(variant.algorithm_params);
+        const { bound_versions, ...pipelineInfo } = branchPipeline(variant.algorithm_params);
         const variantRuleset =
           typeof variant.ruleset_version === "string" &&
           variant.ruleset_version.trim() !== ""
             ? variant.ruleset_version
             : null;
-        const rulesetVersion = variantRuleset ?? activeRulesetVersion;
+        const rulesetVersions = variantRuleset
+          ? [...new Set([variantRuleset, ...bound_versions])]
+          : bound_versions.length > 0
+            ? bound_versions
+            : activeRulesetVersion
+              ? [activeRulesetVersion]
+              : [];
+        const rulesetVersion = variantRuleset ?? (bound_versions[0] ?? activeRulesetVersion);
         branches.push({
           branch_id: `exp:${experiment.id}:${variant.variant_key}`,
           layer_id: layer.id,
@@ -283,13 +315,17 @@ export async function buildPipelineOverview(
           variant_name: variant.name,
           is_control: Boolean(variant.is_control),
           share_pct: sharePct,
-          ...pipeline,
+          ...pipelineInfo,
+          ruleset_id: null,
           ruleset_version: rulesetVersion,
+          ruleset_versions: rulesetVersions,
           ruleset_source: variantRuleset
             ? "variant"
-            : activeRulesetVersion
-              ? "active_ruleset"
-              : "none",
+            : bound_versions.length > 0
+              ? "bound_rulesets"
+              : activeRulesetVersion
+                ? "active_ruleset"
+                : "none",
           ruleset_rule_count: 0,
         });
       }
@@ -297,7 +333,13 @@ export async function buildPipelineOverview(
 
     const residualPct = round2(Math.max(0, 100 - unionCoveredPct(intervals)));
     if (residualPct > 0.0001 || branches.length === 0) {
-      const pipeline = branchPipeline(null);
+      const { bound_versions, ...pipelineInfo } = branchPipeline(null);
+      const rulesetVersions =
+        bound_versions.length > 0
+          ? bound_versions
+          : activeRulesetVersion
+            ? [activeRulesetVersion]
+            : [];
       branches.push({
         branch_id: `default:${layer.id}`,
         layer_id: layer.id,
@@ -310,9 +352,16 @@ export async function buildPipelineOverview(
         variant_name: null,
         is_control: null,
         share_pct: branches.length === 0 ? 100 : residualPct,
-        ...pipeline,
-        ruleset_version: activeRulesetVersion,
-        ruleset_source: activeRulesetVersion ? "active_ruleset" : "none",
+        ...pipelineInfo,
+        ruleset_id: null,
+        ruleset_version: bound_versions[0] ?? activeRulesetVersion,
+        ruleset_versions: rulesetVersions,
+        ruleset_source:
+          bound_versions.length > 0
+            ? "bound_rulesets"
+            : activeRulesetVersion
+              ? "active_ruleset"
+              : "none",
         ruleset_rule_count: 0,
       });
     }
@@ -326,14 +375,26 @@ export async function buildPipelineOverview(
   const branches = overviewLayers.flatMap((layer) => layer.branches);
   const usedVersions = new Set<string>();
   for (const branch of branches) {
-    if (!branch.ruleset_version) continue;
-    usedVersions.add(branch.ruleset_version);
+    for (const v of branch.ruleset_versions ?? []) {
+      usedVersions.add(v);
+    }
+    if (branch.ruleset_version) usedVersions.add(branch.ruleset_version);
   }
   await Promise.all([...usedVersions].map((version) => loadRulesForVersion(version)));
   for (const branch of branches) {
-    branch.ruleset_rule_count = branch.ruleset_version
-      ? (rulesByVersion.get(branch.ruleset_version)?.length ?? 0)
-      : 0;
+    if (branch.ruleset_version) {
+      branch.ruleset_id = rulesetByVersion.get(branch.ruleset_version)?.id ?? null;
+    }
+    const versions =
+      branch.ruleset_versions && branch.ruleset_versions.length > 0
+        ? branch.ruleset_versions
+        : branch.ruleset_version
+          ? [branch.ruleset_version]
+          : [];
+    branch.ruleset_rule_count = versions.reduce(
+      (sum, v) => sum + (rulesByVersion.get(v)?.length ?? 0),
+      0,
+    );
   }
 
   const hookForType = RULE_HOOK_FOR_TYPE as Record<string, string>;
@@ -353,6 +414,7 @@ export async function buildPipelineOverview(
   pipelineEntries.set("default", {
     definition: defaultDefinition,
     meta: {
+      profile_id: defaultProfile?.id ?? null,
       slug: "default",
       name: defaultProfile?.name ?? "Default pipeline",
       origin: delivered.default ? "control_plane" : "system_preset",
@@ -361,6 +423,14 @@ export async function buildPipelineOverview(
       pipeline_version: defaultDefinition.pipeline_version,
       active_version: defaultProfile?.active_version ?? null,
       draft_version: defaultProfile?.draft_version ?? null,
+      bound_rulesets: (defaultProfile?.ruleset_bindings ?? []).map((b) => ({
+        ruleset_id: b.ruleset_id,
+        ruleset_slug: b.ruleset_slug,
+        ruleset_name: b.ruleset_name,
+        active_ruleset_version: b.active_ruleset_version,
+        priority_order: b.priority_order,
+      })),
+      pending_versions_count: defaultProfile ? (pendingCountByProfile.get(defaultProfile.id) ?? 0) : 0,
     },
   });
   for (const profile of profiles) {
@@ -370,6 +440,7 @@ export async function buildPipelineOverview(
     pipelineEntries.set(profile.slug, {
       definition,
       meta: {
+        profile_id: profile.id,
         slug: profile.slug,
         name: profile.name,
         origin: active ? "control_plane" : "draft_only",
@@ -378,6 +449,14 @@ export async function buildPipelineOverview(
         pipeline_version: definition.pipeline_version,
         active_version: profile.active_version,
         draft_version: profile.draft_version,
+        bound_rulesets: profile.ruleset_bindings.map((b) => ({
+          ruleset_id: b.ruleset_id,
+          ruleset_slug: b.ruleset_slug,
+          ruleset_name: b.ruleset_name,
+          active_ruleset_version: b.active_ruleset_version,
+          priority_order: b.priority_order,
+        })),
+        pending_versions_count: pendingCountByProfile.get(profile.id) ?? 0,
       },
     });
   }
@@ -390,9 +469,9 @@ export async function buildPipelineOverview(
     refs.count += 1;
     refs.share += branch.share_pct;
     referencesByPipeline.set(slug, refs);
-    if (branch.ruleset_version) {
+    for (const v of branch.ruleset_versions ?? (branch.ruleset_version ? [branch.ruleset_version] : [])) {
       const set = versionsByPipeline.get(slug) ?? new Set<string>();
-      set.add(branch.ruleset_version);
+      set.add(v);
       versionsByPipeline.set(slug, set);
     }
   }
@@ -417,7 +496,13 @@ export async function buildPipelineOverview(
             (rule) => hookForType[rule.type] === stage.hook,
           );
           if (matched.length > 0) {
-            rules.push({ ruleset_version: version, rules: matched });
+            const rsMeta = rulesetByVersion.get(version);
+            rules.push({
+              ruleset_id: rsMeta?.id ?? null,
+              ruleset_name: rsMeta?.name ?? null,
+              ruleset_version: version,
+              rules: matched,
+            });
           }
         }
       }

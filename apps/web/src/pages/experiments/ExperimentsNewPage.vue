@@ -6,6 +6,8 @@ import { useRoute, useRouter } from "vue-router";
 import {
   experimentsApi,
   platformApi,
+  rulesApi,
+  type EligibleOptionsResponse,
   type ExperimentLayer,
   type ExperimentPlanResult,
   type QuerySet,
@@ -67,13 +69,23 @@ function buildVariantAlgorithmParams(
     value = { ...parsed };
   }
   const structured =
-    variant.pipelineProfile.trim() !== "" || variant.pipelineTunables.length > 0;
+    String(variant.pipelineProfile ?? "").trim() !== "" || variant.pipelineTunables.length > 0;
   if (!structured) {
     return { ok: true, value: Object.keys(value).length > 0 ? value : null };
   }
   const existingPipeline = isPlainRecord(value.pipeline) ? { ...value.pipeline } : {};
   const pipeline: Record<string, unknown> = { ...existingPipeline };
-  if (variant.pipelineProfile.trim()) pipeline.profile = variant.pipelineProfile.trim();
+  if (String(variant.pipelineProfile ?? "").trim()) {
+    const rawSelection = String(variant.pipelineProfile ?? "").trim();
+    const sep = rawSelection.indexOf("::");
+    if (sep >= 0) {
+      pipeline.profile = rawSelection.slice(0, sep);
+      pipeline.version = rawSelection.slice(sep + 2);
+    } else {
+      pipeline.profile = rawSelection;
+      delete pipeline.version;
+    }
+  }
   if (variant.pipelineTunables.length > 0) {
     const tunables: Record<string, Record<string, unknown>> = {};
     if (isPlainRecord(existingPipeline.tunables)) {
@@ -185,6 +197,65 @@ const createError = ref("");
 const querySets = ref<QuerySet[]>([]);
 const selectedQuerySetId = ref("");
 const querySetImporting = ref(false);
+const eligibleOptions = ref<EligibleOptionsResponse>({ pipelines: [], rulesets: [] });
+const routePipelineProfile =
+  typeof route.query.pipeline_profile === "string" ? route.query.pipeline_profile : "";
+const routePipelineVersion =
+  typeof route.query.pipeline_version === "string" ? route.query.pipeline_version : "";
+
+const eligiblePipelineOptions = computed(() => {
+  const options = eligibleOptions.value.pipelines.map((entry) => ({
+    value: entry.is_system_preset ? entry.slug : `${entry.slug}::${entry.version}`,
+    label: entry.is_system_preset
+      ? t("rules.ia.expPipelineOptionPreset", { name: entry.name, slug: entry.slug })
+      : t("rules.ia.expPipelineOptionVersion", {
+          name: entry.name,
+          version: entry.version,
+          status:
+            entry.status === "active"
+              ? t("rules.ia.expPipelineStatusActive")
+              : t("rules.ia.expPipelineStatusExperiment"),
+        }),
+  }));
+  if (!options.some((o) => o.value === "default" || o.value.startsWith("default::"))) {
+    options.unshift({ value: "default", label: t("rules.ia.systemDefaultPresetOption") });
+  }
+  if (routePipelineProfile && routePipelineVersion) {
+    const pre = `${routePipelineProfile}::${routePipelineVersion}`;
+    if (!options.some((o) => o.value === pre)) {
+      options.push({ value: pre, label: `${routePipelineProfile} (${routePipelineVersion})` });
+    }
+  }
+  return options;
+});
+
+const eligibleRulesetOptions = computed(() => {
+  const options = eligibleOptions.value.rulesets.map((entry) => ({
+    value: entry.ruleset_version,
+    label: t("rules.ia.expRulesetOption", {
+      name: entry.ruleset_name,
+      version: entry.ruleset_version,
+      status:
+        entry.status === "active"
+          ? t("rules.ia.expPipelineStatusActive")
+          : t("rules.ia.expPipelineStatusExperiment"),
+    }),
+  }));
+  if (routeRulesetVersion && !options.some((o) => o.value === routeRulesetVersion)) {
+    options.push({ value: routeRulesetVersion, label: routeRulesetVersion });
+  }
+  return options;
+});
+
+async function loadEligibleOptions() {
+  try {
+    eligibleOptions.value = await rulesApi.getEligibleOptions(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    );
+  } catch {
+    eligibleOptions.value = { pipelines: [], rulesets: [] };
+  }
+}
 
 const parsedQuerySet = computed<{ ok: boolean; value: unknown }>(() => {
   const raw = querySetText.value.trim();
@@ -491,6 +562,7 @@ watch(
     selectedQuerySetId.value = "";
     void layersState.run();
     void loadQuerySets();
+    void loadEligibleOptions();
   },
 );
 
@@ -498,6 +570,10 @@ onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
   void layersState.run();
   void loadQuerySets();
+  void loadEligibleOptions();
+  if (routePipelineProfile && routePipelineVersion && variants.value[1]) {
+    variants.value[1].pipelineProfile = `${routePipelineProfile}::${routePipelineVersion}`;
+  }
 });
 </script>
 
@@ -779,11 +855,20 @@ onMounted(async () => {
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("experiments.new.variantRulesetLabel") }}</span>
-              <input
+              <select
                 v-model="variant.ruleset_version"
-                class="sl-input"
+                class="sl-select"
                 :data-test="`experiment-variant-ruleset-${index}`"
-              />
+              >
+                <option value="">{{ t("rules.ia.expFollowBoundRuleset") }}</option>
+                <option
+                  v-for="opt in eligibleRulesetOptions"
+                  :key="opt.value"
+                  :value="opt.value"
+                >
+                  {{ opt.label }}
+                </option>
+              </select>
             </label>
             <label class="sl-inline">
               <input
@@ -824,13 +909,21 @@ onMounted(async () => {
             </div>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("experiments.new.pipelineProfileLabel") }}</span>
-              <input
+              <select
                 v-model="variant.pipelineProfile"
-                class="sl-input"
-                :placeholder="t('experiments.new.pipelineProfilePlaceholder')"
+                class="sl-select"
                 :data-test="`experiment-variant-pipeline-profile-${index}`"
-              />
-              <span class="sl-field__hint">{{ t("experiments.new.pipelineProfileHint") }}</span>
+              >
+                <option value="">{{ t("rules.ia.expDefaultPipelineOption") }}</option>
+                <option
+                  v-for="opt in eligiblePipelineOptions"
+                  :key="opt.value"
+                  :value="opt.value"
+                >
+                  {{ opt.label }}
+                </option>
+              </select>
+              <span class="sl-field__hint">{{ t("rules.ia.expEligibleHint") }}</span>
             </label>
             <p v-if="variant.pipelineTunables.length === 0" class="sl-field__hint">
               {{ t("experiments.new.pipelineTunablesEmpty") }}

@@ -232,6 +232,14 @@ export const rulePipelineVersions = pgTable(
     seq: integer("seq").notNull(),
     definitionJson: text("definition_json").notNull(),
     status: text("status").notNull(),
+    approvalRequestedBy: text("approval_requested_by"),
+    approvedBy: text("approved_by"),
+    approvalComment: text("approval_comment"),
+    requestedAt: text("requested_at"),
+    decidedAt: text("decided_at"),
+    publishedAt: text("published_at"),
+    rolledBackAt: text("rolled_back_at"),
+    linkedExperimentId: text("linked_experiment_id"),
     createdBy: text("created_by"),
     createdAt: text("created_at").notNull(),
     activatedAt: text("activated_at"),
@@ -247,5 +255,34 @@ export const rulePipelineVersions = pgTable(
       t.seq,
     ),
     index("rule_pipeline_versions_tenant_project_idx").on(t.tenantId, t.projectId),
+  ],
+);
+
+export const rulePipelineRulesetBindings = pgTable(
+  "rule_pipeline_ruleset_bindings",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    profileId: text("profile_id").notNull(),
+    rulesetId: text("ruleset_id").notNull(),
+    priorityOrder: integer("priority_order").notNull().default(0),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("rule_pipeline_ruleset_bindings_tenant_profile_ruleset_unique").on(
+      t.tenantId,
+      t.profileId,
+      t.rulesetId,
+    ),
+    index("rule_pipeline_ruleset_bindings_tenant_profile_order_idx").on(
+      t.tenantId,
+      t.profileId,
+      t.priorityOrder,
+    ),
+    index("rule_pipeline_ruleset_bindings_tenant_ruleset_idx").on(
+      t.tenantId,
+      t.rulesetId,
+    ),
   ],
 );

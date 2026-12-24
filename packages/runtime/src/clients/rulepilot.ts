@@ -41,10 +41,16 @@ export interface GetRulesetOptions {
 export interface RulePilotClient {
   getRuleset(version: string, options?: GetRulesetOptions): Promise<CompiledRuleset>;
   getActiveRulesetVersion(forceRefresh?: boolean): Promise<string | null>;
+  getActiveRulesetVersionFor(
+    selector: { rulesetId?: string; rulesetSlug?: string },
+    forceRefresh?: boolean,
+  ): Promise<string | null>;
   getBlocklist(): Promise<CompiledBlocklist | null>;
   invalidateBlocklist(): Promise<CompiledBlocklist | null>;
   getActivePipelines(forceRefresh?: boolean): Promise<Record<string, PipelineDefinition> | null>;
+  getExperimentPipelines(forceRefresh?: boolean): Promise<Record<string, PipelineDefinition> | null>;
   getCachedPipelines(): Record<string, PipelineDefinition> | null;
+  getCachedExperimentPipelines(): Record<string, PipelineDefinition> | null;
   getCachedActiveRulesetVersion(): string | null;
   getCachedRuleset(version: string): CompiledRuleset | null;
   getCachedBlocklist(): CompiledBlocklist | null;
@@ -61,9 +67,14 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   const defaultRulesetSlug = options.defaultRulesetSlug;
   const projectId = options.projectId;
   let pipelineProfiles: Record<string, PipelineDefinition> | null = null;
+  let pipelineExperimentVersions: Record<string, PipelineDefinition> | null = null;
   let pipelineEtag: string | null = null;
   let pipelineExpiresAt = 0;
   let pipelineInFlight: Promise<Record<string, PipelineDefinition> | null> | null = null;
+  const activePointerBySelector = new Map<
+    string,
+    { version: string; etag: string | null; expiresAt: number }
+  >();
   const blocklistPollMs = options.blocklistPollMs ?? 5_000;
   const activeTtlMs = options.activeTtlMs ?? 60_000;
   const rulesetCacheSize = Math.max(1, options.rulesetCacheSize ?? 32);
@@ -258,6 +269,65 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     return blocklistInFlight;
   }
 
+  async function getActiveRulesetVersionFor(
+    selector: { rulesetId?: string; rulesetSlug?: string },
+    forceRefresh = false,
+  ): Promise<string | null> {
+    const queryKey = selector.rulesetId
+      ? `ruleset_id=${encodeURIComponent(selector.rulesetId)}`
+      : selector.rulesetSlug
+        ? `ruleset_slug=${encodeURIComponent(selector.rulesetSlug)}`
+        : "ruleset_id=rs_main";
+    const cached = activePointerBySelector.get(queryKey) ?? null;
+    if (!forceRefresh && cached && now() < cached.expiresAt) {
+      return cached.version;
+    }
+    try {
+      const headers: Record<string, string> = { ...authHeaders };
+      if (cached?.etag) headers["if-none-match"] = cached.etag;
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        `${joinUrl(baseUrl, `${apiBasePath}/rulesets/active`)}?${queryKey}`,
+        { method: "GET", headers },
+        requestTimeoutMs,
+      );
+      if (response.status === 304 && cached) {
+        cached.expiresAt = now() + activeTtlMs;
+        return cached.version;
+      }
+      if (!response.ok) {
+        throw new SearchError("RULESET_POINTER_UNAVAILABLE", `active pointer ${response.status}`, {
+          status: response.status,
+          retryable: response.status >= 500,
+        });
+      }
+      const parsed = await readJson(response, "RULESET_INVALID");
+      if (
+        typeof parsed !== "object" ||
+        parsed === null ||
+        typeof (parsed as { ruleset_version?: unknown }).ruleset_version !== "string"
+      ) {
+        throw new SearchError("RULESET_INVALID", "active pointer missing ruleset_version");
+      }
+      const version = (parsed as { ruleset_version: string }).ruleset_version;
+      if (!isValidRulesetVersion(version)) {
+        throw new SearchError("RULESET_INVALID", `active pointer invalid version: ${version}`);
+      }
+      const next = {
+        version,
+        etag: response.headers.get("etag"),
+        expiresAt: now() + activeTtlMs,
+      };
+      activePointerBySelector.set(queryKey, next);
+      return version;
+    } catch (error) {
+      logger?.warn?.("rulepilot.active_pointer_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return cached?.version ?? null;
+    }
+  }
+
   async function fetchActivePipelines(): Promise<Record<string, PipelineDefinition> | null> {
     try {
       const headers: Record<string, string> = { ...authHeaders };
@@ -302,7 +372,23 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
           });
         }
       }
+      const nextExp: Record<string, PipelineDefinition> = {};
+      const rawExp = (parsed as { experiment_versions?: unknown }).experiment_versions;
+      if (rawExp && typeof rawExp === "object" && !Array.isArray(rawExp)) {
+        for (const [key, raw] of Object.entries(rawExp as Record<string, unknown>)) {
+          try {
+            const definition = validatePipelineDefinition(raw);
+            nextExp[key] = definition;
+          } catch (error) {
+            logger?.warn?.("rulepilot.pipeline_experiment_version_invalid", {
+              version: key,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      }
       pipelineProfiles = next;
+      pipelineExperimentVersions = nextExp;
       pipelineEtag = response.headers.get("etag");
       pipelineExpiresAt = now() + activeTtlMs;
       return next;
@@ -328,6 +414,13 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     return pipelineInFlight;
   }
 
+  async function getExperimentPipelines(
+    forceRefresh = false,
+  ): Promise<Record<string, PipelineDefinition> | null> {
+    await getActivePipelines(forceRefresh);
+    return pipelineExperimentVersions;
+  }
+
   function start(): void {
     if (stopped || blocklistPollMs <= 0) return;
     void getBlocklist();
@@ -350,10 +443,13 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   return {
     getRuleset,
     getActiveRulesetVersion,
+    getActiveRulesetVersionFor,
     getBlocklist,
     invalidateBlocklist,
     getActivePipelines,
+    getExperimentPipelines,
     getCachedPipelines: () => pipelineProfiles,
+    getCachedExperimentPipelines: () => pipelineExperimentVersions,
     getCachedActiveRulesetVersion: () => activePointer?.version ?? null,
     getCachedRuleset: (version) => rulesetCache.get(version)?.ruleset ?? null,
     getCachedBlocklist: () => blocklist,

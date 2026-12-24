@@ -10,19 +10,29 @@ import { type RulesRouteDeps, RulesService } from "./service.js";
 import { isRecord, rowToRuleSource, type RuleItemRow } from "./model.js";
 import { loadRulesetItemRows } from "./rulesets.js";
 import type { RuleSource } from "./rules/compiler.js";
-import type { SandboxPreviewInput } from "./sandbox.js";
+import type { AppliedRulesetInfo, SandboxPreviewInput } from "./sandbox.js";
 import { buildPipelineCatalog } from "./pipeline-catalog.js";
 import {
   activatePipelineVersion,
+  approvePipelineVersion,
   createPipelineProfile,
+  createPipelineRelease,
   deletePipelineProfile,
   deliveryActivePipelineProfiles,
+  getEligibleOptions,
   getPipelineProfile,
+  getPipelineRulesets,
+  getPipelineVersionByVersion,
   listPipelineProfiles,
+  listPipelineReleases,
   listPipelineVersions,
-  publishPipelineProfile,
+  rejectPipelineVersion,
+  rollbackPipelineVersion,
+  setPipelineRulesets,
+  submitPipelineApproval,
   updatePipelineProfile,
 } from "./pipelines.js";
+import { DEFAULT_PIPELINE, validatePipelineDefinition, type PipelineDefinition } from "@verqua/runtime";
 import { parseRuleInput } from "./rules/schemas.js";
 import type { RuleSource as RuleSourceType } from "./rules/compiler.js";
 
@@ -158,12 +168,115 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     return c.json({ deleted: true });
   });
 
-  app.post("/pipeline/profiles/:id/publish", async (c) => {
+  app.post("/pipeline/profiles/:id/releases", async (c) => {
     return c.json(
-      await publishPipelineProfile(service.runtime, tenantIdOf(c), c.req.param("id"), {
-        created_by: actorIdOf(c),
-      }),
+      await createPipelineRelease(
+        service.runtime,
+        tenantIdOf(c),
+        c.req.param("id"),
+        actorIdOf(c),
+      ),
       201,
+    );
+  });
+
+  app.get("/pipeline/profiles/:id/rulesets", async (c) => {
+    const items = await getPipelineRulesets(service.runtime, tenantIdOf(c), c.req.param("id"));
+    return c.json({ items });
+  });
+
+  app.put("/pipeline/profiles/:id/rulesets", async (c) => {
+    const body = await readJson(c);
+    const items = await setPipelineRulesets(
+      service.runtime,
+      tenantIdOf(c),
+      c.req.param("id"),
+      body.ruleset_ids ?? [],
+    );
+    return c.json({ items });
+  });
+
+  app.get("/pipeline/releases", async (c) => {
+    const items = await listPipelineReleases(service.runtime, tenantIdOf(c), {
+      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
+      ...(c.req.query("profile_id") ? { profile_id: c.req.query("profile_id")! } : {}),
+      ...(statusList(c.req.query("status"))
+        ? { statuses: statusList(c.req.query("status"))! }
+        : {}),
+    });
+    return c.json({ items });
+  });
+
+  app.post("/pipeline/versions/:version/submit-approval", async (c) => {
+    return c.json(
+      await submitPipelineApproval(
+        service.runtime,
+        tenantIdOf(c),
+        c.req.param("version"),
+        actorIdOf(c),
+      ),
+    );
+  });
+
+  app.post("/pipeline/versions/:version/approve", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const comment =
+      body && typeof body === "object" && typeof (body as { comment?: unknown }).comment === "string"
+        ? (body as { comment: string }).comment
+        : undefined;
+    return c.json(
+      await approvePipelineVersion(
+        service.runtime,
+        tenantIdOf(c),
+        c.req.param("version"),
+        actorIdOf(c),
+        comment,
+      ),
+    );
+  });
+
+  app.post("/pipeline/versions/:version/reject", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const comment =
+      body && typeof body === "object" && typeof (body as { comment?: unknown }).comment === "string"
+        ? (body as { comment: string }).comment
+        : undefined;
+    return c.json(
+      await rejectPipelineVersion(
+        service.runtime,
+        tenantIdOf(c),
+        c.req.param("version"),
+        actorIdOf(c),
+        comment,
+      ),
+    );
+  });
+
+  app.post("/pipeline/versions/:version/activate", async (c) => {
+    return c.json(
+      await activatePipelineVersion(service.runtime, tenantIdOf(c), null, c.req.param("version")),
+    );
+  });
+
+  app.post("/pipeline/versions/:version/rollback", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const reason =
+      body && typeof body === "object" && typeof (body as { reason?: unknown }).reason === "string"
+        ? (body as { reason: string }).reason
+        : undefined;
+    return c.json(
+      await rollbackPipelineVersion(
+        service.runtime,
+        tenantIdOf(c),
+        c.req.param("version"),
+        reason,
+      ),
+    );
+  });
+
+  app.get("/eligible-options", async (c) => {
+    return c.json(
+      await getEligibleOptions(service.runtime, tenantIdOf(c), c.req.query("project_id") ?? null),
     );
   });
 
@@ -195,7 +308,10 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
       return c.body(null, 304);
     }
-    return c.json({ profiles: response.profiles });
+    return c.json({
+      profiles: response.profiles,
+      experiment_versions: response.experiment_versions,
+    });
   });
 
   app.get("/rulesets", async (c) => {
@@ -203,6 +319,10 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
     });
     return c.json({ items });
+  });
+
+  app.get("/rulesets/:id", async (c) => {
+    return c.json(await service.getRulesetDetail(tenantIdOf(c), c.req.param("id")));
   });
 
   app.post("/rulesets", async (c) => {
@@ -417,8 +537,67 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     const body = await readJson(c);
     const query = typeof body.query === "string" ? body.query : "";
     if (!query.trim()) throw new RulesError(422, "invalid_params", "query is required");
+
+    let selectedPipeline: PipelineDefinition | undefined;
+    let pipelineProjectId: string | undefined;
+    let pipelineBoundRulesetIds: string[] = [];
+
+    const pipelineVersionParam =
+      typeof body.pipeline_version === "string" && body.pipeline_version.trim() !== ""
+        ? body.pipeline_version.trim()
+        : undefined;
+    const pipelineProfileIdParam =
+      typeof body.pipeline_profile_id === "string" && body.pipeline_profile_id.trim() !== ""
+        ? body.pipeline_profile_id.trim()
+        : undefined;
+    const pipelineMode = body.pipeline_mode === "active" ? "active" : "draft";
+
+    if (pipelineVersionParam) {
+      if (pipelineVersionParam === DEFAULT_PIPELINE.pipeline_version && !pipelineProfileIdParam) {
+        selectedPipeline = DEFAULT_PIPELINE;
+      } else {
+        const versionRow = await getPipelineVersionByVersion(
+          service.runtime,
+          tenantIdOf(c),
+          pipelineVersionParam,
+        );
+        pipelineProjectId = versionRow.project_id;
+        selectedPipeline = validatePipelineDefinition(JSON.parse(versionRow.definition_json));
+        pipelineBoundRulesetIds = selectedPipeline.ruleset_bindings
+          ? [...selectedPipeline.ruleset_bindings]
+          : [];
+      }
+    } else if (pipelineProfileIdParam) {
+      const profile = await getPipelineProfile(
+        service.runtime,
+        tenantIdOf(c),
+        pipelineProfileIdParam,
+      );
+      pipelineProjectId = profile.project_id;
+      if (pipelineMode === "active" && profile.active_version) {
+        const versionRow = await getPipelineVersionByVersion(
+          service.runtime,
+          tenantIdOf(c),
+          profile.active_version,
+        );
+        selectedPipeline = validatePipelineDefinition(JSON.parse(versionRow.definition_json));
+        pipelineBoundRulesetIds = selectedPipeline.ruleset_bindings
+          ? [...selectedPipeline.ruleset_bindings]
+          : [];
+      } else {
+        selectedPipeline = profile.draft;
+        pipelineBoundRulesetIds = profile.ruleset_bindings.map((b) => b.ruleset_id);
+      }
+    }
+
     let rules: RuleSource[] | undefined;
     let rulesetProjectId: string | undefined;
+    const appliedRulesets: AppliedRulesetInfo[] = [];
+
+    const explicitRulesetIds = Array.isArray(body.ruleset_ids)
+      ? body.ruleset_ids.filter((id): id is string => typeof id === "string" && id.trim() !== "")
+      : undefined;
+
     if (Array.isArray(body.rules)) {
       rules = body.rules.map((entry, index) => {
         if (!isRecord(entry)) throw new RulesError(422, "invalid_params", "rule must be an object");
@@ -441,14 +620,85 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
         }
         return entry as unknown as RuleSourceType;
       });
-    } else if (typeof body.ruleset_id === "string") {
+    } else if (typeof body.ruleset_id === "string" && body.ruleset_id.trim() !== "") {
       const rulesetRow = await service.getRuleset(tenantIdOf(c), body.ruleset_id);
       rulesetProjectId = rulesetRow.project_id;
       const rows = await loadRulesetItemRows({ db: deps.db }, tenantIdOf(c), body.ruleset_id);
       rules = rows
         .filter((row: RuleItemRow) => Boolean(row.enabled))
         .map(rowToRuleSource);
+      appliedRulesets.push({
+        ruleset_id: rulesetRow.id,
+        ruleset_slug: rulesetRow.slug,
+        ruleset_version: rulesetRow.active_ruleset_version ?? `draft:${rulesetRow.slug}`,
+        binding_order: 0,
+      });
+    } else if (
+      (explicitRulesetIds && explicitRulesetIds.length > 0) ||
+      pipelineProfileIdParam ||
+      pipelineVersionParam
+    ) {
+      const idsToLoad =
+        explicitRulesetIds && explicitRulesetIds.length > 0
+          ? explicitRulesetIds
+          : pipelineBoundRulesetIds;
+      const merged: RuleSource[] = [];
+      for (let bindingOrder = 0; bindingOrder < idsToLoad.length; bindingOrder += 1) {
+        const rsId = idsToLoad[bindingOrder]!;
+        const rsRow = await service.getRuleset(tenantIdOf(c), rsId);
+        if (!rulesetProjectId) rulesetProjectId = rsRow.project_id;
+        else if (rulesetProjectId !== rsRow.project_id) {
+          throw new RulesError(
+            400,
+            "cross_project_operation_forbidden",
+            "All preview rulesets must belong to the same project",
+          );
+        }
+        if (rsRow.active_ruleset_version) {
+          const release = await service.getRelease(tenantIdOf(c), rsRow.active_ruleset_version);
+          const payload = release.compiled_payload as { rules?: Array<Record<string, unknown>> } | null;
+          if (payload && Array.isArray(payload.rules)) {
+            for (const rawRule of payload.rules) {
+              const match = isRecord(rawRule.match) ? rawRule.match : {};
+              merged.push({
+                id: String(rawRule.rule_id ?? rawRule.id ?? ""),
+                type: rawRule.type as RuleSourceType["type"],
+                match_mode: String(match.mode ?? "any") as RuleSourceType["match_mode"],
+                match_pattern: String(match.pattern ?? ""),
+                priority: Number(rawRule.priority ?? 0),
+                payload: (rawRule.payload ?? {}) as RuleSourceType["payload"],
+                starts_at: typeof rawRule.starts_at === "string" ? rawRule.starts_at : null,
+                expires_at: typeof rawRule.expires_at === "string" ? rawRule.expires_at : null,
+                enabled: true,
+                ...(isRecord(rawRule.conditions)
+                  ? { conditions: rawRule.conditions as Record<string, string[]> }
+                  : {}),
+              });
+            }
+          }
+          appliedRulesets.push({
+            ruleset_id: rsRow.id,
+            ruleset_slug: rsRow.slug,
+            ruleset_version: rsRow.active_ruleset_version,
+            binding_order: bindingOrder,
+          });
+        } else {
+          const rows = await loadRulesetItemRows({ db: deps.db }, tenantIdOf(c), rsId);
+          for (const row of rows.filter((entry: RuleItemRow) => Boolean(entry.enabled))) {
+            merged.push(rowToRuleSource(row));
+          }
+          appliedRulesets.push({
+            ruleset_id: rsRow.id,
+            ruleset_slug: rsRow.slug,
+            ruleset_version: `draft:${rsRow.slug}`,
+            binding_order: bindingOrder,
+          });
+        }
+      }
+      merged.sort((left, right) => right.priority - left.priority || left.id.localeCompare(right.id));
+      rules = merged;
     }
+
     if (!rules) {
       throw new RulesError(422, "invalid_params", "rules or ruleset_id is required");
     }
@@ -463,16 +713,25 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
         "ruleset belongs to a different project",
       );
     }
+    if (explicitProjectId && pipelineProjectId && explicitProjectId !== pipelineProjectId) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "pipeline belongs to a different project",
+      );
+    }
     const env =
       body.env === "primary" || body.env === "staging" ? body.env : undefined;
     const input: SandboxPreviewInput = {
       rules,
       query,
       tenant_id: tenantIdOf(c),
-      ...((explicitProjectId ?? rulesetProjectId)
-        ? { project_id: explicitProjectId ?? rulesetProjectId }
+      ...((explicitProjectId ?? rulesetProjectId ?? pipelineProjectId)
+        ? { project_id: explicitProjectId ?? rulesetProjectId ?? pipelineProjectId }
         : {}),
       ...(env ? { env } : {}),
+      ...(selectedPipeline ? { pipeline: selectedPipeline } : {}),
+      applied_rulesets: appliedRulesets,
       ...(typeof body.connector_id === "string" && body.connector_id.trim() !== ""
         ? { connector_id: body.connector_id.trim() }
         : {}),

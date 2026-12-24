@@ -235,6 +235,11 @@ describe("p2 governance web flows", () => {
           },
         };
       }
+      if (url === "/api/rules/rulesets/rs-1" && method === "GET") {
+        return {
+          body: { id: "rs-1", slug: "main", name: "主规则集", active_ruleset_version: null, next_seq: 1, rule_count: 2, referencing_pipelines: [], created_at: "2026-12-15T00:00:00.000Z", updated_at: "2026-12-15T00:00:00.000Z" },
+        };
+      }
       if (url === "/api/rules/rulesets/rs-1/rules" && method === "GET") {
         return {
           body: {
@@ -287,12 +292,18 @@ describe("p2 governance web flows", () => {
 
     await wrapper.find('[data-test="ruleset-diagnostics-button"]').trigger("click");
     await flushPromises();
-    const drawer = wrapper.find('[data-test="ruleset-diagnostics-drawer"]');
-    expect(drawer.exists()).toBe(true);
-    expect(drawer.text()).toContain("共发现 3 项问题");
-    expect(wrapper.find('[data-test="diagnostics-expired"]').text()).toContain("r-exp");
-    expect(wrapper.find('[data-test="diagnostics-shadowed"]').text()).toContain("rul-1");
-    expect(wrapper.find('[data-test="diagnostics-disabled"]').text()).toContain("r-off");
+    const foundDialog = wrapper.find('[data-test="ruleset-diagnostics-dialog"]');
+    const dialog = foundDialog.exists()
+      ? foundDialog.element
+      : document.body.querySelector('[data-test="ruleset-diagnostics-dialog"]');
+    expect(dialog).not.toBeNull();
+    const dialogText = dialog?.textContent ?? "";
+    expect(dialogText).toContain("总规则: 4");
+    expect(dialogText).toContain("r-exp");
+    expect(dialogText).toContain("rul-1");
+    expect(dialogText).toContain("r-off");
+    (dialog?.querySelector("button") as HTMLButtonElement | null)?.click();
+    await flushPromises();
 
     await wrapper.find('[data-test="ruleset-add-rule"]').trigger("click");
     await flushPromises();

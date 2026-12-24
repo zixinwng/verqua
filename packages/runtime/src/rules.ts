@@ -462,3 +462,62 @@ export function itemMatchesFields(
 export function isFallbackPayload(payload: RulePayload): payload is FallbackPayload {
   return "strategy" in payload && "min_results" in payload;
 }
+
+export interface BoundRulesetEntry {
+  binding_order: number;
+  ruleset: CompiledRuleset;
+}
+
+/**
+ * Deterministically merges multiple compiled rulesets into one envelope.
+ * Rules are deduplicated by `(source_ruleset_version, rule_id)` and ordered by
+ * `priority DESC, binding_order ASC, rule_id ASC`.
+ */
+export function mergeCompiledRulesets(
+  entries: readonly BoundRulesetEntry[],
+): CompiledRuleset | null {
+  if (entries.length === 0) return null;
+  const sortedEntries = [...entries].sort(
+    (left, right) =>
+      left.binding_order - right.binding_order ||
+      left.ruleset.ruleset_version.localeCompare(right.ruleset.ruleset_version),
+  );
+  const seen = new Set<string>();
+  const combined: Array<{ rule: CompiledRule; bindingOrder: number }> = [];
+  for (const entry of sortedEntries) {
+    const version = entry.ruleset.ruleset_version;
+    for (const rule of entry.ruleset.rules) {
+      const sourceVersion = rule.source_ruleset_version ?? version;
+      const dedupKey = `${sourceVersion}\u0000${rule.rule_id}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      combined.push({
+        rule: { ...rule, source_ruleset_version: sourceVersion },
+        bindingOrder: entry.binding_order,
+      });
+    }
+  }
+  combined.sort(
+    (left, right) =>
+      right.rule.priority - left.rule.priority ||
+      left.bindingOrder - right.bindingOrder ||
+      left.rule.rule_id.localeCompare(right.rule.rule_id),
+  );
+  const primary = sortedEntries[0]!.ruleset;
+  const uniqueVersions = [...new Set(sortedEntries.map((entry) => entry.ruleset.ruleset_version))];
+  if (uniqueVersions.length === 1) {
+    return {
+      ...primary,
+      rules: combined.map((item) => item.rule),
+    };
+  }
+  return {
+    schema_version: "2.0",
+    ruleset_id: sortedEntries.map((entry) => entry.ruleset.ruleset_id).join("+"),
+    ruleset_slug: sortedEntries.map((entry) => entry.ruleset.ruleset_slug).join("+"),
+    ruleset_version: uniqueVersions.join("+"),
+    status: "active",
+    compiled_at: primary.compiled_at,
+    rules: combined.map((item) => item.rule),
+  };
+}
