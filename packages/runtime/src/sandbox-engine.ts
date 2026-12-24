@@ -33,6 +33,7 @@ export interface RuntimeResult {
   ruleset_version: string;
   effective_query: string;
   expanded_queries: string[];
+  applied_rule_ids: string[];
   warnings: RuntimeWarning[];
   simulated_mode: "connector_query" | "local_rerank";
   blocked_item_ids: string[];
@@ -166,6 +167,7 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
       ruleset_version: ruleset.ruleset_version,
       effective_query: request.query,
       expanded_queries: [],
+      applied_rule_ids: [],
       warnings: [],
       simulated_mode: "local_rerank",
       blocked_item_ids: [],
@@ -227,6 +229,7 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
     ruleset_version: ruleset.ruleset_version,
     effective_query: result.effective_query,
     expanded_queries: result.expanded_queries,
+    applied_rule_ids: [...applied].sort(),
     warnings: runtimeWarnings,
     simulated_mode:
       changedQuery || result.expanded_queries.length > 0

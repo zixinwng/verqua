@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import {
   ElButton,
+  ElDatePicker,
   ElDialog,
   ElInput,
   ElMessage,
+  ElOption,
+  ElSelect,
   ElSwitch,
   ElTabPane,
   ElTable,
@@ -14,21 +17,38 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import {
+  casesApi,
   rulesApi,
+  type CaseCluster,
   type RuleDiagnostics,
   type RuleInputBody,
   type RuleItem,
   type RuleSet,
 } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { BreadcrumbItem } from "../../ui-kit/types";
 import { formatRulePayload } from "../../utils/ruleFormat";
+import {
+  RULE_CONDITION_KEYS,
+  deserializeConditions,
+  deserializePins,
+  parseConditionsJson,
+  parseLegacyPins,
+  serializeConditionRows,
+  serializePinRows,
+  validateRuleTimeRange,
+  type PinSerializeError,
+  type RuleConditionRow,
+  type RulePinRow,
+} from "../../utils/ruleForm";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const projectStore = useProjectStore();
 
 const rulesetId = computed(() => String(route.params.id ?? ""));
 const highlightRuleId = ref(
@@ -82,7 +102,8 @@ const ruleForm = reactive({
   enabled: true,
   sourceClusterId: "",
   groupName: "",
-  conditionsText: "",
+  conditionRows: [] as RuleConditionRow[],
+  conditionsRaw: "",
   startsAt: "",
   expiresAt: "",
   targetQuery: "",
@@ -97,8 +118,116 @@ const ruleForm = reactive({
   attrKey: "",
   weight: "1.5",
   mode: "multiply",
-  pins: "",
+  pinRows: [] as RulePinRow[],
+  pinsRaw: "",
 });
+
+const clusters = ref<CaseCluster[]>([]);
+const clustersLoading = ref(false);
+
+const sourceClusterOptions = computed(() => {
+  const options = clusters.value.map((cluster) => ({
+    value: cluster.cluster_id,
+    label: `${cluster.title} (${cluster.cluster_id})`,
+  }));
+  const current = ruleForm.sourceClusterId.trim();
+  if (current && !options.some((option) => option.value === current)) {
+    options.push({ value: current, label: current });
+  }
+  return options;
+});
+
+async function loadClusters() {
+  clustersLoading.value = true;
+  try {
+    clusters.value = await casesApi.listClusters({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      limit: 100,
+    });
+  } catch {
+    clusters.value = [];
+  } finally {
+    clustersLoading.value = false;
+  }
+}
+
+function conditionKeyLabel(key: string): string {
+  if (key === "device") return t("rules.rulesets.conditionKeyDevice");
+  if (key === "category_l1") return t("rules.rulesets.conditionKeyCategoryL1");
+  if (key === "user_segment") return t("rules.rulesets.conditionKeyUserSegment");
+  return key;
+}
+
+function canonicalConditionsText(): string {
+  const serialized = serializeConditionRows(ruleForm.conditionRows);
+  const conditions = serialized.conditions;
+  return Object.keys(conditions).length > 0 ? JSON.stringify(conditions) : "";
+}
+
+function canonicalPinsText(): string {
+  return ruleForm.pinRows
+    .filter((row) => row.item_id.trim() || String(row.position ?? "").trim())
+    .map((row) => `${row.item_id.trim()}:${String(row.position).trim()}`)
+    .join("\n");
+}
+
+watch(
+  () => ruleForm.conditionRows,
+  () => {
+    ruleForm.conditionsRaw = canonicalConditionsText();
+  },
+  { deep: true },
+);
+
+watch(
+  () => ruleForm.pinRows,
+  () => {
+    ruleForm.pinsRaw = canonicalPinsText();
+  },
+  { deep: true },
+);
+
+function addConditionRow() {
+  ruleForm.conditionRows = [...ruleForm.conditionRows, { key: "device", values: "" }];
+}
+
+function removeConditionRow(index: number) {
+  ruleForm.conditionRows = ruleForm.conditionRows.filter((_, idx) => idx !== index);
+}
+
+function addPinRow() {
+  ruleForm.pinRows = [
+    ...ruleForm.pinRows,
+    { item_id: "", position: String(ruleForm.pinRows.length + 1) },
+  ];
+}
+
+function removePinRow(index: number) {
+  ruleForm.pinRows = ruleForm.pinRows.filter((_, idx) => idx !== index);
+}
+
+function pinErrorLabel(error: PinSerializeError): string {
+  if (error === "pin_item_required") return t("rules.rulesets.pinItemRequired");
+  if (error === "pin_position_invalid") return t("rules.rulesets.pinPositionInvalid");
+  return t("rules.rulesets.pinsRequired");
+}
+
+function resolvePinPayload(): {
+  pins?: Array<{ item_id: string; position: number }>;
+  error?: string;
+} {
+  const rawTrim = ruleForm.pinsRaw.trim();
+  const canonical = canonicalPinsText();
+  let rows = ruleForm.pinRows;
+  if (rawTrim !== "" && rawTrim !== canonical) {
+    rows = parseLegacyPins(ruleForm.pinsRaw);
+  }
+  const serialized = serializePinRows(rows);
+  if (serialized.error || !serialized.pins) {
+    return { error: pinErrorLabel(serialized.error ?? "pins_required") };
+  }
+  return { pins: serialized.pins };
+}
 
 const togglingRuleId = ref("");
 
@@ -236,7 +365,10 @@ watch(rulesetId, () => {
   void loadAll();
 });
 
-onMounted(loadAll);
+onMounted(() => {
+  void loadAll();
+  void loadClusters();
+});
 
 function defaultTypeForTab(): (typeof RULE_TYPES)[number] {
   if (activeHookTab.value === "post_recall") return "block";
@@ -253,7 +385,8 @@ function resetRuleForm(defaultType: (typeof RULE_TYPES)[number] = "synonym") {
   ruleForm.enabled = true;
   ruleForm.sourceClusterId = "";
   ruleForm.groupName = "";
-  ruleForm.conditionsText = "";
+  ruleForm.conditionRows = [];
+  ruleForm.conditionsRaw = "";
   ruleForm.startsAt = "";
   ruleForm.expiresAt = "";
   ruleForm.targetQuery = "";
@@ -268,7 +401,8 @@ function resetRuleForm(defaultType: (typeof RULE_TYPES)[number] = "synonym") {
   ruleForm.attrKey = "";
   ruleForm.weight = "1.5";
   ruleForm.mode = "multiply";
-  ruleForm.pins = "";
+  ruleForm.pinRows = [];
+  ruleForm.pinsRaw = "";
   ruleError.value = "";
   onRuleTypeChange();
 }
@@ -310,7 +444,8 @@ function openEditRule(rule: RuleItem) {
   ruleForm.enabled = Boolean(rule.enabled);
   ruleForm.sourceClusterId = rule.source_cluster_id ?? "";
   ruleForm.groupName = rule.group_name ?? "";
-  ruleForm.conditionsText =
+  ruleForm.conditionRows = deserializeConditions(rule.conditions);
+  ruleForm.conditionsRaw =
     rule.conditions && Object.keys(rule.conditions).length > 0
       ? JSON.stringify(rule.conditions)
       : "";
@@ -329,32 +464,10 @@ function openEditRule(rule: RuleItem) {
   ruleForm.attrKey = typeof p.attr_key === "string" ? p.attr_key : "";
   ruleForm.weight = typeof p.weight === "number" ? String(p.weight) : "1.5";
   ruleForm.mode = typeof p.mode === "string" ? p.mode : "multiply";
-  ruleForm.pins = Array.isArray(p.pins)
-    ? p.pins
-        .map((entry) => {
-          const rec = entry as Record<string, unknown>;
-          return rec?.item_id && rec?.position ? `${rec.item_id}:${rec.position}` : "";
-        })
-        .filter(Boolean)
-        .join("\n")
-    : "";
+  ruleForm.pinRows = deserializePins(p);
+  ruleForm.pinsRaw = canonicalPinsText();
   ruleError.value = "";
   ruleDialogVisible.value = true;
-}
-
-function parsePins(raw: string): Array<{ item_id: string; position: number }> {
-  const pins: Array<{ item_id: string; position: number }> = [];
-  for (const line of raw.split(/\r?\n/u)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const match = trimmed.match(/^(.+?)[:,]\s*(\d+)$/u);
-    if (!match) continue;
-    const itemId = match[1]!.trim();
-    const position = Number(match[2]);
-    if (!itemId || !Number.isInteger(position) || position < 1) continue;
-    pins.push({ item_id: itemId, position });
-  }
-  return pins;
 }
 
 function buildPayload(type: string): { payload?: Record<string, unknown>; error?: string } {
@@ -390,9 +503,11 @@ function buildPayload(type: string): { payload?: Record<string, unknown>; error?
     return { payload: { ...base, fallback_query: fallbackQuery } };
   }
   if (type === "pin") {
-    const pins = parsePins(ruleForm.pins);
-    if (pins.length === 0) return { error: t("rules.rulesets.pinsRequired") };
-    return { payload: { pins } };
+    const resolved = resolvePinPayload();
+    if (resolved.error || !resolved.pins) {
+      return { error: resolved.error ?? t("rules.rulesets.pinsRequired") };
+    }
+    return { payload: { pins: resolved.pins } };
   }
   const scope = ruleForm.scope;
   const values = splitCsv(ruleForm.values);
@@ -446,18 +561,33 @@ async function submitRule() {
     return;
   }
   let conditions: Record<string, string[]> = {};
-  if (ruleForm.conditionsText.trim()) {
-    try {
-      const parsed = JSON.parse(ruleForm.conditionsText) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        ruleError.value = t("p2.rules.conditionsInvalid");
-        return;
-      }
-      conditions = parsed as Record<string, string[]>;
-    } catch {
-      ruleError.value = t("p2.rules.conditionsInvalid");
+  const rawConditionsTrim = ruleForm.conditionsRaw.trim();
+  const canonicalConditions = canonicalConditionsText();
+  if (rawConditionsTrim !== "" && rawConditionsTrim !== canonicalConditions) {
+    const parsed = parseConditionsJson(ruleForm.conditionsRaw);
+    if (!parsed) {
+      ruleError.value = t("rules.rulesets.conditionInvalidJson");
       return;
     }
+    conditions = parsed;
+  } else {
+    const serializedConditions = serializeConditionRows(ruleForm.conditionRows);
+    if (serializedConditions.error) {
+      ruleError.value =
+        serializedConditions.error === "condition_key_required"
+          ? t("rules.rulesets.conditionKeyRequired")
+          : t("rules.rulesets.conditionValuesRequired");
+      return;
+    }
+    conditions = serializedConditions.conditions;
+  }
+  const timeResult = validateRuleTimeRange(ruleForm.startsAt, ruleForm.expiresAt);
+  if (timeResult.error) {
+    ruleError.value =
+      timeResult.error === "expiry_before_start"
+        ? t("rules.rulesets.expiryBeforeStart")
+        : t("rules.rulesets.timeInvalid");
+    return;
   }
   const body: RuleInputBody = {
     type: ruleForm.type,
@@ -469,8 +599,8 @@ async function submitRule() {
     payload: built.payload,
     group_name: ruleForm.groupName.trim() || null,
     conditions,
-    starts_at: ruleForm.startsAt.trim() || null,
-    expires_at: ruleForm.expiresAt.trim() || null,
+    starts_at: timeResult.starts_at,
+    expires_at: timeResult.expires_at,
     enabled: ruleForm.enabled,
     source_cluster_id: ruleForm.sourceClusterId.trim() || null,
   };
@@ -815,26 +945,72 @@ function rowClassName({ row }: { row: RuleItem }): string {
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.rulesets.formSourceCluster") }}</span>
-            <ElInput
+            <ElSelect
               v-model="ruleForm.sourceClusterId"
-              :placeholder="t('rules.rulesets.formSourceClusterPlaceholder')"
+              filterable
+              clearable
+              :loading="clustersLoading"
+              :placeholder="t('rules.rulesets.sourceClusterSearchPlaceholder')"
+              style="width: 100%"
               data-test="rule-form-source-cluster"
-            />
+            >
+              <ElOption
+                v-for="option in sourceClusterOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </ElSelect>
           </label>
         </div>
-        <div class="sl-form-grid">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("p2.rules.groupNameLabel") }}</span>
-            <ElInput v-model="ruleForm.groupName" data-test="rule-form-group-name" />
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("p2.rules.conditionsLabel") }}</span>
-            <ElInput
-              v-model="ruleForm.conditionsText"
-              placeholder='{"device":["mobile"]}'
-              data-test="rule-form-conditions"
-            />
-          </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("p2.rules.groupNameLabel") }}</span>
+          <ElInput v-model="ruleForm.groupName" data-test="rule-form-group-name" />
+        </label>
+        <div class="sl-stack" data-test="rule-conditions-editor">
+          <div class="sl-inline sl-between">
+            <span class="sl-field__label">{{ t("rules.rulesets.conditionsLabel") }}</span>
+            <ElButton size="small" data-test="rule-condition-add" @click="addConditionRow">
+              {{ t("rules.rulesets.conditionAdd") }}
+            </ElButton>
+          </div>
+          <div
+            v-for="(row, index) in ruleForm.conditionRows"
+            :key="`cond-${index}`"
+            class="sl-form-grid"
+          >
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.conditionKeyLabel") }}</span>
+              <select
+                v-model="row.key"
+                class="sl-select"
+                :data-test="`rule-condition-row-${index}-field`"
+              >
+                <option v-for="key in RULE_CONDITION_KEYS" :key="key" :value="key">
+                  {{ conditionKeyLabel(key) }}
+                </option>
+              </select>
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.conditionValueLabel") }}</span>
+              <div class="sl-inline">
+                <ElInput
+                  v-model="row.values"
+                  :placeholder="t('rules.rulesets.conditionValuePlaceholder')"
+                  :data-test="`rule-condition-row-${index}-value`"
+                />
+                <ElButton
+                  size="small"
+                  link
+                  type="danger"
+                  :data-test="`rule-condition-remove-${index}`"
+                  @click="removeConditionRow(index)"
+                >
+                  {{ t("rules.rulesets.conditionRemove") }}
+                </ElButton>
+              </div>
+            </label>
+          </div>
         </div>
 
         <template v-if="ruleForm.type === 'rewrite'">
@@ -882,10 +1058,48 @@ function rowClassName({ row }: { row: RuleItem }): string {
           </label>
         </template>
         <template v-else-if="ruleForm.type === 'pin'">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.fieldPins") }}</span>
-            <ElInput v-model="ruleForm.pins" type="textarea" :rows="3" data-test="rule-payload-pins" />
-          </label>
+          <div class="sl-stack" data-test="rule-pins-editor">
+            <div class="sl-inline sl-between">
+              <span class="sl-field__label">{{ t("rules.rulesets.pinsTitle") }}</span>
+              <ElButton size="small" data-test="rule-pin-add" @click="addPinRow">
+                {{ t("rules.rulesets.pinAdd") }}
+              </ElButton>
+            </div>
+            <div
+              v-for="(row, index) in ruleForm.pinRows"
+              :key="`pin-${index}`"
+              class="sl-form-grid"
+            >
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.pinItemLabel") }}</span>
+                <ElInput
+                  v-model="row.item_id"
+                  placeholder="sku_1"
+                  :data-test="`rule-pin-row-${index}-item`"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.pinPositionLabel") }}</span>
+                <div class="sl-inline">
+                  <ElInput
+                    v-model="row.position"
+                    type="number"
+                    min="1"
+                    :data-test="`rule-pin-row-${index}-position`"
+                  />
+                  <ElButton
+                    size="small"
+                    link
+                    type="danger"
+                    :data-test="`rule-pin-remove-${index}`"
+                    @click="removePinRow(index)"
+                  >
+                    {{ t("rules.rulesets.pinRemove") }}
+                  </ElButton>
+                </div>
+              </label>
+            </div>
+          </div>
         </template>
         <template v-else>
           <div class="sl-form-grid">
@@ -930,11 +1144,27 @@ function rowClassName({ row }: { row: RuleItem }): string {
         <div class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.rulesets.formStartsAt") }}</span>
-            <ElInput v-model="ruleForm.startsAt" placeholder="2026-12-01T00:00:00Z" />
+            <div data-test="rule-form-starts-at">
+              <ElDatePicker
+                v-model="ruleForm.startsAt"
+                type="datetime"
+                value-format="YYYY-MM-DDTHH:mm:ssZ"
+                :placeholder="t('rules.rulesets.dateTimePlaceholder')"
+                style="width: 100%"
+              />
+            </div>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.rulesets.formExpiresAt") }}</span>
-            <ElInput v-model="ruleForm.expiresAt" placeholder="2027-01-01T00:00:00Z" />
+            <div data-test="rule-form-expires-at">
+              <ElDatePicker
+                v-model="ruleForm.expiresAt"
+                type="datetime"
+                value-format="YYYY-MM-DDTHH:mm:ssZ"
+                :placeholder="t('rules.rulesets.dateTimePlaceholder')"
+                style="width: 100%"
+              />
+            </div>
           </label>
         </div>
 
@@ -942,6 +1172,31 @@ function rowClassName({ row }: { row: RuleItem }): string {
           <ElSwitch v-model="ruleForm.enabled" data-test="rule-form-enabled" />
           <span class="sl-field__label">{{ t("rules.rulesets.formEnabled") }}</span>
         </label>
+
+        <details class="sl-stack" data-test="rule-advanced-fallback">
+          <summary class="sl-field__label">{{ t("rules.rulesets.advancedFallbackTitle") }}</summary>
+          <p class="sl-field__hint">{{ t("rules.rulesets.advancedFallbackHint") }}</p>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("p2.rules.conditionsLabel") }}</span>
+            <ElInput
+              v-model="ruleForm.conditionsRaw"
+              type="textarea"
+              :rows="2"
+              placeholder='{"device":["mobile"]}'
+              data-test="rule-form-conditions"
+            />
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("rules.rulesets.fieldPins") }}</span>
+            <textarea
+              v-model="ruleForm.pinsRaw"
+              class="sl-textarea"
+              rows="2"
+              :placeholder="t('rules.rulesets.fieldPinsPlaceholder')"
+              data-test="rule-payload-pins"
+            />
+          </label>
+        </details>
 
         <p v-if="ruleError" class="sl-form-error" role="alert" data-test="rule-form-error">
           {{ ruleError }}

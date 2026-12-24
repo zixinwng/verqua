@@ -130,6 +130,7 @@ export const projects = pgTable(
     primaryConnectorId: text("primary_connector_id").references(() => connectors.id),
     stagingConnectorId: text("staging_connector_id").references(() => connectors.id),
     fieldMappingJson: text("field_mapping_json").notNull().default("{}"),
+    approvalPolicyJson: text("approval_policy_json").notNull().default("{}"),
     status: text("status").notNull().default("active"),
     isDefault: boolean("is_default").notNull().default(false),
     createdAt: text("created_at").notNull(),

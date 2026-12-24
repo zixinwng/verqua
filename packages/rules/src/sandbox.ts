@@ -74,6 +74,24 @@ export interface AppliedRulesetInfo {
   binding_order: number;
 }
 
+export interface RuleProvenance {
+  ruleset_id?: string;
+  ruleset_slug?: string;
+  ruleset_version?: string;
+  group_name?: string | null;
+}
+
+export interface AppliedRuleInfo {
+  rule_id: string;
+  type: string;
+  match: { mode: string; pattern: string };
+  priority: number;
+  group_name: string | null;
+  ruleset_id?: string;
+  ruleset_slug?: string;
+  ruleset_version?: string;
+}
+
 export interface SandboxPreviewInput {
   rules: RuleSource[];
   query: string;
@@ -91,6 +109,7 @@ export interface SandboxPreviewInput {
   pipeline?: PipelineDefinition;
   providers?: ProviderRegistry;
   applied_rulesets?: AppliedRulesetInfo[];
+  rule_provenance?: Record<string, RuleProvenance>;
   now?: Date;
 }
 
@@ -101,6 +120,8 @@ export interface SandboxPreviewResult {
   result: RuntimeResult;
   before_items: SandboxSearchItem[];
   applied_rulesets: AppliedRulesetInfo[];
+  applied_rule_ids: string[];
+  applied_rules: AppliedRuleInfo[];
   connector?: { id: string; name: string; type: string };
 }
 
@@ -211,6 +232,26 @@ export async function previewRuleset(
     ...(input.pipeline ? { pipeline: input.pipeline } : {}),
     ...(input.providers ? { providers: input.providers } : {}),
   });
+  const appliedRuleIds = [...(result.applied_rule_ids ?? [])].sort();
+  const compiledById = new Map(ruleset.rules.map((rule) => [rule.rule_id, rule]));
+  const appliedRules: AppliedRuleInfo[] = appliedRuleIds.map((ruleId) => {
+    const rule = compiledById.get(ruleId);
+    const provenance = input.rule_provenance?.[ruleId];
+    return {
+      rule_id: ruleId,
+      type: rule?.type ?? "unknown",
+      match: rule?.match
+        ? { mode: String(rule.match.mode), pattern: rule.match.pattern ?? "" }
+        : { mode: "any", pattern: "" },
+      priority: typeof rule?.priority === "number" ? rule.priority : 0,
+      group_name: provenance?.group_name ?? null,
+      ...(provenance?.ruleset_id ? { ruleset_id: provenance.ruleset_id } : {}),
+      ...(provenance?.ruleset_slug ? { ruleset_slug: provenance.ruleset_slug } : {}),
+      ...(provenance?.ruleset_version
+        ? { ruleset_version: provenance.ruleset_version }
+        : {}),
+    };
+  });
   return {
     ruleset,
     blocklist,
@@ -218,6 +259,8 @@ export async function previewRuleset(
     result,
     before_items: beforeItems,
     applied_rulesets: input.applied_rulesets ?? [],
+    applied_rule_ids: appliedRuleIds,
+    applied_rules: appliedRules,
     ...(connector ? { connector } : {}),
   };
 }

@@ -122,6 +122,12 @@ export interface ConnectorTestResult {
   error?: string;
 }
 
+export type ApprovalPolicyMode = "dual_review" | "self_review" | "gate_auto_admit";
+
+export interface ProjectApprovalPolicy {
+  mode: ApprovalPolicyMode;
+}
+
 export interface SearchProject {
   id: string;
   tenant_id: string;
@@ -131,6 +137,7 @@ export interface SearchProject {
   primary_connector_id: string | null;
   staging_connector_id: string | null;
   field_mapping: Record<string, unknown>;
+  approval_policy?: ProjectApprovalPolicy;
   status: "active" | "archived";
   is_default: boolean;
   created_at: string;
@@ -144,6 +151,7 @@ export interface CreateSearchProjectBody {
   primary_connector_id?: string | null;
   staging_connector_id?: string | null;
   field_mapping?: Record<string, unknown>;
+  approval_policy?: ProjectApprovalPolicy;
   status?: "active" | "archived";
   is_default?: boolean;
 }
@@ -154,6 +162,7 @@ export interface UpdateSearchProjectBody {
   primary_connector_id?: string | null;
   staging_connector_id?: string | null;
   field_mapping?: Record<string, unknown>;
+  approval_policy?: ProjectApprovalPolicy;
   status?: "active" | "archived";
   is_default?: boolean;
 }
@@ -1285,6 +1294,7 @@ export interface RuleRelease {
   approved_by: string | null;
   published_by: string | null;
   approval_status?: string | null;
+  auto_admitted?: boolean;
   approval?: {
     id: string;
     status: string;
@@ -1360,6 +1370,17 @@ export interface AppliedRulesetInfo {
   binding_order: number;
 }
 
+export interface AppliedRuleInfo {
+  rule_id: string;
+  type: string;
+  match: { mode: string; pattern: string };
+  priority: number;
+  group_name: string | null;
+  ruleset_id?: string;
+  ruleset_slug?: string;
+  ruleset_version?: string;
+}
+
 export interface SandboxPreviewResult {
   ruleset: Record<string, unknown>;
   blocklist: RuleBlocklistEnvelope;
@@ -1367,7 +1388,126 @@ export interface SandboxPreviewResult {
   result: SandboxResult;
   before_items?: Array<Record<string, unknown>>;
   applied_rulesets?: AppliedRulesetInfo[];
+  applied_rule_ids?: string[];
+  applied_rules?: AppliedRuleInfo[];
   connector?: { id: string; name: string; type: string };
+}
+
+export interface SandboxRuntimeWarning {
+  code: string;
+  rule_id?: string;
+  item_id?: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface SandboxDiffItem {
+  item_id: string;
+  title: string;
+  before_title?: string;
+  after_title?: string;
+  category: string;
+  brand: string;
+  price: number;
+  before_rank: number | null;
+  after_rank: number | null;
+  rank_delta: number | null;
+  before_score: number | null;
+  after_score: number | null;
+  score_delta: number | null;
+  movement: "up" | "down" | "new" | "blocked" | "dropped" | "same";
+}
+
+export interface SandboxQueryCounts {
+  up: number;
+  down: number;
+  new: number;
+  dropped: number;
+  blocked: number;
+}
+
+export interface SandboxBatchQueryDiff {
+  index: number;
+  query: string;
+  effective_query: string;
+  expanded_queries: string[];
+  outcome: "improved" | "unchanged" | "regressed";
+  has_conflict: boolean;
+  conflict_codes: string[];
+  counts: SandboxQueryCounts;
+  coverage: {
+    rewritten: boolean;
+    expanded: boolean;
+    applied_rules_count: number;
+  };
+  applied_rules: AppliedRuleInfo[];
+  items: SandboxDiffItem[];
+  blocked_item_ids: string[];
+  warnings: SandboxRuntimeWarning[];
+}
+
+export interface SandboxBatchSummary {
+  total: number;
+  improved: number;
+  unchanged: number;
+  regressed: number;
+  conflict_queries: number;
+  coverage: {
+    changed_queries: number;
+    rewritten_queries: number;
+    matched_queries: number;
+    expanded_queries: number;
+  };
+  totals: SandboxQueryCounts;
+}
+
+export interface SandboxBatchPreviewResult {
+  source: {
+    type: "cluster" | "query_set";
+    id: string;
+    project_id: string;
+    title?: string;
+    name?: string;
+    slug?: string;
+    version?: number;
+    query_count: number;
+    requested_limit: number;
+  };
+  pipeline: { pipeline_id: string; pipeline_version: string };
+  applied_rulesets: AppliedRulesetInfo[];
+  conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
+  summary: SandboxBatchSummary;
+  queries: SandboxBatchQueryDiff[];
+  generated_at: string;
+  connector?: { id: string; name: string; type: string };
+}
+
+export interface SandboxReleaseBody {
+  project_id?: string;
+  ruleset_id: string;
+  cluster_id?: string;
+  query_set_id?: string;
+  queries?: string[];
+  target?: "trafficlab" | "production";
+  env?: "primary" | "staging";
+  top_k?: number;
+  gate?: { mode?: "fast_llm" | "hybrid_async"; baseline_round_id?: string };
+  pipeline_profile_id?: string;
+  pipeline_version?: string;
+  pipeline_mode?: "draft" | "active";
+  idempotency_key?: string;
+}
+
+export interface SandboxReleaseResult {
+  release: RuleRelease;
+  reused_release: boolean;
+  gate_already_requested: boolean;
+  source: {
+    cluster_id?: string;
+    query_set_id?: string;
+    query_count: number;
+    kind: "explicit" | "cluster" | "query_set" | "rule_patterns";
+  };
+  event_id?: string;
 }
 
 export interface PipelineTunableSpec {

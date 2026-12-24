@@ -11,11 +11,12 @@ import {
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRoute } from "vue-router";
 import {
   evalApi,
   platformApi,
   rulesApi,
+  type ApprovalPolicyMode,
   type EvalRound,
   type PipelineStageDefinition,
   type PipelineVersion,
@@ -36,6 +37,22 @@ import { formatRulePayload } from "../../utils/ruleFormat";
 const { t, te } = useI18n();
 const auth = useAuthStore();
 const projectStore = useProjectStore();
+const route = useRoute();
+
+const policyMode = computed<ApprovalPolicyMode>(
+  () => projectStore.activeProject?.approval_policy?.mode ?? "dual_review",
+);
+const selfApproveAllowed = computed(() => policyMode.value === "self_review");
+const policyLabel = computed(() => {
+  if (policyMode.value === "self_review") return t("rules.releases.policySelfReview");
+  if (policyMode.value === "gate_auto_admit") return t("rules.releases.policyGateAutoAdmit");
+  return t("rules.releases.policyDualReview");
+});
+const policyHint = computed(() => {
+  if (policyMode.value === "self_review") return t("rules.releases.policySelfReviewHint");
+  if (policyMode.value === "gate_auto_admit") return t("rules.releases.policyGateAutoAdmitHint");
+  return t("rules.releases.policyDualReviewHint");
+});
 
 const activeTab = ref<"pipelines" | "rulesets">("pipelines");
 const statusFilter = ref("");
@@ -329,7 +346,14 @@ async function submitDecision() {
     detailVisible.value = false;
     await reloadAll();
   } catch (error) {
-    decisionError.value = `${t("rules.releases.actionFailed")}${error instanceof Error && error.message ? `: ${error.message}` : ""}`;
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("human_approval_required") || /human/i.test(message)) {
+      decisionError.value = t("rules.releases.humanApprovalRequired");
+    } else if (message.includes("dual_approval_required")) {
+      decisionError.value = t("rules.ia.selfApproveDisabledHint");
+    } else {
+      decisionError.value = `${t("rules.releases.actionFailed")}${message ? `: ${message}` : ""}`;
+    }
   } finally {
     decisionSubmitting.value = false;
   }
@@ -510,6 +534,15 @@ watch(
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
   await reloadAll();
+  const focusVersion =
+    typeof route.query.ruleset_version === "string" ? route.query.ruleset_version.trim() : "";
+  if (focusVersion) {
+    activeTab.value = "rulesets";
+    const matching = rulesetReleasesState.data.value.find(
+      (row) => row.ruleset_version === focusVersion,
+    );
+    if (matching) await openRulesetDetail(matching);
+  }
 });
 </script>
 
@@ -525,6 +558,11 @@ onMounted(async () => {
     </p>
 
     <section class="sl-card sl-stack">
+      <div class="sl-inline sl-wrap" data-test="releases-approval-policy">
+        <span class="sl-field__label">{{ t("rules.releases.policyLabel") }}</span>
+        <StatusBadge :label="policyLabel" tone="info" />
+        <span class="sl-field__hint">{{ policyHint }}</span>
+      </div>
       <div class="sl-inline sl-between">
         <ElTabs v-model="activeTab" data-test="releases-tabs">
           <ElTabPane
@@ -620,8 +658,8 @@ onMounted(async () => {
                   <ElButton
                     size="small"
                     type="success"
-                    :disabled="isSelfRequested(row)"
-                    :title="isSelfRequested(row) ? t('rules.ia.selfApproveDisabledHint') : undefined"
+                    :disabled="isSelfRequested(row) && !selfApproveAllowed"
+                    :title="isSelfRequested(row) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
                     :data-test="`pipeline-release-approve-${row.pipeline_version}`"
                     @click="openDecision('pipeline', 'approve', row.pipeline_version)"
                   >
@@ -635,8 +673,11 @@ onMounted(async () => {
                   >
                     {{ t("rules.ia.releasesReject") }}
                   </ElButton>
-                  <span v-if="isSelfRequested(row)" class="sl-field__hint">
+                  <span v-if="isSelfRequested(row) && !selfApproveAllowed" class="sl-field__hint">
                     {{ t("rules.ia.selfSubmittedTag") }}
+                  </span>
+                  <span v-else-if="isSelfRequested(row)" class="sl-field__hint">
+                    {{ t("rules.ia.selfApproveAllowedHint") }}
                   </span>
                 </template>
                 <template v-if="row.status === 'published_experiment'">
@@ -723,9 +764,17 @@ onMounted(async () => {
           <ElTableColumn :label="t('rules.releases.colRuleset')" min-width="150">
             <template #default="{ row }">{{ row.ruleset_slug }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.releases.colStatus')" width="130">
+          <ElTableColumn :label="t('rules.releases.colStatus')" width="190">
             <template #default="{ row }">
-              <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+              <div class="sl-inline sl-wrap">
+                <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+                <StatusBadge
+                  v-if="row.auto_admitted"
+                  :label="t('rules.releases.autoAdmittedBadge')"
+                  tone="success"
+                  :data-test="`release-auto-admitted-${row.ruleset_version}`"
+                />
+              </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('rules.releases.colGateVerdict')" width="120">
@@ -759,8 +808,8 @@ onMounted(async () => {
                   <ElButton
                     size="small"
                     type="success"
-                    :disabled="isSelfRequested(row)"
-                    :title="isSelfRequested(row) ? t('rules.ia.selfApproveDisabledHint') : undefined"
+                    :disabled="isSelfRequested(row) && !selfApproveAllowed"
+                    :title="isSelfRequested(row) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
                     :data-test="`release-approve-${row.ruleset_version}`"
                     @click="openDecision('ruleset', 'approve', row.ruleset_version)"
                   >
@@ -774,8 +823,11 @@ onMounted(async () => {
                   >
                     {{ t("rules.releases.actionReject") }}
                   </ElButton>
-                  <span v-if="isSelfRequested(row)" class="sl-field__hint">
+                  <span v-if="isSelfRequested(row) && !selfApproveAllowed" class="sl-field__hint">
                     {{ t("rules.ia.selfSubmittedTag") }}
+                  </span>
+                  <span v-else-if="isSelfRequested(row)" class="sl-field__hint">
+                    {{ t("rules.ia.selfApproveAllowedHint") }}
                   </span>
                 </template>
                 <template v-if="row.status === 'published_experiment'">
@@ -909,8 +961,8 @@ onMounted(async () => {
             </ElButton>
             <ElButton
               type="success"
-              :disabled="isSelfRequested(activePipelineRelease)"
-              :title="isSelfRequested(activePipelineRelease) ? t('rules.ia.selfApproveDisabledHint') : undefined"
+              :disabled="isSelfRequested(activePipelineRelease) && !selfApproveAllowed"
+              :title="isSelfRequested(activePipelineRelease) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
               @click="openDecision('pipeline', 'approve', activePipelineRelease.pipeline_version)"
             >
               {{ t("rules.ia.releasesApprove") }}
@@ -940,6 +992,12 @@ onMounted(async () => {
           <StatusBadge :label="activeRelease.ruleset_version" tone="accent" />
           <StatusBadge :label="statusLabel(activeRelease.status)" :tone="statusTone(activeRelease.status)" />
           <StatusBadge :label="verdictLabel(activeRelease.gate_verdict)" :tone="verdictTone(activeRelease.gate_verdict)" />
+          <StatusBadge
+            v-if="activeRelease.auto_admitted"
+            :label="t('rules.releases.autoAdmittedBadge')"
+            tone="success"
+            :data-test="`release-auto-admitted-detail-${activeRelease.ruleset_version}`"
+          />
         </div>
 
         <div class="release-meta-grid">
@@ -1014,8 +1072,8 @@ onMounted(async () => {
             </ElButton>
             <ElButton
               type="success"
-              :disabled="isSelfRequested(activeRelease)"
-              :title="isSelfRequested(activeRelease) ? t('rules.ia.selfApproveDisabledHint') : undefined"
+              :disabled="isSelfRequested(activeRelease) && !selfApproveAllowed"
+              :title="isSelfRequested(activeRelease) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
               @click="openDecision('ruleset', 'approve', activeRelease.ruleset_version)"
             >
               {{ t("rules.releases.actionApprove") }}

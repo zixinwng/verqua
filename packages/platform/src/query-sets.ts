@@ -297,6 +297,29 @@ async function bumpVersion(
   return (await getQuerySetRow(db, tenantId, id))!;
 }
 
+/** Loads a tenant-scoped query set and up to `limit` ordered query strings for read-only consumers. */
+export async function loadQuerySetQueries(
+  db: PlatformDatabase,
+  tenantId: string,
+  querySetId: string,
+  limit?: number,
+): Promise<{
+  querySet: ReturnType<typeof serializeQuerySet>;
+  queries: string[];
+} | null> {
+  const row = await getQuerySetRow(db, tenantId, querySetId);
+  if (!row) return null;
+  const items = await loadItems(db, tenantId, row.id);
+  const capped =
+    typeof limit === "number" && Number.isFinite(limit) && limit > 0
+      ? items.slice(0, Math.floor(limit))
+      : items;
+  return {
+    querySet: serializeQuerySet(row, { item_count: items.length }),
+    queries: capped.map((item) => item.query),
+  };
+}
+
 export function mountQuerySetRoutes(
   app: Hono<PlatformEnv>,
   deps: {

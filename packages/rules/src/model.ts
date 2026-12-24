@@ -279,6 +279,7 @@ export function serializeRelease(
       ? {}
       : {
           approval_status: extra.approval?.status ?? null,
+          auto_admitted: extra.approval?.status === "auto_admitted",
           approval: extra.approval
             ? {
                 id: extra.approval.id,

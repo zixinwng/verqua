@@ -1,4 +1,9 @@
-import { randomId, type VerquaEventEnvelope } from "@verqua/platform";
+import {
+  appendAudit,
+  getProjectApprovalPolicy,
+  randomId,
+  type VerquaEventEnvelope,
+} from "@verqua/platform";
 import { sha256Hex } from "@verqua/shared";
 import {
   DEFAULT_PIPELINE,
@@ -15,10 +20,12 @@ import {
   ALLOWED_PIPELINE_VERSION_TRANSITIONS,
   type PipelineVersionStatus,
 } from "./db/schema.shared.js";
+import { assertHumanApprovalActor, type ApprovalActorOptions } from "./approval.js";
 import { RulesError } from "./errors.js";
 import {
   isRecord,
   resolveRulesProject,
+  rulesNow,
   rulesNowIso,
   safeJson,
   type RuleReleaseRow,
@@ -969,13 +976,19 @@ export async function approvePipelineVersion(
   version: string,
   approverId: string,
   comment?: string,
+  options: ApprovalActorOptions = {},
 ): Promise<{ version: PipelineVersionView; event_id?: string }> {
+  assertHumanApprovalActor(options);
   const row = await getPipelineVersionByVersion(runtime, tenantId, version);
   assertPipelineVersionTransition(row.status, "published_experiment");
   if (!approverId || approverId.trim() === "") {
     throw new RulesError(422, "invalid_params", "approverId is required");
   }
-  if (row.approval_requested_by && approverId === row.approval_requested_by) {
+  const policy = await getProjectApprovalPolicy(runtime.db, tenantId, row.project_id);
+  const selfRequested = Boolean(
+    row.approval_requested_by && approverId === row.approval_requested_by,
+  );
+  if (selfRequested && policy.mode !== "self_review") {
     throw new RulesError(
       409,
       "dual_approval_required",
@@ -1008,6 +1021,22 @@ export async function approvePipelineVersion(
     });
     eventId = result.event.id;
   }
+  await appendAudit(runtime.db, {
+    tenantId,
+    actorId: approverId,
+    actorType: "user",
+    action: selfRequested ? "rules.pipeline.self_approved" : "rules.pipeline.approved",
+    resourceType: "rule_pipeline_version",
+    resourceId: updated.pipeline_version,
+    detail: {
+      project_id: updated.project_id,
+      profile_id: updated.profile_id,
+      pipeline_version: updated.pipeline_version,
+      policy_mode: policy.mode,
+      self_approved: selfRequested,
+    },
+    now: rulesNow(runtime),
+  });
   return {
     version: serializeVersion(updated),
     ...(eventId ? { event_id: eventId } : {}),

@@ -161,8 +161,20 @@ keeping their domain boundaries explicit.
   published_experiment → active | superseded | rolled_back`) via
   `/pipeline/profiles/:id/releases`, `/pipeline/releases`, and
   `/pipeline/versions/:version/{submit-approval,approve,reject,activate,rollback}`;
-  direct bypass `POST /pipeline/profiles/:id/publish` is removed. Self-approval is
-  rejected (`409 dual_approval_required`). Publishing and rollback emit
+  direct bypass `POST /pipeline/profiles/:id/publish` is removed. Approval policy is
+  project-scoped (`projects.approval_policy_json`, default `dual_review`):
+  `dual_review` rejects self-approval (`409 dual_approval_required`), `self_review`
+  permits the requester to approve their own ruleset/pipeline release while still
+  rejecting non-user actors (`403 human_approval_required` for API tokens, AI, system
+  and automation), and `gate_auto_admit` auto-publishes a ruleset release when its
+  eval gate completes `pass` with zero blocking/warning conflicts (approval status
+  `auto_admitted`, release serialized with `auto_admitted: true`, `approved_by` null,
+  audit `rules.release.auto_admitted` and `rules.ruleset.published` with
+  `auto_admitted: true` + `projectId`), while pipeline versions still require human
+  approval under that mode. Policy changes go through tenant-admin project PATCH and
+  emit audit `project.approval_policy_updated` (before/after); self-approved ruleset
+  and pipeline decisions audit `rules.release.self_approved` /
+  `rules.pipeline.self_approved`. Publishing and rollback emit
   `rules.pipeline.published` / `rules.pipeline.rolled_back`; `experiments.concluded`
   carries optional `pipeline_version` so Rules activates/rolls back linked pipeline
   versions alongside rulesets.
@@ -185,20 +197,52 @@ keeping their domain boundaries explicit.
   (`422 pipeline_not_published`) and cross-project references (`400
   cross_project_operation_forbidden`), while allowing `published_experiment`,
   `active` and system preset `default` (`pl-default-v1`).
-- Sandbox pipeline preview & console IA: `POST /sandbox/preview` accepts
+- Sandbox pipeline preview, batch replay & handoff: `POST /sandbox/preview` accepts
   `pipeline_profile_id` (or `pipeline_id` as fallback alias: profile id or
   profile slug, slug scoped to `project_id` when supplied),
   `pipeline_mode` (`draft | active | version`),
   `pipeline_version`, and `ruleset_ids[]`, automatically resolving bound rulesets
-  and returning `applied_rulesets`, merged conflicts and `stage_traces`. Under
-  「干预与规则」, default entry is `/rules/pipeline`（「管线总览」）with sidebar
+  and returning `applied_rulesets`, merged conflicts and `stage_traces`, plus
+  additive `applied_rule_ids` / `applied_rules` (rule id, type, match, priority,
+  group name and ruleset slug/version provenance from `RuntimeResult.applied_rule_ids`).
+  `POST /sandbox/batch-preview` accepts exactly one of `cluster_id` or `query_set_id`
+  (limit default 10, max 25) plus the same preview selection, resolving queries via
+  `sandboxBatchResolver` injected in `apps/api/src/app.ts` (cases
+  `getCluster().representative_queries` and platform `loadQuerySetQueries`), replaying
+  sequentially through `executeRuleset` and returning per-query structured diffs
+  (`outcome improved|unchanged|regressed`, `has_conflict`/`conflict_codes`, item
+  movements `up|down|new|blocked|dropped|same` with rank/score deltas, `applied_rules`,
+  blocked items, warnings) plus aggregate `summary` counts/coverage and movement
+  totals (`packages/rules/src/sandbox-diff.ts` / `sandbox-batch.ts`).
+  `POST /sandbox/release` snapshots a ruleset into a release draft and requests its
+  offline gate in one call: it validates non-empty enabled rules, zero blocking
+  conflicts and resolvable gate queries (explicit `queries[]` > cluster > query set >
+  non-`any` rule match patterns) before writing, rejects with `422 ruleset_empty` /
+  `409 blocking_conflicts` / `422 gate_queries_required` without side effects, reuses
+  an identical latest `draft` release and idempotently returns an identical
+  `pending_gate` release without duplicating `rules.gate.requested`, stores
+  source/pipeline/env/top_k context in `preview_snapshot_json`, emits gate events
+  with `projectId`/`source_ref` and writes `rules.release.handoff` audit.
+  Under「干预与规则」, default entry is `/rules/pipeline`（「管线总览」）with sidebar
   order `管线总览` → `规则集管理` → `沙箱测试` → `发布与审批` → `全局黑名单`,
   dedicated detail pages `/rules/pipelines/:id` (3 tabs: stages editor, M:N
   bindings & Hook preview, versions/releases) and `/rules/rulesets/:id` (Hook
-  filter tabs, diagnostics, referencing pipelines), unified dual-tab
-  `/rules/releases` (`管线发布` / `规则集发布`), pipeline-centric
-  `/rules/sandbox` (AI rule suggestion moved to a secondary tab preserving
-  `?cluster_id=`), and centered `ElDialog` modals for all creation/action forms.
+  filter tabs, diagnostics, referencing pipelines; rule modal uses structured
+  condition key/value rows, `ElDatePicker` ISO date-times, structured pin
+  item/position rows and searchable project-cluster selector, with legacy
+  `rule-form-conditions`/`rule-payload-pins` only in a collapsed advanced fallback),
+  unified dual-tab `/rules/releases` (`管线发布` / `规则集发布`; displays active
+  project approval policy, allows self-approval only under `self_review`, renders
+  `auto_admitted` badges, opens matching release from `?ruleset_version=`),
+  pipeline-centric `/rules/sandbox` (single/cluster/query-set replay modes,
+  structured `SerpDiffPanel` with movement badges/score deltas/rule provenance,
+  batch summary/filter/expandable query cards, preserves `?cluster_id=` AI prefill
+  and batch cluster context, supports `?query_set_id=`, and shows one-click release
+  handoff CTA after AI adoption + replay with project/ruleset/cluster/query-set/
+  pipeline context), and centered `ElDialog` modals for all creation/action forms.
+  `/admin/projects` exposes the project approval-policy selector with localized
+  descriptions and table column; bilingual `zh-CN`/`en-US` catalogs stay key- and
+  placeholder-identical.
 
 ### Web console UX: telemetry admin, autopilot review, admin forms & onboarding
 
@@ -377,9 +421,9 @@ Conventions:
   - `tel_ingest_keys` stores write-only project ingest keys (`vtk_<secret>`, SHA-256 hash + prefix, optional `revoked_at`), created/revoked only by human owner/admin sessions and sent via `x-verqua-ingest-key` to `POST /v1/telemetry/events` (`/api` alias). `tel_events` holds append-only raw events with `UNIQUE(tenant_id, project_id, event_id)` for retry idempotency and retention pruning; `tel_query_metrics_hourly`/`tel_query_metrics_daily` hold per `(tenant_id, project_id, env, query_hash, bucket_start, source)` counters (`pv`, `zero_result_count`, `clicks`, `conversions`, `rewrite_count`) with rates (`ctr`, `cvr`, `zero_result_rate`, `rewrite_rate`) derived at read time. `MetricsReader` buckets expose optional `rewrite_count`/`rewrite_rate`; `rewrite_count` increments for `search` events whose `props.rewritten === true` or `props.rewrite_count > 0`, while `known: false` queries still return no buckets and no fabricated rates.
   - `GET /v1/telemetry/metrics/queries` (project viewer role) and the shared `MetricsReader` contract return per-query buckets with `source` provenance and explicit `known: false` when no rows exist (never zero-filled). Embedded provider is the default; `http_pull` sources store encrypted secrets in `tel_metrics_sources` and pull absolute snapshots into `pull:<source_id>` rollups with `tel_metrics_sync_runs` ledgers. Heavy distributed drivers are interfaces only in v1.
   - `change_requests` (platform) and `ChangeRequestService` implement `pending -> approved | rejected | expired` and `approved -> applied | failed` with expiry, idempotency keys, handler validation/idempotent apply and audit logs (`change_request.*`). A single human user with tenant `owner`/`admin` (or matching `project_admin`) may approve/reject; API tokens, system, AI and automation are rejected (no dual control required in v1). Telemetry source activation/config updates/disable and external pull syncs must be submitted as pending change requests (`telemetry.source.activate|update|disable|sync`); direct edits to active sources return `409 change_request_required`; only approved+applied requests invoke side effects. Embedded ingestion/rollups and metrics reads are ungated.
-- **System-level Search Projects (`projects`)**: `projects` is platform-owned (unique `(tenant_id, slug)`, single atomic `is_default` per tenant, `primary_connector_id` / `staging_connector_id` referencing tenant `connectors`, `DELETE /connectors/:id` guarded by `409 connector_in_use`). Every business module scopes its aggregates by `project_id`:
+- **System-level Search Projects (`projects`)**: `projects` is platform-owned (unique `(tenant_id, slug)`, single atomic `is_default` per tenant, `primary_connector_id` / `staging_connector_id` referencing tenant `connectors`, `approval_policy_json` defaulting to `{}` → `dual_review` with admin-only validated updates + `project.approval_policy_updated` audit, `DELETE /connectors/:id` guarded by `409 connector_in_use`). Every business module scopes its aggregates by `project_id`:
   - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings including `qc_config` (exam/golden-mix/circuit-breaker policy); `eval_queries` serves as the project query library (`query_type`, `daily_pv`, `category`); `eval_rounds` carries `source_mode`, `connector_id`, and optional `query_set_id` / `reuse_gold_labels`; `eval_gold_labels` separates curated standard-bank entries (`is_standard = true`, used for LLM calibration, qualification exams, and in-task opaque QC mixing) from round-completed reuse labels (`is_standard = false`); `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, and `eval_resample_tasks` back qualification exams, in-task golden mixing, circuit-breaker suspension, and resample QC. Regression gates (`eval_gate_runs`) support `query_set_id` auto-SERP replay via injected `GateReplayResolver` wired in `apps/api`.
-  - `platform` query sets: `query_sets` carries `method` (`manual | random | stratified | pps`) and `spec_json`; `query_set_items` carries `stratum` and `inclusion_prob`.
+  - `platform` query sets: `query_sets` carries `method` (`manual | random | stratified | pps`) and `spec_json`; `query_set_items` carries `stratum` and `inclusion_prob`; `loadQuerySetQueries(db, tenantId, id, limit?)` exports ordered query strings for rules batch preview/handoff and `approval_policy_json` is normalized/read through `normalizeProjectApprovalPolicy` / `getProjectApprovalPolicy` (platform base helpers imported by rules, preserving module boundaries).
   - `cases`: `case_clusters`, `case_items`, `case_attributions`, `case_history_events`, `case_action_tickets` all carry `project_id NOT NULL`; cross-project cluster merge/split returns `400 cross_project_operation_forbidden`. `case_clusters` also stores `severity` (`low|medium|high|critical`) and `severity_source` (`derived|human`), where recompute derives max member severity but preserves human overrides; `case_action_tickets` stores frozen disposition briefs, assignee, status, external ref, optional QuerySet id and outbound webhook outcome for model optimization / data-engineering tickets.
   - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery, bypassing pipeline/ruleset bindings. Pipeline profiles use `rule_pipeline_profiles` (`UNIQUE(tenant_id, project_id, slug)`, editable draft, nullable `active_version`, `next_seq`), ordered M:N bindings `rule_pipeline_ruleset_bindings` (`UNIQUE(tenant_id, profile_id, ruleset_id)` referencing `ruleset_id`), and immutable `rule_pipeline_versions` (`UNIQUE(tenant_id, pipeline_version)`, `UNIQUE(tenant_id, profile_id, seq)`, lifecycle status `draft | pending_approval | published_experiment | active | superseded | rolled_back`, plus approval/lifecycle audit columns `approval_requested_by`, `approved_by`, `approval_comment`, `requested_at`, `decided_at`, `published_at`, `rolled_back_at`, `linked_experiment_id`), with versions `pl-<slug>-v<n>` snapshotting `ruleset_bindings` in `definition_json`.
   - `experiments`: `exp_layers` (`UNIQUE(tenant_id, project_id, name)`), `exp_experiments`, `exp_events`, `exp_alerts`, `exp_lifecycle_events`, `exp_conclusions` carry `project_id NOT NULL`; cross-project `layer_id`, `ruleset_version`, `query_set_id` or `cluster_ids` references return `400 cross_project_operation_forbidden` (missing linked entities return `422 linked_entity_not_found`). `exp_experiments` persists multi-guardrail thresholds (`guardrail_zero_result_max`, `guardrail_p95_latency_max_ms`, `guardrail_ctr_drop_max_rel`, `guardrail_error_rate_max`, `guardrail_auto_pause`), `analysis_params_json`, `query_set_id` and `linked_cluster_ids_json`; `exp_alerts` stores `acknowledged_by/at`, `resolved_by/at`, `resolution_note`; `exp_lifecycle_events` stores ordered lifecycle audit rows (`started`, `paused`, `resumed`, `ramped`, `auto_paused`, `concluded`).
