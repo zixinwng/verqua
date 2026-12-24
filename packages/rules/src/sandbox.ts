@@ -67,6 +67,13 @@ export function toSandboxAdapter(adapter: SearchAdapter): SandboxSearchAdapter {
   };
 }
 
+export interface AppliedRulesetInfo {
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_version: string;
+  binding_order: number;
+}
+
 export interface SandboxPreviewInput {
   rules: RuleSource[];
   query: string;
@@ -83,6 +90,7 @@ export interface SandboxPreviewInput {
   blocklist?: CompiledGlobalBlocklistEnvelope;
   pipeline?: PipelineDefinition;
   providers?: ProviderRegistry;
+  applied_rulesets?: AppliedRulesetInfo[];
   now?: Date;
 }
 
@@ -91,6 +99,7 @@ export interface SandboxPreviewResult {
   blocklist: CompiledGlobalBlocklistEnvelope;
   conflicts: ConflictSummary;
   result: RuntimeResult;
+  applied_rulesets: AppliedRulesetInfo[];
   connector?: { id: string; name: string; type: string };
 }
 
@@ -179,5 +188,12 @@ export async function previewRuleset(
     ...(input.pipeline ? { pipeline: input.pipeline } : {}),
     ...(input.providers ? { providers: input.providers } : {}),
   });
-  return { ruleset, blocklist, conflicts, result, ...(connector ? { connector } : {}) };
+  return {
+    ruleset,
+    blocklist,
+    conflicts,
+    result,
+    applied_rulesets: input.applied_rulesets ?? [],
+    ...(connector ? { connector } : {}),
+  };
 }

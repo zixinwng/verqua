@@ -8,8 +8,18 @@ export interface PipelineOverviewRuleSummary {
 }
 
 export interface PipelineOverviewStageRules {
+  ruleset_id?: string | null;
+  ruleset_name?: string | null;
   ruleset_version: string;
   rules: PipelineOverviewRuleSummary[];
+}
+
+export interface PipelineOverviewBoundRuleset {
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_name: string;
+  active_ruleset_version: string | null;
+  priority_order: number;
 }
 
 export interface PipelineOverviewStage {
@@ -31,6 +41,7 @@ export interface PipelineOverviewSkippedHook {
 }
 
 export interface PipelineOverviewPipeline {
+  profile_id?: string | null;
   slug: string;
   name: string;
   origin: "system_preset" | "control_plane" | "draft_only";
@@ -39,6 +50,8 @@ export interface PipelineOverviewPipeline {
   pipeline_version: string;
   active_version: string | null;
   draft_version: string | null;
+  bound_rulesets?: PipelineOverviewBoundRuleset[];
+  pending_versions_count?: number;
   stages: PipelineOverviewStage[];
   skipped_hooks: PipelineOverviewSkippedHook[];
   referenced_branches: number;
@@ -58,13 +71,16 @@ export interface PipelineOverviewBranch {
   is_control: boolean | null;
   share_pct: number;
   requested_profile: string | null;
+  pipeline_profile_id?: string | null;
   pipeline_profile: string;
   pipeline_version: string;
   pipeline_name: string;
   pipeline_origin: "system_preset" | "control_plane";
   fallback_reason: string | null;
+  ruleset_id?: string | null;
   ruleset_version: string | null;
-  ruleset_source: "variant" | "active_ruleset" | "none";
+  ruleset_versions?: string[];
+  ruleset_source: "variant" | "active_ruleset" | "bound_rulesets" | "none";
   ruleset_rule_count: number;
 }
 

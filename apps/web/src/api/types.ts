@@ -801,13 +801,23 @@ export type RuleType =
   | "pin"
   | "block";
 
+export interface ReferencingPipelineRef {
+  profile_id: string;
+  slug: string;
+  name: string;
+  active_version: string | null;
+  priority_order: number;
+}
+
 export interface RuleSet {
   id: string;
+  project_id?: string;
   slug: string;
   name: string;
   active_ruleset_version: string | null;
   next_seq: number;
   rule_count?: number;
+  referencing_pipelines?: ReferencingPipelineRef[];
   created_at: string;
   updated_at: string;
 }
@@ -912,11 +922,19 @@ export interface SandboxResult extends Record<string, unknown> {
   stage_traces?: SandboxStageTrace[];
 }
 
+export interface AppliedRulesetInfo {
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_version: string;
+  binding_order: number;
+}
+
 export interface SandboxPreviewResult {
   ruleset: Record<string, unknown>;
   blocklist: RuleBlocklistEnvelope;
   conflicts: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
   result: SandboxResult;
+  applied_rulesets?: AppliedRulesetInfo[];
   connector?: { id: string; name: string; type: string };
 }
 
@@ -948,6 +966,7 @@ export interface PipelineDefinition {
   pipeline_version: string;
   stages: PipelineStageDefinition[];
   budget?: { max_candidates?: number; timeout_ms?: number };
+  ruleset_bindings?: string[];
 }
 
 export interface PipelineCatalogResponse {
@@ -961,6 +980,16 @@ export interface PipelineCatalogResponse {
   config_source: "gateway_yaml";
 }
 
+export interface PipelineRulesetBinding {
+  id: string;
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_name: string;
+  active_ruleset_version: string | null;
+  rule_count: number;
+  priority_order: number;
+}
+
 export interface PipelineProfile {
   id: string;
   project_id: string;
@@ -971,8 +1000,32 @@ export interface PipelineProfile {
   draft_version: string;
   next_seq: number;
   draft: PipelineDefinition;
+  ruleset_bindings?: PipelineRulesetBinding[];
   created_at: string;
   updated_at: string;
+}
+
+export interface EligiblePipelineOption {
+  profile_id: string | null;
+  slug: string;
+  name: string;
+  version: string;
+  status: string;
+  is_system_preset: boolean;
+  tunables_by_stage: Record<string, Record<string, unknown>>;
+}
+
+export interface EligibleRulesetOption {
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_name: string;
+  ruleset_version: string;
+  status: string;
+}
+
+export interface EligibleOptionsResponse {
+  pipelines: EligiblePipelineOption[];
+  rulesets: EligibleRulesetOption[];
 }
 
 export interface PipelineOverviewRuleSummary {
@@ -985,8 +1038,18 @@ export interface PipelineOverviewRuleSummary {
 }
 
 export interface PipelineOverviewStageRules {
+  ruleset_id?: string | null;
+  ruleset_name?: string | null;
   ruleset_version: string;
   rules: PipelineOverviewRuleSummary[];
+}
+
+export interface PipelineOverviewBoundRuleset {
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_name: string;
+  active_ruleset_version: string | null;
+  priority_order: number;
 }
 
 export interface PipelineOverviewStage {
@@ -1008,6 +1071,7 @@ export interface PipelineOverviewSkippedHook {
 }
 
 export interface PipelineOverviewPipeline {
+  profile_id?: string | null;
   slug: string;
   name: string;
   origin: "system_preset" | "control_plane" | "draft_only";
@@ -1016,6 +1080,8 @@ export interface PipelineOverviewPipeline {
   pipeline_version: string;
   active_version: string | null;
   draft_version: string | null;
+  bound_rulesets?: PipelineOverviewBoundRuleset[];
+  pending_versions_count?: number;
   stages: PipelineOverviewStage[];
   skipped_hooks: PipelineOverviewSkippedHook[];
   referenced_branches: number;
@@ -1035,13 +1101,16 @@ export interface PipelineOverviewBranch {
   is_control: boolean | null;
   share_pct: number;
   requested_profile: string | null;
+  pipeline_profile_id?: string | null;
   pipeline_profile: string;
   pipeline_version: string;
   pipeline_name: string;
   pipeline_origin: "system_preset" | "control_plane";
   fallback_reason: string | null;
+  ruleset_id?: string | null;
   ruleset_version: string | null;
-  ruleset_source: "variant" | "active_ruleset" | "none";
+  ruleset_versions?: string[];
+  ruleset_source: "variant" | "active_ruleset" | "bound_rulesets" | "none";
   ruleset_rule_count: number;
 }
 
@@ -1065,10 +1134,27 @@ export interface PipelineVersion {
   profile_id: string;
   project_id: string;
   slug: string;
+  profile_name?: string;
   pipeline_version: string;
   seq: number;
-  status: "active" | "superseded" | string;
+  status:
+    | "draft"
+    | "pending_approval"
+    | "published_experiment"
+    | "active"
+    | "superseded"
+    | "rolled_back"
+    | string;
   definition: PipelineDefinition;
+  ruleset_bindings?: string[];
+  approval_requested_by?: string | null;
+  approved_by?: string | null;
+  approval_comment?: string | null;
+  requested_at?: string | null;
+  decided_at?: string | null;
+  published_at?: string | null;
+  rolled_back_at?: string | null;
+  linked_experiment_id?: string | null;
   created_by: string | null;
   created_at: string;
   activated_at: string | null;

@@ -129,37 +129,74 @@ keeping their domain boundaries explicit.
   and provider slots, powering the `/rules/pipeline` "阶段管线" page with active-project
   rule counts grouped by hook. Custom profiles/providers remain gateway YAML config.
 - Pipeline traffic overview: `apps/api/src/pipeline-overview.ts` composes rules
-  profiles/releases/rules with experiments layers/ranges/variants and runtime
-  resolution to back `GET /rules/pipeline/overview` (injected provider on rules
-  routes; auth + rules module). It returns per-layer traffic branches (running
+  profiles/releases/bindings/rules with experiments layers/ranges/variants and
+  runtime resolution to back `GET /rules/pipeline/overview` (injected provider on
+  rules routes; auth + rules module). It returns per-layer traffic branches (running
   experiments: variant `(sub_end - sub_start) / 100` share, default residual from
   uncovered experiment ranges), branch effective pipeline/version via
-  `resolvePipelineForAssignment` (unknown/unpublished requested profiles fall back
-  to default with reason), and per-pipeline hook rule penetration/skipped hooks.
-  `/rules/pipeline` top renders a flow board: distribution bar, experiment/variant →
-  pipeline stage chain with matched rules/skipped warnings, and a status strip for
-  系统预设 / 自定义 / 覆盖系统默认 / 草稿未生效 with referenced branch count/share.
-  Shares are configured plans, not real-time exposure attribution.
-- Experiment creation (`ExperimentsNewPage.vue`) provides structured per-variant
-  `pipeline.profile` and dynamic `pipeline.tunables` rows (stage id / key / value with
-  number/boolean/string coercion), serialized into `algorithm_params.pipeline` while
+  `resolvePipelineForAssignment` (resolving `experiment_versions`; unknown or
+  unpublished requested profiles fall back to default with reason), and
+  per-pipeline `profile_id`, `bound_rulesets`, `pending_versions_count`, hook rule
+  penetration (`ruleset_id`, `ruleset_name`, `ruleset_versions`) and skipped hooks.
+  `/rules/pipeline`（「管线总览」）renders a global guardrail status strip (default
+  pipeline, active rulesets, global blocklist link), clickable traffic-flow
+  drilldown (branch → pipeline → stage → ruleset → rule), and a pipeline directory
+  table distinguishing 系统预设 / 自定义 / 覆盖系统默认 / 草稿未生效; shares are
+  configured plans, not real-time exposure attribution.
+- Experiment creation (`ExperimentsNewPage.vue`) fetches `GET /rules/eligible-options`
+  and replaces free-text `ruleset_version` and `pipeline.profile`/`pipeline.version`
+  inputs with approved-only dropdown selectors (plus system preset `default`),
+  alongside dynamic `pipeline.tunables` rows (stage id / key / value with
+  number/boolean/string coercion) serialized into `algorithm_params.pipeline` while
   preserving other raw `algorithm_params` keys; incomplete tunable rows block submit.
-- Pipeline profile control plane: `packages/rules/src/pipelines.ts` persists profiles
-  and versions (`rule_pipeline_profiles`, `rule_pipeline_versions`), exposes
-  authenticated `/pipeline/profiles*` CRUD/draft/publish/activate/delete routes and
-  `/delivery/pipelines/active` (scope `delivery:read`, optional `project_id`, ETag/304).
-  Draft saves validate with the runtime pipeline validator and do not affect active
-  delivery until publish; publish creates an immutable `pl-<slug>-v<n>` snapshot and
-  makes it active; activating an older version is rollback.
-- Runtime `RulePilotClient` fetches/caches `/delivery/pipelines/active` with
-  `activeTtlMs` TTL, ETag refresh and fail-open to cached/static profiles; runtime
-  merges delivered profiles over YAML/builtin profiles before resolving
-  `algorithm_params.pipeline`. Gateway `rulepilot.projectId` (defaults from project
-  config) scopes delivery. The `/rules/pipeline` console page edits drafts (stage
-  add/remove/reorder, kind/provider/hook, failure policy, timeout, candidate cap,
-  tunables, config JSON), publishes, deletes, lists versions and activates rollback,
-  and lists active-ruleset matched rules per hook; ruleset detail links to it with a
-  hook-mapping hint.
+- Pipeline & ruleset M:N bindings and unified governance: `packages/rules/src/pipelines.ts`
+  persists profiles, ordered M:N ruleset bindings (`rule_pipeline_ruleset_bindings`,
+  referencing `ruleset_id` and floating to each ruleset's `active_ruleset_version`
+  at runtime; unique `(tenant_id, profile_id, ruleset_id)`, cross-project rejected
+  with `400 cross_project_operation_forbidden`), and immutable pipeline versions
+  (`rule_pipeline_versions`, snapshotting `ruleset_bindings: string[]` inside
+  `definition_json`). Bidirectional `referencing_pipelines` is exposed on ruleset
+  list/detail (`GET /rulesets`, `GET /rulesets/:id`). Pipeline versions share the
+  same approval lifecycle as rulesets (`draft → pending_approval →
+  published_experiment → active | superseded | rolled_back`) via
+  `/pipeline/profiles/:id/releases`, `/pipeline/releases`, and
+  `/pipeline/versions/:version/{submit-approval,approve,reject,activate,rollback}`;
+  direct bypass `POST /pipeline/profiles/:id/publish` is removed. Self-approval is
+  rejected (`409 dual_approval_required`). Publishing and rollback emit
+  `rules.pipeline.published` / `rules.pipeline.rolled_back`; `experiments.concluded`
+  carries optional `pipeline_version` so Rules activates/rolls back linked pipeline
+  versions alongside rulesets.
+- Runtime multi-ruleset merge & delivery: `GET /v1/rules/delivery/pipelines/active`
+  (scope `delivery:read`, optional `project_id`, ETag/304) returns both active
+  `profiles` and `experiment_versions` (`published_experiment`). `RulePilotClient`
+  caches both with `activeTtlMs` TTL, ETag refresh and fail-open fallback.
+  `@verqua/runtime` resolves `algorithm_params.pipeline.version` against
+  `experiment_versions`, resolves bound rulesets in parallel and merges them via
+  deterministic `mergeCompiledRulesets()` (`priority DESC, binding_order ASC,
+  rule_id ASC`) tagging `source_ruleset_version`. Variant `ruleset_version`
+  replaces matching bound rulesets or appends unbound ones; empty bindings preserve
+  legacy single-ruleset behavior; global blocklist unconditionally bypasses
+  bindings and wins over fallback, pin and ad candidates.
+- Cross-module experiment admission guard: `packages/experiments` stays decoupled
+  from `packages/rules` via an optional `validateVariantBindings` callback on
+  `ExperimentRoutesDeps`, wired in `apps/api/src/app.ts` against `rulesService`.
+  `POST /experiments` rejects unpublished/draft/pending/rolled-back/unknown
+  `ruleset_version` (`422 ruleset_not_published`) and `algorithm_params.pipeline`
+  (`422 pipeline_not_published`) and cross-project references (`400
+  cross_project_operation_forbidden`), while allowing `published_experiment`,
+  `active` and system preset `default` (`pl-default-v1`).
+- Sandbox pipeline preview & console IA: `POST /sandbox/preview` accepts
+  `pipeline_profile_id`, `pipeline_mode` (`draft | active | version`),
+  `pipeline_version`, and `ruleset_ids[]`, automatically resolving bound rulesets
+  and returning `applied_rulesets`, merged conflicts and `stage_traces`. Under
+  「干预与规则」, default entry is `/rules/pipeline`（「管线总览」）with sidebar
+  order `管线总览` → `规则集管理` → `沙箱测试` → `发布与审批` → `全局黑名单`,
+  dedicated detail pages `/rules/pipelines/:id` (3 tabs: stages editor, M:N
+  bindings & Hook preview, versions/releases) and `/rules/rulesets/:id` (Hook
+  filter tabs, diagnostics, referencing pipelines), unified dual-tab
+  `/rules/releases` (`管线发布` / `规则集发布`), pipeline-centric
+  `/rules/sandbox` (AI rule suggestion moved to a secondary tab preserving
+  `?cluster_id=`), and centered `ElDialog` modals for all creation/action forms.
 
 ## 2. Database Dialects and Table Namespaces
 
@@ -170,7 +207,7 @@ QueryJudge's `drizzle/` + `drizzle-pg/` layout and `pnpm build:pg` validation ga
 | --- | --- | --- |
 | `eval_*` | `eval` module | `eval_project_configs`, `eval_queries`, `eval_rounds`, `eval_gate_runs`, `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, `eval_resample_tasks` |
 | `case_*` | `cases` module | `case_clusters`, `case_items`, `case_attributions`, `case_history_events` |
-| `rule_*` | `rules` module | `rule_sets`, `rule_items`, `rule_releases`, `rule_approvals`, `rule_blocklist_entries`, `rule_autopilot_runs` |
+| `rule_*` | `rules` module | `rule_sets`, `rule_items`, `rule_releases`, `rule_approvals`, `rule_blocklist_entries`, `rule_autopilot_runs`, `rule_pipeline_profiles`, `rule_pipeline_versions`, `rule_pipeline_ruleset_bindings` |
 | `exp_*` | `experiments` module | `exp_layers`, `exp_experiments`, `exp_variants`, `exp_events`, `exp_alerts`, `exp_conclusions` |
 | `tel_*` | `telemetry` data plane | `tel_events`, `tel_ingest_keys`, `tel_query_metrics_hourly`, `tel_query_metrics_daily`, `tel_metrics_sources`, `tel_metrics_sync_runs` |
 | No prefix | Platform | `tenants`, `users`, `memberships`, `api_tokens`, `audit_logs`, `connectors`, `llm_providers`, `outbound_webhooks`, `webhook_deliveries`, `projects`, `change_requests` |
@@ -191,7 +228,7 @@ Conventions:
   - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings including `qc_config` (exam/golden-mix/circuit-breaker policy); `eval_queries` serves as the project query library (`query_type`, `daily_pv`, `category`); `eval_rounds` carries `source_mode`, `connector_id`, and optional `query_set_id` / `reuse_gold_labels`; `eval_gold_labels` separates curated standard-bank entries (`is_standard = true`, used for LLM calibration, qualification exams, and in-task opaque QC mixing) from round-completed reuse labels (`is_standard = false`); `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, and `eval_resample_tasks` back qualification exams, in-task golden mixing, circuit-breaker suspension, and resample QC. Regression gates (`eval_gate_runs`) support `query_set_id` auto-SERP replay via injected `GateReplayResolver` wired in `apps/api`.
   - `platform` query sets: `query_sets` carries `method` (`manual | random | stratified | pps`) and `spec_json`; `query_set_items` carries `stratum` and `inclusion_prob`.
   - `cases`: `case_clusters`, `case_items`, `case_attributions`, `case_history_events` all carry `project_id NOT NULL`; cross-project cluster merge/split returns `400 cross_project_operation_forbidden`.
-  - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery. Pipeline profiles use `rule_pipeline_profiles` (`UNIQUE(tenant_id, project_id, slug)`, editable draft, nullable `active_version`, `next_seq`) and immutable `rule_pipeline_versions` (`UNIQUE(tenant_id, pipeline_version)`, `UNIQUE(tenant_id, profile_id, seq)`, `status` active/superseded), with versions `pl-<slug>-v<n>`.
+  - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery, bypassing pipeline/ruleset bindings. Pipeline profiles use `rule_pipeline_profiles` (`UNIQUE(tenant_id, project_id, slug)`, editable draft, nullable `active_version`, `next_seq`), ordered M:N bindings `rule_pipeline_ruleset_bindings` (`UNIQUE(tenant_id, profile_id, ruleset_id)` referencing `ruleset_id`), and immutable `rule_pipeline_versions` (`UNIQUE(tenant_id, pipeline_version)`, `UNIQUE(tenant_id, profile_id, seq)`, lifecycle status `draft | pending_approval | published_experiment | active | superseded | rolled_back`, plus approval/lifecycle audit columns `approval_requested_by`, `approved_by`, `approval_comment`, `requested_at`, `decided_at`, `published_at`, `rolled_back_at`, `linked_experiment_id`), with versions `pl-<slug>-v<n>` snapshotting `ruleset_bindings` in `definition_json`.
   - `experiments`: `exp_layers` (`UNIQUE(tenant_id, project_id, name)`), `exp_experiments`, `exp_events`, `exp_alerts`, `exp_conclusions` carry `project_id NOT NULL`; cross-project `layer_id` or `ruleset_version` references return `400 cross_project_operation_forbidden`.
 
 ## 3. Internal Event Bus Contract
@@ -401,27 +438,18 @@ cache that could leak across tenants.
     (`/cases/overview`), 发现问题 (`/cases/items`), 问题簇
     (`/cases/clusters`); `CasesStageNav` shows two steps `发现问题 →
     归纳与治理问题`.
-  - `/rules/rulesets` creates rulesets (`name`, `slug`), opens a detail
-    drawer loading rules, adds all rule types (`synonym`, `rewrite`, `boost`,
-    `bury`, `pin`, `block`, `filter` alias for attribute `block`, plus
-    `fallback`), deletes rules (`DELETE /rulesets/:id/rules/:ruleId`) and
-    creates release snapshots (`POST /rulesets/:id/releases`).
-    `/rules/sandbox` generates AI rule suggestions (`POST /ai/suggestions`,
-    reading `cluster_id` from route query), renders `AiInsightCard`
-    confidence badges, requires an explicit review checkbox for
-    low-confidence suggestions, accepts selected rules (`POST
-    /ai/suggestions/:id/accept`) or dismisses them, and runs live sandbox
-    previews (`POST /sandbox/preview` with required `ruleset_id` dropdown or
-    `rules[]` JSON) rendering `DiffPanel` plus new/up/down/blocked items,
-    readable conflicts (severity/explanation) and runtime warnings.
-    `/rules/blocklist` fixes envelope fields (`blocklist_version`,
-    `compiled_at`, `blocked_queries`, `blocked_items`, `blocked_categories`,
-    `blocked_shops`) with four dimension tabs and an entry dialog.
-    `/rules/releases` keys every endpoint by `ruleset_version` (never
-    `rel_*` ids), exposes a detail drawer (compiled payload, conflicts, gate
-    verdict, approval metadata), request-gate dialog with project/baseline
-    selectors and auto-assembled queries, approve/reject/activate/rollback
-    flows and a link to `/experiments/new?ruleset_version=...`.
+  - `/rules/*` (updated by `refactor-rules-pipeline-governance`, superseding the
+    earlier Wave 6D rules drawer layout; see §1): `/rules/pipeline` is the default
+    「管线总览」entry; sidebar order is `管线总览` → `规则集管理` → `沙箱测试` →
+    `发布与审批` → `全局黑名单`. Ruleset and pipeline editing move to dedicated
+    detail pages (`/rules/pipelines/:id`, `/rules/rulesets/:id`), `/rules/releases`
+    hosts both `管线发布` and `规则集发布` tabs, `/rules/sandbox` is
+    pipeline-centric with AI suggestion in a secondary tab (preserving
+    `?cluster_id=`), `/rules/blocklist` adds a global-override notice banner, and
+    all creation/action forms use centered `ElDialog` modals.
+  - `/experiments/new`: variant `ruleset_version` and `pipeline.profile` /
+    `pipeline.version` fields are populated exclusively from approved/active options
+    via `GET /rules/eligible-options` (plus system preset `default`).
   - `/overview/autopilot` starts runs (`ruleset_id`, `source_cluster_id` or
     `query`, `request_gate`), shows run/suggestion bindings (`run_id`,
     `suggestion_id`), a step timeline detail drawer, resume/cancel actions

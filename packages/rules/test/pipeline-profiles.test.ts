@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createRulesRoutes } from "../src/index.js";
 import {
+  APPROVER_ID,
+  OWNER_ID,
   PROJECT_ID,
   seedRulesToken,
   sessionToken,
@@ -10,9 +12,9 @@ import {
 
 const PROJECT_ID_2 = "proj_rules_second";
 
-function headers(): Record<string, string> {
+function headers(userId = OWNER_ID): Record<string, string> {
   return {
-    authorization: `Bearer ${sessionToken()}`,
+    authorization: `Bearer ${sessionToken(userId)}`,
     "content-type": "application/json",
   };
 }
@@ -85,15 +87,30 @@ describe("pipeline profile control plane routes", () => {
     expect(beforePublish.status).toBe(200);
     expect(((await beforePublish.json()) as any).profiles).toEqual([]);
 
-    const publishV1 = await app.request(`/pipeline/profiles/${profileId}/publish`, {
+    const releaseV1 = await app.request(`/pipeline/profiles/${profileId}/releases`, {
       method: "POST",
-      headers: headers(),
+      headers: headers(OWNER_ID),
     });
-    expect(publishV1.status).toBe(201);
-    const v1 = (await publishV1.json()) as any;
-    expect(v1.version.pipeline_version).toBe("pl-rerank-v2-v1");
+    expect(releaseV1.status).toBe(201);
+    const v1Draft = (await releaseV1.json()) as any;
+    expect(v1Draft.version.pipeline_version).toBe("pl-rerank-v2-v1");
+    expect(v1Draft.version.status).toBe("draft");
+    expect(v1Draft.profile.draft_version).toBe("pl-rerank-v2-v2");
+    await app.request("/pipeline/versions/pl-rerank-v2-v1/submit-approval", {
+      method: "POST",
+      headers: headers(OWNER_ID),
+    });
+    await app.request("/pipeline/versions/pl-rerank-v2-v1/approve", {
+      method: "POST",
+      headers: headers(APPROVER_ID),
+    });
+    const activateV1 = await app.request("/pipeline/versions/pl-rerank-v2-v1/activate", {
+      method: "POST",
+      headers: headers(APPROVER_ID),
+    });
+    expect(activateV1.status).toBe(200);
+    const v1 = (await activateV1.json()) as any;
     expect(v1.profile.active_version).toBe("pl-rerank-v2-v1");
-    expect(v1.profile.draft_version).toBe("pl-rerank-v2-v2");
 
     const delivered = await delivery();
     expect(delivered.status).toBe(200);
@@ -129,12 +146,24 @@ describe("pipeline profile control plane routes", () => {
     const stillV1 = (await (await delivery()).json()) as any;
     expect(stillV1.profiles[0].pipeline_version).toBe("pl-rerank-v2-v1");
 
-    const publishV2 = await app.request(`/pipeline/profiles/${profileId}/publish`, {
+    const releaseV2 = await app.request(`/pipeline/profiles/${profileId}/releases`, {
       method: "POST",
-      headers: headers(),
+      headers: headers(OWNER_ID),
     });
-    expect(publishV2.status).toBe(201);
-    expect(((await publishV2.json()) as any).version.pipeline_version).toBe("pl-rerank-v2-v2");
+    expect(releaseV2.status).toBe(201);
+    expect(((await releaseV2.json()) as any).version.pipeline_version).toBe("pl-rerank-v2-v2");
+    await app.request("/pipeline/versions/pl-rerank-v2-v2/submit-approval", {
+      method: "POST",
+      headers: headers(OWNER_ID),
+    });
+    await app.request("/pipeline/versions/pl-rerank-v2-v2/approve", {
+      method: "POST",
+      headers: headers(APPROVER_ID),
+    });
+    await app.request("/pipeline/versions/pl-rerank-v2-v2/activate", {
+      method: "POST",
+      headers: headers(APPROVER_ID),
+    });
 
     const versionsRes = await app.request(`/pipeline/profiles/${profileId}/versions`, {
       headers: headers(),

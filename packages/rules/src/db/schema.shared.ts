@@ -10,6 +10,28 @@ export const RELEASE_STATUSES = [
 ] as const;
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
 
+export const PIPELINE_VERSION_STATUSES = [
+  "draft",
+  "pending_approval",
+  "published_experiment",
+  "active",
+  "superseded",
+  "rolled_back",
+] as const;
+export type PipelineVersionStatus = (typeof PIPELINE_VERSION_STATUSES)[number];
+
+export const ALLOWED_PIPELINE_VERSION_TRANSITIONS: Record<
+  PipelineVersionStatus,
+  PipelineVersionStatus[]
+> = {
+  draft: ["pending_approval"],
+  pending_approval: ["draft", "published_experiment"],
+  published_experiment: ["active", "rolled_back"],
+  active: ["superseded", "rolled_back"],
+  superseded: ["active"],
+  rolled_back: [],
+};
+
 export const RELEASE_TARGETS = ["trafficlab", "production"] as const;
 export type ReleaseTarget = (typeof RELEASE_TARGETS)[number];
 

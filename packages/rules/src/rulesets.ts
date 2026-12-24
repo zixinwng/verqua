@@ -17,6 +17,10 @@ import {
   emptyBlocklistEnvelope,
   type BlocklistEntrySnapshot,
 } from "./rules/blocklist.js";
+import {
+  listReferencingPipelinesForRuleset,
+  listReferencingPipelinesMap,
+} from "./pipelines.js";
 import { parseRuleInput } from "./rules/schemas.js";
 import { BLOCKLIST_DIMENSIONS, type BlocklistDimension } from "./db/schema.shared.js";
 
@@ -77,15 +81,40 @@ export async function listRulesets(
     `SELECT * FROM rule_sets WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC`,
     params,
   );
+  const refMap = await listReferencingPipelinesMap(runtime, tenantId, filters.project_id);
   const out = [];
   for (const row of rows) {
     const count = await runtime.db.get<{ total: number | string }>(
       "SELECT COUNT(*) AS total FROM rule_items WHERE tenant_id = ? AND ruleset_id = ?",
       [tenantId, row.id],
     );
-    out.push(serializeRuleSet(row, { rule_count: Number(count?.total ?? 0) }));
+    out.push({
+      ...serializeRuleSet(row, { rule_count: Number(count?.total ?? 0) }),
+      referencing_pipelines: refMap.get(row.id) ?? [],
+    });
   }
   return out;
+}
+
+export async function getRulesetDetail(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+) {
+  const row = await getRulesetRow(runtime, tenantId, rulesetId);
+  const count = await runtime.db.get<{ total: number | string }>(
+    "SELECT COUNT(*) AS total FROM rule_items WHERE tenant_id = ? AND ruleset_id = ?",
+    [tenantId, row.id],
+  );
+  const referencing_pipelines = await listReferencingPipelinesForRuleset(
+    runtime,
+    tenantId,
+    row.id,
+  );
+  return {
+    ...serializeRuleSet(row, { rule_count: Number(count?.total ?? 0) }),
+    referencing_pipelines,
+  };
 }
 
 export async function addRule(

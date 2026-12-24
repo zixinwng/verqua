@@ -4,6 +4,7 @@ import {
   applyExperimentConcluded,
   applyGateCompleted,
 } from "./releases.js";
+import { applyExperimentConcludedToPipeline } from "./pipelines.js";
 import { applyGateToAutopilotRuns } from "./autopilot/pipeline.js";
 import { isRecord, type RulesRuntime } from "./model.js";
 
@@ -101,4 +102,5 @@ export async function handleExperimentConcludedEvent(
   event: VerquaEventEnvelope<unknown>,
 ): Promise<void> {
   await applyExperimentConcluded(runtime, event);
+  await applyExperimentConcludedToPipeline(runtime, event);
 }

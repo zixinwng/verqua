@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { CasesService, createCasesRoutes } from "@verqua/cases";
 import { createEvalRoutes } from "@verqua/eval";
-import { createExperimentRoutes } from "@verqua/experiments";
+import { ExperimentError, createExperimentRoutes } from "@verqua/experiments";
 import {
   ChangeRequestService,
   DomainEventBus,
@@ -192,6 +192,109 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     bus,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
+    validateVariantBindings: async ({ tenantId, projectId, variants }) => {
+      for (const variant of variants) {
+        const rv =
+          typeof variant.ruleset_version === "string"
+            ? variant.ruleset_version.trim()
+            : typeof variant.rulesetVersion === "string"
+              ? variant.rulesetVersion.trim()
+              : "";
+        if (rv) {
+          const release = await deps.db.get<{ project_id: string; status: string }>(
+            "SELECT project_id, status FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
+            [tenantId, rv],
+          );
+          if (!release) {
+            throw new ExperimentError(
+              422,
+              "ruleset_not_published",
+              `ruleset version ${rv} is not published`,
+            );
+          }
+          if (release.project_id !== projectId) {
+            throw new ExperimentError(
+              400,
+              "cross_project_operation_forbidden",
+              `ruleset version ${rv} belongs to a different project`,
+            );
+          }
+          if (release.status !== "published_experiment" && release.status !== "active") {
+            throw new ExperimentError(
+              422,
+              "ruleset_not_published",
+              `ruleset version ${rv} must be published_experiment or active (current: ${release.status})`,
+            );
+          }
+        }
+        const rawAlg = variant.algorithm_params ?? variant.algorithmParams;
+        if (
+          rawAlg &&
+          typeof rawAlg === "object" &&
+          !Array.isArray(rawAlg) &&
+          (rawAlg as Record<string, unknown>).pipeline &&
+          typeof (rawAlg as Record<string, unknown>).pipeline === "object"
+        ) {
+          const pipeline = (rawAlg as Record<string, unknown>).pipeline as Record<string, unknown>;
+          const profile =
+            typeof pipeline.profile === "string" ? pipeline.profile.trim() : "";
+          const version =
+            typeof pipeline.version === "string" ? pipeline.version.trim() : "";
+          if (version) {
+            if (version === "pl-default-v1" && (!profile || profile === "default")) {
+              continue;
+            }
+            const pv = await deps.db.get<{ project_id: string; status: string; slug: string }>(
+              "SELECT project_id, status, slug FROM rule_pipeline_versions WHERE tenant_id = ? AND pipeline_version = ?",
+              [tenantId, version],
+            );
+            if (!pv) {
+              throw new ExperimentError(
+                422,
+                "pipeline_not_published",
+                `pipeline version ${version} is not published`,
+              );
+            }
+            if (pv.project_id !== projectId) {
+              throw new ExperimentError(
+                400,
+                "cross_project_operation_forbidden",
+                `pipeline version ${version} belongs to a different project`,
+              );
+            }
+            if (pv.status !== "published_experiment" && pv.status !== "active") {
+              throw new ExperimentError(
+                422,
+                "pipeline_not_published",
+                `pipeline version ${version} must be published_experiment or active (current: ${pv.status})`,
+              );
+            }
+            if (profile && pv.slug !== profile) {
+              throw new ExperimentError(
+                422,
+                "pipeline_not_published",
+                `pipeline version ${version} does not match profile ${profile}`,
+              );
+            }
+          } else if (profile && profile !== "default") {
+            const pv = await deps.db.get<{ id: string }>(
+              `SELECT id FROM rule_pipeline_versions
+               WHERE tenant_id = ? AND project_id = ? AND slug = ?
+                 AND status IN ('published_experiment', 'active')
+               LIMIT 1`,
+              [tenantId, projectId, profile],
+            );
+            if (!pv) {
+              throw new ExperimentError(
+                422,
+                "pipeline_not_published",
+                `pipeline profile ${profile} has no published version`,
+              );
+            }
+          }
+        }
+      }
+    },
   });
 
   const app = new Hono<PlatformEnv>();

@@ -27,7 +27,7 @@ export const TOP_NAV: readonly TopNavDefinition[] = [
   { id: "overview", to: "/overview", labelKey: "nav.top.overview" },
   { id: "eval", to: "/eval/rounds", labelKey: "nav.top.eval", module: "eval" },
   { id: "cases", to: "/cases/overview", labelKey: "nav.top.cases", module: "cases" },
-  { id: "rules", to: "/rules/rulesets", labelKey: "nav.top.rules", module: "rules" },
+  { id: "rules", to: "/rules/pipeline", labelKey: "nav.top.rules", module: "rules" },
   {
     id: "experiments",
     to: "/experiments/list",
@@ -139,16 +139,16 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
     headingKey: "nav.sidebar.rules.heading",
     items: [
       {
-        id: "rules-rulesets",
-        to: "/rules/rulesets",
-        labelKey: "nav.sidebar.rules.rulesets",
-        icon: "SetUp",
-      },
-      {
         id: "rules-pipeline",
         to: "/rules/pipeline",
         labelKey: "nav.sidebar.rules.pipeline",
         icon: "Connection",
+      },
+      {
+        id: "rules-rulesets",
+        to: "/rules/rulesets",
+        labelKey: "nav.sidebar.rules.rulesets",
+        icon: "SetUp",
       },
       {
         id: "rules-sandbox",
@@ -157,16 +157,16 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         icon: "Brush",
       },
       {
-        id: "rules-blocklist",
-        to: "/rules/blocklist",
-        labelKey: "nav.sidebar.rules.blocklist",
-        icon: "Warning",
-      },
-      {
         id: "rules-releases",
         to: "/rules/releases",
         labelKey: "nav.sidebar.rules.releases",
         icon: "Stamp",
+      },
+      {
+        id: "rules-blocklist",
+        to: "/rules/blocklist",
+        labelKey: "nav.sidebar.rules.blocklist",
+        icon: "Warning",
       },
     ],
   },
@@ -320,7 +320,7 @@ const LOOP_GUIDANCE_MAP: Record<
   cases: {
     stageLabelKey: "loop.guidance.casesStage",
     nextLabelKey: "loop.guidance.casesNext",
-    nextTo: "/rules/rulesets",
+    nextTo: "/rules/pipeline",
     nextModule: "rules",
   },
   rules: {

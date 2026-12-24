@@ -1,46 +1,44 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import {
+  ElButton,
+  ElDialog,
+  ElInput,
+  ElMessage,
+  ElOption,
+  ElSelect,
+  ElTable,
+  ElTableColumn,
+} from "element-plus";
+import { computed, onMounted, reactive, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import {
   rulesApi,
   type PipelineCatalogResponse,
-  type PipelineDefinition,
   type PipelineOverviewBranch,
   type PipelineOverviewPipeline,
   type PipelineOverviewResponse,
   type PipelineOverviewStage,
   type PipelineProfile,
-  type PipelineStageDefinition,
-  type PipelineStageKind,
-  type PipelineTunableSpec,
-  type PipelineVersion,
-  type RuleItem,
+  type RuleBlocklistEnvelope,
   type RuleSet,
   type RuleType,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
-import AppButton from "../../ui-kit/AppButton.vue";
+import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 
 const { t, te } = useI18n();
+const router = useRouter();
 const projectStore = useProjectStore();
-
-const STAGE_KINDS: readonly PipelineStageKind[] = [
-  "recall",
-  "rank",
-  "rerank",
-  "ad_mix",
-  "rule_hook",
-];
-const HOOKS = ["pre_recall", "post_recall", "score_adjust", "finalize"] as const;
 
 const EMPTY_CATALOG: PipelineCatalogResponse = {
   source: "builtin",
-  default_profile: "",
+  default_profile: "default",
   profiles: [],
   stage_kinds: [],
   hooks: [],
@@ -58,34 +56,15 @@ const EMPTY_OVERVIEW: PipelineOverviewResponse = {
   pipelines: [],
 };
 
-interface TunableDraft {
-  key: string;
-  type: "number" | "boolean" | "string";
-  defaultValue: string;
-  min: string;
-  max: string;
-  enumText: string;
-}
-
-interface StageDraft {
-  stageId: string;
-  kind: PipelineStageKind;
-  provider: string;
-  hook: string;
-  failurePolicy: "" | "required" | "fail_open";
-  timeoutMs: string;
-  maxCandidates: string;
-  tunables: TunableDraft[];
-  configText: string;
-}
-
-interface ProfileEditor {
-  id: string | null;
-  slug: string;
-  name: string;
-  description: string;
-  stages: StageDraft[];
-}
+const EMPTY_BLOCKLIST: RuleBlocklistEnvelope = {
+  schema_version: "2.0",
+  blocklist_version: "—",
+  compiled_at: "",
+  blocked_queries: [],
+  blocked_items: [],
+  blocked_categories: [],
+  blocked_shops: [],
+};
 
 const catalogState = useAsyncData(() => rulesApi.getPipelineCatalog(), EMPTY_CATALOG);
 const rulesetsState = useAsyncData(
@@ -109,26 +88,14 @@ const overviewState = useAsyncData(
     ),
   EMPTY_OVERVIEW,
 );
+const blocklistState = useAsyncData(
+  () =>
+    rulesApi.getActiveBlocklist(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    ),
+  EMPTY_BLOCKLIST,
+);
 
-const activeRuleset = ref<RuleSet | null>(null);
-const rules = ref<RuleItem[]>([]);
-const rulesLoading = ref(false);
-const rulesError = ref("");
-const selectedProfileId = ref("");
-const versions = ref<PipelineVersion[]>([]);
-const versionsLoading = ref(false);
-const actionError = ref("");
-const actionNotice = ref("");
-const actionBusy = ref(false);
-
-const editorVisible = ref(false);
-const editor = ref<ProfileEditor | null>(null);
-const editorError = ref("");
-const editorNotice = ref("");
-const editorBusy = ref(false);
-const newStageKind = ref<PipelineStageKind>("recall");
-
-const catalog = computed(() => catalogState.data.value);
 const overview = computed<PipelineOverviewResponse>(() => {
   const raw = overviewState.data.value as Partial<PipelineOverviewResponse> | null;
   return {
@@ -141,43 +108,116 @@ const overview = computed<PipelineOverviewResponse>(() => {
     pipelines: Array.isArray(raw?.pipelines) ? raw.pipelines : [],
   };
 });
+
+const rulesets = computed(() => rulesetsState.data.value);
 const profiles = computed(() => profilesState.data.value);
-const selectedProfile = computed(
-  () => profiles.value.find((profile) => profile.id === selectedProfileId.value) ?? null,
+const activeRulesetCount = computed(
+  () => rulesets.value.filter((rs) => Boolean(rs.active_ruleset_version)).length,
 );
-const hookMap = computed<Record<string, string>>(
-  () => catalog.value.rule_hook_for_type as Record<string, string>,
-);
-const activeVersion = computed(() =>
-  selectedProfile.value?.active_version
-    ? versions.value.find(
-        (version) => version.pipeline_version === selectedProfile.value?.active_version,
-      ) ?? null
-    : null,
-);
-const displayDefinition = computed<PipelineDefinition | null>(() => {
-  if (selectedProfile.value) {
-    return activeVersion.value?.definition ?? selectedProfile.value.draft;
-  }
-  return catalog.value.profiles[0] ?? null;
-});
-const summaryProfile = computed(
-  () => selectedProfile.value?.slug ?? catalog.value.default_profile ?? "default",
-);
-const summaryVersion = computed(() => {
-  if (selectedProfile.value) {
-    return selectedProfile.value.active_version ?? selectedProfile.value.draft_version;
-  }
-  return catalog.value.profiles[0]?.pipeline_version ?? "";
+const blocklistEntryCount = computed(() => {
+  const b = blocklistState.data.value;
+  return (
+    (b.blocked_queries?.length ?? 0) +
+    (b.blocked_items?.length ?? 0) +
+    (b.blocked_categories?.length ?? 0) +
+    (b.blocked_shops?.length ?? 0)
+  );
 });
 
-function hookForType(type: string): string {
-  return hookMap.value[type] ?? (type === "filter" ? "post_recall" : "");
+const directoryRows = computed<PipelineOverviewPipeline[]>(() => {
+  if (overview.value.pipelines.length > 0) return overview.value.pipelines;
+  const rows: PipelineOverviewPipeline[] = [];
+  const defaultDef = catalogState.data.value?.profiles?.[0];
+  const hasOverride = profiles.value.some((p) => p.slug === "default");
+  if (!hasOverride && defaultDef) {
+    rows.push({
+      profile_id: null,
+      slug: "default",
+      name: t("rules.ia.systemDefaultLabel"),
+      origin: "system_preset",
+      is_system_preset: true,
+      overrides_system_default: false,
+      pipeline_version: defaultDef.pipeline_version,
+      active_version: null,
+      draft_version: null,
+      bound_rulesets: [],
+      pending_versions_count: 0,
+      stages: defaultDef.stages.map((s) => ({ ...s, rules: [] })),
+      skipped_hooks: [],
+      referenced_branches: 0,
+      referenced_share_pct: 0,
+    });
+  }
+  for (const profile of profiles.value) {
+    rows.push({
+      profile_id: profile.id,
+      slug: profile.slug,
+      name: profile.name,
+      origin: profile.active_version ? "control_plane" : "draft_only",
+      is_system_preset: false,
+      overrides_system_default: profile.slug === "default",
+      pipeline_version: profile.active_version ?? profile.draft_version,
+      active_version: profile.active_version,
+      draft_version: profile.draft_version,
+      bound_rulesets: (profile.ruleset_bindings ?? []).map((b) => ({
+        ruleset_id: b.ruleset_id,
+        ruleset_slug: b.ruleset_slug,
+        ruleset_name: b.ruleset_name,
+        active_ruleset_version: b.active_ruleset_version,
+        priority_order: b.priority_order,
+      })),
+      pending_versions_count: 0,
+      stages: profile.draft.stages.map((s) => ({ ...s, rules: [] })),
+      skipped_hooks: [],
+      referenced_branches: 0,
+      referenced_share_pct: 0,
+    });
+  }
+  return rows;
+});
+
+const defaultPipelineSummary = computed(() => {
+  const found = directoryRows.value.find((p) => p.slug === "default");
+  return found ?? directoryRows.value[0] ?? null;
+});
+
+const createVisible = ref(false);
+const createBusy = ref(false);
+const createError = ref("");
+const createForm = reactive({
+  name: "",
+  slug: "",
+  description: "",
+  cloneFrom: "builtin_default",
+  rulesetIds: [] as string[],
+});
+
+const stageModalVisible = ref(false);
+const activeStage = ref<PipelineOverviewStage | null>(null);
+const activeStageBranch = ref<PipelineOverviewBranch | null>(null);
+
+const presetModalVisible = ref(false);
+
+const actionError = ref("");
+const actionBusyId = ref("");
+
+async function loadAll() {
+  actionError.value = "";
+  await Promise.all([
+    catalogState.run(),
+    rulesetsState.run(),
+    profilesState.run(),
+    overviewState.run(),
+    blocklistState.run(),
+  ]);
 }
 
-function rulesForHook(hook: string): RuleItem[] {
-  return rules.value.filter((rule) => hookForType(rule.type) === hook);
-}
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    void loadAll();
+  },
+);
 
 function overviewPipeline(slug: string): PipelineOverviewPipeline | null {
   return overview.value.pipelines.find((pipeline) => pipeline.slug === slug) ?? null;
@@ -191,37 +231,9 @@ function branchStageRules(
   stage: PipelineOverviewStage,
   branch: PipelineOverviewBranch,
 ): PipelineOverviewStage["rules"] {
-  if (!branch.ruleset_version) return [];
-  return stage.rules.filter((group) => group.ruleset_version === branch.ruleset_version);
-}
-
-function skippedRulesForBranch(branch: PipelineOverviewBranch) {
-  if (!branch.ruleset_version) return [];
-  const pipeline = overviewPipeline(branch.pipeline_profile);
-  return (pipeline?.skipped_hooks ?? []).filter(
-    (group) => group.ruleset_version === branch.ruleset_version,
-  );
-}
-
-function variantRoleLabel(branch: PipelineOverviewBranch): string {
-  return branch.is_control
-    ? t("rules.pipeline.flow.controlGroup")
-    : t("rules.pipeline.flow.treatmentGroup");
-}
-
-function branchRulesetSourceLabel(branch: PipelineOverviewBranch): string {
-  const key = `rules.pipeline.flow.rulesetSource.${branch.ruleset_source}`;
-  const translated = t(key);
-  return translated === key ? branch.ruleset_source : translated;
-}
-
-function pipelineOriginLabel(branch: PipelineOverviewBranch): string {
-  if (branch.pipeline_origin === "system_preset") {
-    return t("rules.pipeline.flow.originSystemPreset");
-  }
-  return branch.pipeline_profile === "default"
-    ? t("rules.pipeline.flow.originOverride")
-    : t("rules.pipeline.flow.originControlPlane");
+  const versions = branch.ruleset_versions ?? (branch.ruleset_version ? [branch.ruleset_version] : []);
+  if (versions.length === 0) return [];
+  return stage.rules.filter((group) => versions.includes(group.ruleset_version));
 }
 
 function pipelineStatusLabel(pipeline: PipelineOverviewPipeline): string {
@@ -242,410 +254,10 @@ function branchSegmentClass(branch: PipelineOverviewBranch): string {
   return branch.pipeline_origin === "control_plane" ? "is-custom" : "is-experiment";
 }
 
-function ruleCountForHook(hook: string): number {
-  return rulesForHook(hook).length;
-}
-
-function ruleLabel(rule: RuleItem): string {
-  const pattern = rule.match?.pattern ? rule.match.pattern : "*";
-  return `${ruleTypeLabel(rule.type)} · ${rule.match?.mode ?? "any"} ${pattern}`;
-}
-
-function isSuperseded(version: PipelineVersion): boolean {
-  return version.status !== "active";
-}
-
-async function loadRules(ruleset: RuleSet | null) {
-  activeRuleset.value = ruleset;
-  rules.value = [];
-  rulesError.value = "";
-  if (!ruleset) return;
-  rulesLoading.value = true;
-  try {
-    rules.value = await rulesApi.listRules(ruleset.id);
-  } catch {
-    rulesError.value = t("rules.pipeline.rulesLoadFailed");
-  } finally {
-    rulesLoading.value = false;
-  }
-}
-
-async function loadVersions(profileId: string) {
-  versions.value = [];
-  if (!profileId) return;
-  versionsLoading.value = true;
-  try {
-    versions.value = await rulesApi.listPipelineVersions(profileId);
-  } catch {
-    actionError.value = t("rules.pipeline.versionLoadFailed");
-  } finally {
-    versionsLoading.value = false;
-  }
-}
-
-async function loadAll() {
-  actionError.value = "";
-  await Promise.all([
-    catalogState.run(),
-    rulesetsState.run(),
-    profilesState.run(),
-    overviewState.run(),
-  ]);
-  const sets = rulesetsState.data.value;
-  const target = sets.find((entry) => entry.active_ruleset_version) ?? sets[0] ?? null;
-  await loadRules(target);
-  const list = profilesState.data.value;
-  if (!list.some((profile) => profile.id === selectedProfileId.value)) {
-    selectedProfileId.value = list[0]?.id ?? "";
-  }
-  if (selectedProfileId.value) {
-    await loadVersions(selectedProfileId.value);
-  } else {
-    versions.value = [];
-  }
-}
-
-watch(
-  () => projectStore.activeProjectId,
-  () => {
-    void loadAll();
-  },
-);
-
-async function selectProfile(profile: PipelineProfile) {
-  selectedProfileId.value = profile.id;
-  actionError.value = "";
-  actionNotice.value = "";
-  await loadVersions(profile.id);
-}
-
-function toTunableDrafts(specs?: Record<string, PipelineTunableSpec>): TunableDraft[] {
-  return Object.entries(specs ?? {}).map(([key, spec]) => ({
-    key,
-    type: spec.type,
-    defaultValue: String(spec.default),
-    min: spec.min === undefined ? "" : String(spec.min),
-    max: spec.max === undefined ? "" : String(spec.max),
-    enumText: Array.isArray(spec.enum) ? spec.enum.join(", ") : "",
-  }));
-}
-
-function toStageDraft(stage: PipelineStageDefinition): StageDraft {
-  return {
-    stageId: stage.stage_id,
-    kind: stage.kind,
-    provider: stage.provider ?? "",
-    hook: stage.hook ?? (stage.kind === "rule_hook" ? "pre_recall" : ""),
-    failurePolicy: stage.failure_policy ?? "",
-    timeoutMs: stage.timeout_ms === undefined ? "" : String(stage.timeout_ms),
-    maxCandidates: stage.max_candidates === undefined ? "" : String(stage.max_candidates),
-    tunables: toTunableDrafts(stage.tunables),
-    configText: stage.config ? JSON.stringify(stage.config, null, 2) : "",
-  };
-}
-
-function editorFromProfile(profile: PipelineProfile): ProfileEditor {
-  return {
-    id: profile.id,
-    slug: profile.slug,
-    name: profile.name,
-    description: profile.description ?? "",
-    stages: profile.draft.stages.map(toStageDraft),
-  };
-}
-
-function openCreate() {
-  const baseStages = catalog.value.profiles[0]?.stages ?? [];
-  editor.value = {
-    id: null,
-    slug: "",
-    name: "",
-    description: "",
-    stages: baseStages.map(toStageDraft),
-  };
-  editorError.value = "";
-  editorNotice.value = "";
-  editorVisible.value = true;
-}
-
-function openEdit(profile: PipelineProfile) {
-  selectedProfileId.value = profile.id;
-  editor.value = editorFromProfile(profile);
-  editorError.value = "";
-  editorNotice.value = "";
-  editorVisible.value = true;
-  void loadVersions(profile.id);
-}
-
-function closeEditor() {
-  editorVisible.value = false;
-  editor.value = null;
-  editorError.value = "";
-  editorNotice.value = "";
-}
-
-function addStage() {
-  if (!editor.value) return;
-  editor.value.stages.push({
-    stageId: "",
-    kind: newStageKind.value,
-    provider: "",
-    hook: newStageKind.value === "rule_hook" ? "pre_recall" : "",
-    failurePolicy: "",
-    timeoutMs: "",
-    maxCandidates: "",
-    tunables: [],
-    configText: "",
-  });
-}
-
-function removeStage(index: number) {
-  editor.value?.stages.splice(index, 1);
-}
-
-function moveStage(index: number, delta: number) {
-  const stages = editor.value?.stages;
-  if (!stages) return;
-  const target = index + delta;
-  if (target < 0 || target >= stages.length) return;
-  const [entry] = stages.splice(index, 1);
-  if (entry) stages.splice(target, 0, entry);
-}
-
-function addTunable(stage: StageDraft) {
-  stage.tunables.push({
-    key: "",
-    type: "number",
-    defaultValue: "",
-    min: "",
-    max: "",
-    enumText: "",
-  });
-}
-
-function removeTunable(stage: StageDraft, index: number) {
-  stage.tunables.splice(index, 1);
-}
-
-function buildTunableSpec(draft: TunableDraft): { ok: true; key: string; spec: PipelineTunableSpec } | { ok: false } {
-  const key = draft.key.trim();
-  if (!key) return { ok: false };
-  if (draft.type === "number") {
-    if (draft.defaultValue.trim() === "") return { ok: false };
-    const value = Number(draft.defaultValue);
-    if (!Number.isFinite(value)) return { ok: false };
-    const spec: PipelineTunableSpec = { type: "number", default: value };
-    if (draft.min.trim() !== "") {
-      const min = Number(draft.min);
-      if (!Number.isFinite(min)) return { ok: false };
-      spec.min = min;
-    }
-    if (draft.max.trim() !== "") {
-      const max = Number(draft.max);
-      if (!Number.isFinite(max)) return { ok: false };
-      spec.max = max;
-    }
-    return { ok: true, key, spec };
-  }
-  if (draft.type === "boolean") {
-    if (draft.defaultValue.trim() !== "true" && draft.defaultValue.trim() !== "false") {
-      return { ok: false };
-    }
-    return {
-      ok: true,
-      key,
-      spec: { type: "boolean", default: draft.defaultValue.trim() === "true" },
-    };
-  }
-  const spec: PipelineTunableSpec = {
-    type: "string",
-    default: draft.defaultValue,
-  };
-  const values = draft.enumText
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-  if (values.length > 0) spec.enum = values;
-  return { ok: true, key, spec };
-}
-
-function buildStagesPayload(
-  source: ProfileEditor,
-): { ok: true; stages: PipelineStageDefinition[] } | { ok: false; message: string } {
-  const stages: PipelineStageDefinition[] = [];
-  for (let index = 0; index < source.stages.length; index += 1) {
-    const draft = source.stages[index]!;
-    const stageId = draft.stageId.trim();
-    if (!stageId) {
-      return { ok: false, message: t("rules.pipeline.validation.stageIdRequired", { index: index + 1 }) };
-    }
-    const stage: PipelineStageDefinition = { stage_id: stageId, kind: draft.kind };
-    if (draft.kind === "rule_hook") {
-      if (!draft.hook) {
-        return { ok: false, message: t("rules.pipeline.validation.hookRequired", { index: index + 1 }) };
-      }
-      stage.hook = draft.hook;
-    } else {
-      const provider = draft.provider.trim();
-      if (!provider) {
-        return { ok: false, message: t("rules.pipeline.validation.providerRequired", { index: index + 1 }) };
-      }
-      stage.provider = provider;
-    }
-    if (draft.failurePolicy) stage.failure_policy = draft.failurePolicy;
-    const timeoutRaw = String(draft.timeoutMs ?? "").trim();
-    if (timeoutRaw !== "") {
-      const timeout = Number(timeoutRaw);
-      if (!Number.isFinite(timeout) || timeout <= 0) {
-        return { ok: false, message: t("rules.pipeline.validation.timeoutInvalid", { index: index + 1 }) };
-      }
-      stage.timeout_ms = timeout;
-    }
-    const maxRaw = String(draft.maxCandidates ?? "").trim();
-    if (maxRaw !== "") {
-      const max = Number(maxRaw);
-      if (!Number.isInteger(max) || max <= 0) {
-        return { ok: false, message: t("rules.pipeline.validation.maxCandidatesInvalid", { index: index + 1 }) };
-      }
-      stage.max_candidates = max;
-    }
-    if (draft.tunables.length > 0) {
-      const tunables: Record<string, PipelineTunableSpec> = {};
-      for (const row of draft.tunables) {
-        const built = buildTunableSpec(row);
-        if (!built.ok) {
-          return { ok: false, message: t("rules.pipeline.validation.tunableInvalid", { index: index + 1 }) };
-        }
-        tunables[built.key] = built.spec;
-      }
-      stage.tunables = tunables;
-    }
-    if (draft.configText.trim() !== "") {
-      try {
-        const parsed = JSON.parse(draft.configText) as unknown;
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          return { ok: false, message: t("rules.pipeline.validation.configInvalid", { index: index + 1 }) };
-        }
-        stage.config = parsed as Record<string, unknown>;
-      } catch {
-        return { ok: false, message: t("rules.pipeline.validation.configInvalid", { index: index + 1 }) };
-      }
-    }
-    stages.push(stage);
-  }
-  if (stages.length === 0) {
-    return { ok: false, message: t("rules.pipeline.validation.stagesRequired") };
-  }
-  return { ok: true, stages };
-}
-
-async function refreshAfterMutation(profileId: string) {
-  await Promise.all([profilesState.run(), overviewState.run()]);
-  selectedProfileId.value = profileId;
-  await loadVersions(profileId);
-}
-
-async function saveDraft() {
-  const current = editor.value;
-  if (!current) return;
-  editorError.value = "";
-  editorNotice.value = "";
-  const slug = current.slug.trim();
-  if (!current.id && !slug) {
-    editorError.value = t("rules.pipeline.validation.slugRequired");
-    return;
-  }
-  const built = buildStagesPayload(current);
-  if (!built.ok) {
-    editorError.value = built.message;
-    return;
-  }
-  editorBusy.value = true;
-  try {
-    const saved = current.id
-      ? await rulesApi.updatePipelineProfile(current.id, {
-          name: current.name.trim() || slug,
-          description: current.description.trim() || null,
-          stages: built.stages,
-        })
-      : await rulesApi.createPipelineProfile({
-          ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
-          slug,
-          name: current.name.trim() || slug,
-          description: current.description.trim() || null,
-          stages: built.stages,
-        });
-    editor.value = editorFromProfile(saved);
-    editorNotice.value = t("rules.pipeline.editorSaved");
-    await refreshAfterMutation(saved.id);
-  } catch (error) {
-    editorError.value = `${t("rules.pipeline.saveFailed")}${error instanceof Error && error.message ? `: ${error.message}` : ""}`;
-  } finally {
-    editorBusy.value = false;
-  }
-}
-
-async function publishProfile(profileId: string) {
-  actionError.value = "";
-  actionNotice.value = "";
-  actionBusy.value = true;
-  try {
-    const published = await rulesApi.publishPipelineProfile(profileId);
-    actionNotice.value = t("rules.pipeline.published", {
-      version: published.version.pipeline_version,
-    });
-    await refreshAfterMutation(profileId);
-    if (editor.value?.id === profileId) {
-      editor.value = editorFromProfile(published.profile);
-      editorNotice.value = actionNotice.value;
-    }
-  } catch (error) {
-    actionError.value = `${t("rules.pipeline.publishFailed")}${error instanceof Error && error.message ? `: ${error.message}` : ""}`;
-  } finally {
-    actionBusy.value = false;
-  }
-}
-
-async function activateVersion(version: PipelineVersion) {
-  if (!selectedProfile.value) return;
-  actionError.value = "";
-  actionNotice.value = "";
-  actionBusy.value = true;
-  try {
-    const activated = await rulesApi.activatePipelineVersion(
-      selectedProfile.value.id,
-      version.pipeline_version,
-    );
-    actionNotice.value = t("rules.pipeline.activated", {
-      version: activated.version.pipeline_version,
-    });
-    await refreshAfterMutation(selectedProfile.value.id);
-  } catch (error) {
-    actionError.value = `${t("rules.pipeline.activateFailed")}${error instanceof Error && error.message ? `: ${error.message}` : ""}`;
-  } finally {
-    actionBusy.value = false;
-  }
-}
-
-async function deleteProfile(profile: PipelineProfile) {
-  actionError.value = "";
-  actionNotice.value = "";
-  actionBusy.value = true;
-  try {
-    await rulesApi.deletePipelineProfile(profile.id);
-    if (selectedProfileId.value === profile.id) selectedProfileId.value = "";
-    if (editor.value?.id === profile.id) closeEditor();
-    actionNotice.value = t("rules.pipeline.deleted");
-    await profilesState.run();
-    const list = profilesState.data.value;
-    selectedProfileId.value = list[0]?.id ?? "";
-    if (selectedProfileId.value) await loadVersions(selectedProfileId.value);
-    else versions.value = [];
-  } catch (error) {
-    actionError.value = `${t("rules.pipeline.deleteFailed")}${error instanceof Error && error.message ? `: ${error.message}` : ""}`;
-  } finally {
-    actionBusy.value = false;
-  }
+function variantRoleLabel(branch: PipelineOverviewBranch): string {
+  return branch.is_control
+    ? t("rules.pipeline.flow.controlGroup")
+    : t("rules.pipeline.flow.treatmentGroup");
 }
 
 function kindLabel(kind: string): string {
@@ -679,24 +291,96 @@ function providerLabel(name: string): string {
   return te(key) ? t(key) : name;
 }
 
-function failurePolicy(stage: PipelineStageDefinition): "required" | "fail_open" {
-  if (stage.failure_policy) return stage.failure_policy;
-  return stage.kind === "recall" || stage.kind === "rule_hook" ? "required" : "fail_open";
+function openCreate(presetOverride = false) {
+  createError.value = "";
+  createForm.slug = presetOverride ? "default" : "";
+  createForm.name = presetOverride ? t("rules.ia.defaultOverrideName") : "";
+  createForm.description = "";
+  createForm.cloneFrom = "builtin_default";
+  createForm.rulesetIds = [];
+  createVisible.value = true;
 }
 
-function failureLabel(stage: PipelineStageDefinition): string {
-  return failurePolicy(stage) === "required"
-    ? t("rules.pipeline.failureRequired")
-    : t("rules.pipeline.failureFailOpen");
+async function submitCreate() {
+  createError.value = "";
+  const slug = createForm.slug.trim();
+  if (!slug) {
+    createError.value = t("rules.pipeline.validation.slugRequired");
+    return;
+  }
+  const sourceStages =
+    createForm.cloneFrom === "builtin_default"
+      ? catalogState.data.value.profiles[0]?.stages
+      : profiles.value.find((p) => p.id === createForm.cloneFrom)?.draft.stages;
+
+  createBusy.value = true;
+  try {
+    const created = await rulesApi.createPipelineProfile({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      slug,
+      name: createForm.name.trim() || slug,
+      description: createForm.description.trim() || null,
+      ...(sourceStages && sourceStages.length > 0 ? { stages: sourceStages } : {}),
+      ...(createForm.rulesetIds.length > 0 ? { ruleset_ids: createForm.rulesetIds } : {}),
+    });
+    ElMessage.success(t("rules.ia.pipelineCreated"));
+    createVisible.value = false;
+    await router.push(`/rules/pipelines/${created.id}`);
+  } catch (error) {
+    createError.value = `${t("rules.pipeline.saveFailed")}${error instanceof Error && error.message ? `: ${error.message}` : ""}`;
+  } finally {
+    createBusy.value = false;
+  }
 }
 
-function stageHookTypes(stage: PipelineStageDefinition): string[] {
-  if (!stage.hook) return [];
-  return catalog.value.hooks.find((entry) => entry.hook === stage.hook)?.rule_types ?? [];
+function goPipelineDetail(profileId: string | null | undefined) {
+  if (profileId) {
+    void router.push(`/rules/pipelines/${profileId}`);
+    return;
+  }
+  presetModalVisible.value = true;
 }
 
-function tunableEntries(stage: PipelineStageDefinition): Array<[string, string]> {
-  return Object.entries(stage.tunables ?? {}).map(([key, spec]) => [key, String(spec.default)]);
+function goRulesetDetail(rulesetId: string | null | undefined, highlightRuleId?: string) {
+  if (!rulesetId) {
+    void router.push("/rules/rulesets");
+    return;
+  }
+  void router.push({
+    path: `/rules/rulesets/${rulesetId}`,
+    ...(highlightRuleId ? { query: { highlight_rule: highlightRuleId } } : {}),
+  });
+}
+
+function goSandbox(profileId: string | null | undefined, version?: string | null) {
+  void router.push({
+    path: "/rules/sandbox",
+    query: {
+      ...(profileId ? { pipeline_profile_id: profileId, pipeline_mode: "draft" } : {}),
+      ...(!profileId && version ? { pipeline_version: version } : {}),
+    },
+  });
+}
+
+function openStageDetail(stage: PipelineOverviewStage, branch?: PipelineOverviewBranch) {
+  activeStage.value = stage;
+  activeStageBranch.value = branch ?? null;
+  stageModalVisible.value = true;
+}
+
+async function deleteProfile(row: PipelineOverviewPipeline) {
+  if (!row.profile_id) return;
+  actionError.value = "";
+  actionBusyId.value = row.profile_id;
+  try {
+    await rulesApi.deletePipelineProfile(row.profile_id);
+    ElMessage.success(t("rules.pipeline.deleted"));
+    await loadAll();
+  } catch (error) {
+    actionError.value = `${t("rules.pipeline.deleteFailed")}${error instanceof Error && error.message ? `: ${error.message}` : ""}`;
+  } finally {
+    actionBusyId.value = "";
+  }
 }
 
 onMounted(loadAll);
@@ -710,774 +394,568 @@ onMounted(loadAll);
       :subtitle="t('rules.pipeline.subtitle')"
     >
       <template #actions>
-        <AppButton
-          variant="primary"
-          test-id="pipeline-create-button"
-          @click="openCreate"
+        <ElButton data-test="pipeline-go-sandbox" @click="goSandbox(null)">
+          {{ t("rules.pipeline.goSandbox") }}
+        </ElButton>
+        <ElButton
+          type="primary"
+          data-test="pipeline-create-button"
+          @click="openCreate(false)"
         >
           {{ t("rules.pipeline.createAction") }}
-        </AppButton>
+        </ElButton>
       </template>
     </PageHeader>
 
     <p v-if="actionError" class="sl-form-error" role="alert" data-test="pipeline-action-error">
       {{ actionError }}
     </p>
-    <p v-if="actionNotice" class="sl-banner sl-banner--success" data-test="pipeline-action-notice">
-      {{ actionNotice }}
-    </p>
 
-    <section
-      v-if="overview.layers.length > 0"
-      class="sl-card sl-stack"
-      data-test="pipeline-flow-overview"
-    >
-      <div>
-        <h2 class="sl-card__title">{{ t("rules.pipeline.flow.title") }}</h2>
-        <p class="sl-card__description">{{ t("rules.pipeline.flow.hint") }}</p>
-      </div>
-      <div
-        v-for="layer in overview.layers"
-        :key="layer.layer_id"
-        class="sl-stack"
-        style="gap: 8px"
-        :data-test="`pipeline-flow-layer-${layer.layer_id}`"
-      >
-        <div class="sl-inline" style="flex-wrap: wrap; gap: 8px">
-          <strong>{{ t("rules.pipeline.flow.layerLabel", { name: layer.layer_name }) }}</strong>
-          <span class="sl-field__hint">{{ t("rules.pipeline.flow.layerTraffic") }}</span>
-        </div>
-        <div class="pipeline-flow-bar" data-test="pipeline-flow-distribution-bar">
-          <div
-            v-for="branch in layer.branches"
-            :key="branch.branch_id"
-            class="pipeline-flow-bar__segment"
-            :class="branchSegmentClass(branch)"
-            :style="{ width: `${Math.max(4, branch.share_pct)}%` }"
-            :data-test="`flow-segment-${branch.branch_id}`"
-            :title="`${branch.share_pct}%`"
-          >
-            <span>{{ branch.share_pct }}%</span>
-          </div>
-        </div>
-        <div
-          v-for="branch in layer.branches"
-          :key="branch.branch_id"
-          class="pipeline-flow-row"
-          :data-test="`pipeline-flow-branch-${branch.branch_id}`"
+    <!-- Global Guardrail Strip -->
+    <section class="sl-card sl-stack" data-test="pipeline-guardrail-strip">
+      <div class="sl-grid sl-grid--3">
+        <button
+          type="button"
+          class="guardrail-tile"
+          data-test="guardrail-default-pipeline"
+          @click="goPipelineDetail(defaultPipelineSummary?.profile_id)"
         >
-          <div class="pipeline-flow-source">
-            <div class="sl-inline" style="flex-wrap: wrap; gap: 6px">
-              <StatusBadge
-                :label="`${branch.share_pct}%`"
-                :tone="branch.source === 'default' ? 'info' : 'accent'"
-              />
-              <strong>
-                {{
-                  branch.source === "default"
-                    ? t("rules.pipeline.flow.defaultTraffic")
-                    : branch.experiment_name
-                }}
-              </strong>
-              <StatusBadge
-                v-if="branch.source === 'experiment'"
-                :label="variantRoleLabel(branch)"
-                :tone="branch.is_control ? 'info' : 'accent'"
-              />
-            </div>
-            <div v-if="branch.source === 'experiment'" class="sl-field__hint">
-              {{ t("rules.pipeline.flow.variantLine", {
-                key: branch.variant_key ?? "—",
-                name: branch.variant_name ?? "—",
-                role: variantRoleLabel(branch),
-              }) }}
-            </div>
-            <div class="sl-field__hint">
-              {{ t("rules.pipeline.flow.rulesetLine", {
-                version: branch.ruleset_version ?? t("rules.pipeline.flow.noRuleset"),
-                count: branch.ruleset_rule_count,
-                source: branchRulesetSourceLabel(branch),
-              }) }}
-            </div>
-            <div v-if="branch.fallback_reason" class="sl-form-error">
-              {{ branch.fallback_reason }}
-            </div>
-          </div>
-          <div class="pipeline-flow-arrow" aria-hidden="true">→</div>
-          <div class="pipeline-flow-target">
-            <div class="sl-inline" style="flex-wrap: wrap; gap: 6px">
-              <StatusBadge
-                :label="pipelineOriginLabel(branch)"
-                :tone="branch.pipeline_origin === 'system_preset' ? 'info' : 'accent'"
-              />
-              <strong>{{ branch.pipeline_profile }}</strong>
-              <code>{{ branch.pipeline_version }}</code>
-              <span class="sl-field__hint">{{ branch.pipeline_name }}</span>
-              <span v-if="branch.requested_profile" class="sl-field__hint">
-                {{ t("rules.pipeline.flow.requestedProfile", { profile: branch.requested_profile }) }}
-              </span>
-            </div>
-            <div class="pipeline-flow-stages">
-              <template v-for="(stage, stageIndex) in branchStages(branch)" :key="stage.stage_id">
-                <div
-                  class="pipeline-flow-stage"
-                  :class="{ 'is-hook': stage.kind === 'rule_hook' }"
-                  :data-test="`flow-branch-stage-${branch.branch_id}-${stage.stage_id}`"
-                >
-                  <div class="sl-inline" style="flex-wrap: wrap; gap: 4px">
-                    <StatusBadge :label="kindLabel(stage.kind)" :tone="kindTone(stage.kind)" />
-                    <strong>{{ stage.stage_id }}</strong>
-                  </div>
-                  <div v-if="stage.provider" class="sl-field__hint">
-                    {{ t("rules.pipeline.stageProvider") }}: {{ providerLabel(stage.provider) }}
-                  </div>
-                  <div v-if="stage.hook" class="sl-field__hint">
-                    {{ hookLabel(stage.hook) }}
-                  </div>
-                  <div
-                    v-for="group in branchStageRules(stage, branch)"
-                    :key="group.ruleset_version"
-                    class="pipeline-flow-rule-group"
-                  >
-                    <div
-                      v-for="rule in group.rules"
-                      :key="rule.rule_id"
-                      class="pipeline-flow-rule"
-                      :data-test="`flow-rule-${branch.branch_id}-${stage.stage_id}-${rule.rule_id}`"
-                    >
-                      <StatusBadge :label="ruleTypeLabel(rule.type)" tone="info" />
-                      <span class="sl-field__hint">
-                        {{ rule.match_mode }} {{ rule.match_pattern || "*" }}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <span
-                  v-if="stageIndex < branchStages(branch).length - 1"
-                  class="pipeline-flow-stage-arrow"
-                  aria-hidden="true"
-                >
-                  →
-                </span>
-              </template>
-            </div>
-            <div
-              v-if="skippedRulesForBranch(branch).length > 0"
-              class="sl-field__hint"
-              data-test="pipeline-flow-skipped"
-            >
-              <strong>{{ t("rules.pipeline.flow.skippedHooks") }}：</strong>
-              <span
-                v-for="group in skippedRulesForBranch(branch)"
-                :key="`${group.hook}-${group.ruleset_version}`"
-              >
-                {{ hookLabel(group.hook) }} ·
-                {{ group.rules.map((rule) => ruleTypeLabel(rule.type)).join(" / ") }}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div v-if="overview.pipelines.length > 0" class="sl-stack" data-test="pipeline-status-list">
-        <h3 class="sl-card__title">{{ t("rules.pipeline.flow.statusTitle") }}</h3>
-        <div
-          v-for="pipeline in overview.pipelines"
-          :key="pipeline.slug"
-          class="sl-inline"
-          style="flex-wrap: wrap; gap: 8px"
-          :data-test="`pipeline-status-${pipeline.slug}`"
-        >
-          <StatusBadge
-            :label="pipelineStatusLabel(pipeline)"
-            :tone="pipelineStatusTone(pipeline)"
-          />
-          <strong>{{ pipeline.slug }}</strong>
-          <code>{{ pipeline.pipeline_version }}</code>
-          <span class="sl-field__hint">{{ pipeline.name }}</span>
+          <span class="sl-field__label">{{ t("rules.pipeline.guardrailDefaultPipeline") }}</span>
+          <strong class="guardrail-tile__value">
+            {{ defaultPipelineSummary?.slug ?? "default" }}
+          </strong>
           <span class="sl-field__hint">
-            {{ t("rules.pipeline.flow.referenced", {
-              count: pipeline.referenced_branches,
-              share: pipeline.referenced_share_pct,
-            }) }}
+            {{ defaultPipelineSummary?.pipeline_version ?? "pl-default-v1" }}
           </span>
-        </div>
+        </button>
+
+        <button
+          type="button"
+          class="guardrail-tile"
+          data-test="guardrail-active-rulesets"
+          @click="router.push('/rules/rulesets')"
+        >
+          <span class="sl-field__label">{{ t("rules.pipeline.guardrailActiveRulesets") }}</span>
+          <strong class="guardrail-tile__value">{{ activeRulesetCount }}</strong>
+          <span class="sl-field__hint">
+            {{ overview.active_ruleset_version ?? t("rules.pipeline.noRuleset") }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          class="guardrail-tile is-guardrail"
+          data-test="guardrail-blocklist"
+          @click="router.push('/rules/blocklist')"
+        >
+          <span class="sl-field__label">{{ t("rules.pipeline.guardrailBlocklist") }}</span>
+          <strong class="guardrail-tile__value">
+            {{ blocklistState.data.value.blocklist_version || "—" }}
+          </strong>
+          <span class="sl-field__hint">
+            {{ blocklistEntryCount }} · {{ t("rules.pipeline.guardrailBlocklistNote") }}
+          </span>
+        </button>
       </div>
     </section>
 
     <ErrorState
-      v-if="catalogState.error.value"
+      v-if="catalogState.error.value && overviewState.error.value"
       :title="t('common.loadingFailed')"
       :description="t('rules.pipeline.loadFailed')"
       :retry-label="t('common.retry')"
       @retry="loadAll"
     />
+
     <template v-else>
-      <section class="sl-card sl-stack" data-test="pipeline-summary">
-        <div class="sl-inline" style="flex-wrap: wrap; justify-content: space-between">
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("rules.pipeline.summaryProfile") }}</span>
-            <span data-test="pipeline-summary-profile">{{ summaryProfile }}</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("rules.pipeline.summaryVersion") }}</span>
-            <span data-test="pipeline-summary-version">{{ summaryVersion || "—" }}</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("rules.pipeline.summaryStages") }}</span>
-            <span>{{ displayDefinition?.stages.length ?? 0 }}</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("rules.pipeline.summaryActiveRuleset") }}</span>
-            <span data-test="pipeline-summary-ruleset">
-              {{ activeRuleset?.name ?? t("rules.pipeline.noRuleset") }}
-            </span>
-          </div>
-        </div>
-        <p class="sl-card__description">{{ t("rules.pipeline.sourceHint") }}</p>
-      </section>
-
-      <section class="sl-card sl-stack" data-test="pipeline-profiles">
-        <h2 class="sl-card__title">{{ t("rules.pipeline.profilesTitle") }}</h2>
-        <p v-if="profiles.length === 0" class="sl-card__description">
-          {{ t("rules.pipeline.profilesEmpty") }}
-        </p>
-        <div v-else class="sl-stack">
-          <div
-            v-for="profile in profiles"
-            :key="profile.id"
-            class="sl-card sl-stack"
-            style="gap: 6px"
-            :data-test="`pipeline-profile-${profile.id}`"
-          >
-            <div class="sl-inline" style="flex-wrap: wrap">
-              <StatusBadge
-                :label="profile.id === selectedProfileId ? t('rules.pipeline.selected') : profile.slug"
-                :tone="profile.id === selectedProfileId ? 'accent' : 'info'"
-              />
-              <strong>{{ profile.name }}</strong>
-              <span class="sl-field__hint">{{ profile.slug }}</span>
-              <span class="sl-field__hint">
-                active: {{ profile.active_version ?? t("rules.pipeline.notPublished") }}
-              </span>
-              <span class="sl-field__hint">{{ profile.draft_version }}</span>
-            </div>
-            <div class="sl-inline" style="flex-wrap: wrap; gap: 6px">
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`pipeline-select-${profile.id}`"
-                @click="selectProfile(profile)"
-              >
-                {{ t("rules.pipeline.viewAction") }}
-              </AppButton>
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`pipeline-edit-${profile.id}`"
-                @click="openEdit(profile)"
-              >
-                {{ t("rules.pipeline.editAction") }}
-              </AppButton>
-              <AppButton
-                variant="primary"
-                size="sm"
-                :test-id="`pipeline-publish-${profile.id}`"
-                :loading="actionBusy"
-                @click="publishProfile(profile.id)"
-              >
-                {{ t("rules.pipeline.publishAction") }}
-              </AppButton>
-              <AppButton
-                variant="danger"
-                size="sm"
-                :test-id="`pipeline-delete-${profile.id}`"
-                :loading="actionBusy"
-                @click="deleteProfile(profile)"
-              >
-                {{ t("rules.pipeline.deleteAction") }}
-              </AppButton>
-            </div>
-          </div>
-        </div>
-      </section>
-
+      <!-- Interactive Operational Flow Board -->
       <section
-        v-if="editorVisible && editor"
+        v-if="overview.layers.length > 0"
         class="sl-card sl-stack"
-        data-test="pipeline-editor"
+        data-test="pipeline-flow-overview"
       >
-        <div class="sl-inline" style="flex-wrap: wrap; justify-content: space-between">
-          <h2 class="sl-card__title">
-            {{
-              editor.id
-                ? t("rules.pipeline.editorEditTitle", { slug: editor.slug })
-                : t("rules.pipeline.editorCreateTitle")
-            }}
-          </h2>
-          <div class="sl-inline" style="flex-wrap: wrap; gap: 6px">
-            <AppButton
-              variant="secondary"
-              size="sm"
-              test-id="pipeline-editor-close"
-              @click="closeEditor"
+        <div>
+          <h2 class="sl-card__title">{{ t("rules.pipeline.flow.title") }}</h2>
+          <p class="sl-card__description">{{ t("rules.pipeline.flow.hint") }}</p>
+        </div>
+
+        <div
+          v-for="layer in overview.layers"
+          :key="layer.layer_id"
+          class="sl-stack"
+          :data-test="`pipeline-flow-layer-${layer.layer_id}`"
+        >
+          <div class="sl-inline sl-wrap">
+            <strong>{{ t("rules.pipeline.flow.layerLabel", { name: layer.layer_name }) }}</strong>
+            <span class="sl-field__hint">{{ t("rules.pipeline.flow.layerTraffic") }}</span>
+          </div>
+
+          <div class="pipeline-flow-bar" data-test="pipeline-flow-distribution-bar">
+            <div
+              v-for="branch in layer.branches"
+              :key="branch.branch_id"
+              class="pipeline-flow-bar__segment"
+              :class="branchSegmentClass(branch)"
+              :style="{ width: `${Math.max(4, branch.share_pct)}%` }"
+              :data-test="`flow-segment-${branch.branch_id}`"
+              :title="`${branch.share_pct}%`"
             >
-              {{ t("common.cancel") }}
-            </AppButton>
-            <AppButton
-              variant="primary"
-              size="sm"
-              test-id="pipeline-save-draft"
-              :loading="editorBusy"
-              @click="saveDraft"
-            >
-              {{ t("rules.pipeline.saveDraftAction") }}
-            </AppButton>
-            <AppButton
-              v-if="editor.id"
-              variant="primary"
-              size="sm"
-              test-id="pipeline-editor-publish"
-              :loading="actionBusy"
-              @click="publishProfile(editor.id)"
-            >
-              {{ t("rules.pipeline.publishAction") }}
-            </AppButton>
+              <span>{{ branch.share_pct }}%</span>
+            </div>
+          </div>
+
+          <div
+            v-for="branch in layer.branches"
+            :key="branch.branch_id"
+            class="pipeline-flow-row"
+            :data-test="`pipeline-flow-branch-${branch.branch_id}`"
+          >
+            <div class="pipeline-flow-source">
+              <div class="sl-inline sl-wrap">
+                <StatusBadge
+                  :label="`${branch.share_pct}%`"
+                  :tone="branch.source === 'default' ? 'info' : 'accent'"
+                />
+                <strong>
+                  {{
+                    branch.source === "default"
+                      ? t("rules.pipeline.flow.defaultTraffic")
+                      : branch.experiment_name
+                  }}
+                </strong>
+                <StatusBadge
+                  v-if="branch.source === 'experiment'"
+                  :label="variantRoleLabel(branch)"
+                  :tone="branch.is_control ? 'info' : 'accent'"
+                />
+              </div>
+              <div class="sl-field__hint">
+                <button
+                  v-if="branch.ruleset_id"
+                  type="button"
+                  class="pipeline-chip-link"
+                  :data-test="`flow-ruleset-link-${branch.branch_id}`"
+                  @click="goRulesetDetail(branch.ruleset_id)"
+                >
+                  {{ branch.ruleset_version }} ({{ branch.ruleset_rule_count }})
+                </button>
+                <span v-else>
+                  {{ branch.ruleset_version ?? t("rules.pipeline.flow.noRuleset") }}
+                </span>
+              </div>
+              <div v-if="branch.fallback_reason" class="sl-form-error">
+                {{ branch.fallback_reason }}
+              </div>
+            </div>
+
+            <div class="pipeline-flow-arrow" aria-hidden="true">→</div>
+
+            <div class="pipeline-flow-target">
+              <div class="sl-inline sl-wrap">
+                <button
+                  type="button"
+                  class="pipeline-node-link"
+                  :data-test="`flow-pipeline-link-${branch.branch_id}`"
+                  @click="goPipelineDetail(branch.pipeline_profile_id)"
+                >
+                  <StatusBadge
+                    :label="branch.pipeline_origin === 'system_preset' ? t('rules.pipeline.flow.originSystemPreset') : t('rules.pipeline.flow.originControlPlane')"
+                    :tone="branch.pipeline_origin === 'system_preset' ? 'info' : 'accent'"
+                  />
+                  <strong>{{ branch.pipeline_profile }}</strong>
+                  <code>{{ branch.pipeline_version }}</code>
+                </button>
+              </div>
+
+              <div class="pipeline-flow-stages">
+                <template v-for="(stage, stageIndex) in branchStages(branch)" :key="stage.stage_id">
+                  <div
+                    class="pipeline-flow-stage"
+                    :class="{ 'is-hook': stage.kind === 'rule_hook' }"
+                    role="button"
+                    tabindex="0"
+                    :data-test="`flow-branch-stage-${branch.branch_id}-${stage.stage_id}`"
+                    @click="openStageDetail(stage, branch)"
+                    @keyup.enter="openStageDetail(stage, branch)"
+                  >
+                    <div class="sl-inline sl-wrap">
+                      <StatusBadge :label="kindLabel(stage.kind)" :tone="kindTone(stage.kind)" />
+                      <strong>{{ stage.stage_id }}</strong>
+                    </div>
+                    <div v-if="stage.provider" class="sl-field__hint">
+                      {{ providerLabel(stage.provider) }}
+                    </div>
+                    <div v-if="stage.hook" class="sl-field__hint">
+                      {{ hookLabel(stage.hook) }}
+                    </div>
+                    <div
+                      v-for="group in branchStageRules(stage, branch)"
+                      :key="group.ruleset_version"
+                      class="pipeline-flow-rule-group"
+                    >
+                      <button
+                        v-for="rule in group.rules"
+                        :key="rule.rule_id"
+                        type="button"
+                        class="pipeline-flow-rule"
+                        :data-test="`flow-rule-${branch.branch_id}-${stage.stage_id}-${rule.rule_id}`"
+                        @click.stop="goRulesetDetail(group.ruleset_id ?? branch.ruleset_id, rule.rule_id)"
+                      >
+                        <StatusBadge :label="ruleTypeLabel(rule.type)" tone="info" />
+                        <span class="sl-field__hint">{{ rule.match_pattern || "*" }}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <span
+                    v-if="stageIndex < branchStages(branch).length - 1"
+                    class="pipeline-flow-stage-arrow"
+                    aria-hidden="true"
+                  >
+                    →
+                  </span>
+                </template>
+              </div>
+            </div>
           </div>
         </div>
-        <p v-if="editorError" class="sl-form-error" role="alert" data-test="pipeline-editor-error">
-          {{ editorError }}
-        </p>
-        <p v-if="editorNotice" class="sl-banner sl-banner--success" data-test="pipeline-editor-notice">
-          {{ editorNotice }}
-        </p>
-        <div class="sl-form-grid">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.pipeline.editorSlugLabel") }}</span>
-            <input
-              v-model="editor.slug"
-              class="sl-input"
-              :disabled="Boolean(editor.id)"
-              :placeholder="t('rules.pipeline.editorSlugPlaceholder')"
-              data-test="pipeline-editor-slug"
-            />
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.pipeline.editorNameLabel") }}</span>
-            <input
-              v-model="editor.name"
-              class="sl-input"
-              :placeholder="t('rules.pipeline.editorNamePlaceholder')"
-              data-test="pipeline-editor-name"
-            />
-          </label>
+      </section>
+
+      <!-- Pipeline Directory Table -->
+      <section class="sl-card sl-stack" data-test="pipeline-profiles">
+        <div class="sl-section-head">
+          <h2 class="sl-card__title">{{ t("rules.pipeline.directoryTitle") }}</h2>
         </div>
+
+        <ElTable
+          :data="directoryRows"
+          row-key="slug"
+          style="width: 100%"
+          data-test="pipeline-directory-table"
+        >
+          <ElTableColumn :label="t('rules.pipeline.colPipeline')" min-width="200">
+            <template #default="{ row }">
+              <button
+                type="button"
+                class="pipeline-name-link"
+                :data-test="`pipeline-row-link-${row.slug}`"
+                @click="goPipelineDetail(row.profile_id)"
+              >
+                <strong>{{ row.name }}</strong>
+                <span class="sl-field__hint">{{ row.slug }}</span>
+              </button>
+            </template>
+          </ElTableColumn>
+
+          <ElTableColumn :label="t('rules.pipeline.colStatus')" width="150">
+            <template #default="{ row }">
+              <StatusBadge
+                :label="pipelineStatusLabel(row as PipelineOverviewPipeline)"
+                :tone="pipelineStatusTone(row as PipelineOverviewPipeline)"
+              />
+            </template>
+          </ElTableColumn>
+
+          <ElTableColumn :label="t('rules.pipeline.colActiveVersion')" width="210">
+            <template #default="{ row }">
+              <code>{{ row.active_version ?? row.pipeline_version }}</code>
+              <span v-if="row.pending_versions_count" class="sl-field__hint">
+                · {{ t("rules.ia.pendingSuffix", { count: row.pending_versions_count }) }}
+              </span>
+            </template>
+          </ElTableColumn>
+
+          <ElTableColumn :label="t('rules.pipeline.colBoundRulesets')" min-width="200">
+            <template #default="{ row }">
+              <div v-if="(row.bound_rulesets ?? []).length > 0" class="sl-inline sl-wrap">
+                <button
+                  v-for="rs in row.bound_rulesets"
+                  :key="rs.ruleset_id"
+                  type="button"
+                  class="pipeline-chip-link"
+                  @click="goRulesetDetail(rs.ruleset_id)"
+                >
+                  {{ rs.ruleset_name }}
+                </button>
+              </div>
+              <span v-else class="sl-field__hint">—</span>
+            </template>
+          </ElTableColumn>
+
+          <ElTableColumn :label="t('rules.pipeline.colShare')" width="130">
+            <template #default="{ row }">{{ row.referenced_share_pct }}%</template>
+          </ElTableColumn>
+
+          <ElTableColumn :label="t('rules.pipeline.colActions')" width="260">
+            <template #default="{ row }">
+              <div class="sl-inline sl-wrap">
+                <ElButton
+                  v-if="row.profile_id"
+                  size="small"
+                  :data-test="`pipeline-detail-${row.profile_id}`"
+                  @click="goPipelineDetail(row.profile_id)"
+                >
+                  {{ t("rules.ia.detailAction") }}
+                </ElButton>
+                <ElButton
+                  v-else
+                  size="small"
+                  type="primary"
+                  data-test="pipeline-override-default"
+                  @click="openCreate(true)"
+                >
+                  {{ t("rules.ia.overrideDefaultAction") }}
+                </ElButton>
+                <ElButton
+                  size="small"
+                  :data-test="`pipeline-sandbox-${row.slug}`"
+                  @click="goSandbox(row.profile_id, row.pipeline_version)"
+                >
+                  {{ t("rules.ia.sandboxAction") }}
+                </ElButton>
+                <ElButton
+                  v-if="row.profile_id"
+                  size="small"
+                  type="danger"
+                  link
+                  :loading="actionBusyId === row.profile_id"
+                  :data-test="`pipeline-delete-${row.profile_id}`"
+                  @click="deleteProfile(row as PipelineOverviewPipeline)"
+                >
+                  {{ t("rules.pipeline.deleteAction") }}
+                </ElButton>
+              </div>
+            </template>
+          </ElTableColumn>
+
+          <template #empty>
+            <EmptyState
+              :title="t('rules.pipeline.profilesEmpty')"
+              :description="t('rules.pipeline.subtitle')"
+            />
+          </template>
+        </ElTable>
+      </section>
+    </template>
+
+    <!-- Create Pipeline Modal -->
+    <ElDialog
+      v-model="createVisible"
+      :title="t('rules.pipeline.editorCreateTitle')"
+      width="560px"
+      :close-on-click-modal="false"
+      data-test="pipeline-create-dialog"
+    >
+      <div class="sl-stack">
         <label class="sl-field">
-          <span class="sl-field__label">{{ t("rules.pipeline.editorDescriptionLabel") }}</span>
-          <textarea
-            v-model="editor.description"
-            class="sl-textarea"
-            rows="2"
-            data-test="pipeline-editor-description"
+          <span class="sl-field__label">{{ t("rules.pipeline.editorNameLabel") }}</span>
+          <ElInput
+            v-model="createForm.name"
+            :placeholder="t('rules.pipeline.editorNamePlaceholder')"
+            data-test="pipeline-create-name"
           />
         </label>
-
-        <div class="sl-inline" style="flex-wrap: wrap; justify-content: space-between">
-          <h3 class="sl-card__title">{{ t("rules.pipeline.editorStagesTitle") }}</h3>
-          <div class="sl-inline" style="gap: 6px">
-            <select v-model="newStageKind" class="sl-select" data-test="pipeline-add-stage-kind">
-              <option v-for="kind in STAGE_KINDS" :key="kind" :value="kind">
-                {{ kindLabel(kind) }}
-              </option>
-            </select>
-            <AppButton
-              variant="secondary"
-              size="sm"
-              test-id="pipeline-add-stage"
-              @click="addStage"
-            >
-              {{ t("rules.pipeline.addStageAction") }}
-            </AppButton>
-          </div>
-        </div>
-        <p v-if="editor.stages.length === 0" class="sl-field__hint">
-          {{ t("rules.pipeline.validation.stagesRequired") }}
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("rules.pipeline.editorSlugLabel") }}</span>
+          <ElInput
+            v-model="createForm.slug"
+            :placeholder="t('rules.pipeline.editorSlugPlaceholder')"
+            data-test="pipeline-create-slug"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("rules.pipeline.editorDescriptionLabel") }}</span>
+          <ElInput
+            v-model="createForm.description"
+            type="textarea"
+            :rows="2"
+            data-test="pipeline-create-description"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("rules.ia.cloneTemplateLabel") }}</span>
+          <ElSelect v-model="createForm.cloneFrom" style="width: 100%" data-test="pipeline-create-clone">
+            <ElOption :label="t('rules.ia.systemDefaultOption')" value="builtin_default" />
+            <ElOption
+              v-for="profile in profiles"
+              :key="profile.id"
+              :label="`${profile.name} (${profile.slug})`"
+              :value="profile.id"
+            />
+          </ElSelect>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("rules.pipeline.colBoundRulesets") }}</span>
+          <ElSelect
+            v-model="createForm.rulesetIds"
+            multiple
+            filterable
+            style="width: 100%"
+            :placeholder="t('rules.pipeline.bindingsAddPlaceholder')"
+            data-test="pipeline-create-rulesets"
+          >
+            <ElOption
+              v-for="rs in rulesets"
+              :key="rs.id"
+              :label="`${rs.name} (${rs.slug})`"
+              :value="rs.id"
+            />
+          </ElSelect>
+        </label>
+        <p v-if="createError" class="sl-form-error" role="alert" data-test="pipeline-create-error">
+          {{ createError }}
         </p>
-        <div
-          v-for="(stage, index) in editor.stages"
-          :key="index"
-          class="sl-card sl-stack"
-          style="gap: 8px"
-          :data-test="`pipeline-editor-stage-${index}`"
+      </div>
+      <template #footer>
+        <ElButton @click="createVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="createBusy"
+          data-test="pipeline-create-submit"
+          @click="submitCreate"
         >
-          <div class="sl-inline" style="flex-wrap: wrap; justify-content: space-between">
-            <strong>{{ t("rules.pipeline.stageLabel", { index: index + 1 }) }}</strong>
-            <div class="sl-inline" style="gap: 4px">
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`pipeline-stage-up-${index}`"
-                @click="moveStage(index, -1)"
-              >
-                ↑
-              </AppButton>
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`pipeline-stage-down-${index}`"
-                @click="moveStage(index, 1)"
-              >
-                ↓
-              </AppButton>
-              <AppButton
-                variant="danger"
-                size="sm"
-                :test-id="`pipeline-stage-remove-${index}`"
-                @click="removeStage(index)"
-              >
-                {{ t("rules.pipeline.removeStageAction") }}
-              </AppButton>
-            </div>
-          </div>
-          <div class="sl-form-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.pipeline.fieldStageId") }}</span>
-              <input
-                v-model="stage.stageId"
-                class="sl-input"
-                :data-test="`pipeline-editor-stage-id-${index}`"
-              />
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.pipeline.fieldKind") }}</span>
-              <select
-                v-model="stage.kind"
-                class="sl-select"
-                :data-test="`pipeline-editor-stage-kind-${index}`"
-              >
-                <option v-for="kind in STAGE_KINDS" :key="kind" :value="kind">
-                  {{ kindLabel(kind) }}
-                </option>
-              </select>
-            </label>
-            <label v-if="stage.kind === 'rule_hook'" class="sl-field">
-              <span class="sl-field__label">{{ t("rules.pipeline.fieldHook") }}</span>
-              <select
-                v-model="stage.hook"
-                class="sl-select"
-                :data-test="`pipeline-editor-stage-hook-${index}`"
-              >
-                <option v-for="hook in HOOKS" :key="hook" :value="hook">
-                  {{ hookLabel(hook) }}
-                </option>
-              </select>
-            </label>
-            <label v-else class="sl-field">
-              <span class="sl-field__label">{{ t("rules.pipeline.fieldProvider") }}</span>
-              <input
-                v-model="stage.provider"
-                class="sl-input"
-                :placeholder="t('rules.pipeline.fieldProviderPlaceholder')"
-                :data-test="`pipeline-editor-stage-provider-${index}`"
-              />
-            </label>
-          </div>
-          <div class="sl-form-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.pipeline.fieldFailurePolicy") }}</span>
-              <select
-                v-model="stage.failurePolicy"
-                class="sl-select"
-                :data-test="`pipeline-editor-stage-failure-${index}`"
-              >
-                <option value="">{{ t("rules.pipeline.failureDefault") }}</option>
-                <option value="required">{{ t("rules.pipeline.failureRequired") }}</option>
-                <option value="fail_open">{{ t("rules.pipeline.failureFailOpen") }}</option>
-              </select>
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.pipeline.fieldTimeout") }}</span>
-              <input
-                v-model="stage.timeoutMs"
-                class="sl-input"
-                type="number"
-                :data-test="`pipeline-editor-stage-timeout-${index}`"
-              />
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.pipeline.fieldMaxCandidates") }}</span>
-              <input
-                v-model="stage.maxCandidates"
-                class="sl-input"
-                type="number"
-                :data-test="`pipeline-editor-stage-max-${index}`"
-              />
-            </label>
-          </div>
-          <div class="sl-stack" style="gap: 6px">
-            <div class="sl-inline" style="justify-content: space-between; align-items: center">
-              <span class="sl-field__label">{{ t("rules.pipeline.tunablesTitle") }}</span>
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`pipeline-stage-add-tunable-${index}`"
-                @click="addTunable(stage)"
-              >
-                {{ t("rules.pipeline.addTunableAction") }}
-              </AppButton>
-            </div>
-            <p v-if="stage.tunables.length === 0" class="sl-field__hint">
-              {{ t("rules.pipeline.noTunables") }}
-            </p>
-            <div
-              v-for="(tunable, tunableIndex) in stage.tunables"
-              :key="tunableIndex"
-              class="sl-form-grid"
-              style="grid-template-columns: 1.2fr 0.8fr 0.8fr 0.8fr 0.8fr 1.2fr auto"
-              :data-test="`pipeline-editor-tunable-${index}-${tunableIndex}`"
-            >
-              <input
-                v-model="tunable.key"
-                class="sl-input"
-                :placeholder="t('rules.pipeline.tunableKeyPlaceholder')"
-                :data-test="`pipeline-tunable-key-${index}-${tunableIndex}`"
-              />
-              <select
-                v-model="tunable.type"
-                class="sl-select"
-                :data-test="`pipeline-tunable-type-${index}-${tunableIndex}`"
-              >
-                <option value="number">number</option>
-                <option value="boolean">boolean</option>
-                <option value="string">string</option>
-              </select>
-              <input
-                v-model="tunable.defaultValue"
-                class="sl-input"
-                :placeholder="t('rules.pipeline.tunableDefaultPlaceholder')"
-                :data-test="`pipeline-tunable-default-${index}-${tunableIndex}`"
-              />
-              <input
-                v-if="tunable.type === 'number'"
-                v-model="tunable.min"
-                class="sl-input"
-                placeholder="min"
-                :data-test="`pipeline-tunable-min-${index}-${tunableIndex}`"
-              />
-              <input
-                v-if="tunable.type === 'number'"
-                v-model="tunable.max"
-                class="sl-input"
-                placeholder="max"
-                :data-test="`pipeline-tunable-max-${index}-${tunableIndex}`"
-              />
-              <input
-                v-if="tunable.type === 'string'"
-                v-model="tunable.enumText"
-                class="sl-input"
-                placeholder="enum, comma"
-                :data-test="`pipeline-tunable-enum-${index}-${tunableIndex}`"
-              />
-              <AppButton
-                variant="danger"
-                size="sm"
-                :test-id="`pipeline-tunable-remove-${index}-${tunableIndex}`"
-                @click="removeTunable(stage, tunableIndex)"
-              >
-                ×
-              </AppButton>
-            </div>
-          </div>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.pipeline.fieldConfig") }}</span>
-            <textarea
-              v-model="stage.configText"
-              class="sl-textarea"
-              rows="2"
-              :data-test="`pipeline-editor-stage-config-${index}`"
-            />
-          </label>
-        </div>
-      </section>
+          {{ t("rules.pipeline.createAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
 
-      <section class="sl-card sl-stack" data-test="pipeline-topology">
-        <h2 class="sl-card__title">{{ t("rules.pipeline.topologyTitle") }}</h2>
-        <p v-if="!displayDefinition || displayDefinition.stages.length === 0" class="sl-card__description">
-          {{ t("rules.pipeline.topologyEmpty") }}
-        </p>
-        <div
-          v-for="(stage, index) in displayDefinition?.stages ?? []"
-          :key="stage.stage_id"
-          class="sl-card sl-stack"
-          style="gap: 6px"
-          :data-test="`pipeline-stage-${stage.stage_id}`"
-        >
-          <div class="sl-inline" style="flex-wrap: wrap">
-            <StatusBadge :label="String(index + 1)" tone="info" />
-            <strong>{{ stage.stage_id }}</strong>
-            <StatusBadge :label="kindLabel(stage.kind)" :tone="kindTone(stage.kind)" />
-            <span v-if="stage.provider" class="sl-field__hint">
-              {{ t("rules.pipeline.stageProvider") }}: {{ providerLabel(stage.provider) }}
-            </span>
-            <span v-if="stage.hook" class="sl-field__hint">
-              {{ t("rules.pipeline.stageHook") }}: {{ hookLabel(stage.hook) }}
-            </span>
-          </div>
-          <div class="sl-inline" style="flex-wrap: wrap; gap: 8px">
-            <StatusBadge
-              :label="failureLabel(stage)"
-              :tone="failurePolicy(stage) === 'required' ? 'danger' : 'warning'"
-            />
-            <span v-if="stage.timeout_ms" class="sl-field__hint">
-              {{ t("rules.pipeline.stageTimeout", { ms: stage.timeout_ms }) }}
-            </span>
-            <span v-if="stage.max_candidates" class="sl-field__hint">
-              {{ t("rules.pipeline.stageMaxCandidates", { count: stage.max_candidates }) }}
-            </span>
-          </div>
-          <div v-if="stage.hook" class="sl-inline" style="flex-wrap: wrap; gap: 6px">
-            <span class="sl-field__hint">{{ t("rules.pipeline.stageRuleTypes") }}:</span>
-            <StatusBadge
-              v-for="type in stageHookTypes(stage)"
-              :key="type"
-              :label="ruleTypeLabel(type)"
-              tone="info"
-            />
-          </div>
-          <div v-if="tunableEntries(stage).length > 0" class="sl-inline" style="flex-wrap: wrap; gap: 6px">
-            <span class="sl-field__hint">{{ t("rules.pipeline.tunablesTitle") }}:</span>
-            <code v-for="[key, value] in tunableEntries(stage)" :key="key" style="font-size: 11.5px">
-              {{ key }}={{ value }}
+    <!-- Stage Detail Inspection Modal -->
+    <ElDialog
+      v-model="stageModalVisible"
+      :title="t('rules.pipeline.stageDetailTitle', { stageId: activeStage?.stage_id ?? '' })"
+      width="560px"
+      data-test="pipeline-stage-dialog"
+    >
+      <div v-if="activeStage" class="sl-stack">
+        <div class="sl-inline sl-wrap">
+          <StatusBadge :label="kindLabel(activeStage.kind)" :tone="kindTone(activeStage.kind)" />
+          <span v-if="activeStage.provider" class="sl-field__hint">
+            Provider: {{ providerLabel(activeStage.provider) }}
+          </span>
+          <span v-if="activeStage.hook" class="sl-field__hint">
+            Hook: {{ hookLabel(activeStage.hook) }}
+          </span>
+          <span v-if="activeStage.failure_policy" class="sl-field__hint">
+            {{ t("rules.ia.policyLabel") }}: {{ activeStage.failure_policy }}
+          </span>
+          <span v-if="activeStage.timeout_ms" class="sl-field__hint">
+            {{ t("rules.ia.timeoutMsLabel") }}: {{ activeStage.timeout_ms }}ms
+          </span>
+        </div>
+        <div v-if="activeStage.tunables && Object.keys(activeStage.tunables).length > 0" class="sl-stack">
+          <span class="sl-field__label">{{ t("rules.pipeline.tunablesTitle") }}</span>
+          <div class="sl-inline sl-wrap">
+            <code v-for="(val, key) in activeStage.tunables" :key="key">
+              {{ key }} = {{ JSON.stringify(val) }}
             </code>
           </div>
         </div>
-      </section>
-
-      <section v-if="selectedProfile" class="sl-card sl-stack" data-test="pipeline-versions">
-        <h2 class="sl-card__title">{{ t("rules.pipeline.versionsTitle") }}</h2>
-        <p v-if="versionsLoading" class="sl-field__hint">{{ t("common.loading") }}</p>
-        <p v-else-if="versions.length === 0" class="sl-card__description">
-          {{ t("rules.pipeline.versionsEmpty") }}
-        </p>
-        <div
-          v-for="version in versions"
-          :key="version.pipeline_version"
-          class="sl-inline"
-          style="flex-wrap: wrap; gap: 8px"
-          :data-test="`pipeline-version-${version.pipeline_version}`"
-        >
-          <StatusBadge
-            :label="version.status === 'active' ? t('rules.pipeline.statusActive') : t('rules.pipeline.statusSuperseded')"
-            :tone="version.status === 'active' ? 'success' : 'neutral'"
-          />
-          <code>{{ version.pipeline_version }}</code>
-          <span class="sl-field__hint">seq {{ version.seq }} · {{ version.created_at }}</span>
-          <AppButton
-            v-if="isSuperseded(version)"
-            variant="secondary"
-            size="sm"
-            :test-id="`pipeline-activate-${version.pipeline_version}`"
-            :loading="actionBusy"
-            @click="activateVersion(version)"
-          >
-            {{ t("rules.pipeline.activateAction") }}
-          </AppButton>
-        </div>
-      </section>
-
-      <section class="sl-card sl-stack" data-test="pipeline-hooks">
-        <div class="sl-inline" style="justify-content: space-between; align-items: center">
-          <h2 class="sl-card__title">{{ t("rules.pipeline.hooksTitle") }}</h2>
-          <router-link class="sl-link" to="/rules/rulesets" data-test="pipeline-rulesets-link">
-            {{ t("rules.pipeline.viewRulesetsLink") }}
-          </router-link>
-        </div>
-        <p class="sl-card__description">{{ t("rules.pipeline.hooksHint") }}</p>
-        <p v-if="rulesError" class="sl-form-error" role="alert">{{ rulesError }}</p>
-        <table class="sl-table" :aria-busy="rulesLoading ? 'true' : undefined">
-          <thead>
-            <tr>
-              <th>{{ t("rules.pipeline.hook") }}</th>
-              <th>{{ t("rules.pipeline.hookRuleTypes") }}</th>
-              <th>{{ t("rules.pipeline.hookRuleCount") }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="entry in catalog.hooks"
-              :key="entry.hook"
-              :data-test="`pipeline-hook-${entry.hook}`"
+        <div v-if="activeStage.kind === 'rule_hook'" class="sl-stack">
+          <span class="sl-field__label">{{ t("rules.ia.matchedRulesLabel") }}</span>
+          <template v-if="activeStageBranch && branchStageRules(activeStage, activeStageBranch).length > 0">
+            <div
+              v-for="group in branchStageRules(activeStage, activeStageBranch)"
+              :key="group.ruleset_version"
+              class="sl-stack"
             >
-              <td>{{ hookLabel(entry.hook) }}</td>
-              <td>
-                <div class="sl-inline" style="flex-wrap: wrap; gap: 4px">
-                  <StatusBadge
-                    v-for="type in entry.rule_types"
-                    :key="type"
-                    :label="ruleTypeLabel(type)"
-                    tone="info"
-                  />
-                </div>
-                <div
-                  v-for="rule in rulesForHook(entry.hook)"
-                  :key="rule.id"
-                  class="sl-field__hint"
-                  :data-test="`pipeline-hook-rule-${rule.id}`"
-                >
-                  {{ ruleLabel(rule) }}
-                </div>
-              </td>
-              <td data-test="pipeline-hook-count">{{ ruleCountForHook(entry.hook) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </section>
-
-      <section class="sl-card sl-stack" data-test="pipeline-providers">
-        <h2 class="sl-card__title">{{ t("rules.pipeline.providerTitle") }}</h2>
-        <p class="sl-card__description">{{ t("rules.pipeline.providerHint") }}</p>
-        <div class="sl-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
-          <div
-            v-for="slot in catalog.provider_slots"
-            :key="slot.kind"
-            class="sl-card sl-stack"
-            style="gap: 6px"
-            :data-test="`pipeline-provider-${slot.kind}`"
-          >
-            <div class="sl-inline">
-              <strong>{{ kindLabel(slot.kind) }}</strong>
-              <span class="sl-field__hint">{{ slot.kind }}</span>
+              <button
+                type="button"
+                class="pipeline-chip-link"
+                @click="stageModalVisible = false; goRulesetDetail(group.ruleset_id ?? activeStageBranch.ruleset_id)"
+              >
+                {{ group.ruleset_name ?? group.ruleset_version }}
+              </button>
+              <button
+                v-for="rule in group.rules"
+                :key="rule.rule_id"
+                type="button"
+                class="pipeline-flow-rule"
+                @click="stageModalVisible = false; goRulesetDetail(group.ruleset_id ?? activeStageBranch.ruleset_id, rule.rule_id)"
+              >
+                <StatusBadge :label="ruleTypeLabel(rule.type)" tone="info" />
+                <span>{{ rule.match_mode }} {{ rule.match_pattern || "*" }}</span>
+              </button>
             </div>
-            <div class="sl-inline" style="flex-wrap: wrap; gap: 6px">
-              <span class="sl-field__hint">{{ t("rules.pipeline.providerBuiltin") }}:</span>
-              <StatusBadge
-                v-for="name in slot.builtin"
-                :key="`builtin-${name}`"
-                :label="providerLabel(name)"
-                tone="success"
-              />
-              <span v-if="slot.builtin.length === 0" class="sl-field__hint">—</span>
-            </div>
-            <div class="sl-inline" style="flex-wrap: wrap; gap: 6px">
-              <span class="sl-field__hint">{{ t("rules.pipeline.providerExternal") }}:</span>
-              <StatusBadge
-                v-for="name in slot.external"
-                :key="`external-${name}`"
-                :label="providerLabel(name)"
-                tone="accent"
-              />
-              <span v-if="slot.external.length === 0" class="sl-field__hint">—</span>
-            </div>
-          </div>
+          </template>
+          <p v-else class="sl-field__hint">{{ t("rules.pipeline.noMatchedRules") }}</p>
         </div>
-        <p class="sl-card__description" data-test="pipeline-config-note">
-          {{ t("rules.pipeline.configNoteBody") }}
-        </p>
-      </section>
-    </template>
+      </div>
+      <template #footer>
+        <ElButton @click="stageModalVisible = false">{{ t("rules.ia.closeAction") }}</ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- System Default Inspect Modal -->
+    <ElDialog
+      v-model="presetModalVisible"
+      :title="t('rules.pipeline.systemPresetTitle')"
+      width="560px"
+      data-test="pipeline-preset-dialog"
+    >
+      <div class="sl-stack">
+        <p class="sl-card__description">{{ t("rules.pipeline.systemPresetHint") }}</p>
+        <div
+          v-for="(stage, idx) in catalogState.data.value.profiles[0]?.stages ?? []"
+          :key="stage.stage_id"
+          class="sl-inline sl-wrap"
+        >
+          <StatusBadge :label="String(idx + 1)" tone="info" />
+          <strong>{{ stage.stage_id }}</strong>
+          <StatusBadge :label="kindLabel(stage.kind)" :tone="kindTone(stage.kind)" />
+          <span v-if="stage.provider" class="sl-field__hint">{{ providerLabel(stage.provider) }}</span>
+          <span v-if="stage.hook" class="sl-field__hint">{{ hookLabel(stage.hook) }}</span>
+        </div>
+      </div>
+      <template #footer>
+        <ElButton @click="presetModalVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          data-test="preset-create-override-button"
+          @click="presetModalVisible = false; openCreate(true)"
+        >
+          {{ t("rules.pipeline.createOverrideAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
 <style scoped>
+.sl-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sl-wrap {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.guardrail-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  text-align: left;
+  cursor: pointer;
+}
+
+.guardrail-tile:hover {
+  border-color: var(--accent-line);
+}
+
+.guardrail-tile.is-guardrail {
+  border-color: var(--warning-line, var(--line));
+}
+
+.guardrail-tile__value {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  color: var(--ink);
+}
+
 .pipeline-flow-bar {
   display: flex;
   width: 100%;
@@ -1519,7 +997,7 @@ onMounted(loadAll);
 
 .pipeline-flow-row {
   display: grid;
-  grid-template-columns: minmax(220px, 0.9fr) auto minmax(0, 2.4fr);
+  grid-template-columns: minmax(200px, 0.85fr) auto minmax(0, 2.4fr);
   gap: var(--space-3);
   align-items: center;
   padding: var(--space-3);
@@ -1532,14 +1010,13 @@ onMounted(loadAll);
 .pipeline-flow-target {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
 .pipeline-flow-arrow {
-  font-size: 22px;
+  font-size: 20px;
   color: var(--accent);
-  line-height: 1;
 }
 
 .pipeline-flow-stages {
@@ -1554,12 +1031,17 @@ onMounted(loadAll);
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 152px;
-  max-width: 240px;
+  min-width: 148px;
+  max-width: 230px;
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
+  cursor: pointer;
+}
+
+.pipeline-flow-stage:hover {
+  border-color: var(--accent);
 }
 
 .pipeline-flow-stage.is-hook {
@@ -1578,14 +1060,44 @@ onMounted(loadAll);
   gap: 3px;
 }
 
-.pipeline-flow-rule {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.pipeline-flow-rule,
+.pipeline-node-link,
+.pipeline-chip-link,
+.pipeline-name-link {
+  display: inline-flex;
   align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.pipeline-name-link {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.pipeline-chip-link {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.pipeline-chip-link:hover,
+.pipeline-node-link:hover strong,
+.pipeline-name-link:hover strong {
+  text-decoration: underline;
 }
 
 @media (max-width: 960px) {
+  .sl-grid--3 {
+    grid-template-columns: 1fr;
+  }
+
   .pipeline-flow-row {
     grid-template-columns: 1fr;
   }
