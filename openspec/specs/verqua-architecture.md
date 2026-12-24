@@ -380,17 +380,27 @@ cache that could leak across tenants.
     (`apps/api/src/auto-diagnosis.ts`) pulls live adapter/rules preview
     snapshot, attaches telemetry query metrics (7-day PV/CTR/CVR/zero-result
     with `known` + source provenance; unknown not zero-filled) and runs
-    LLM/heuristic badcase drafting before ingest. `/cases/import` adds an
-    offline eval import panel (round, max score/symptom filter, candidate
-    selection, import + cluster result); `/cases/items` adds a query-only
-    smart-add dialog and renders detail evidence as structured snapshot rows,
-    metric provenance and diagnosis context with raw JSON moved to collapsible
-    debug. Cases navigation follows `发现问题 -> 归纳问题 -> 治理问题`:
-    top-nav defaults to `/cases/items`; sidebar order is 发现问题
-    (`/cases/items`), 多源导入 (`/cases/import`), 归纳问题 (`/cases/clusters`),
-    治理问题 (`/cases/governance`); each page shows a shared `CasesStageNav`
-    stage guide, and `/cases/governance` reuses the cluster list in governance
-    mode (default `pending_attribution` queue, merge selection hidden).
+    LLM/heuristic badcase drafting before ingest. `GET /api/cases/overview?
+    project_id=&days=` (cases `overview.ts`, injected shared `MetricsReader`
+    via apps/api telemetry reader) aggregates project KPIs, signal-bucket
+    distribution, lifecycle progress and top active clusters; live PV is
+    queried for member query hashes over a UTC day window (7/14/30 days) with
+    `pv_source: live|stored` fallback to `affected_pv`, cluster `severity`
+    (`low|medium|high|critical`) and metric provenance. Web `/cases/overview`
+    (问题治理 independent homepage; top-nav default) renders KPI cards,
+    PV-sized/severity-colored bubble map, PV-share type bars, stage progress
+    links and top clusters table with refresh/window selector.
+    Multi-source import is now a dialog (`CasesImportDialog.vue`) opened from
+    `/cases/items` (offline eval/file method tabs) and `/cases/import`
+    redirects to `/cases/items?import=1`; `/cases/items` also adds smart-add
+    and renders structured evidence rows, metric provenance and diagnosis
+    context with raw JSON collapsible. 归纳与治理 are merged into the single
+    `/cases/clusters` workspace (all queues, merge action, detail lifecycle
+    actions); `/cases/governance` redirects to
+    `/cases/clusters?queue=pending_attribution`. Sidebar order is 问题概览
+    (`/cases/overview`), 发现问题 (`/cases/items`), 问题簇
+    (`/cases/clusters`); `CasesStageNav` shows two steps `发现问题 →
+    归纳与治理问题`.
   - `/rules/rulesets` creates rulesets (`name`, `slug`), opens a detail
     drawer loading rules, adds all rule types (`synonym`, `rewrite`, `boost`,
     `bury`, `pin`, `block`, `filter` alias for attribute `block`, plus

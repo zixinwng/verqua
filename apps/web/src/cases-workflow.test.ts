@@ -304,7 +304,10 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     });
 
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/cases/import");
+    const wrapper = await mountAt(ctx, "/cases/items");
+    await wrapper.find('[data-test="badcase-import-button"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="cases-import-dialog"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="import-source-tabs"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="import-source-eval"]').attributes("aria-selected")).toBe("true");
     expect(wrapper.find('[data-test="import-source-file"]').attributes("aria-selected")).toBe("false");
@@ -350,7 +353,7 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     expect(result.text()).toContain("AI 语义整理");
   });
 
-  it("presents cases workflow in discover -> induct -> governance order", async () => {
+  it("presents cases workflow as discovery then merged cluster workspace", async () => {
     const urls: string[] = [];
     installFetchMock((url) => {
       if (url.startsWith("/api/platform/projects")) return { body: { items: [projectFixture] } };
@@ -367,27 +370,232 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     const discoverGuide = itemsWrapper.find('[data-test="workflow-guide"]');
     expect(discoverGuide.exists()).toBe(true);
     expect(discoverGuide.text()).toContain("发现问题");
-    expect(discoverGuide.text()).toContain("归纳问题");
-    expect(discoverGuide.text()).toContain("治理问题");
-    expect(itemsWrapper.find('[data-test="cases-next-induct"]').attributes("href")).toBe(
+    expect(discoverGuide.text()).toContain("归纳与治理问题");
+    expect(itemsWrapper.find('[data-test="cases-next-clusters"]').attributes("href")).toBe(
       "/cases/clusters",
     );
 
-    await ctx.router.push("/cases/clusters");
-    await flushPromises();
     const clustersWrapper = await mountAt(ctx, "/cases/clusters");
     expect(clustersWrapper.find("h1").text()).toBe("AI 问题簇");
-    expect(clustersWrapper.find('[data-test="cases-next-govern"]').attributes("href")).toBe(
-      "/cases/governance",
+    expect(clustersWrapper.find('[data-test="cases-back-discover"]').attributes("href")).toBe(
+      "/cases/items",
     );
+    expect(clustersWrapper.find('[data-test="cluster-merge-selected"]').exists()).toBe(true);
+    const tabs = clustersWrapper.find('[data-test="cluster-queue-tabs"]').text();
+    expect(tabs).toContain("待归因");
+    expect(tabs).toContain("已移交");
+    expect(tabs).toContain("合并建议");
 
     const governanceWrapper = await mountAt(ctx, "/cases/governance");
-    expect(governanceWrapper.find('[data-test="cases-governance-page"]').exists()).toBe(true);
-    expect(governanceWrapper.find("h1").text()).toBe("治理问题");
-    expect(governanceWrapper.find('[data-test="cluster-merge-selected"]').exists()).toBe(false);
+    expect(ctx.router.currentRoute.value.path).toBe("/cases/clusters");
+    expect(ctx.router.currentRoute.value.query.queue).toBe("pending_attribution");
+    expect(governanceWrapper.find('[data-test="cases-clusters-page"]').exists()).toBe(true);
+    expect(governanceWrapper.find('[data-test="cluster-merge-selected"]').exists()).toBe(true);
     expect(urls.some((url) => url.includes("queue=pending_attribution"))).toBe(true);
-    expect(governanceWrapper.find('[data-test="cases-back-discover"]').attributes("href")).toBe(
-      "/cases/items",
+  });
+
+  it("renders problem overview with PV-sized severity bubbles, live PV, progress and top clusters", async () => {
+    const requests: string[] = [];
+    const overviewBody = {
+      project_id: "proj-1",
+      generated_at: "2026-12-24T12:00:00.000Z",
+      window: {
+        from: "2026-12-18T00:00:00.000Z",
+        to: "2026-12-25T00:00:00.000Z",
+        days: 7,
+        granularity: "day",
+      },
+      kpis: {
+        active_clusters: 2,
+        total_clusters: 4,
+        active_badcases: 5,
+        total_badcases: 7,
+        clustered_badcases: 7,
+        average_cases_per_cluster: 1.75,
+        active_pv: 1000,
+        resolved_clusters: 2,
+        resolution_rate: 0.5,
+        live_metrics_clusters: 2,
+        live_metrics_coverage: 1,
+      },
+      type_distribution: [
+        {
+          signal_bucket: "zero_result",
+          cluster_count: 1,
+          cluster_share: 0.5,
+          badcase_count: 3,
+          pv: 800,
+          pv_share: 0.8,
+          severity: "critical",
+        },
+        {
+          signal_bucket: "low_relevance",
+          cluster_count: 1,
+          cluster_share: 0.5,
+          badcase_count: 2,
+          pv: 200,
+          pv_share: 0.2,
+          severity: "medium",
+        },
+      ],
+      status_progress: [
+        { status: "open", cluster_count: 1, share: 0.25, pv: 800, pv_share: 0.8 },
+        { status: "attributed", cluster_count: 1, share: 0.25, pv: 200, pv_share: 0.2 },
+        { status: "fixing", cluster_count: 0, share: 0, pv: 0, pv_share: 0 },
+        { status: "verified", cluster_count: 1, share: 0.25, pv: 0, pv_share: 0 },
+        { status: "closed", cluster_count: 1, share: 0.25, pv: 0, pv_share: 0 },
+      ],
+      top_clusters: [
+        {
+          cluster_id: "clu_big",
+          title: "降噪耳机零结果",
+          status: "open",
+          signal_bucket: "zero_result",
+          root_cause_category: "recall",
+          root_cause_summary: "召回不足",
+          case_count: 3,
+          stored_affected_pv: 500,
+          pv: 800,
+          pv_source: "live",
+          pv_share: 0.8,
+          severity: "critical",
+          representative_queries: [
+            { case_id: "cas_1", query: "降噪耳机", query_hash: "h1", affected_pv: 300 },
+          ],
+          metrics: {
+            known: true,
+            coverage: 1,
+            pv: 800,
+            clicks: 8,
+            conversions: 1,
+            ctr: 0.01,
+            cvr: 0.00125,
+            zero_result_rate: 0.4,
+            sources: ["embedded"],
+            updated_at: "2026-12-24T12:00:00.000Z",
+          },
+          linked_ruleset_version: null,
+          linked_experiment_id: null,
+          updated_at: "2026-12-24T12:00:00.000Z",
+        },
+        {
+          cluster_id: "clu_small",
+          title: "机械键盘排序靠后",
+          status: "attributed",
+          signal_bucket: "low_relevance",
+          root_cause_category: "ranking",
+          root_cause_summary: "排序权重",
+          case_count: 2,
+          stored_affected_pv: 100,
+          pv: 200,
+          pv_source: "stored",
+          pv_share: 0.2,
+          severity: "medium",
+          representative_queries: [
+            { case_id: "cas_2", query: "机械键盘", query_hash: "h2", affected_pv: 100 },
+          ],
+          metrics: {
+            known: false,
+            coverage: 0,
+            pv: null,
+            clicks: null,
+            conversions: null,
+            ctr: null,
+            cvr: null,
+            zero_result_rate: null,
+            sources: [],
+            updated_at: null,
+          },
+          linked_ruleset_version: null,
+          linked_experiment_id: null,
+          updated_at: "2026-12-24T12:00:00.000Z",
+        },
+      ],
+    };
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectFixture] } };
+      if (url.startsWith("/api/cases/overview")) {
+        requests.push(url);
+        return { body: overviewBody };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/cases/overview");
+    expect(wrapper.find("h1").text()).toBe("问题概览");
+    expect(wrapper.find('[data-test="overview-kpis"]').text()).toContain("1,000");
+    expect(wrapper.find('[data-test="overview-kpis"]').text()).toContain("50.0%");
+    expect(wrapper.find('[data-test="overview-live-meta"]').text()).toContain("2/2");
+
+    const bigBubble = wrapper.find('[data-test="overview-bubble-clu_big"]');
+    const smallBubble = wrapper.find('[data-test="overview-bubble-clu_small"]');
+    expect(bigBubble.exists()).toBe(true);
+    expect(smallBubble.exists()).toBe(true);
+    expect(bigBubble.classes()).toContain("severity-critical");
+    expect(smallBubble.classes()).toContain("severity-medium");
+    const bigWidth = Number.parseFloat(String(bigBubble.attributes("style") ?? "").match(/width:\s*([\d.]+)px/)?.[1] ?? "0");
+    const smallWidth = Number.parseFloat(String(smallBubble.attributes("style") ?? "").match(/width:\s*([\d.]+)px/)?.[1] ?? "0");
+    expect(bigWidth).toBeGreaterThan(smallWidth);
+    expect(wrapper.find('[data-test="overview-legend"]').text()).toContain("气泡大小");
+    expect(wrapper.find('[data-test="overview-legend"]').text()).toContain("严重程度");
+
+    expect(wrapper.find('[data-test="overview-type-zero_result"]').text()).toContain("800");
+    expect(wrapper.find('[data-test="overview-type-zero_result"]').text()).toContain("80.0%");
+    expect(
+      wrapper.find('[data-test="overview-stage-open"]').attributes("href"),
+    ).toBe("/cases/clusters?status=open");
+    expect(wrapper.find('[data-test="overview-pv-source-clu_big"]').text()).toContain("实时指标");
+    expect(wrapper.find('[data-test="overview-pv-source-clu_small"]').text()).toContain("存量 PV");
+    expect(wrapper.find('[data-test="overview-govern-clu_big"]').attributes("href")).toBe(
+      "/cases/clusters/clu_big",
+    );
+
+    await wrapper.find('[data-test="overview-window"]').setValue(30);
+    await flushPromises();
+    expect(requests.some((url) => url.includes("days=30"))).toBe(true);
+  });
+
+  it("shows empty overview with discovery and import actions", async () => {
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectFixture] } };
+      if (url.startsWith("/api/cases/overview")) {
+        return {
+          body: {
+            project_id: "proj-1",
+            generated_at: "2026-12-24T12:00:00.000Z",
+            window: {
+              from: "2026-12-18T00:00:00.000Z",
+              to: "2026-12-25T00:00:00.000Z",
+              days: 7,
+              granularity: "day",
+            },
+            kpis: {
+              active_clusters: 0,
+              total_clusters: 0,
+              active_badcases: 0,
+              total_badcases: 0,
+              clustered_badcases: 0,
+              average_cases_per_cluster: 0,
+              active_pv: 0,
+              resolved_clusters: 0,
+              resolution_rate: 0,
+              live_metrics_clusters: 0,
+              live_metrics_coverage: 0,
+            },
+            type_distribution: [],
+            status_progress: [],
+            top_clusters: [],
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/cases/overview");
+    expect(wrapper.find('[data-test="overview-empty"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="overview-go-discover"]').attributes("href")).toBe("/cases/items");
+    expect(wrapper.find('[data-test="overview-go-import"]').attributes("href")).toBe(
+      "/cases/items?import=1",
     );
   });
 });

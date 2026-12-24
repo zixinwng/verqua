@@ -1243,6 +1243,35 @@ async function insertCasesDemoData(
     ],
   );
 
+  const telemetryBucket = `${at.slice(0, 10)}T00:00:00.000Z`;
+  for (const item of DEMO_CASES) {
+    const pv = Math.max(60, Math.round(item.affectedPv / 4));
+    const zeroResults =
+      item.signalType === "zero_result" ? Math.round(pv * 0.12) : Math.round(pv * 0.01);
+    const clicks =
+      item.signalType === "zero_result" ? Math.round(pv * 0.008) : Math.round(pv * 0.035);
+    const conversions = Math.round(clicks * 0.08);
+    await tx.run(
+      `INSERT INTO tel_query_metrics_daily (
+         id, tenant_id, project_id, env, query_hash, query, bucket_start, source,
+         pv, zero_result_count, clicks, conversions, updated_at
+       ) VALUES (?, ?, ?, 'production', ?, ?, ?, 'embedded', ?, ?, ?, ?, ?)`,
+      [
+        `tqm_demo_${item.id}`,
+        tenantId,
+        DEMO_PROJECT_ID,
+        queryHash(item.query),
+        item.query,
+        telemetryBucket,
+        pv,
+        zeroResults,
+        clicks,
+        conversions,
+        at,
+      ],
+    );
+  }
+
   const attributions = [
     {
       id: "att_demo_synonym",

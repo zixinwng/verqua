@@ -345,7 +345,7 @@ onMounted(loadAll);
       </template>
     </PageHeader>
 
-    <CasesStageNav stage="govern" />
+    <CasesStageNav stage="clusters" />
 
     <ErrorState
       v-if="loadError"

@@ -699,6 +699,95 @@ export interface CaseAutoDiagnoseResult {
   ingest: CaseIngestResult;
 }
 
+export type CasesOverviewSeverity = "low" | "medium" | "high" | "critical";
+
+export interface CasesOverviewWindow {
+  from: string;
+  to: string;
+  days: number;
+  granularity: "day";
+}
+
+export interface CasesOverviewKpis {
+  active_clusters: number;
+  total_clusters: number;
+  active_badcases: number;
+  total_badcases: number;
+  clustered_badcases: number;
+  average_cases_per_cluster: number;
+  active_pv: number;
+  resolved_clusters: number;
+  resolution_rate: number;
+  live_metrics_clusters: number;
+  live_metrics_coverage: number;
+}
+
+export interface CasesOverviewTypeDistribution {
+  signal_bucket: CaseCluster["signal_bucket"];
+  cluster_count: number;
+  cluster_share: number;
+  badcase_count: number;
+  pv: number;
+  pv_share: number;
+  severity: CasesOverviewSeverity;
+}
+
+export interface CasesOverviewStatusProgress {
+  status: CaseCluster["status"];
+  cluster_count: number;
+  share: number;
+  pv: number;
+  pv_share: number;
+}
+
+export interface CasesOverviewClusterMetrics {
+  known: boolean;
+  coverage: number;
+  pv: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  ctr: number | null;
+  cvr: number | null;
+  zero_result_rate: number | null;
+  sources: string[];
+  updated_at: string | null;
+}
+
+export interface CasesOverviewTopCluster {
+  cluster_id: string;
+  title: string;
+  status: CaseCluster["status"];
+  signal_bucket: CaseCluster["signal_bucket"];
+  root_cause_category: CaseCluster["root_cause_category"];
+  root_cause_summary: string | null;
+  case_count: number;
+  stored_affected_pv: number;
+  pv: number;
+  pv_source: "live" | "stored";
+  pv_share: number;
+  severity: CasesOverviewSeverity;
+  representative_queries: Array<{
+    case_id: string;
+    query: string;
+    query_hash: string;
+    affected_pv: number;
+  }>;
+  metrics: CasesOverviewClusterMetrics;
+  linked_ruleset_version: string | null;
+  linked_experiment_id: string | null;
+  updated_at: string;
+}
+
+export interface CasesOverviewResult {
+  project_id: string;
+  generated_at: string;
+  window: CasesOverviewWindow;
+  kpis: CasesOverviewKpis;
+  type_distribution: CasesOverviewTypeDistribution[];
+  status_progress: CasesOverviewStatusProgress[];
+  top_clusters: CasesOverviewTopCluster[];
+}
+
 /* ------------------------------------------------------------------ */
 /* Rules                                                               */
 /* ------------------------------------------------------------------ */

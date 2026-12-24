@@ -303,7 +303,13 @@ describe("Cases closed-loop flows (Wave 6D)", () => {
 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/cases/import");
-    expect(wrapper.find("h1").text()).toBe("多源导入");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/cases/items");
+    expect(ctx.router.currentRoute.value.query.import).toBe("1");
+    expect(wrapper.find("h1").text()).toBe("明细 Badcase");
+    expect(wrapper.find('[data-test="cases-import-dialog"]').exists()).toBe(true);
+    await click(wrapper, "import-source-file");
+    await flushPromises();
 
     await setField(wrapper, "import-format", "csv");
     await setField(wrapper, "import-content", "query,affected_pv\n蓝牙耳机,100\n,50");

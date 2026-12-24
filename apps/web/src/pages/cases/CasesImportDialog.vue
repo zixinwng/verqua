@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {
   ElButton,
+  ElDialog,
   ElInput,
   ElMessage,
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   casesApi,
@@ -16,15 +17,21 @@ import {
   type EvalLowScoreQuery,
   type EvalRound,
 } from "../../api/client";
-import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
 import MetricTile from "../../ui-kit/MetricTile.vue";
-import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
-import CasesStageNav from "./CasesStageNav.vue";
+
+const props = defineProps<{ modelValue: boolean; projectId?: string }>();
+const emit = defineEmits<{
+  (e: "update:modelValue", value: boolean): void;
+  (e: "imported", payload: { source: "eval" | "file" }): void;
+}>();
+const visible = computed({
+  get: () => props.modelValue,
+  set: (value: boolean) => emit("update:modelValue", value),
+});
 
 const { t } = useI18n();
-const projectStore = useProjectStore();
 const tenantStore = useTenantStore();
 
 const evalEnabled = computed(() => tenantStore.isModuleEnabled("eval"));
@@ -47,8 +54,8 @@ async function loadEvalRounds() {
   evalRoundsLoading.value = true;
   try {
     evalRounds.value = await evalApi.listRounds({
-      ...(projectStore.activeProjectId
-        ? { project_id: projectStore.activeProjectId }
+      ...(props.projectId
+        ? { project_id: props.projectId }
         : {}),
     });
   } catch {
@@ -123,8 +130,8 @@ async function runEvalImport() {
   evalImportLoading.value = true;
   try {
     const result = await casesApi.importCasesFromEval({
-      ...(projectStore.activeProjectId
-        ? { project_id: projectStore.activeProjectId }
+      ...(props.projectId
+        ? { project_id: props.projectId }
         : {}),
       round_id: selectedEvalRoundId.value,
       queries: selectedEvalQueries.value.map((item) => ({
@@ -140,6 +147,7 @@ async function runEvalImport() {
       organize: true,
     });
     evalImportResult.value = result;
+    emit("imported", { source: "eval" });
     ElMessage.success(
       t("cases.import.evalImportSucceeded", {
         created: result.ingest.ingested ?? 0,
@@ -165,7 +173,7 @@ function organizationSourceLabel(source: string, fallback: boolean): string {
 }
 
 watch(
-  () => projectStore.activeProjectId,
+  () => props.projectId,
   () => {
     selectedEvalRoundId.value = "";
     evalCandidates.value = [];
@@ -173,15 +181,21 @@ watch(
     selectedEvalQueryHashes.value = [];
     evalImportResult.value = null;
     evalError.value = "";
-    void loadEvalRounds();
+    if (visible.value && evalEnabled.value) void loadEvalRounds();
   },
 );
 
-onMounted(async () => {
-  if (!projectStore.loaded) await projectStore.load();
-  if (evalEnabled.value) activeImportSource.value = "eval";
-  if (projectStore.activeProjectId) void loadEvalRounds();
-});
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (!open) return;
+    if (evalEnabled.value) {
+      activeImportSource.value = "eval";
+      void loadEvalRounds();
+    }
+  },
+  { immediate: true },
+);
 
 watch(evalEnabled, (enabled) => {
   if (enabled && activeImportSource.value === "file" && !evalCandidatesLoaded.value) {
@@ -235,7 +249,7 @@ function onFileChange(event: Event) {
 
 function buildBody(dryRun: boolean) {
   return {
-    ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+    ...(props.projectId ? { project_id: props.projectId } : {}),
     format: format.value,
     content: content.value,
     dry_run: dryRun,
@@ -278,6 +292,7 @@ async function confirmImport() {
     const result = await casesApi.importCases(buildBody(false));
     importResult.value = result;
     if (!dryRunResult.value) dryRunResult.value = result;
+    emit("imported", { source: "file" });
     ElMessage.success(
       t("cases.import.importSucceeded", {
         created: result.created ?? 0,
@@ -293,15 +308,14 @@ async function confirmImport() {
 </script>
 
 <template>
-  <div class="sl-stack" data-test="cases-import-page">
-    <PageHeader
-      :eyebrow="t('cases.import.eyebrow')"
-      :title="t('cases.import.title')"
-      :subtitle="t('cases.import.subtitle')"
-    />
-
-    <CasesStageNav stage="discover" />
-
+  <ElDialog
+    v-model="visible"
+    :title="t('cases.import.dialogTitle')"
+    width="860px"
+    :close-on-click-modal="false"
+    data-test="cases-import-dialog"
+  >
+    <div class="sl-stack import-dialog__body" data-test="cases-import-dialog-body">
     <section class="sl-card sl-stack" data-test="import-source-tabs">
       <div class="sl-stack" style="gap: 8px">
         <span class="sl-field__label">{{ t("cases.import.sourceLabel") }}</span>
@@ -669,5 +683,19 @@ async function confirmImport() {
       </div>
     </section>
     </div>
-  </div>
+    </div>
+    <template #footer>
+      <ElButton data-test="import-dialog-close" @click="visible = false">
+        {{ t("common.close") }}
+      </ElButton>
+    </template>
+  </ElDialog>
 </template>
+
+<style scoped>
+.import-dialog__body {
+  max-height: 68vh;
+  overflow: auto;
+  padding-right: 4px;
+}
+</style>

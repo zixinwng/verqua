@@ -164,6 +164,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       telemetry: telemetryService,
       ...(deps.now ? { now: deps.now } : {}),
     }),
+    metricsReader: telemetryService.createMetricsReader(),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });

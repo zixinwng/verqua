@@ -87,6 +87,20 @@ describe("apiRequest", () => {
           { status: 201, headers: { "Content-Type": "application/json" } },
         );
       }
+      if (url.includes("/api/cases/overview")) {
+        return new Response(
+          JSON.stringify({
+            project_id: "proj-1",
+            generated_at: "2026-12-24T12:00:00.000Z",
+            window: { from: "2026-12-18T00:00:00.000Z", to: "2026-12-25T00:00:00.000Z", days: 7, granularity: "day" },
+            kpis: { active_clusters: 1 },
+            type_distribution: [],
+            status_progress: [],
+            top_clusters: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       return new Response(JSON.stringify({ items: [] }), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -100,12 +114,15 @@ describe("apiRequest", () => {
     expect(organized.applied).toBe(false);
     const diagnosed = await casesApi.autoDiagnoseBadcase({ query: "降噪耳机" });
     expect(diagnosed.case.id).toBe("cas_1");
+    const overview = await casesApi.getCasesOverview({ project_id: "proj-1", days: 14 });
+    expect(overview.kpis.active_clusters).toBe(1);
 
     const urls = fetchMock.mock.calls.map(([input]) => String(input));
     expect(urls).toEqual([
       "/api/cases/import/eval",
       "/api/cases/organize",
       "/api/cases/auto-diagnose",
+      "/api/cases/overview?project_id=proj-1&days=14",
     ]);
   });
 

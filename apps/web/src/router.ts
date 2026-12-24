@@ -26,10 +26,10 @@ import EvalExamPage from "./pages/eval/EvalExamPage.vue";
 import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
 import EvalQuerySetsPage from "./pages/eval/EvalQuerySetsPage.vue";
 import EvalCalibrationPage from "./pages/eval/EvalCalibrationPage.vue";
+import CasesOverviewPage from "./pages/cases/CasesOverviewPage.vue";
 import CasesClustersPage from "./pages/cases/CasesClustersPage.vue";
 import CasesClusterDetailPage from "./pages/cases/CasesClusterDetailPage.vue";
 import CasesItemsPage from "./pages/cases/CasesItemsPage.vue";
-import CasesImportPage from "./pages/cases/CasesImportPage.vue";
 import RulesRulesetsPage from "./pages/rules/RulesRulesetsPage.vue";
 import RulesPipelinePage from "./pages/rules/RulesPipelinePage.vue";
 import RulesSandboxPage from "./pages/rules/RulesSandboxPage.vue";
@@ -136,10 +136,9 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { module: "eval" },
         },
         {
-          path: "cases/governance",
-          name: "cases-governance",
-          component: CasesClustersPage,
-          props: { mode: "governance" },
+          path: "cases/overview",
+          name: "cases-overview",
+          component: CasesOverviewPage,
           meta: { module: "cases" },
         },
         {
@@ -161,10 +160,20 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { module: "cases" },
         },
         {
+          path: "cases/governance",
+          name: "cases-governance",
+          redirect: {
+            path: "/cases/clusters",
+            query: { queue: "pending_attribution" },
+          },
+        },
+        {
           path: "cases/import",
           name: "cases-import",
-          component: CasesImportPage,
-          meta: { module: "cases" },
+          redirect: {
+            path: "/cases/items",
+            query: { import: "1" },
+          },
         },
         {
           path: "rules/rulesets",

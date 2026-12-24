@@ -26,6 +26,7 @@ import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
 import CasesStageNav from "./CasesStageNav.vue";
+import CasesImportDialog from "./CasesImportDialog.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -93,6 +94,21 @@ const drawerVisible = ref(false);
 const detailLoading = ref(false);
 const detailError = ref("");
 const selectedCase = ref<CaseItem | null>(null);
+const casesImportVisible = ref(route.query.import === "1");
+watch(
+  () => route.query.import,
+  (value) => {
+    if (value === "1") casesImportVisible.value = true;
+  },
+);
+
+function openImportDialog() {
+  casesImportVisible.value = true;
+}
+
+async function onCasesImported() {
+  await Promise.all([state.run(), clustersState.run()]);
+}
 
 const smartAddVisible = ref(false);
 const smartAddSubmitting = ref(false);
@@ -431,6 +447,9 @@ onMounted(async () => {
         </ElButton>
         <ElButton data-test="badcase-add-button" @click="openAddDialog">
           {{ t("cases.items.addAction") }}
+        </ElButton>
+        <ElButton data-test="badcase-import-button" @click="openImportDialog">
+          {{ t("cases.items.importAction") }}
         </ElButton>
       </template>
     </PageHeader>
@@ -790,5 +809,11 @@ onMounted(async () => {
         <p v-else-if="detailLoading" class="sl-card__description">{{ t("common.loading") }}</p>
       </div>
     </ElDrawer>
+
+    <CasesImportDialog
+      v-model="casesImportVisible"
+      :project-id="projectStore.activeProjectId || undefined"
+      @imported="onCasesImported"
+    />
   </div>
 </template>

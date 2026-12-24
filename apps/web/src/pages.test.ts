@@ -60,6 +60,81 @@ function fixtureHandler(url: string) {
       },
     };
   }
+  if (url.startsWith("/api/cases/overview")) {
+    return {
+      body: {
+        project_id: "proj_demo_main",
+        generated_at: "2026-12-24T12:00:00.000Z",
+        window: {
+          from: "2026-12-18T00:00:00.000Z",
+          to: "2026-12-25T00:00:00.000Z",
+          days: 7,
+          granularity: "day",
+        },
+        kpis: {
+          active_clusters: 1,
+          total_clusters: 1,
+          active_badcases: 1,
+          total_badcases: 1,
+          clustered_badcases: 1,
+          average_cases_per_cluster: 1,
+          active_pv: 120,
+          resolved_clusters: 0,
+          resolution_rate: 0,
+          live_metrics_clusters: 1,
+          live_metrics_coverage: 1,
+        },
+        type_distribution: [
+          {
+            signal_bucket: "zero_result",
+            cluster_count: 1,
+            cluster_share: 1,
+            badcase_count: 1,
+            pv: 120,
+            pv_share: 1,
+            severity: "high",
+          },
+        ],
+        status_progress: [
+          { status: "open", cluster_count: 1, share: 1, pv: 120, pv_share: 1 },
+        ],
+        top_clusters: [
+          {
+            cluster_id: "cluster-1",
+            title: "品牌词召回不足",
+            status: "open",
+            signal_bucket: "zero_result",
+            root_cause_category: null,
+            root_cause_summary: null,
+            case_count: 1,
+            stored_affected_pv: 120,
+            pv: 120,
+            pv_source: "live",
+            pv_share: 1,
+            severity: "high",
+            representative_queries: [
+              { case_id: "case-1", query: "蓝牙耳机", query_hash: "h1", affected_pv: 120 },
+            ],
+            metrics: {
+              known: true,
+              coverage: 1,
+              pv: 120,
+              clicks: 10,
+              conversions: 1,
+              ctr: 0.0833,
+              cvr: 0.0083,
+              zero_result_rate: 0.1,
+              sources: ["embedded"],
+              updated_at: "2026-12-24T12:00:00.000Z",
+            },
+            linked_ruleset_version: null,
+            linked_experiment_id: null,
+            updated_at: "2026-12-24T12:00:00.000Z",
+          },
+        ],
+      },
+    };
+  }
   if (url.startsWith("/api/cases/clusters")) {
     return {
       body: {
@@ -155,9 +230,9 @@ describe("core pages render", () => {
   it.each([
     ["/eval/rounds", "评测轮次", "搜索相关性主评测"],
     ["/eval/settings", "评测设置", "主搜"],
+    ["/cases/overview", "问题概览", "品牌词召回不足"],
     ["/cases/clusters", "AI 问题簇", "品牌词召回不足"],
     ["/cases/items", "明细 Badcase", "蓝牙耳机"],
-    ["/cases/governance", "治理问题", "品牌词召回不足"],
     ["/rules/rulesets", "规则集管理", "默认同义词规则集"],
     ["/experiments/list", "实验列表", "同义词实验"],
     ["/admin/tokens", "API Token", "CI Token"],

@@ -170,6 +170,28 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     return c.json(result);
   });
 
+  app.get("/overview", async (c) => {
+    const daysRaw = c.req.query("days");
+    let days = 7;
+    if (daysRaw !== undefined) {
+      const parsed = Number(daysRaw);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 90) {
+        throw new CasesError(422, "invalid_params", "days must be an integer between 1 and 90");
+      }
+      days = parsed;
+    }
+    const projectId = await resolveCasesProjectId(
+      deps.db,
+      tenantIdOf(c),
+      c.req.query("project_id"),
+    );
+    const result = await service.getOverview(tenantIdOf(c), projectId, {
+      days,
+      ...(deps.metricsReader ? { metricsReader: deps.metricsReader } : {}),
+    });
+    return c.json(result);
+  });
+
   app.get("/cases", async (c) => {
     const limitRaw = Number(c.req.query("limit"));
     const offsetRaw = Number(c.req.query("offset"));

@@ -39,7 +39,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
 
     const expectations: Array<[string, string[]]> = [
       ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "查询集", "标准题库与校准", "回归门禁", "评测设置"]],
-      ["/cases/clusters", ["发现问题", "多源导入", "归纳问题", "治理问题"]],
+      ["/cases/clusters", ["问题概览", "发现问题", "问题簇"]],
       ["/rules/rulesets", ["规则集管理", "阶段管线", "沙箱预览", "全局黑名单", "发布与审批"]],
       ["/experiments/list", ["实验列表", "AI 建实验向导", "护栏与结题"]],
       ["/admin/modules", ["模块开关", "搜索项目", "成员与权限", "连接器", "网关节点", "LLM 提供方", "API Token", "外部 Webhook", "审计日志", "审批队列"]],
@@ -99,6 +99,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const paths = [
       "/overview",
       "/eval/rounds",
+      "/cases/overview",
       "/cases/clusters",
       "/rules/rulesets",
       "/experiments/list",

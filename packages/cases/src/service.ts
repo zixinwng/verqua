@@ -1,6 +1,11 @@
 import { randomId } from "@verqua/platform";
 import { ingestBadcases, importCases, type ImportResult } from "./ingest.js";
 import { importCasesFromEval, type EvalImportResult } from "./import-eval.js";
+import {
+  getCasesOverview,
+  type CasesOverviewOptions,
+  type CasesOverviewResult,
+} from "./overview.js";
 import { organizeCases, type OrganizeClustersInput, type OrganizeClustersResult } from "./organize.js";
 import {
   attributeCluster,
@@ -44,6 +49,7 @@ import { CasesError } from "./errors.js";
 export interface CasesRouteDeps extends CasesRuntime {
   sessionSecret: string;
   autoDiagnosis?: CaseAutoDiagnoser;
+  metricsReader?: CasesOverviewOptions["metricsReader"];
 }
 
 export interface CasesServiceDeps extends CasesRuntime {}
@@ -133,6 +139,14 @@ export class CasesService {
     },
   ): Promise<AutoDiagnoseResult> {
     return autoDiagnoseBadcase(this.runtime, diagnoser, input);
+  }
+
+  getOverview(
+    tenantId: string,
+    projectId: string,
+    options: CasesOverviewOptions = {},
+  ): Promise<CasesOverviewResult> {
+    return getCasesOverview(this.runtime, tenantId, projectId, options);
   }
 
   listCases(

@@ -14,6 +14,7 @@ import type {
   CaseEvalImportResult,
   CaseAutoDiagnoseResult,
   CaseOrganizeResult,
+  CasesOverviewResult,
   ChangeRequest,
   CreateChangeRequestBody,
   Connector,
@@ -1051,6 +1052,9 @@ export const casesApi = {
       method: "POST",
       body,
     });
+  },
+  getCasesOverview(query: { project_id?: string; days?: number } = {}) {
+    return apiRequest<CasesOverviewResult>("/api/cases/overview", { query });
   },
   async listClusters(
     query: {
