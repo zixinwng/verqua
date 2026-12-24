@@ -29,12 +29,44 @@ export type StatusTone =
   | "danger"
   | "info";
 
+export type DataTableColumnSemantic =
+  | "name"
+  | "query"
+  | "status"
+  | "metric"
+  | "time"
+  | "actions"
+  | "tag"
+  | "number";
+
+export type DataTableSemanticWidth = string | { width: string; minWidth?: string };
+
+export const DATA_TABLE_COLUMN_WIDTHS: Record<
+  DataTableColumnSemantic,
+  DataTableSemanticWidth
+> = {
+  name: { width: "260px", minWidth: "240px" },
+  query: { width: "240px", minWidth: "240px" },
+  status: "112px",
+  metric: "136px",
+  time: "172px",
+  actions: "148px",
+  tag: "180px",
+  number: "96px",
+};
+
 export interface DataTableColumn {
   key: string;
   label: string;
   align?: "left" | "right" | "center";
   mono?: boolean;
-  width?: string;
+  semantic?: DataTableColumnSemantic;
+  width?: string | number;
+  minWidth?: string | number;
+  maxWidth?: string | number;
+  ellipsis?: boolean;
+  nowrap?: boolean;
+  sticky?: "left" | "right";
 }
 
 export interface DataTableRow {

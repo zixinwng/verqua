@@ -15,14 +15,24 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
 import type { StatusTone } from "../../ui-kit/types";
-import { formatTime } from "../../utils/format";
+import { useTimeWindow } from "../../composables/useTimeWindow";
+import { inclusiveUtcWindowDates } from "../../utils/timeWindow";
 import CasesTelemetryScanDialog from "./CasesTelemetryScanDialog.vue";
 
 const { t } = useI18n();
 const projectStore = useProjectStore();
-const WINDOW_DAYS = [7, 14, 30] as const;
-const days = ref(7);
+const {
+  days,
+  presets: windowPresets,
+  setDays,
+  presetLabel,
+  windowLabel,
+} = useTimeWindow({
+  initial: 7,
+  presets: [7, 14, 30, 90],
+});
 const scanVisible = ref(false);
 
 const state = useAsyncData(
@@ -61,6 +71,14 @@ const overview = computed<CasesOverviewResult | null>(() => {
   return value && value.kpis ? value : null;
 });
 const hasData = computed(() => Boolean(overview.value && overview.value.kpis.total_clusters > 0));
+const overviewWindowLabel = computed(() => {
+  const window = overview.value?.window;
+  const dates = inclusiveUtcWindowDates(window ?? {});
+  if (window && window.days === days.value && dates) {
+    return windowLabel(dates.from, dates.to, window.days);
+  }
+  return windowLabel();
+});
 const bubbles = computed(() => (overview.value?.top_clusters ?? []).slice(0, 10));
 const maxPv = computed(() =>
   Math.max(1, ...bubbles.value.map((cluster) => cluster.pv)),
@@ -167,27 +185,15 @@ function stageLink(status: string) {
     >
       <template #actions>
         <div class="sl-inline" style="align-items: center; gap: 8px; flex-wrap: nowrap">
-          <label
-            class="sl-inline"
-            style="align-items: center; gap: 8px; flex-wrap: nowrap"
-            :title="
-              overview
-                ? `${formatTime(overview.window.from)} ~ ${formatTime(overview.window.to)}`
-                : undefined
-            "
-          >
-            <span class="sl-field__label" style="white-space: nowrap">{{ t("cases.overview.windowLabel") }}</span>
-            <select
-              v-model.number="days"
-              class="sl-select"
-              style="width: auto; min-width: 104px"
-              data-test="overview-window"
-            >
-              <option v-for="option in WINDOW_DAYS" :key="option" :value="option">
-                {{ t("cases.overview.windowDays", { days: option }) }}
-              </option>
-            </select>
-          </label>
+          <TimeRangeFilter
+            :model-value="days"
+            :presets="windowPresets"
+            :format-preset="presetLabel"
+            :format-window="windowLabel"
+            :aria-label="t('common.timeRange.ariaLabel')"
+            test-id="overview-window"
+            @update:model-value="setDays"
+          />
           <ElButton data-test="cases-scan-open" @click="scanVisible = true">
             {{ t("cases.governance.scan.action") }}
           </ElButton>
@@ -245,6 +251,7 @@ function stageLink(status: string) {
             :label="t('cases.overview.kpiActiveClusters')"
             :value="overview.kpis.active_clusters"
             :hint="t('cases.overview.kpiActiveClustersHint', { total: overview.kpis.total_clusters })"
+            :window-label="overviewWindowLabel"
             tone="warning"
             data-test="overview-kpi-clusters"
           />
@@ -252,6 +259,7 @@ function stageLink(status: string) {
             :label="t('cases.overview.kpiActiveBadcases')"
             :value="overview.kpis.active_badcases"
             :hint="t('cases.overview.kpiActiveBadcasesHint', { total: overview.kpis.total_badcases })"
+            :window-label="overviewWindowLabel"
             tone="accent"
             data-test="overview-kpi-badcases"
           />
@@ -261,6 +269,7 @@ function stageLink(status: string) {
             :hint="t('cases.overview.kpiClusteredHint', {
               avg: overview.kpis.average_cases_per_cluster.toFixed(1),
             })"
+            :window-label="overviewWindowLabel"
             tone="info"
             data-test="overview-kpi-clustered"
           />
@@ -271,6 +280,7 @@ function stageLink(status: string) {
               live: overview.kpis.live_metrics_clusters,
               total: overview.kpis.active_clusters,
             })"
+            :window-label="overviewWindowLabel"
             tone="danger"
             data-test="overview-kpi-pv"
           />
@@ -281,6 +291,7 @@ function stageLink(status: string) {
               resolved: overview.kpis.resolved_clusters,
               total: overview.kpis.total_clusters,
             })"
+            :window-label="overviewWindowLabel"
             tone="success"
             data-test="overview-kpi-resolution"
           />

@@ -2,7 +2,6 @@
 import {
   ElButton,
   ElDialog,
-  ElDrawer,
   ElMessage,
   ElOption,
   ElSelect,
@@ -1823,19 +1822,21 @@ onBeforeUnmount(stopPolling);
       </template>
     </ElDialog>
 
-    <ElDrawer
+    <ElDialog
       v-model="drawerVisible"
       :title="t('eval.roundDetail.drilldown.title')"
-      size="560px"
+      width="820px"
+      :close-on-click-modal="false"
+      data-test="judgment-dialog"
     >
-      <div class="sl-stack" data-test="judgment-drawer">
-        <p v-if="drilldownItems.length === 0" class="sl-card__description">
+      <div class="sl-stack judgment-dialog__body" data-test="judgment-drawer">
+        <p v-if="drilldownItems.length === 0" class="sl-field__hint">
           {{ t("eval.roundDetail.drilldown.empty") }}
         </p>
         <section
           v-for="item in drilldownItems"
           :key="item.id"
-          class="sl-card sl-stack"
+          class="sl-surface-muted sl-stack"
           :data-test="`drilldown-item-${item.id}`"
         >
           <header class="sl-inline" style="justify-content: space-between">
@@ -1877,8 +1878,8 @@ onBeforeUnmount(stopPolling);
             </span>
           </div>
 
-          <div class="sl-card sl-stack">
-            <h4 class="sl-card__title">{{ t("eval.roundDetail.drilldown.manualTitle") }}</h4>
+          <div class="drilldown-manual sl-stack">
+            <h4 class="sl-section-head__title">{{ t("eval.roundDetail.drilldown.manualTitle") }}</h4>
             <div class="sl-form-grid">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("eval.roundDetail.drilldown.manualGrade") }}</span>
@@ -1946,11 +1947,11 @@ onBeforeUnmount(stopPolling);
         </section>
       </div>
       <template #footer>
-        <ElButton @click="drawerVisible = false">
+        <ElButton data-test="judgment-dialog-close" @click="drawerVisible = false">
           {{ t("eval.roundDetail.drilldown.close") }}
         </ElButton>
       </template>
-    </ElDrawer>
+    </ElDialog>
   </div>
 </template>
 
@@ -2020,6 +2021,15 @@ onBeforeUnmount(stopPolling);
 }
 .rd-stage.is-skipped {
   opacity: 0.55;
+}
+.judgment-dialog__body {
+  max-height: 68vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.drilldown-manual {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
 }
 @media (max-width: 900px) {
   .rd-stages {

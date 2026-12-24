@@ -302,6 +302,53 @@ describe("Wave 6E experiments closed-loop flow", () => {
 
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
+      if (/\/api\/experiments\/layers\/[^/?]+\/occupancy(?:\?|$)/u.test(url) && method === "GET") {
+        const layerId = url.includes("layer-2") ? "layer-2" : "layer-1";
+        if (layerId === "layer-1") {
+          return {
+            body: {
+              layer_id: "layer-1",
+              project_id: "proj_demo_main",
+              total_buckets: 10000,
+              experiments: [
+                {
+                  id: "exp-running",
+                  name: "运行中实验",
+                  status: "running",
+                  range_start: 0,
+                  range_end: 2000,
+                },
+              ],
+              segments: [
+                {
+                  start: 0,
+                  end: 2000,
+                  kind: "occupied",
+                  experiment_id: "exp-running",
+                  experiment_name: "运行中实验",
+                  status: "running",
+                },
+                { start: 2000, end: 10000, kind: "free" },
+              ],
+              free_ranges: [{ start: 2000, end: 10000 }],
+              suggested_range: { start: 2000, end: 4000 },
+              generated_at: "2026-12-15T08:00:00.000Z",
+            },
+          };
+        }
+        return {
+          body: {
+            layer_id: "layer-2",
+            project_id: "proj_demo_main",
+            total_buckets: 10000,
+            experiments: [],
+            segments: [{ start: 0, end: 10000, kind: "free" }],
+            free_ranges: [{ start: 0, end: 10000 }],
+            suggested_range: { start: 0, end: 2000 },
+            generated_at: "2026-12-15T08:00:00.000Z",
+          },
+        };
+      }
       if (url.startsWith("/api/experiments/layers") && method === "GET") {
         return { body: { items: layers } };
       }
@@ -358,6 +405,28 @@ describe("Wave 6E experiments closed-loop flow", () => {
     );
     expect(wrapper.find('[data-test="experiment-start-exp-1"]').exists()).toBe(true);
 
+    const table = wrapper.find('[data-test="experiments-list-table"]');
+    expect(table.classes()).toContain("sl-table-wrap--wide");
+    const headers = table.findAll("thead th");
+    expect(headers).toHaveLength(11);
+    expect(headers[0].classes()).toContain("sl-table__cell--sticky-left");
+    expect(headers[10].classes()).toContain("sl-table__cell--sticky-right");
+    expect(headers[0].attributes("style")).toContain("width: 260px");
+    expect(headers[0].attributes("style")).toContain("min-width: 240px");
+    expect(headers[1].attributes("style")).toContain("width: 112px");
+    expect(headers[1].classes()).toContain("sl-table__cell--nowrap");
+    expect(headers[9].classes()).toContain("sl-table__cell--nowrap");
+    expect(headers[10].classes()).toContain("sl-table__cell--nowrap");
+    const firstRow = table.find('[data-test="data-row-exp-1"]');
+    const nameEllipsis = firstRow.find(".sl-table__ellipsis");
+    expect(nameEllipsis.attributes("title")).toBe("同义词策略实验");
+    expect(firstRow.find('[data-test="experiment-detail-link-exp-1"]').attributes("title")).toBe(
+      "同义词策略实验",
+    );
+    expect(wrapper.find('[data-test="experiment-layers-open"]').attributes("href")).toBe(
+      "/experiments/layers",
+    );
+
     await click(wrapper, "experiment-start-exp-1");
     await flushPromises();
     expect(startedIds).toEqual(["exp-1"]);
@@ -365,8 +434,20 @@ describe("Wave 6E experiments closed-loop flow", () => {
 
     await click(wrapper, "experiment-layers-open");
     await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/experiments/layers");
+    expect(wrapper.find('[data-test="experiment-layers-page"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="experiment-layers-panel"]').exists()).toBe(true);
     expect(globalText(wrapper)).toContain("默认实验层");
     expect(globalText(wrapper)).toContain("0123456789abcdef");
+    expect(globalText(wrapper)).toContain("已占用 20%");
+    expect(globalText(wrapper)).toContain("1 个运行中");
+    expect(document.body.querySelector(".el-drawer")).toBeNull();
+
+    await click(wrapper, "experiment-layers-create-open");
+    await flushPromises();
+    const dialog = resolveElement(wrapper, "experiment-layers-create-dialog");
+    expect(dialog).not.toBeNull();
+    expect(dialog?.closest(".el-dialog")?.getAttribute("style") ?? "").toContain("480px");
     await setField(wrapper, "experiment-layer-name", "结论文档层");
     await setField(wrapper, "experiment-layer-description", "用于发布前验证");
     await setField(wrapper, "experiment-layer-salt", "abcdef0123456789");
@@ -381,7 +462,14 @@ describe("Wave 6E experiments closed-loop flow", () => {
       },
     ]);
     expect(globalText(wrapper)).toContain("结论文档层");
+    const closedDialog = resolveElement(wrapper, "experiment-layers-create-dialog");
+    expect(closedDialog?.closest(".el-overlay")?.getAttribute("style") ?? "").toContain(
+      "display: none",
+    );
 
+    await ctx.router.push("/experiments/list");
+    await flushPromises();
+    expect(wrapper.find('[data-test="experiments-list-page"]').exists()).toBe(true);
     await setField(wrapper, "experiments-layer-filter", "layer-2");
     await flushPromises();
     expect(experimentQueries.some((url) => url.includes("layer_id=layer-2"))).toBe(true);

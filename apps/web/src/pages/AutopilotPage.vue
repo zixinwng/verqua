@@ -2,7 +2,6 @@
 import {
   ElButton,
   ElDialog,
-  ElDrawer,
   ElMessage,
   ElTable,
   ElTableColumn,
@@ -27,6 +26,7 @@ import LlmFallbackBanner from "../components/LlmFallbackBanner.vue";
 import SerpDiffPanel from "../components/rules/SerpDiffPanel.vue";
 import { useAsyncData } from "../composables/useAsyncData";
 import { useProjectStore } from "../stores/project";
+import AdvancedJsonDisclosure from "../ui-kit/AdvancedJsonDisclosure.vue";
 import EmptyState from "../ui-kit/EmptyState.vue";
 import ErrorState from "../ui-kit/ErrorState.vue";
 import PageHeader from "../ui-kit/PageHeader.vue";
@@ -1461,13 +1461,19 @@ onBeforeUnmount(stopPolling);
       </template>
     </ElDialog>
 
-    <ElDrawer
+    <ElDialog
       v-model="detailVisible"
       :title="t('overview.autopilot.detailTitle')"
-      size="760px"
-      data-test="autopilot-detail-drawer"
+      width="960px"
+      top="5vh"
+      class="autopilot-detail-dialog"
+      data-test="autopilot-detail-dialog"
     >
-      <div v-if="activeRun" class="sl-stack autopilot-detail">
+      <div
+        v-if="activeRun"
+        class="sl-stack autopilot-detail"
+        data-test="autopilot-detail-body"
+      >
         <p v-if="detailError" class="sl-form-error" role="alert">{{ detailError }}</p>
         <div class="sl-inline" style="flex-wrap: wrap">
           <StatusBadge :label="statusLabel(activeRun.status)" :tone="statusTone(activeRun.status)" />
@@ -1476,11 +1482,11 @@ onBeforeUnmount(stopPolling);
 
         <section
           v-if="activeRun.triage"
-          class="sl-card sl-stack autopilot-detail__section"
+          class="sl-stack autopilot-detail__section"
           style="gap: 8px"
           data-test="autopilot-detail-triage"
         >
-          <h3 class="sl-card__title">{{ t("overview.autopilot.triage.detailTitle") }}</h3>
+          <h3 class="autopilot-detail__title">{{ t("overview.autopilot.triage.detailTitle") }}</h3>
           <div class="sl-inline sl-wrap">
             <StatusBadge
               :label="t(`overview.autopilot.triage.trackBadge.${activeRun.triage.track ?? 'rules'}`)"
@@ -1507,7 +1513,7 @@ onBeforeUnmount(stopPolling);
             data-test="autopilot-detail-brief"
           >
             <strong>{{ activeRun.triage.brief.title }}</strong>
-            <p class="sl-card__description">{{ activeRun.triage.brief.summary }}</p>
+            <p class="autopilot-detail__description">{{ activeRun.triage.brief.summary }}</p>
             <div class="sl-inline sl-wrap">
               <StatusBadge
                 v-if="activeRun.triage.brief_sync"
@@ -1542,11 +1548,11 @@ onBeforeUnmount(stopPolling);
         </section>
 
         <section
-          class="sl-card sl-stack autopilot-detail__section"
+          class="sl-stack autopilot-detail__section"
           style="gap: 8px"
           data-test="autopilot-detail-info"
         >
-          <h3 class="sl-card__title">{{ t("overview.autopilot.runInfoTitle") }}</h3>
+          <h3 class="autopilot-detail__title">{{ t("overview.autopilot.runInfoTitle") }}</h3>
           <div class="autopilot-detail__grid">
             <div class="autopilot-detail__field">
               <span class="sl-field__label">{{ t("overview.autopilot.suggestionId") }}</span>
@@ -1576,12 +1582,12 @@ onBeforeUnmount(stopPolling);
         </section>
 
         <section
-          class="sl-card sl-stack autopilot-detail__section"
+          class="sl-stack autopilot-detail__section"
           style="gap: 8px"
           data-test="autopilot-detail-source"
         >
-          <h3 class="sl-card__title">{{ t("overview.autopilot.sourceInfo") }}</h3>
-          <p v-if="sourceEntries.length === 0" class="sl-card__description">—</p>
+          <h3 class="autopilot-detail__title">{{ t("overview.autopilot.sourceInfo") }}</h3>
+          <p v-if="sourceEntries.length === 0" class="autopilot-detail__description">—</p>
           <div v-else class="autopilot-detail__grid">
             <div v-for="entry in sourceEntries" :key="entry.key" class="autopilot-detail__field">
               <span class="sl-field__label">{{ entry.label }}</span>
@@ -1592,11 +1598,11 @@ onBeforeUnmount(stopPolling);
 
         <section
           v-if="activeRun.error"
-          class="sl-card sl-stack autopilot-detail__section"
+          class="sl-stack autopilot-detail__section"
           style="gap: 8px"
           data-test="autopilot-error-card"
         >
-          <h3 class="sl-card__title">{{ t("overview.autopilot.errorInfo") }}</h3>
+          <h3 class="autopilot-detail__title">{{ t("overview.autopilot.errorInfo") }}</h3>
           <div class="autopilot-detail__grid">
             <div v-for="entry in errorEntries" :key="entry.key" class="autopilot-detail__field">
               <span class="sl-field__label">{{ entry.label }}</span>
@@ -1605,16 +1611,16 @@ onBeforeUnmount(stopPolling);
           </div>
         </section>
 
-        <section class="sl-card sl-stack autopilot-detail__section" style="gap: 8px" data-test="autopilot-steps">
-          <h3 class="sl-card__title">{{ t("overview.autopilot.stepsTitle") }}</h3>
-          <p v-if="!activeRun.steps || activeRun.steps.length === 0" class="sl-card__description">
+        <section class="sl-stack autopilot-detail__section" style="gap: 8px" data-test="autopilot-steps">
+          <h3 class="autopilot-detail__title">{{ t("overview.autopilot.stepsTitle") }}</h3>
+          <p v-if="!activeRun.steps || activeRun.steps.length === 0" class="autopilot-detail__description">
             {{ t("overview.autopilot.noSteps") }}
           </p>
           <div v-else class="sl-stack">
             <div
               v-for="step in activeRun.steps"
               :key="step.name"
-              class="sl-card sl-stack"
+              class="sl-surface-muted sl-stack autopilot-detail__step"
               style="gap: 6px"
               :data-test="`autopilot-step-${step.name}`"
             >
@@ -1641,13 +1647,17 @@ onBeforeUnmount(stopPolling);
 
         <section
           v-if="activeRun.preview_snapshot"
-          class="sl-card sl-stack autopilot-detail__section"
-          style="gap: 8px"
+          class="sl-stack autopilot-detail__section autopilot-detail__section--serp"
+          style="gap: 10px"
           data-test="autopilot-preview"
         >
-          <h3 class="sl-card__title">{{ t("overview.autopilot.previewSnapshotTitle") }}</h3>
-          <SerpDiffPanel v-if="detailSerpQueries.length > 0" :queries="detailSerpQueries" />
-          <p v-if="previewEntries.length === 0" class="sl-card__description">—</p>
+          <h3 class="autopilot-detail__title">{{ t("overview.autopilot.previewSnapshotTitle") }}</h3>
+          <SerpDiffPanel
+            v-if="detailSerpQueries.length > 0"
+            class="autopilot-detail__serp"
+            :queries="detailSerpQueries"
+          />
+          <p v-if="previewEntries.length === 0" class="autopilot-detail__description">—</p>
           <div v-else class="autopilot-detail__grid">
             <div v-for="entry in previewEntries" :key="entry.key" class="autopilot-detail__field">
               <span class="sl-field__label">{{ entry.label }}</span>
@@ -1656,19 +1666,21 @@ onBeforeUnmount(stopPolling);
           </div>
         </section>
 
-        <details class="autopilot-detail__debug" data-test="autopilot-detail-raw-debug">
-          <summary class="sl-field__label">{{ t("overview.autopilot.rawDebug") }}</summary>
-          <div class="sl-stack" style="margin-top: 8px">
+        <AdvancedJsonDisclosure
+          :title="t('overview.autopilot.rawDebug')"
+          test-id="autopilot-detail-raw-debug"
+        >
+          <div class="sl-stack autopilot-detail__debug-body">
             <span class="sl-field__label">{{ t("overview.autopilot.sourceInfo") }}</span>
-            <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(activeRun.source ?? {}) }}</pre>
+            <pre class="sl-advanced-json__pre">{{ prettyJson(activeRun.source ?? {}) }}</pre>
             <span class="sl-field__label">{{ t("overview.autopilot.previewSnapshotTitle") }}</span>
-            <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(activeRun.preview_snapshot ?? {}) }}</pre>
+            <pre class="sl-advanced-json__pre">{{ prettyJson(activeRun.preview_snapshot ?? {}) }}</pre>
             <span class="sl-field__label">{{ t("overview.autopilot.errorInfo") }}</span>
-            <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(activeRun.error ?? {}) }}</pre>
+            <pre class="sl-advanced-json__pre">{{ prettyJson(activeRun.error ?? {}) }}</pre>
           </div>
-        </details>
+        </AdvancedJsonDisclosure>
       </div>
-    </ElDrawer>
+    </ElDialog>
   </div>
 </template>
 
@@ -1832,9 +1844,50 @@ onBeforeUnmount(stopPolling);
   background: var(--danger);
 }
 
+.autopilot-detail {
+  max-height: 78vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
 .autopilot-detail__section {
-  padding-bottom: 12px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
+}
+
+.autopilot-detail__title {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+.autopilot-detail__description {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.autopilot-detail__step {
+  padding: 10px 12px;
+}
+
+.autopilot-detail__section--serp {
+  gap: 10px;
+}
+
+.autopilot-detail__serp {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  box-shadow: none;
+  padding: 12px 14px;
 }
 
 .autopilot-detail__grid {
@@ -1862,9 +1915,8 @@ onBeforeUnmount(stopPolling);
   color: var(--text-secondary);
 }
 
-.autopilot-detail__debug {
-  padding-top: 4px;
-  cursor: pointer;
+.autopilot-detail__debug-body {
+  gap: 8px;
 }
 
 @media (max-width: 720px) {

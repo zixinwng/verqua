@@ -425,4 +425,50 @@ describe("Overview command center", () => {
     expect(wrapper.find('[data-test="overview-degraded-banner"]').text()).toContain("health.telemetry");
     expect(wrapper.find('[data-test="overview-degraded-banner"]').text()).toContain("inbox.rules");
   });
+
+  it("reloads overview health metrics when the time-window selector changes", async () => {
+    const overviewCalls: string[] = [];
+    installOverviewMock((url) => {
+      if (url.startsWith("/api/overview")) {
+        overviewCalls.push(url);
+        const requestedDays = Number(new URL(url, "http://localhost").searchParams.get("days") ?? 7);
+        const fixture = overviewFixture();
+        return {
+          body: {
+            ...fixture,
+            window: { ...fixture.window, days: requestedDays },
+          },
+        };
+      }
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview");
+    await flushPromises();
+
+    expect(overviewCalls.some((url) => url.includes("days=7"))).toBe(true);
+    const filter = wrapper.find('[data-test="overview-time-range"]');
+    expect(filter.exists()).toBe(true);
+    expect(filter.find('[data-test="time-range-option-7"]').exists()).toBe(true);
+    expect(filter.find('[data-test="time-range-option-14"]').exists()).toBe(true);
+    expect(filter.find('[data-test="time-range-option-30"]').exists()).toBe(true);
+    expect(filter.find('[data-test="time-range-option-90"]').exists()).toBe(true);
+    expect(filter.find('[data-test="time-range-option-180"]').exists()).toBe(false);
+    expect(filter.find('[data-test="time-range-window"]').text()).toContain("近 7 天");
+    expect(wrapper.find('[data-test="health-pv"] [data-test="metric-window"]').text()).toContain(
+      "近 7 天",
+    );
+    expect(wrapper.find('[data-test="overview-health-strip"]').text()).toContain("近 7 天");
+
+    await filter.find('[data-test="time-range-option-14"]').trigger("click");
+    await flushPromises();
+
+    expect(overviewCalls.some((url) => url.includes("days=14"))).toBe(true);
+    expect(
+      wrapper.find('[data-test="overview-time-range"] [data-test="time-range-window"]').text(),
+    ).toContain("近 14 天");
+    expect(wrapper.find('[data-test="health-pv"] [data-test="metric-window"]').text()).toContain(
+      "近 14 天",
+    );
+    expect(wrapper.find('[data-test="overview-health-strip"]').text()).toContain("近 14 天");
+  });
 });

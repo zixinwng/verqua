@@ -98,6 +98,39 @@ describe("AdminProjectsPage approval policy controls", () => {
     );
   });
 
+  it("groups the project dialog into semantic sections without nested cards", async () => {
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [project()] } };
+      if (url.startsWith("/api/platform/connectors")) return { body: { items: [] } };
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/admin/projects");
+    await flushPromises();
+
+    await click(wrapper, "admin-project-create-open");
+    await flushPromises();
+
+    const dialog = wrapper.find('[data-test="admin-project-dialog"]');
+    expect(dialog.exists()).toBe(true);
+    const sections = dialog.findAll(".sl-form-section");
+    expect(sections).toHaveLength(3);
+    expect(sections[0].text()).toContain("基础信息");
+    expect(sections[1].text()).toContain("连接器绑定");
+    expect(sections[2].text()).toContain("发布审批策略");
+    expect(dialog.find(".sl-card").exists()).toBe(false);
+    expect(dialog.findAll(".sl-form-grid--two").length).toBeGreaterThanOrEqual(2);
+    expect(dialog.findAll('[data-test="admin-project-slug"]')).toHaveLength(1);
+
+    const html = dialog.html();
+    expect(html.indexOf('data-test="admin-project-name"')).toBeLessThan(
+      html.indexOf('data-test="admin-project-slug"'),
+    );
+    expect(html.indexOf('data-test="admin-project-slug"')).toBeLessThan(
+      html.indexOf('data-test="admin-project-description"'),
+    );
+  });
+
   it("creates projects with default dual_review and keeps the dialog open on failure", async () => {
     let createBody: Record<string, unknown> | null = null;
     let failNext = false;

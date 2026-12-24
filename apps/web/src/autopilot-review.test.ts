@@ -344,6 +344,9 @@ describe("Autopilot suggestion review and readable runs", () => {
     expect(detailRequests).toEqual(["/api/rules/autopilot/runs/run-1"]);
     expect(globalText(wrapper)).toContain("sug-1");
     expect(globalText(wrapper)).toContain("校验失败");
+    const detailDialog = resolveElement(wrapper, "autopilot-detail-dialog");
+    expect(detailDialog).not.toBeNull();
+    expect(document.body.querySelector(".el-drawer")).toBeNull();
 
     const sourceCard = wrapper.find('[data-test="autopilot-detail-source"]');
     expect(sourceCard.exists()).toBe(true);

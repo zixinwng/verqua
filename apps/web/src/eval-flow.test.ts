@@ -689,9 +689,16 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     await wrapper.find('[data-test="serp-diff-close"]').trigger("click");
     await flushPromises();
 
-    // Judgment drilldown drawer + manual judgment.
+    // Judgment drilldown dialog + manual judgment.
     await wrapper.find('[data-test="judgment-drilldown-q1"]').trigger("click");
     await flushPromises();
+    expect(wrapper.find('[data-test="judgment-dialog"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="judgment-drawer"]').exists()).toBe(true);
+    expect(wrapper.find(".el-drawer").exists()).toBe(false);
+    const drilldownItem = wrapper.find('[data-test="drilldown-item-i1"]');
+    expect(drilldownItem.exists()).toBe(true);
+    expect(drilldownItem.classes()).toContain("sl-surface-muted");
+    expect(drilldownItem.find(".sl-card").exists()).toBe(false);
     const drawerText = globalText(wrapper);
     expect(drawerText).toContain("蓝牙耳机 Pro");
     expect(drawerText).toContain("标题匹配");
@@ -718,7 +725,7 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     );
   });
 
-  it("lists gates with real verdicts, creates a gate run and shows the detail drawer", async () => {
+  it("lists gates with real verdicts, creates a gate run and navigates to the detail page", async () => {
     let gateCreateBody: Record<string, unknown> | null = null;
     const gates = [
       {
@@ -870,6 +877,24 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     await flushPromises();
     expect(wrapper.find('[data-test="gate-create-dialog"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="gate-form-query-set"]').exists()).toBe(true);
+    expect(wrapper.findAll('[data-test="gate-create-dialog"] .sl-form-section')).toHaveLength(3);
+    expect(wrapper.find('[data-test="gate-section-target"]').text()).toContain("测什么");
+    expect(wrapper.find('[data-test="gate-section-method"]').text()).toContain("怎么测");
+    expect(wrapper.find('[data-test="gate-section-thresholds"]').text()).toContain("放行红线");
+    expect(
+      wrapper
+        .find('[data-test="gate-section-target"] .sl-form-field--full [data-test="gate-form-query-set"]')
+        .exists(),
+    ).toBe(true);
+    expect(wrapper.find('[data-test="gate-create-dialog"] .sl-card').exists()).toBe(false);
+    for (const testId of [
+      "gate-form-ruleset-id",
+      "gate-form-ruleset-version",
+      "gate-form-mode",
+      "gate-form-baseline",
+    ]) {
+      expect(wrapper.find(`[data-test="${testId}"]`).exists()).toBe(true);
+    }
     await wrapper.find('[data-test="gate-form-submit"]').trigger("click");
     await flushPromises();
 
@@ -892,10 +917,17 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
 
     await wrapper.find('[data-test="gate-detail-gate-1"]').trigger("click");
     await flushPromises();
-    const drawerText = globalText(wrapper);
-    expect(drawerText).toContain("整体 NDCG@10 下降");
-    expect(drawerText).toContain("0.800");
-    expect(drawerText).toContain("0.700");
-    expect(drawerText).toContain("蓝牙耳机");
+    expect(ctx.router.currentRoute.value.path).toBe("/eval/gates/gate-1");
+    expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="gate-detail-back"]').attributes("href")).toBe("/eval/gates");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/eval/gates/gate-1",
+      expect.objectContaining({ method: "GET" }),
+    );
+    const detailText = globalText(wrapper);
+    expect(detailText).toContain("整体 NDCG@10 下降");
+    expect(detailText).toContain("0.800");
+    expect(detailText).toContain("0.700");
+    expect(detailText).toContain("蓝牙耳机");
   });
 });

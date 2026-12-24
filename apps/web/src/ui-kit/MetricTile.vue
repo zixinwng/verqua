@@ -8,9 +8,11 @@ const props = withDefaults(
     value: string | number;
     hint?: string;
     tone?: StatusTone;
+    windowLabel?: string;
   }>(),
   {
     tone: "accent",
+    windowLabel: "",
   },
 );
 
@@ -27,6 +29,9 @@ const isLongText = computed(
       :class="{ 'metric-tile__value--text': isLongText }"
       >{{ props.value }}</span
     >
+    <span v-if="props.windowLabel" class="metric-tile__window" data-test="metric-window">
+      {{ props.windowLabel }}
+    </span>
     <span v-if="props.hint" class="metric-tile__hint">{{ props.hint }}</span>
   </div>
 </template>

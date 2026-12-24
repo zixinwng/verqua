@@ -24,6 +24,7 @@ import EvalTasksPage from "./pages/eval/EvalTasksPage.vue";
 import EvalArbitrationPage from "./pages/eval/EvalArbitrationPage.vue";
 import EvalExamPage from "./pages/eval/EvalExamPage.vue";
 import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
+import EvalGateDetailPage from "./pages/eval/EvalGateDetailPage.vue";
 import EvalQuerySetsPage from "./pages/eval/EvalQuerySetsPage.vue";
 import EvalCalibrationPage from "./pages/eval/EvalCalibrationPage.vue";
 import CasesOverviewPage from "./pages/cases/CasesOverviewPage.vue";
@@ -38,6 +39,7 @@ import RulesSandboxPage from "./pages/rules/RulesSandboxPage.vue";
 import RulesBlocklistPage from "./pages/rules/RulesBlocklistPage.vue";
 import RulesReleasesPage from "./pages/rules/RulesReleasesPage.vue";
 import ExperimentsListPage from "./pages/experiments/ExperimentsListPage.vue";
+import ExperimentsLayersPage from "./pages/experiments/ExperimentsLayersPage.vue";
 import ExperimentsNewPage from "./pages/experiments/ExperimentsNewPage.vue";
 import ExperimentsDetailPage from "./pages/experiments/ExperimentsDetailPage.vue";
 import ExperimentsGuardrailsPage from "./pages/experiments/ExperimentsGuardrailsPage.vue";
@@ -139,6 +141,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { module: "eval" },
         },
         {
+          path: "eval/gates/:id",
+          name: "eval-gate-detail",
+          component: EvalGateDetailPage,
+          meta: { module: "eval" },
+        },
+        {
           path: "cases/overview",
           name: "cases-overview",
           component: CasesOverviewPage,
@@ -224,6 +232,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "experiments/list",
           name: "experiments-list",
           component: ExperimentsListPage,
+          meta: { module: "experiments" },
+        },
+        {
+          path: "experiments/layers",
+          name: "experiments-layers",
+          component: ExperimentsLayersPage,
           meta: { module: "experiments" },
         },
         {

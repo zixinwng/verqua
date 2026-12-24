@@ -9,7 +9,7 @@ import {
   ElTimeline,
   ElTimelineItem,
 } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
@@ -30,9 +30,13 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
+import TimeWindowBadge from "../../ui-kit/TimeWindowBadge.vue";
 import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
+import { useTimeWindow } from "../../composables/useTimeWindow";
 import { downloadTextFile } from "../../utils/evalMetrics";
 import { formatTime, prettyJson } from "../../utils/format";
+import { inclusiveUtcWindowDates } from "../../utils/timeWindow";
 import CaseDetailDialog from "./CaseDetailDialog.vue";
 
 const { t } = useI18n();
@@ -654,10 +658,29 @@ const closureDialogVisible = ref(false);
 const closureNote = ref("");
 const closureSubmitting = ref(false);
 const closureError = ref("");
+const {
+  days: verificationDays,
+  presets: verificationPresets,
+  setDays: setVerificationDays,
+  presetLabel: verificationPresetLabel,
+  windowLabel: verificationWindowLabel,
+} = useTimeWindow({
+  initial: 7,
+  presets: [7, 14, 30, 90],
+});
 
 const showVerificationPanel = computed(() =>
   Boolean(cluster.value && ["fixing", "verified", "closed"].includes(cluster.value.status)),
 );
+
+const verificationWindowText = computed(() => {
+  const window = verification.value?.window;
+  const dates = inclusiveUtcWindowDates(window ?? {});
+  if (window && window.days === verificationDays.value && dates) {
+    return verificationWindowLabel(dates.from, dates.to, window.days);
+  }
+  return verificationWindowLabel();
+});
 
 function validVerification(value: unknown): value is ClusterVerificationSummary {
   return Boolean(
@@ -685,7 +708,9 @@ async function loadVerification() {
   verificationLoading.value = true;
   verificationError.value = "";
   try {
-    const result = await casesApi.getClusterVerification(clusterId.value, { days: 7 });
+    const result = await casesApi.getClusterVerification(clusterId.value, {
+      days: verificationDays.value,
+    });
     if (validVerification(result)) {
       verification.value = result;
       serpSample.value = result.latest_serp_sample ?? null;
@@ -707,6 +732,10 @@ async function loadVerification() {
     void refreshSerp(true);
   }
 }
+
+watch(verificationDays, () => {
+  if (showVerificationPanel.value) void loadVerification();
+});
 
 async function refreshSerp(silent = false) {
   if (!cluster.value) return;
@@ -1469,11 +1498,24 @@ onMounted(loadAll);
             <h2 class="sl-card__title">{{ t("cases.governance.verification.title") }}</h2>
             <span class="sl-field__hint">{{ t("cases.governance.verification.subtitle") }}</span>
           </div>
-          <StatusBadge
-            v-if="cluster.status === 'closed'"
-            :label="t('cases.governance.verification.closedBadge')"
-            tone="success"
-          />
+          <div class="sl-inline sl-wrap verification-window-tools" style="align-items: center; gap: 10px">
+            <span class="sl-field__label">{{ t("uxStandards.cases.verificationWindow") }}</span>
+            <TimeRangeFilter
+              :model-value="verificationDays"
+              :presets="verificationPresets"
+              :format-preset="verificationPresetLabel"
+              :format-window="verificationWindowLabel"
+              :aria-label="t('uxStandards.cases.verificationWindow')"
+              size="sm"
+              test-id="cluster-verification-window"
+              @update:model-value="setVerificationDays"
+            />
+            <StatusBadge
+              v-if="cluster.status === 'closed'"
+              :label="t('cases.governance.verification.closedBadge')"
+              tone="success"
+            />
+          </div>
         </div>
         <p v-if="cluster.status === 'closed'" class="sl-field__hint">
           {{ t("cases.governance.verification.closedHint") }}
@@ -1534,6 +1576,10 @@ onMounted(loadAll);
                   "
                   :tone="verification.metrics.known ? 'success' : 'neutral'"
                 />
+                <TimeWindowBadge
+                  :label="verificationWindowText"
+                  test-id="verification-window-badge"
+                />
                 <span v-if="verification.metrics.sources.length > 0" class="sl-field__hint">
                   {{ t("cases.governance.verification.sources", { sources: verification.metrics.sources.join(", ") }) }}
                 </span>
@@ -1549,12 +1595,14 @@ onMounted(loadAll);
                 <MetricTile
                   :label="t('cases.governance.verification.storedPv')"
                   :value="formatPv(verification.stored_affected_pv)"
+                  :window-label="t('uxStandards.cases.snapshotBadge')"
                   tone="warning"
                   data-test="verification-stored-pv"
                 />
                 <MetricTile
                   :label="t('cases.governance.verification.livePv')"
                   :value="verification.metrics.known ? formatPv(verification.metrics.pv) : '—'"
+                  :window-label="verificationWindowText"
                   tone="danger"
                   data-test="verification-live-pv"
                 />
@@ -1565,12 +1613,14 @@ onMounted(loadAll);
                       ? formatPercent(verification.metrics.zero_result_rate)
                       : '—'
                   "
+                  :window-label="verificationWindowText"
                   tone="info"
                   data-test="verification-zero-rate"
                 />
                 <MetricTile
                   :label="t('cases.governance.verification.ctr')"
                   :value="verification.metrics.known ? formatPercent(verification.metrics.ctr) : '—'"
+                  :window-label="verificationWindowText"
                   tone="accent"
                   data-test="verification-ctr"
                 />
