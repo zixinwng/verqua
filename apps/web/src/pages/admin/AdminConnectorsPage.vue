@@ -30,6 +30,107 @@ const CONNECTOR_TYPES: Connector["type"][] = [
   "elasticsearch",
   "opensearch",
 ];
+type ConnectorType = Connector["type"];
+type AuthMode = "none" | "bearer" | "api_key" | "basic" | "header";
+
+interface StructuredFields {
+  baseUrl: string;
+  index: string;
+  path: string;
+  method: string;
+  timeoutMs: string;
+  authMode: AuthMode;
+  apiKey: string;
+  token: string;
+  username: string;
+  password: string;
+  headerName: string;
+  headerValue: string;
+}
+
+function emptyStructured(): StructuredFields {
+  return {
+    baseUrl: "",
+    index: "",
+    path: "",
+    method: "POST",
+    timeoutMs: "",
+    authMode: "none",
+    apiKey: "",
+    token: "",
+    username: "",
+    password: "",
+    headerName: "",
+    headerValue: "",
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function cloneRecord(value: Record<string, unknown>): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+}
+
+function firstString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return "";
+}
+
+function defaultTemplateFor(type: ConnectorType): Record<string, unknown> {
+  if (type === "elasticsearch" || type === "opensearch") {
+    return {
+      baseUrl: "http://127.0.0.1:9200",
+      index: "products",
+      timeoutMs: 5000,
+    };
+  }
+  if (type === "rest_json") {
+    return {
+      endpoint: "http://127.0.0.1:8080/search",
+      request: { url: "http://127.0.0.1:8080/search", method: "POST" },
+      response: {
+        items_path: "items",
+        fields: { item_id: "item_id", title: "title", price: "price" },
+      },
+      timeoutMs: 5000,
+    };
+  }
+  return { baseUrl: "http://127.0.0.1:7801" };
+}
+
+function splitRestUrl(raw: string): { baseUrl: string; path: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { baseUrl: "", path: "" };
+  try {
+    const parsed = new URL(trimmed);
+    const path = `${parsed.pathname === "/" ? "" : parsed.pathname}${parsed.search}`;
+    return { baseUrl: parsed.origin, path };
+  } catch {
+    return { baseUrl: trimmed, path: "" };
+  }
+}
+
+function joinRestUrl(base: string, path: string): string {
+  const trimmedBase = base.trim().replace(/\/+$/u, "");
+  const trimmedPath = path.trim();
+  if (!trimmedPath) return trimmedBase;
+  return `${trimmedBase}/${trimmedPath.replace(/^\/+/u, "")}`;
+}
+
+function normalizeAuthMode(type: ConnectorType, value: unknown): AuthMode {
+  const raw = String(value ?? "");
+  if (type === "elasticsearch" || type === "opensearch") {
+    return raw === "api_key" || raw === "basic" ? raw : "none";
+  }
+  if (type === "rest_json") {
+    return raw === "bearer" || raw === "api_key" || raw === "header" ? raw : "none";
+  }
+  return "none";
+}
 
 const state = useAsyncData(() => platformApi.listConnectors(), [] as Connector[]);
 const testingId = ref("");
@@ -39,16 +140,25 @@ const saving = ref(false);
 const formError = ref("");
 const form = reactive({
   name: "",
-  type: "demo" as Connector["type"],
+  type: "demo" as ConnectorType,
   configText: "{}",
   secretsText: "",
   is_default: false,
+  advancedMode: false,
 });
+const structured = reactive<StructuredFields>(emptyStructured());
+let baseConfig: Record<string, unknown> = {};
+let rawConfigEdited = false;
+let structuredHeaderName = "";
 
 const dialogTitle = computed(() =>
   editingId.value
     ? t("admin.connectors.editTitle")
     : t("admin.connectors.createTitle"),
+);
+
+const isElasticType = computed(
+  () => form.type === "elasticsearch" || form.type === "opensearch",
 );
 
 function endpointSummary(value: unknown): string {
@@ -66,14 +176,65 @@ function endpointSummary(value: unknown): string {
   return "—";
 }
 
+function setConfigText(config: Record<string, unknown>) {
+  form.configText = JSON.stringify(config, null, 2);
+}
+
+function applyConfigToStructured(
+  config: Record<string, unknown>,
+  type: ConnectorType,
+  updateConfigText: boolean,
+) {
+  baseConfig = cloneRecord(config);
+  structuredHeaderName = "";
+  Object.assign(structured, emptyStructured());
+  if (type === "rest_json") {
+    const request = isRecord(config.request) ? config.request : {};
+    const fullUrl = firstString(
+      request.url,
+      config.url,
+      config.endpoint,
+      config.base_url,
+      config.baseUrl,
+    );
+    const split = splitRestUrl(fullUrl);
+    structured.baseUrl = split.baseUrl;
+    structured.path = split.path;
+    structured.method = firstString(request.method, "POST").toUpperCase() || "POST";
+  } else {
+    structured.baseUrl = firstString(
+      config.baseUrl,
+      config.base_url,
+      config.url,
+      config.endpoint,
+    );
+    if (type === "elasticsearch" || type === "opensearch") {
+      structured.index = typeof config.index === "string" ? config.index : "";
+    }
+  }
+  const timeout = config.timeoutMs ?? config.timeout_ms;
+  if (typeof timeout === "number" && Number.isFinite(timeout)) {
+    structured.timeoutMs = String(timeout);
+  } else if (typeof timeout === "string" && timeout.trim() !== "") {
+    structured.timeoutMs = timeout.trim();
+  }
+  if (updateConfigText) setConfigText(config);
+}
+
+function applyDefaultsForType(type: ConnectorType) {
+  rawConfigEdited = false;
+  form.secretsText = "";
+  applyConfigToStructured(defaultTemplateFor(type), type, true);
+}
+
 function openCreate() {
   editingId.value = null;
   form.name = "";
   form.type = "demo";
-  form.configText = JSON.stringify({ baseUrl: "http://127.0.0.1:7801" }, null, 2);
-  form.secretsText = "";
+  form.advancedMode = false;
   form.is_default = false;
   formError.value = "";
+  applyDefaultsForType("demo");
   dialogVisible.value = true;
 }
 
@@ -82,10 +243,12 @@ function openEdit(value: unknown) {
   editingId.value = item.id;
   form.name = item.name;
   form.type = item.type;
-  form.configText = JSON.stringify(item.config ?? {}, null, 2);
+  form.advancedMode = false;
   form.secretsText = "";
   form.is_default = item.is_default;
   formError.value = "";
+  rawConfigEdited = false;
+  applyConfigToStructured(isRecord(item.config) ? item.config : {}, item.type, true);
   dialogVisible.value = true;
 }
 
@@ -99,6 +262,145 @@ function parseConfig(): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+function parseTimeout(): { valid: boolean; value: number | null } {
+  const raw = structured.timeoutMs.trim();
+  if (!raw) return { valid: true, value: null };
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) return { valid: false, value: null };
+  return { valid: true, value: parsed };
+}
+
+function buildStructuredConfig(type: ConnectorType): Record<string, unknown> {
+  const out = cloneRecord(baseConfig);
+  delete out.base_url;
+  delete out.url;
+  delete out.baseUrl;
+  delete out.endpoint;
+  delete out.timeout_ms;
+  delete out.timeoutMs;
+
+  const timeout = parseTimeout();
+  if (timeout.value !== null) out.timeoutMs = timeout.value;
+  const baseUrl = structured.baseUrl.trim();
+
+  if (type === "demo") {
+    out.baseUrl = baseUrl;
+    baseConfig = cloneRecord(out);
+    return out;
+  }
+
+  if (type === "elasticsearch" || type === "opensearch") {
+    out.baseUrl = baseUrl;
+    out.index = structured.index.trim();
+    baseConfig = cloneRecord(out);
+    return out;
+  }
+
+  const existingRequest = isRecord(baseConfig.request) ? cloneRecord(baseConfig.request) : {};
+  delete existingRequest.url;
+  existingRequest.method = structured.method || "POST";
+  const fullUrl = joinRestUrl(baseUrl, structured.path);
+  out.endpoint = fullUrl;
+  out.request = { ...existingRequest, url: fullUrl, method: structured.method || "POST" };
+  if (!isRecord(out.response)) {
+    out.response = {
+      items_path: "items",
+      fields: { item_id: "item_id", title: "title", price: "price" },
+    };
+  }
+
+  const headers = isRecord(baseConfig.headers) ? cloneRecord(baseConfig.headers) : {};
+  if (structuredHeaderName && Object.prototype.hasOwnProperty.call(headers, structuredHeaderName)) {
+    delete headers[structuredHeaderName];
+  }
+  if (structured.authMode === "header" && structured.headerName.trim() !== "") {
+    const headerName = structured.headerName.trim();
+    headers[headerName] = structured.headerValue;
+    structuredHeaderName = headerName;
+  } else {
+    structuredHeaderName = "";
+  }
+  if (Object.keys(headers).length > 0) {
+    out.headers = headers;
+  } else {
+    delete out.headers;
+  }
+  baseConfig = cloneRecord(out);
+  return out;
+}
+
+function syncConfigTextFromStructured() {
+  const config = buildStructuredConfig(form.type);
+  setConfigText(config);
+  rawConfigEdited = false;
+}
+
+function onStructuredEdited() {
+  rawConfigEdited = false;
+  formError.value = "";
+  syncConfigTextFromStructured();
+}
+
+function setStructuredField(
+  key: Exclude<keyof StructuredFields, "authMode">,
+  value: unknown,
+) {
+  structured[key] = String(value ?? "");
+  onStructuredEdited();
+}
+
+function setAuthMode(value: unknown) {
+  structured.authMode = normalizeAuthMode(form.type, value);
+  onStructuredEdited();
+}
+
+function onTypeChange(value: unknown) {
+  const next = value as ConnectorType;
+  if (!CONNECTOR_TYPES.includes(next)) return;
+  const previousBaseUrl = structured.baseUrl;
+  const wasEditing = Boolean(editingId.value);
+  form.type = next;
+  formError.value = "";
+  applyDefaultsForType(next);
+  if (wasEditing && previousBaseUrl) {
+    structured.baseUrl = previousBaseUrl;
+    syncConfigTextFromStructured();
+  }
+}
+
+function onConfigTextInput(value: unknown) {
+  form.configText = String(value ?? "");
+  rawConfigEdited = true;
+  formError.value = "";
+  const parsed = parseConfig();
+  if (parsed) {
+    applyConfigToStructured(parsed, form.type, false);
+  }
+}
+
+function onSecretsInput(value: unknown) {
+  form.secretsText = String(value ?? "");
+}
+
+function onAdvancedModeChange(value: unknown) {
+  const enabled = Boolean(value);
+  formError.value = "";
+  if (enabled) {
+    form.advancedMode = true;
+    if (!rawConfigEdited) syncConfigTextFromStructured();
+    return;
+  }
+  const parsed = parseConfig();
+  if (!parsed) {
+    formError.value = t("admin.connectors.configInvalid");
+    form.advancedMode = true;
+    return;
+  }
+  form.advancedMode = false;
+  applyConfigToStructured(parsed, form.type, true);
+  syncConfigTextFromStructured();
 }
 
 function parseSecrets(): string | Record<string, unknown> | null | undefined {
@@ -116,20 +418,98 @@ function parseSecrets(): string | Record<string, unknown> | null | undefined {
   return raw;
 }
 
+function structuredSecrets(type: ConnectorType): Record<string, unknown> | null {
+  if (type === "elasticsearch" || type === "opensearch") {
+    if (structured.authMode === "api_key" && structured.apiKey.trim() !== "") {
+      return { api_key: structured.apiKey.trim() };
+    }
+    if (structured.authMode === "basic" && structured.username.trim() !== "") {
+      return { username: structured.username.trim(), password: structured.password };
+    }
+    return null;
+  }
+  if (type === "rest_json") {
+    if (structured.authMode === "bearer" && structured.token.trim() !== "") {
+      return { token: structured.token.trim() };
+    }
+    if (structured.authMode === "api_key" && structured.apiKey.trim() !== "") {
+      return { api_key: structured.apiKey.trim() };
+    }
+  }
+  return null;
+}
+
+function resolveSecrets(): string | Record<string, unknown> | null | undefined {
+  const rawSecrets = parseSecrets();
+  const generated = structuredSecrets(form.type);
+  if (generated) {
+    if (rawSecrets && typeof rawSecrets === "object") {
+      return { ...rawSecrets, ...generated };
+    }
+    return generated;
+  }
+  return rawSecrets;
+}
+
+function validateStructured(): string | null {
+  if (structured.baseUrl.trim() === "") return t("admin.connectors.baseUrlRequired");
+  if (isElasticType.value && structured.index.trim() === "") {
+    return t("admin.connectors.indexRequired");
+  }
+  if (!parseTimeout().valid) return t("admin.connectors.timeoutInvalid");
+  if (isElasticType.value) {
+    if (structured.authMode === "api_key" && structured.apiKey.trim() === "") {
+      return t("admin.connectors.credentialsRequired");
+    }
+    if (
+      structured.authMode === "basic" &&
+      (structured.username.trim() === "" || structured.password.trim() === "")
+    ) {
+      return t("admin.connectors.credentialsRequired");
+    }
+  }
+  if (form.type === "rest_json") {
+    if (structured.authMode === "bearer" && structured.token.trim() === "") {
+      return t("admin.connectors.credentialsRequired");
+    }
+    if (structured.authMode === "api_key" && structured.apiKey.trim() === "") {
+      return t("admin.connectors.credentialsRequired");
+    }
+    if (
+      structured.authMode === "header" &&
+      (structured.headerName.trim() === "" || structured.headerValue.trim() === "")
+    ) {
+      return t("admin.connectors.credentialsRequired");
+    }
+  }
+  return null;
+}
+
 async function save() {
   formError.value = "";
   if (!form.name.trim()) {
     formError.value = t("admin.connectors.nameRequired");
     return;
   }
-  const config = parseConfig();
-  if (!config) {
-    formError.value = t("admin.connectors.configInvalid");
-    return;
+  let config: Record<string, unknown> | null;
+  if (form.advancedMode || rawConfigEdited) {
+    config = parseConfig();
+    if (!config) {
+      formError.value = t("admin.connectors.configInvalid");
+      return;
+    }
+  } else {
+    const validationError = validateStructured();
+    if (validationError) {
+      formError.value = validationError;
+      return;
+    }
+    config = buildStructuredConfig(form.type);
+    setConfigText(config);
   }
   saving.value = true;
   try {
-    const secrets = parseSecrets();
+    const secrets = resolveSecrets();
     if (editingId.value) {
       await platformApi.updateConnector(editingId.value, {
         name: form.name.trim(),
@@ -301,7 +681,7 @@ onMounted(state.run);
     <ElDialog
       v-model="dialogVisible"
       :title="dialogTitle"
-      width="620px"
+      width="640px"
       :close-on-click-modal="false"
       data-test="connector-dialog"
     >
@@ -314,7 +694,12 @@ onMounted(state.run);
           />
         </ElFormItem>
         <ElFormItem :label="t('admin.connectors.formType')">
-          <ElSelect v-model="form.type" style="width: 100%" data-test="connector-form-type">
+          <ElSelect
+            :model-value="form.type"
+            style="width: 100%"
+            data-test="connector-form-type"
+            @update:model-value="onTypeChange"
+          >
             <ElOption
               v-for="type in CONNECTOR_TYPES"
               :key="type"
@@ -323,28 +708,184 @@ onMounted(state.run);
             />
           </ElSelect>
         </ElFormItem>
-        <ElFormItem :label="t('admin.connectors.formConfig')">
-          <ElInput
-            v-model="form.configText"
-            type="textarea"
-            :rows="5"
-            :placeholder="t('admin.connectors.formConfigPlaceholder')"
-            data-test="connector-form-config"
-          />
+        <ElFormItem :label="t('admin.connectors.formAdvancedMode')">
+          <div class="sl-stack" style="gap: 4px; width: 100%">
+            <ElSwitch
+              :model-value="form.advancedMode"
+              data-test="connector-form-advanced-mode"
+              @change="onAdvancedModeChange"
+            />
+            <span class="sl-field__hint">{{ t("admin.connectors.formAdvancedHint") }}</span>
+          </div>
         </ElFormItem>
-        <ElFormItem :label="t('admin.connectors.formSecrets')">
-          <ElInput
-            v-model="form.secretsText"
-            type="textarea"
-            :rows="3"
-            :placeholder="
-              editingId
-                ? t('admin.connectors.formSecretsEditPlaceholder')
-                : t('admin.connectors.formSecretsPlaceholder')
-            "
-            data-test="connector-form-secrets"
-          />
-        </ElFormItem>
+
+        <div v-show="!form.advancedMode" class="sl-stack" data-test="connector-structured-form">
+          <ElFormItem :label="t('admin.connectors.formBaseUrl')">
+            <ElInput
+              :model-value="structured.baseUrl"
+              :placeholder="t('admin.connectors.formBaseUrlPlaceholder')"
+              data-test="connector-form-base-url"
+              @update:model-value="setStructuredField('baseUrl', $event)"
+            />
+          </ElFormItem>
+          <ElFormItem v-if="isElasticType" :label="t('admin.connectors.formIndex')">
+            <ElInput
+              :model-value="structured.index"
+              :placeholder="t('admin.connectors.formIndexPlaceholder')"
+              data-test="connector-form-index"
+              @update:model-value="setStructuredField('index', $event)"
+            />
+          </ElFormItem>
+          <template v-if="form.type === 'rest_json'">
+            <ElFormItem :label="t('admin.connectors.formRestPath')">
+              <ElInput
+                :model-value="structured.path"
+                :placeholder="t('admin.connectors.formRestPathPlaceholder')"
+                data-test="connector-form-path"
+                @update:model-value="setStructuredField('path', $event)"
+              />
+            </ElFormItem>
+            <ElFormItem :label="t('admin.connectors.formMethod')">
+              <ElSelect
+                :model-value="structured.method"
+                style="width: 100%"
+                data-test="connector-form-method"
+                @update:model-value="setStructuredField('method', $event)"
+              >
+                <ElOption
+                  v-for="method in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']"
+                  :key="method"
+                  :label="method"
+                  :value="method"
+                />
+              </ElSelect>
+            </ElFormItem>
+          </template>
+          <ElFormItem :label="t('admin.connectors.formTimeout')">
+            <ElInput
+              :model-value="structured.timeoutMs"
+              :placeholder="t('admin.connectors.formTimeoutPlaceholder')"
+              data-test="connector-form-timeout"
+              @update:model-value="setStructuredField('timeoutMs', $event)"
+            />
+          </ElFormItem>
+          <ElFormItem
+            v-if="isElasticType || form.type === 'rest_json'"
+            :label="t('admin.connectors.formAuthMode')"
+          >
+            <ElSelect
+              :model-value="structured.authMode"
+              style="width: 100%"
+              data-test="connector-form-auth-mode"
+              @update:model-value="setAuthMode"
+            >
+              <ElOption :label="t('admin.connectors.formAuthNone')" value="none" />
+              <template v-if="isElasticType">
+                <ElOption :label="t('admin.connectors.formAuthApiKey')" value="api_key" />
+                <ElOption :label="t('admin.connectors.formAuthBasic')" value="basic" />
+              </template>
+              <template v-else>
+                <ElOption :label="t('admin.connectors.formAuthBearer')" value="bearer" />
+                <ElOption :label="t('admin.connectors.formAuthApiKey')" value="api_key" />
+                <ElOption :label="t('admin.connectors.formAuthHeader')" value="header" />
+              </template>
+            </ElSelect>
+          </ElFormItem>
+          <template v-if="structured.authMode === 'api_key' && (isElasticType || form.type === 'rest_json')">
+            <ElFormItem :label="t('admin.connectors.formApiKey')">
+              <ElInput
+                :model-value="structured.apiKey"
+                :placeholder="
+                  editingId
+                    ? t('admin.connectors.formApiKeyKeepPlaceholder')
+                    : t('admin.connectors.formApiKeyPlaceholder')
+                "
+                data-test="connector-form-api-key"
+                @update:model-value="setStructuredField('apiKey', $event)"
+              />
+            </ElFormItem>
+          </template>
+          <template v-if="isElasticType && structured.authMode === 'basic'">
+            <ElFormItem :label="t('admin.connectors.formUsername')">
+              <ElInput
+                :model-value="structured.username"
+                :placeholder="t('admin.connectors.formUsernamePlaceholder')"
+                data-test="connector-form-username"
+                @update:model-value="setStructuredField('username', $event)"
+              />
+            </ElFormItem>
+            <ElFormItem :label="t('admin.connectors.formPassword')">
+              <ElInput
+                :model-value="structured.password"
+                type="password"
+                show-password
+                :placeholder="t('admin.connectors.formPasswordPlaceholder')"
+                data-test="connector-form-password"
+                @update:model-value="setStructuredField('password', $event)"
+              />
+            </ElFormItem>
+          </template>
+          <template v-if="form.type === 'rest_json' && structured.authMode === 'bearer'">
+            <ElFormItem :label="t('admin.connectors.formBearerToken')">
+              <ElInput
+                :model-value="structured.token"
+                :placeholder="
+                  editingId
+                    ? t('admin.connectors.formApiKeyKeepPlaceholder')
+                    : t('admin.connectors.formBearerTokenPlaceholder')
+                "
+                data-test="connector-form-token"
+                @update:model-value="setStructuredField('token', $event)"
+              />
+            </ElFormItem>
+          </template>
+          <template v-if="form.type === 'rest_json' && structured.authMode === 'header'">
+            <ElFormItem :label="t('admin.connectors.formHeaderName')">
+              <ElInput
+                :model-value="structured.headerName"
+                :placeholder="t('admin.connectors.formHeaderNamePlaceholder')"
+                data-test="connector-form-header-name"
+                @update:model-value="setStructuredField('headerName', $event)"
+              />
+            </ElFormItem>
+            <ElFormItem :label="t('admin.connectors.formHeaderValue')">
+              <ElInput
+                :model-value="structured.headerValue"
+                :placeholder="t('admin.connectors.formHeaderValuePlaceholder')"
+                data-test="connector-form-header-value"
+                @update:model-value="setStructuredField('headerValue', $event)"
+              />
+            </ElFormItem>
+          </template>
+        </div>
+
+        <div v-show="form.advancedMode" class="sl-stack" data-test="connector-advanced-json">
+          <ElFormItem :label="t('admin.connectors.formConfig')">
+            <ElInput
+              :model-value="form.configText"
+              type="textarea"
+              :rows="6"
+              :placeholder="t('admin.connectors.formConfigPlaceholder')"
+              data-test="connector-form-config"
+              @update:model-value="onConfigTextInput"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('admin.connectors.formSecrets')">
+            <ElInput
+              :model-value="form.secretsText"
+              type="textarea"
+              :rows="3"
+              :placeholder="
+                editingId
+                  ? t('admin.connectors.formSecretsEditPlaceholder')
+                  : t('admin.connectors.formSecretsPlaceholder')
+              "
+              data-test="connector-form-secrets"
+              @update:model-value="onSecretsInput"
+            />
+          </ElFormItem>
+        </div>
+
         <ElFormItem :label="t('admin.connectors.formDefault')">
           <ElSwitch v-model="form.is_default" data-test="connector-form-default" />
         </ElFormItem>
