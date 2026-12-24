@@ -62,6 +62,7 @@ VERQUA_RESET_DB=1 pnpm dev:fullstack
 ### 成员移除二次确认
 
 「系统设置 → 成员与权限」（`/admin/members`）中移除租户成员或项目成员时都会弹出 `ElMessageBox.confirm` 二次确认，明确展示被移除成员的名称/邮箱与影响范围（失去当前租户及所有项目访问权限，或失去指定项目内的角色与访问权限）；取消不会调用删除接口。
+
 ## 个人设置、角色落地与中英文切换
 
 - **账号设置与自助改密**：点击顶栏用户名（登录后任意角色的「账号设置」弹窗）可查看姓名、邮箱、当前租户角色与各搜索项目的有效项目级角色，并可修改登录密码。后端 `GET /api/platform/auth/me` 返回 `project_roles`（`owner`/`admin` 隐式为 `project_admin`，显式项目成员角色优先，其余按租户角色映射）；`POST /api/platform/auth/change-password` 校验当前密码及新密码强度（8–128 位且同时包含字母和数字），更新密码哈希、记录审计并返回轮换后的会话 Token。API Token 不能调用改密接口；当前密码错误返回 `400 invalid_current_password`，不会清掉登录态。
