@@ -199,7 +199,7 @@ function ruleTypeLabel(type: string): string {
   >
     <div class="sl-stack" data-test="autopilot-tune-dialog">
       <p class="sl-card__description">{{ t("overview.autopilot.tune.hint") }}</p>
-      <div v-for="draft in drafts" :key="draft.index" class="sl-card sl-stack tune-rule">
+      <div v-for="draft in drafts" :key="draft.index" class="sl-surface-muted sl-stack tune-rule">
         <div class="sl-inline sl-wrap">
           <label class="sl-inline">
             <input

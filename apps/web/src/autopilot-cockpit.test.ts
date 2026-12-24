@@ -428,17 +428,29 @@ describe("Autopilot cockpit", () => {
     await flushPromises();
 
     expect(wrapper.find('[data-test="autopilot-patrol-bar"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="autopilot-mode-suggest"]').attributes("aria-pressed")).toBe("true");
+    expect(wrapper.find('[data-test="autopilot-start"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="autopilot-settings-open"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="autopilot-scan-all"]').classes()).toContain("el-button--primary");
+    expect(wrapper.find('[data-test="autopilot-mode-suggest"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="autopilot-last-patrol"]').text()).toContain("尚未巡检");
     expect(wrapper.find('[data-test="llm-fallback-banner"]').exists()).toBe(true);
     expect(
       wrapper.find('[data-test="autopilot-patrol-bar"]').find('[data-test="autopilot-form-ruleset"]').exists(),
     ).toBe(false);
 
-    await click(wrapper, "autopilot-mode-semi_auto");
+    await click(wrapper, "autopilot-settings-open");
+    await flushPromises();
+    const settingsDialog = resolveElement(wrapper, "autopilot-settings-dialog");
+    expect(settingsDialog).not.toBeNull();
+    expect(settingsDialog?.closest(".el-dialog")).not.toBeNull();
+    expect(document.body.querySelector(".el-drawer")).toBeNull();
+    expect(rootWrapper(wrapper, "autopilot-mode-suggest").attributes("aria-pressed")).toBe("true");
+    await rootWrapper(wrapper, "autopilot-mode-semi_auto").trigger("click");
     await flushPromises();
     expect(settingsBodies).toEqual([{ project_id: "proj_demo_main", mode: "semi_auto" }]);
-    expect(wrapper.find('[data-test="autopilot-mode-semi_auto"]').attributes("aria-pressed")).toBe("true");
+    expect(rootWrapper(wrapper, "autopilot-mode-semi_auto").attributes("aria-pressed")).toBe("true");
+    await rootWrapper(wrapper, "autopilot-settings-close").trigger("click");
+    await flushPromises();
 
     await click(wrapper, "autopilot-scan-all");
     await flushPromises();
@@ -552,6 +564,10 @@ describe("Autopilot cockpit", () => {
 
     const stream = wrapper.find('[data-test="autopilot-decision-stream"]');
     expect(stream.exists()).toBe(true);
+    expect(wrapper.find('[data-test="autopilot-tab-pending"]').attributes("aria-selected")).toBe("true");
+    expect(wrapper.find('[data-test="autopilot-tab-count-pending"]').text()).toBe("(7)");
+    expect(wrapper.find('[data-test="autopilot-tab-count-progress"]').text()).toBe("(0)");
+    expect(wrapper.find('[data-test="autopilot-tab-count-done"]').text()).toBe("(1)");
     const adoptCard = wrapper.find('[data-test="autopilot-decision-run-adopt"]');
     expect(adoptCard.exists()).toBe(true);
     expect(adoptCard.text()).toContain("降噪耳机同义词缺失");
@@ -562,19 +578,29 @@ describe("Autopilot cockpit", () => {
     expect(adoptCard.find('[data-test="autopilot-decision-preview-run-adopt"]').exists()).toBe(true);
     expect(adoptCard.findAll('[data-test="serp-before-item"]').length).toBeGreaterThan(0);
     expect(adoptCard.findAll('[data-test="serp-after-item"]').length).toBeGreaterThan(0);
-    expect(adoptCard.find('[data-test="autopilot-adopt-run-adopt"]').exists()).toBe(true);
-    expect(adoptCard.find('[data-test="autopilot-tune-run-adopt"]').exists()).toBe(true);
+    expect(adoptCard.find('[data-test="autopilot-adopt-run-adopt"]').text()).toContain("采纳并自动跑门禁");
     expect(adoptCard.find('[data-test="autopilot-dismiss-run-adopt"]').exists()).toBe(true);
+    expect(adoptCard.find('[data-test="autopilot-more-run-adopt"]').exists()).toBe(true);
+    const tuneItem = adoptCard.find('[data-test="autopilot-tune-run-adopt"]');
+    expect(tuneItem.exists()).toBe(true);
+    expect(tuneItem.text()).toContain("微调规则参数");
+    expect(tuneItem.text()).toContain("调整优先级");
     expect(adoptCard.find('[data-test="autopilot-sandbox-run-adopt"]').attributes("href")).toContain(
       "/rules/sandbox",
     );
+    expect(adoptCard.find('[data-test="autopilot-decision-detail-run-adopt"]').exists()).toBe(true);
 
     const modelCard = wrapper.find('[data-test="autopilot-decision-run-model"]');
     expect(modelCard.exists()).toBe(true);
     expect(modelCard.find('[data-test="autopilot-triage-guard"]').exists()).toBe(true);
     expect(modelCard.text()).toContain("规则仅可作为临时止血");
-    expect(modelCard.find('[data-test="autopilot-triage-brief-run-model"]').exists()).toBe(true);
-    expect(modelCard.find('[data-test="autopilot-triage-temporary-run-model"]').exists()).toBe(true);
+    expect(modelCard.find('[data-test="autopilot-triage-brief-run-model"]').text()).toContain(
+      "生成算法优化单",
+    );
+    expect(modelCard.find('[data-test="autopilot-dismiss-run-model"]').exists()).toBe(true);
+    const temporaryItem = modelCard.find('[data-test="autopilot-triage-temporary-run-model"]');
+    expect(temporaryItem.exists()).toBe(true);
+    expect(temporaryItem.text()).toContain("临时止血");
 
     const engineeringCard = wrapper.find('[data-test="autopilot-decision-run-engineering"]');
     expect(engineeringCard.exists()).toBe(true);
@@ -589,11 +615,13 @@ describe("Autopilot cockpit", () => {
       blockedCard.find('[data-test="autopilot-create-experiment-run-gate-blocked"]').exists(),
     ).toBe(false);
 
-    const history = wrapper.find('[data-test="autopilot-history"]');
-    expect(history.element.tagName).toBe("DETAILS");
-    expect(history.attributes("open")).toBeUndefined();
-    expect(history.find('[data-test="autopilot-run-run-history"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="autopilot-history"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="autopilot-runs-table"]').find('[data-test="autopilot-run-run-history"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="autopilot-decision-run-history"]').exists()).toBe(false);
+    await click(wrapper, "autopilot-tab-done");
+    expect(wrapper.find('[data-test="autopilot-tab-done"]').attributes("aria-selected")).toBe("true");
+    await click(wrapper, "autopilot-tab-pending");
+    expect(wrapper.find('[data-test="autopilot-tab-pending"]').attributes("aria-selected")).toBe("true");
 
     // Adopt dialog
     await click(wrapper, "autopilot-adopt-run-adopt");
