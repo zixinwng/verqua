@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  RULE_INTENT_GROUPS,
+  defaultRuleTypeForIntentGroup,
   formatAlertTypeLabel,
   formatDecisionLabel,
   formatEnumLabel,
   formatSeverityLabel,
   formatStatusLabel,
+  ruleIntentGroupForType,
+  ruleTypesForIntentGroup,
 } from "./labels";
 
 describe("labels utility", () => {
@@ -25,5 +29,24 @@ describe("labels utility", () => {
     expect(formatEnumLabel("rp-main-search-main-v1")).toBe("rp-main-search-main-v1");
     expect(formatEnumLabel(null)).toBe("—");
     expect(formatEnumLabel("")).toBe("—");
+  });
+});
+
+describe("rules business-intent groups", () => {
+  it("groups the eight rule types into four business intents", () => {
+    expect([...RULE_INTENT_GROUPS]).toEqual([
+      "semantic_recall",
+      "traffic_control",
+      "position_fallback",
+      "block_filter",
+    ]);
+    expect(ruleTypesForIntentGroup("semantic_recall")).toEqual(["synonym", "rewrite"]);
+    expect(ruleTypesForIntentGroup("traffic_control")).toEqual(["boost", "bury"]);
+    expect(ruleTypesForIntentGroup("position_fallback")).toEqual(["pin", "fallback"]);
+    expect(ruleTypesForIntentGroup("block_filter")).toEqual(["block", "filter"]);
+    expect(ruleIntentGroupForType("filter")).toBe("block_filter");
+    expect(ruleIntentGroupForType("boost")).toBe("traffic_control");
+    expect(ruleIntentGroupForType("unknown")).toBeNull();
+    expect(defaultRuleTypeForIntentGroup("position_fallback")).toBe("pin");
   });
 });

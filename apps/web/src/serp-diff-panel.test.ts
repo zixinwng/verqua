@@ -175,6 +175,76 @@ describe("SerpDiffPanel", () => {
     expect(wrapper.find('[data-test="serp-diff-blocked"]').exists()).toBe(false);
   });
 
+  it("renders readable shop and hierarchical category rule labels from payloads", () => {
+    const ctx = createTestApp();
+    const payloadQueries: SerpQueryDiff[] = [
+      {
+        ...QUERIES[0]!,
+        items: [
+          item({
+            item_id: "sku_shop",
+            title: "德龙咖啡机",
+            before_rank: 2,
+            after_rank: 1,
+            movement: "up",
+            rank_delta: 1,
+            matched_rules: [
+              {
+                rule_id: "rul_shop_boost",
+                type: "boost",
+                match_mode: "contains",
+                match_pattern: "咖啡机",
+                priority: 100,
+                scope: "item",
+                payload: {
+                  scope: "shops",
+                  values: ["shop_vip"],
+                  mode: "multiply",
+                  weight: 1.5,
+                },
+              },
+            ],
+          }),
+          item({
+            item_id: "sku_cat",
+            title: "保护膜",
+            before_rank: 1,
+            after_rank: 2,
+            movement: "down",
+            rank_delta: -1,
+            matched_rules: [
+              {
+                rule_id: "rul_cat_bury",
+                type: "bury",
+                match_mode: "contains",
+                match_pattern: "手机膜",
+                priority: 90,
+                scope: "item",
+                payload: {
+                  scope: "categories",
+                  parent_category: "配件",
+                  sub_categories: ["保护膜", "支架"],
+                  mode: "multiply",
+                  multiplier: 0.5,
+                },
+              },
+            ],
+          }),
+        ],
+        blocked_items: [],
+        conflicts: { blocking: [], warnings: [], conflicts: [] },
+      },
+    ];
+    const wrapper = mount(SerpDiffPanel, {
+      props: { queries: payloadQueries },
+      global: { plugins: [ctx.i18n] },
+    });
+    const text = wrapper.text();
+    expect(text).toContain("商家「shop_vip」×1.5");
+    expect(text).toContain("类目「配件」下 保护膜、支架 ×0.5");
+    expect(text).not.toContain("加权提升 · 咖啡机");
+  });
+
   it("renders empty state when there are no queries", () => {
     const ctx = createTestApp();
     const wrapper = mount(SerpDiffPanel, {

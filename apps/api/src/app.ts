@@ -16,10 +16,12 @@ import {
 } from "@verqua/platform";
 import {
   RulesService,
+  buildRuleScopeOptions,
   createRulesRoutes,
   type AutopilotClusterContext,
   type AutopilotPorts,
 } from "@verqua/rules";
+import { getDemoCatalog } from "@verqua/demo-search";
 import { TelemetryService, createTelemetryRoutes } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
 import { createEvalComparisonReplay } from "./eval-comparison-replay.js";
@@ -463,6 +465,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
         rulesService,
         ...(deps.now ? { now: deps.now() } : {}),
       }),
+    scopeOptions: () => buildRuleScopeOptions(getDemoCatalog()),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });

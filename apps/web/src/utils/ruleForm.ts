@@ -189,3 +189,65 @@ export function parseConditionsJson(raw: string): Record<string, string[]> | nul
     return null;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Structured scope helpers (UX-RU-02)                                 */
+/* ------------------------------------------------------------------ */
+
+/** Splits a word-pack input (comma / newline / semicolon / 、) into unique trigger terms. */
+export function splitTriggerTerms(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[\n,，;；、]+/u)) {
+    const term = part.trim();
+    if (!term || seen.has(term)) continue;
+    seen.add(term);
+    out.push(term);
+  }
+  return out;
+}
+
+export interface CategoryScopeFields {
+  parentCategory: string;
+  subCategories: string[];
+}
+
+export function deserializeCategoryScope(payload: unknown): CategoryScopeFields {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { parentCategory: "", subCategories: [] };
+  }
+  const record = payload as Record<string, unknown>;
+  const parentCategory =
+    typeof record.parent_category === "string" ? record.parent_category.trim() : "";
+  const subCategories = Array.isArray(record.sub_categories)
+    ? record.sub_categories
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+    : [];
+  return { parentCategory, subCategories };
+}
+
+export function deserializeShopScope(payload: unknown): string[] {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return [];
+  const record = payload as Record<string, unknown>;
+  const scope = typeof record.scope === "string" ? record.scope.trim() : "";
+  const raw = scope === "shops" || scope === "" ? record.values ?? record.shops : record.shops;
+  return Array.isArray(raw)
+    ? raw
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+    : [];
+}
+
+export function serializeCategoryScope(
+  parentCategory: string,
+  subCategories: readonly string[],
+): { parent_category: string; sub_categories: string[] } | { error: "parent_required" | "subs_required" } {
+  const parent = parentCategory.trim();
+  if (!parent) return { error: "parent_required" };
+  const subs = [...new Set(subCategories.map((entry) => entry.trim()).filter(Boolean))];
+  if (subs.length === 0) return { error: "subs_required" };
+  return { parent_category: parent, sub_categories: subs };
+}

@@ -133,14 +133,20 @@ function validatePayload(type: RuleType, payload: unknown): RulePayload {
         if (!(multiplier > 1.0 && multiplier <= 10.0)) {
           throw invalidRule("boost.multiplier must be within (1.0, 10.0]");
         }
-        return withMutableFields(payload, { mode: "multiply", multiplier });
+        return {
+          ...withMutableFields(payload, { mode: "multiply", multiplier }),
+          ...categoryHierarchyFields(payload),
+        };
       }
       if (payload.mode === "add") {
         const add = Number(payload.add);
         if (!Number.isFinite(add)) {
           throw invalidRule("boost.add must be a finite number");
         }
-        return withMutableFields(payload, { mode: "add", add });
+        return {
+          ...withMutableFields(payload, { mode: "add", add }),
+          ...categoryHierarchyFields(payload),
+        };
       }
       throw invalidRule('boost.mode must be "multiply" or "add"');
     }
@@ -150,10 +156,16 @@ function validatePayload(type: RuleType, payload: unknown): RulePayload {
         if (!(multiplier >= 0.01 && multiplier < 1.0)) {
           throw invalidRule("bury.multiplier must be within [0.01, 1.0)");
         }
-        return withMutableFields(payload, { mode: "multiply", multiplier });
+        return {
+          ...withMutableFields(payload, { mode: "multiply", multiplier }),
+          ...categoryHierarchyFields(payload),
+        };
       }
       if (payload.mode === "demote_to_bottom") {
-        return withMutableFields(payload, { mode: "demote_to_bottom" });
+        return {
+          ...withMutableFields(payload, { mode: "demote_to_bottom" }),
+          ...categoryHierarchyFields(payload),
+        };
       }
       throw invalidRule('bury.mode must be "multiply" or "demote_to_bottom"');
     }
@@ -187,17 +199,50 @@ function validatePayload(type: RuleType, payload: unknown): RulePayload {
   }
 }
 
+function categoryHierarchyFields(payload: Record<string, unknown>): {
+  parent_category?: string;
+  sub_categories?: string[];
+} {
+  const hasParent = payload.parent_category !== undefined && payload.parent_category !== null;
+  const hasSubs = payload.sub_categories !== undefined && payload.sub_categories !== null;
+  if (!hasParent && !hasSubs) return {};
+  if (typeof payload.parent_category !== "string" || payload.parent_category.trim() === "") {
+    throw invalidRule("payload.parent_category must be a non-empty string");
+  }
+  const subCategories = asStringArray(payload.sub_categories, "sub_categories")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (subCategories.length === 0) {
+    throw invalidRule("payload.sub_categories must be a non-empty array of strings");
+  }
+  return {
+    parent_category: payload.parent_category.trim(),
+    sub_categories: subCategories,
+  };
+}
+
 function withMutableFields<T extends Record<string, unknown>>(
   payload: Record<string, unknown>,
   specific: T,
-): T & { item_ids: string[]; categories: string[]; brands: string[] } {
+): T & {
+  item_ids: string[];
+  categories: string[];
+  brands: string[];
+  shops: string[];
+} {
   return {
     item_ids: asStringArray(payload.item_ids, "item_ids"),
     categories: asStringArray(payload.categories, "categories"),
     brands: asStringArray(payload.brands, "brands"),
+    shops: asStringArray(payload.shops, "shops"),
     attr_match: asAttrMatch(payload.attr_match),
     ...specific,
-  } as T & { item_ids: string[]; categories: string[]; brands: string[] };
+  } as T & {
+    item_ids: string[];
+    categories: string[];
+    brands: string[];
+    shops: string[];
+  };
 }
 
 function validateMatch(value: unknown, ruleId: string): RuleMatch {
@@ -424,6 +469,39 @@ export function matchQuery(match: RuleMatch, normalizedQuery: string): boolean {
   }
 }
 
+const SUB_CATEGORY_ATTRIBUTE_KEYS = [
+  "子类",
+  "sub_category",
+  "subcategory",
+  "subCategory",
+  "category_l2",
+  "category_l3",
+  "二级类目",
+  "三级类目",
+] as const;
+
+function itemCategoryHierarchy(item: {
+  category: string | null;
+  attributes?: Record<string, unknown> | null;
+}): { parent: string; subcategories: string[] } {
+  const rawCategory = (item.category ?? "").trim();
+  const parts = rawCategory
+    .split(/\s*[\/>›]\s*/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const parent = parts[0] ?? "";
+  const subcategories: string[] = [];
+  if (parts.length > 1) subcategories.push(...parts.slice(1));
+  const attributes = item.attributes ?? {};
+  for (const key of SUB_CATEGORY_ATTRIBUTE_KEYS) {
+    const value = attributes[key];
+    if (typeof value === "string" && value.trim() !== "") {
+      subcategories.push(value.trim());
+    }
+  }
+  return { parent, subcategories: [...new Set(subcategories)] };
+}
+
 export function itemMatchesFields(
   item: { item_id: string; category: string | null; brand: string | null; shop_id: string | null; attributes: Record<string, unknown> },
   fields: {
@@ -432,6 +510,8 @@ export function itemMatchesFields(
     brands?: string[];
     shops?: string[];
     attr_match?: Record<string, string | number | Array<string | number>>;
+    parent_category?: string;
+    sub_categories?: string[];
   },
 ): boolean {
   // Declared dimensions are OR-ed: a rule blocks/boosts an item when any
@@ -447,6 +527,17 @@ export function itemMatchesFields(
   }
   if (fields.shops && fields.shops.length > 0) {
     if (item.shop_id !== null && fields.shops.includes(item.shop_id)) return true;
+  }
+  if (fields.parent_category) {
+    const parent = fields.parent_category.trim();
+    const expectedSubs = (fields.sub_categories ?? [])
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    const hierarchy = itemCategoryHierarchy(item);
+    if (hierarchy.parent === parent) {
+      if (expectedSubs.length === 0) return true;
+      if (hierarchy.subcategories.some((sub) => expectedSubs.includes(sub))) return true;
+    }
   }
   if (fields.attr_match && Object.keys(fields.attr_match).length > 0) {
     const matchesAll = Object.entries(fields.attr_match).every(([key, expected]) => {

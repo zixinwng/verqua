@@ -32,28 +32,35 @@ export interface FallbackPayload {
   fallback_item_ids?: string[];
   fallback_query?: string;
 }
+export type AdjustmentScope = "items" | "categories" | "brands" | "shops" | "attr";
 export interface BoostPayload {
-  scope?: "items" | "categories" | "brands" | "attr";
+  scope?: AdjustmentScope;
   values?: string[];
   attr_key?: string;
+  parent_category?: string;
+  sub_categories?: string[];
   mode: "multiply" | "add";
   weight?: number;
   item_ids?: string[];
   categories?: string[];
   brands?: string[];
+  shops?: string[];
   attr_match?: Record<string, string | number | Array<string | number>>;
   multiplier?: number;
   add?: number;
 }
 export interface BuryPayload {
-  scope?: "items" | "categories" | "brands" | "attr";
+  scope?: AdjustmentScope;
   values?: string[];
   attr_key?: string;
+  parent_category?: string;
+  sub_categories?: string[];
   mode: "multiply" | "demote_to_bottom";
   weight?: number;
   item_ids?: string[];
   categories?: string[];
   brands?: string[];
+  shops?: string[];
   attr_match?: Record<string, string | number | Array<string | number>>;
   multiplier?: number;
 }
@@ -204,6 +211,7 @@ function hasDirectItemFields(payload: Record<string, unknown>): boolean {
     payload.item_ids !== undefined ||
     payload.categories !== undefined ||
     payload.brands !== undefined ||
+    payload.shops !== undefined ||
     payload.attr_match !== undefined
   );
 }
@@ -215,12 +223,45 @@ function validateScope(scope: unknown, allowed: readonly string[]): string {
   return scope;
 }
 
+const ADJUSTMENT_SCOPES: readonly AdjustmentScope[] = [
+  "items",
+  "categories",
+  "brands",
+  "shops",
+  "attr",
+];
+
+function parseCategoryHierarchy(payload: Record<string, unknown>): {
+  parent_category?: string;
+  sub_categories?: string[];
+} {
+  const hasParent = payload.parent_category !== undefined && payload.parent_category !== null;
+  const hasSubs = payload.sub_categories !== undefined && payload.sub_categories !== null;
+  if (!hasParent && !hasSubs) return {};
+  const parent = requireText(
+    payload.parent_category,
+    "payload.parent_category",
+    128,
+  );
+  const subs = requireStringArray(
+    payload.sub_categories,
+    "payload.sub_categories",
+    1,
+    100,
+  );
+  return {
+    parent_category: parent,
+    sub_categories: [...new Set(subs)],
+  };
+}
+
 function parseBoost(payload: Record<string, unknown>): BoostPayload {
   const mode = payload.mode;
   if (mode !== "multiply" && mode !== "add") {
     throw invalid('payload.mode must be "multiply" or "add"');
   }
   const direct = hasDirectItemFields(payload);
+  const hierarchy = parseCategoryHierarchy(payload);
   const out: BoostPayload = { mode };
   if (direct) {
     if (payload.item_ids !== undefined) {
@@ -232,7 +273,14 @@ function parseBoost(payload: Record<string, unknown>): BoostPayload {
     if (payload.brands !== undefined) {
       out.brands = requireStringArray(payload.brands, "payload.brands", 0, 100);
     }
+    if (payload.shops !== undefined) {
+      out.shops = requireStringArray(payload.shops, "payload.shops", 0, 100);
+    }
     out.attr_match = parseAttrMatch(payload.attr_match, "payload.attr_match");
+    if (hierarchy.parent_category) {
+      out.parent_category = hierarchy.parent_category;
+      out.sub_categories = hierarchy.sub_categories;
+    }
     if (mode === "multiply") {
       const multiplier = Number(payload.multiplier);
       if (!(multiplier > 1.0 && multiplier <= 10.0)) {
@@ -246,12 +294,27 @@ function parseBoost(payload: Record<string, unknown>): BoostPayload {
     }
     return out;
   }
-  const scope = validateScope(payload.scope, ["items", "categories", "brands", "attr"]);
-  const values = requireStringArray(payload.values, "payload.values", 1, 100);
+  const scope = validateScope(payload.scope, ADJUSTMENT_SCOPES);
+  if (hierarchy.parent_category && scope !== "categories") {
+    throw invalid('payload.parent_category is only supported with scope "categories"');
+  }
   out.scope = scope as BoostPayload["scope"];
-  out.values = values;
+  if (payload.values !== undefined) {
+    out.values = requireStringArray(
+      payload.values,
+      "payload.values",
+      hierarchy.parent_category ? 0 : 1,
+      100,
+    );
+  } else if (!hierarchy.parent_category) {
+    throw invalid("payload.values requires at least 1 item(s)");
+  }
   if (scope === "attr") {
     out.attr_key = requireText(payload.attr_key, "payload.attr_key", 128);
+  }
+  if (hierarchy.parent_category) {
+    out.parent_category = hierarchy.parent_category;
+    out.sub_categories = hierarchy.sub_categories;
   }
   const weight = Number(payload.weight);
   if (mode === "multiply") {
@@ -274,6 +337,7 @@ function parseBury(payload: Record<string, unknown>): BuryPayload {
     throw invalid('payload.mode must be "multiply" or "demote_to_bottom"');
   }
   const direct = hasDirectItemFields(payload);
+  const hierarchy = parseCategoryHierarchy(payload);
   const out: BuryPayload = { mode };
   if (direct) {
     if (payload.item_ids !== undefined) {
@@ -285,7 +349,14 @@ function parseBury(payload: Record<string, unknown>): BuryPayload {
     if (payload.brands !== undefined) {
       out.brands = requireStringArray(payload.brands, "payload.brands", 0, 100);
     }
+    if (payload.shops !== undefined) {
+      out.shops = requireStringArray(payload.shops, "payload.shops", 0, 100);
+    }
     out.attr_match = parseAttrMatch(payload.attr_match, "payload.attr_match");
+    if (hierarchy.parent_category) {
+      out.parent_category = hierarchy.parent_category;
+      out.sub_categories = hierarchy.sub_categories;
+    }
     if (mode === "multiply") {
       const multiplier = Number(payload.multiplier);
       if (!(multiplier >= 0.01 && multiplier < 1.0)) {
@@ -295,12 +366,27 @@ function parseBury(payload: Record<string, unknown>): BuryPayload {
     }
     return out;
   }
-  const scope = validateScope(payload.scope, ["items", "categories", "brands", "attr"]);
-  const values = requireStringArray(payload.values, "payload.values", 1, 100);
+  const scope = validateScope(payload.scope, ADJUSTMENT_SCOPES);
+  if (hierarchy.parent_category && scope !== "categories") {
+    throw invalid('payload.parent_category is only supported with scope "categories"');
+  }
   out.scope = scope as BuryPayload["scope"];
-  out.values = values;
+  if (payload.values !== undefined) {
+    out.values = requireStringArray(
+      payload.values,
+      "payload.values",
+      hierarchy.parent_category ? 0 : 1,
+      100,
+    );
+  } else if (!hierarchy.parent_category) {
+    throw invalid("payload.values requires at least 1 item(s)");
+  }
   if (scope === "attr") {
     out.attr_key = requireText(payload.attr_key, "payload.attr_key", 128);
+  }
+  if (hierarchy.parent_category) {
+    out.parent_category = hierarchy.parent_category;
+    out.sub_categories = hierarchy.sub_categories;
   }
   if (mode === "multiply") {
     const weight = Number(payload.weight);

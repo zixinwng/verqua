@@ -599,17 +599,28 @@ const singleSerpItems = computed<SerpItemView[]>(() => {
 });
 
 function mapAppliedRules(rules: AppliedRuleInfo[] | undefined) {
-  return (rules ?? []).map((rule) => ({
-    rule_id: rule.rule_id,
-    type_label: ruleTypeLabel(rule.type),
-    summary: `${matchModeLabel(rule.match?.mode ?? "")} ${rule.match?.pattern || "*"}${
-      rule.group_name ? ` · ${rule.group_name}` : ""
-    }`,
-    ruleset_label:
-      rule.ruleset_slug && rule.ruleset_version
-        ? `${rule.ruleset_slug} · ${rule.ruleset_version}`
-        : undefined,
-  }));
+  return (rules ?? []).map((rule) => {
+    const matchSummary = `${matchModeLabel(rule.match?.mode ?? "")} ${rule.match?.pattern || "*"}`;
+    const payloadSummary =
+      rule.payload && typeof rule.payload === "object"
+        ? formatRulePayload(
+            { type: rule.type, payload: rule.payload },
+            (key, params) => t(key, params ?? {}),
+          )
+        : "";
+    const summaryParts = [matchSummary, rule.group_name ?? "", payloadSummary].filter(
+      (part) => Boolean(part) && part !== "—",
+    );
+    return {
+      rule_id: rule.rule_id,
+      type_label: ruleTypeLabel(rule.type),
+      summary: summaryParts.join(" · "),
+      ruleset_label:
+        rule.ruleset_slug && rule.ruleset_version
+          ? `${rule.ruleset_slug} · ${rule.ruleset_version}`
+          : undefined,
+    };
+  });
 }
 
 const singleSerpRules = computed(() => mapAppliedRules(previewResult.value?.applied_rules));

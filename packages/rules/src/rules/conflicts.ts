@@ -62,11 +62,22 @@ function adjustmentTargets(rule: ConflictRule): string[] {
   if (rule.type !== "boost" && rule.type !== "bury") return [];
   const payload = compiled(rule);
   const targets: string[] = [];
-  for (const key of ["item_ids", "categories", "brands"] as const) {
+  for (const key of ["item_ids", "categories", "brands", "shops"] as const) {
     const values = payload[key];
     if (!Array.isArray(values)) continue;
     for (const value of values) {
       if (typeof value === "string") targets.push(`${key}:${value}`);
+    }
+  }
+  const parentCategory =
+    typeof payload.parent_category === "string" ? payload.parent_category : "";
+  const subCategories = Array.isArray(payload.sub_categories)
+    ? payload.sub_categories.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  if (parentCategory) {
+    if (subCategories.length === 0) targets.push(`categories:${parentCategory}`);
+    for (const sub of subCategories) {
+      targets.push(`categories:${parentCategory}/${sub}`);
     }
   }
   const attrMatch = payload.attr_match;
