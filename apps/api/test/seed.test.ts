@@ -3,7 +3,9 @@ import { createApi, startNodeApi, type NodeApi } from "../src/index.js";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_ADMIN_PASSWORD,
+  DEMO_ANNOTATOR_EMAIL,
   DEMO_CONNECTOR_URL,
+  DEMO_OPS_EMAIL,
   DEMO_REVIEWER_EMAIL,
   DEMO_TENANT_SLUG,
   seedDemoData,
@@ -24,7 +26,7 @@ afterEach(async () => {
 });
 
 describe("demo seed", () => {
-  it("seeds the demo tenant, accounts and connector idempotently", async () => {
+  it("seeds the demo tenant, four accounts, projects, connectors and blocklists idempotently", async () => {
     const api = await createApi({
       sqlite: ":memory:",
       sessionSecret: TEST_SESSION_SECRET,
@@ -57,6 +59,8 @@ describe("demo seed", () => {
       );
       expect(users.map((row) => row.email)).toEqual([
         "admin@verqua.dev",
+        "annotator@verqua.dev",
+        "ops@verqua.dev",
         "reviewer@verqua.dev",
       ]);
 
@@ -67,7 +71,24 @@ describe("demo seed", () => {
       );
       expect(memberships).toEqual([
         { email: "admin@verqua.dev", role: "owner" },
+        { email: "annotator@verqua.dev", role: "viewer" },
+        { email: "ops@verqua.dev", role: "admin" },
         { email: "reviewer@verqua.dev", role: "editor" },
+      ]);
+
+      const projectMemberships = await api.db.all<{
+        email: string;
+        project_id: string;
+        role: string;
+      }>(
+        `SELECT u.email AS email, pm.project_id AS project_id, pm.role AS role
+         FROM project_memberships pm INNER JOIN users u ON u.id = pm.user_id
+         ORDER BY u.email ASC, pm.project_id ASC`,
+      );
+      expect(projectMemberships).toEqual([
+        { email: "annotator@verqua.dev", project_id: "proj_demo_main", role: "annotator" },
+        { email: "reviewer@verqua.dev", project_id: "proj_demo_main", role: "editor" },
+        { email: "reviewer@verqua.dev", project_id: "proj_demo_shop", role: "viewer" },
       ]);
 
       const connectors = await api.db.all<{
@@ -87,20 +108,37 @@ describe("demo seed", () => {
         slug: string;
         name: string;
         is_default: number | boolean;
-      }>("SELECT slug, name, is_default FROM projects ORDER BY is_default DESC, slug ASC");
+        staging_connector_id: string | null;
+      }>(
+        "SELECT slug, name, is_default, staging_connector_id FROM projects ORDER BY is_default DESC, slug ASC",
+      );
       expect(projects).toEqual([
-        { slug: "main-search", name: "主搜", is_default: 1 },
-        { slug: "shop-search", name: "商家搜索", is_default: 0 },
+        {
+          slug: "main-search",
+          name: "主搜",
+          is_default: 1,
+          staging_connector_id: "con_demo_staging",
+        },
+        {
+          slug: "shop-search",
+          name: "商家搜索",
+          is_default: 0,
+          staging_connector_id: "con_demo_staging",
+        },
       ]);
 
       const blocklists = await api.db.all<{
         project_id: string | null;
+        dimension: string;
         value: string;
-      }>("SELECT project_id, value FROM rule_blocklist_entries ORDER BY value ASC");
+      }>(
+        "SELECT project_id, dimension, value FROM rule_blocklist_entries ORDER BY dimension ASC, value ASC",
+      );
       expect(blocklists).toEqual([
-        { project_id: "proj_demo_main", value: "测试刷单" },
-        { project_id: null, value: "违禁词测试" },
-        { project_id: "proj_demo_shop", value: "违规店铺" },
+        { project_id: "proj_demo_main", dimension: "blocked_item", value: "sku_violation_001" },
+        { project_id: "proj_demo_main", dimension: "blocked_query", value: "测试刷单" },
+        { project_id: null, dimension: "blocked_query", value: "违禁测试词" },
+        { project_id: "proj_demo_shop", dimension: "blocked_shop", value: "shop_violation_test" },
       ]);
 
       const adminLogin = await login(api, DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD);
@@ -122,6 +160,23 @@ describe("demo seed", () => {
         role: "editor",
         user: { email: DEMO_REVIEWER_EMAIL },
       });
+
+      const annotatorLogin = await login(api, DEMO_ANNOTATOR_EMAIL, DEMO_ADMIN_PASSWORD);
+      expect(annotatorLogin.status).toBe(200);
+      expect(await annotatorLogin.json()).toMatchObject({
+        role: "viewer",
+        user: { email: DEMO_ANNOTATOR_EMAIL },
+      });
+
+      const opsLogin = await login(api, DEMO_OPS_EMAIL, DEMO_ADMIN_PASSWORD);
+      expect(opsLogin.status).toBe(200);
+      expect(await opsLogin.json()).toMatchObject({
+        role: "admin",
+        user: { email: DEMO_OPS_EMAIL },
+      });
+
+      // No fake LLM providers are seeded.
+      expect(await api.db.all("SELECT id FROM llm_providers")).toEqual([]);
     } finally {
       await api.close();
     }

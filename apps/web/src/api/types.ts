@@ -668,7 +668,13 @@ export interface CaseCluster {
   project_id?: string;
   title: string;
   status: "open" | "attributed" | "fixing" | "verified" | "closed";
-  signal_bucket: "zero_result" | "low_relevance" | "low_ctr" | "feedback" | "mixed";
+  signal_bucket:
+    | "zero_result"
+    | "low_relevance"
+    | "low_ctr"
+    | "feedback"
+    | "mixed"
+    | "policy_risk";
   root_cause_category:
     | "tokenization"
     | "synonym"
@@ -706,7 +712,13 @@ export interface CaseItem {
   query_hash: string;
   title: string | null;
   description: string | null;
-  source: "manual" | "queryjudge" | "online_signal" | "feedback" | "csv_import";
+  source:
+    | "manual"
+    | "queryjudge"
+    | "online_signal"
+    | "feedback"
+    | "gateway_zero_result"
+    | "csv_import";
   status: "new" | "triaged" | "attributed" | "fixing" | "verified" | "closed" | "reopened";
   severity: "low" | "medium" | "high" | "critical";
   signal_type: "zero_result" | "low_relevance" | "low_ctr" | "feedback" | "other";

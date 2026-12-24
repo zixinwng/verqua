@@ -39,7 +39,8 @@ keeping their domain boundaries explicit.
   CSS variables and component surfaces mapped onto `tokens.css`. Navigation is a top
   Nav for module switching plus a left Sidebar for module pages.
 - No legacy data migration. The baseline schema starts fresh at migration `0001_init`;
-  demo data is planned separately. Migration order is `platform -> telemetry -> eval ->
+  demo data is seeded idempotently by `apps/api/src/seed/*` from the `demo-v2`
+  catalog. Migration order is `platform -> telemetry -> eval ->
   cases -> rules -> experiments`; telemetry is platform data-plane infrastructure
   (like gateway) and is not controlled by `enabled_modules`.
 
@@ -381,7 +382,7 @@ keeping their domain boundaries explicit.
   volume and supports PostgreSQL via `VERQUA_PG_URL`), `web` (nginx serving the
   `pnpm --filter @verqua/web build` static bundle with SPA fallback and
   reverse proxy `/api` + `/v1` to `${API_UPSTREAM}`), and `demo-search`
-  (`demo-v1` HTTP engine on 7801).
+  (`demo-v2` 396-item catalog HTTP engine on 7801).
 - `docker-compose.yml` defines `api` (named volume `verqua-data` mounted at
   `/app/data`), `web` (`depends_on: api`, `API_UPSTREAM`), `gateway`
   (`depends_on: api`, env-driven demo adapter/RulePilot/TrafficLab/CaseLoop
@@ -655,13 +656,26 @@ cache that could leak across tenants.
   OpenAI-compatible providers (OpenAI, DeepSeek, Kimi/Moonshot, OpenCode,
   通义千问, 智谱 GLM, 硅基流动), including editable base URL and default model
   fields.
-- **Idempotent demo business data (Wave 6B)**: `apps/api/src/seed.ts` seeds
-  rich linked demo data across Eval, Cases, Rules and Experiments (projects,
-  completed rounds, LLM judgments and gate metrics; badcase clusters/attributions
-  and AI merge suggestion; ruleset/rules/active+draft releases/blocklist/AI
-  suggestion/autopilot run; layer/running A/B experiment/telemetry events/
-  guardrail alert). Each module checks for its own marker rows before inserting
-  so repeated startups never duplicate data.
+- **Deterministic 14-day demo data (`redesign-demo-data`)**: `apps/api/src/seed.ts`
+  is a thin entry over `apps/api/src/seed/{constants,prng,insert,platform,telemetry,eval,cases,rules,experiments}.ts`
+  using a fixed-seed Mulberry32 PRNG and anchor-relative UTC timeline (`T-13 ~ T-0`
+  daily + 48h hourly). All catalog references come from `@verqua/demo-search`
+  `demo-v2` (`getDemoCatalog()` / `DEMO_SKUS`): 396 items, 13 categories, structured
+  `shop_name`/`shop_type` and seven planted badcase families. The seed populates
+  four demo accounts (owner/editor/viewer+annotator/admin), project memberships,
+  gateway nodes, API tokens, disabled alert webhook + deliveries, three change
+  requests (pending/applied/rejected), 18 audit logs across 14 days, 28-query
+  daily metrics with T-6 improvement inflection, 10-query hourly metrics, ~1,900
+  raw funnel events, ingest keys/sources/sync runs, 24+6 eval queries, four
+  rounds (active round 8 unjudged/5 agreed/3 disagreements), 40+10 gold labels,
+  two calibrations, exam/QC/resample history, three gates, nine clusters across
+  all five lifecycle states (including `policy_risk` bucket and
+  `gateway_zero_result` source), 22 catalog-linked cases, 10+3 rules across all
+  seven rule types, aligned org/project blocklists, pending v2 ruleset + pipeline
+  approvals, dual pipelines (semantic-rerank / fast-lexical), Autopilot
+  suggestions/runs, four statistical experiments + shop draft with multi-day
+  events, critical guardrail alert and human-confirmed rollout conclusion. Each
+  module guards marker rows so repeated startups leave all table counts unchanged.
 - **Eval closed-loop UI (Wave 6C, updated for global project scope)**: The legacy `/eval/projects` list/CRUD page and backend `GET/POST /eval/projects`, `GET/PATCH /eval/projects/:id` endpoints have been removed. Search projects are managed exclusively in `/admin/projects` and selected via the global top-bar project switcher (`useProjectStore`). Top-level Eval navigation defaults to `/eval/rounds`; `/eval/settings` (last in the Eval sidebar) edits only the active project's grading/QC/fingerprint/symptom configuration via `GET/PATCH /eval/projects/:id/config`. `/eval/rounds` (`GET /eval/rounds?project_id=...`), `/eval/query-sets`, `/eval/calibration`, and `/eval/gates` (`GET /eval/gates?project_id=...`) all scope strictly to `activeProjectId` with no per-page project filters or selectors. `RoundCreateWizard` (`components/eval/RoundCreateWizard.vue`) creates rounds under `activeProjectId` (`POST /projects/:id/rounds`) and optionally triggers pre-annotation.
   Eval streamlined workflow (bilingual zh-CN/en-US console): `/eval/query-sets`
   and `RoundCreateWizard` Step 1 expose a Telemetry dialog backed by

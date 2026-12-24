@@ -27,7 +27,7 @@ pnpm dev:fullstack
 
 - **Web 控制台**：<http://127.0.0.1:5173>（Vite 开发服务器，代理 `/api` 与 `/v1` 到 API）
 - **API 服务**：<http://127.0.0.1:8790>（自动迁移 6 个包并幂等 seed `demo` 租户；默认使用仓库内持久化 SQLite `.local/verqua-dev.sqlite`）
-- **Demo 搜索引擎**：<http://127.0.0.1:7801>（内置 `demo-v1` 214 条目录与三类植入 Badcase）
+- **Demo 搜索引擎**：<http://127.0.0.1:7801>（内置 `demo-v2` 396 条目录、13 个类目与七类可复现植入 Badcase）
 
 终端会打印访问地址、演示账号、当前数据库路径与重置提示；按 `Ctrl+C` 会同时停止全部子进程。端口可通过环境变量覆盖：`WEB_PORT=5174`、`VERQUA_PORT=8791`、`DEMO_SEARCH_PORT=7811`。
 
@@ -47,8 +47,12 @@ VERQUA_RESET_DB=1 pnpm dev:fullstack
 
 | 账号 | 密码 | 租户角色 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `admin@verqua.dev` | `verqua123` | `owner` | 可访问「系统设置」下的连接器、模块开关、API Token、审批队列等管理员页面 |
-| `reviewer@verqua.dev` | `verqua123` | `editor` | 可访问业务模块与「发布与审批」，但不能进入 `/admin/*` 管理页面 |
+| `admin@verqua.dev` | `verqua123` | `owner` | 可访问「系统设置」下的连接器、模块开关、API Token、审批队列等管理员页面（主搜 / 商家搜隐式 `project_admin`） |
+| `reviewer@verqua.dev` | `verqua123` | `editor` | 可访问业务模块与「发布与审批」，不能进入 `/admin/*`；主搜 `editor`、商家搜 `viewer` |
+| `annotator@verqua.dev` | `verqua123` | `viewer` | 主搜显式 `annotator`，登录后默认落地 `/eval/tasks` 体验人工标注与资格门禁 |
+| `ops@verqua.dev` | `verqua123` | `admin` | 多管理员审批与审计演示账号，可访问管理员页面并处理生产变更审批 |
+
+演示数据以当前时间为锚点铺开最近 14 天（`T-13 ~ T-0`）与最近 48 小时：`demo-v2` 商品目录（`packages/demo-search`，396 条、13 个类目、官方旗舰店/第三方店/违规测试店元数据与七类 Badcase）是所有评测样本、Badcase 快照、规则目标、实验事件和遥测 `item_id` 的唯一事实源；Seed 覆盖 4 个实验（正向显著运行中 / 零结果护栏告警 / 已结题 rollout / 已暂停）与 1 个商家搜草稿实验、3 条遥测拉数源同步记录、待双人审批的 `rp-main-search-main-v2` 与 `pl-semantic-rerank-v2`、待管理员处理的生产变更审批、校准/考试/金标/网关/Token/Webhook/审计等多日数据。为保留「未配置 LLM 时启发式兜底」体验，默认不预置任何带假密钥的 LLM Provider；如需真实 LLM 请在 `/admin/llm` 填写 API Key。
 
 - **规则集 / 管线发布审批（`/rules/releases`）**：要求审批人与提交人不是同一账号。自我审批会返回 `409 dual_approval_required`。体验方式：在浏览器 A 用 `admin@verqua.dev` 登录，在管线详情或「发布与审批」中提交版本审批；再打开一个无痕窗口/另一浏览器，用 `reviewer@verqua.dev` 登录并批准该版本（或反过来由 reviewer 提交、admin 审批）。
 - **生产变更审批（`/admin/approvals`）**：仅 `owner` / `admin`（或对应项目管理员）可批准、拒绝或执行；AI、自动化、API Token 与系统身份不能审批，单名人工管理员确认即可。批准后可点击「执行」应用变更（执行端幂等）。`reviewer@verqua.dev`（`editor`）无法访问该页面。
@@ -182,7 +186,7 @@ await telemetry.flush(); // 页面隐藏时可调用 telemetry.flushOnHide()
 | `gateway`（默认） | 运行 `node apps/gateway/dist/cli.js`，非 root `node` 用户，兼容既有网关环境变量；不指定 `--target` 的 `docker build .` 仍产出网关镜像 | 8787 |
 | `api` | 运行 `node apps/api/dist/node.js`，绑定 `VERQUA_HOST=0.0.0.0`，默认 `VERQUA_SQLITE_PATH=/app/data/verqua.sqlite` 并声明 `/app/data` 卷（自动迁移 + Demo Seed）；设置 `VERQUA_PG_URL` 切换 PostgreSQL | 8790 |
 | `web` | 基于 `pnpm --filter @verqua/web build` 静态产物 + Nginx：SPA history 回退，反代 `/api` 与 `/v1` 到 `${API_UPSTREAM}` | 80 |
-| `demo-search` | 可选演示检索引擎 `demo-v1`（Compose `demo` profile） | 7801 |
+| `demo-search` | 可选演示检索引擎 `demo-v2`（Compose `demo` profile） | 7801 |
 
 ### 一键 Compose 启动
 

@@ -298,6 +298,8 @@ async function main() {
       "Demo accounts (tenant: demo, password: verqua123):",
       "  admin       : admin@verqua.dev (owner，可进入系统设置与审批队列)",
       "  reviewer    : reviewer@verqua.dev (editor，可在发布与审批中审批他人提交的发布)",
+      "  annotator   : annotator@verqua.dev (viewer / 主搜 annotator，登录自动进入 /eval/tasks)",
+      "  ops         : ops@verqua.dev (admin，多管理员审批与审计演示)",
       "  双人审批体验：一个浏览器用 admin 提交规则/管线发布，另一个浏览器或无痕窗口用 reviewer 登录审批。",
       "",
       "Press Ctrl+C to stop all services.",

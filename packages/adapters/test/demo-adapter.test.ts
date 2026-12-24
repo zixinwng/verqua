@@ -35,7 +35,7 @@ describe("demo adapter", () => {
 
     await expect(adapter.healthCheck!()).resolves.toMatchObject({
       healthy: true,
-      details: { mode: "in-process", catalog_version: "demo-v1" },
+      details: { mode: "in-process", catalog_version: "demo-v2" },
     });
   });
 

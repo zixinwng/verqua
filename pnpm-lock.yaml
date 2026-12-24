@@ -26,6 +26,9 @@ importers:
       '@verqua/cases':
         specifier: workspace:*
         version: link:../../packages/cases
+      '@verqua/demo-search':
+        specifier: workspace:*
+        version: link:../../packages/demo-search
       '@verqua/eval':
         specifier: workspace:*
         version: link:../../packages/eval

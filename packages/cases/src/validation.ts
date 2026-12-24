@@ -110,7 +110,7 @@ export function validateIngestItem(
 
   const sourceRaw = raw.source ?? batchSource ?? "manual";
   if (typeof sourceRaw !== "string" || !VALID_SOURCES.has(sourceRaw)) {
-    issues.push("source must be one of manual|queryjudge|online_signal|feedback|csv_import");
+    issues.push("source must be one of manual|queryjudge|online_signal|feedback|gateway_zero_result|csv_import");
   }
 
   const signalRaw = raw.signal_type ?? "low_relevance";
@@ -219,7 +219,7 @@ export function validateIngestBatch(raw: unknown): IngestBatchInput {
   let source: CaseSource | undefined;
   if (raw.source !== undefined && raw.source !== null) {
     if (typeof raw.source !== "string" || !VALID_SOURCES.has(raw.source)) {
-      issues.push("source must be one of manual|queryjudge|online_signal|feedback|csv_import");
+      issues.push("source must be one of manual|queryjudge|online_signal|feedback|gateway_zero_result|csv_import");
     } else {
       source = raw.source as CaseSource;
     }
