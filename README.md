@@ -127,6 +127,9 @@ await telemetry.flush(); // 页面隐藏时可调用 telemetry.flushOnHide()
 | `VERQUA_API_URL` | `http://127.0.0.1:8790` | Web Vite 开发代理目标；CLI/MCP 也接受 `VERQUA_BASE_URL` |
 | `DEMO_SEARCH_PORT` | `7801` | `demo-search` 监听端口 |
 | `WEB_PORT` | `5173` | `pnpm dev:fullstack` 的 Vite 端口 |
+| `VERQUA_API_PORT` | `8790` | Compose 暴露的 API 主机端口 |
+| `VERQUA_WEB_PORT` | `8080` | Compose 暴露的 Web 控制台主机端口 |
+| `API_UPSTREAM` | `http://api:8790` | Compose Web 容器 Nginx 反代目标 |
 | `GATEWAY_CONFIG` / `GATEWAY_CONFIG_FILE` | — | 网关 Node 入口 YAML 配置路径（模板见 `examples/`） |
 | `GATEWAY_PORT` / `PORT`、`GATEWAY_HOST` | `8787`、`0.0.0.0` | 网关监听端口与地址 |
 | `GATEWAY_INTERNAL_TOKEN` | — | 网关内部接口令牌（必填） |
@@ -135,28 +138,56 @@ await telemetry.flush(); // 页面隐藏时可调用 telemetry.flushOnHide()
 | `CASELOOP_BASE_URL` / `CASELOOP_INGEST_TOKEN` | — | 零结果 Badcase 回流地址/令牌 |
 | `GATEWAY_CONFIG_JSON` / `GATEWAY_CONFIG_YAML` | — | Cloudflare Workers 运行的网关配置 |
 
-## Docker 部署
+## Docker 自托管部署
 
-根目录 `Dockerfile` 使用多阶段构建（`node:22-alpine` + `corepack` + `pnpm build`），默认镜像运行网关数据面 `node apps/gateway/dist/cli.js`，暴露 `8787`，以非 root 的 `node` 用户运行：
+根目录提供多 target `Dockerfile`、`docker-compose.yml`、`docker/nginx/default.conf.template` 与 `.env.example`，可在没有本地 Node 环境的服务器上拉起 API、Web 控制台与网关：
+
+| Dockerfile target | 说明 | 端口 |
+| :--- | :--- | :--- |
+| `gateway`（默认） | 运行 `node apps/gateway/dist/cli.js`，非 root `node` 用户，兼容既有网关环境变量；不指定 `--target` 的 `docker build .` 仍产出网关镜像 | 8787 |
+| `api` | 运行 `node apps/api/dist/node.js`，绑定 `VERQUA_HOST=0.0.0.0`，默认 `VERQUA_SQLITE_PATH=/app/data/verqua.sqlite` 并声明 `/app/data` 卷（自动迁移 + Demo Seed）；设置 `VERQUA_PG_URL` 切换 PostgreSQL | 8790 |
+| `web` | 基于 `pnpm --filter @verqua/web build` 静态产物 + Nginx：SPA history 回退，反代 `/api` 与 `/v1` 到 `${API_UPSTREAM}` | 80 |
+| `demo-search` | 可选演示检索引擎 `demo-v1`（Compose `demo` profile） | 7801 |
+
+### 一键 Compose 启动
 
 ```bash
-docker build -t verqua-gateway .
-
-docker run --rm -p 8787:8787 \
-  -e GATEWAY_CONFIG=/app/examples/full-stack.yaml \
-  -e GATEWAY_INTERNAL_TOKEN=change-me \
-  -e RULEPILOT_BASE_URL=http://host.docker.internal:8790 \
-  -e RULEPILOT_DELIVERY_TOKEN=... \
-  -e TRAFFICLAB_BASE_URL=http://host.docker.internal:8790 \
-  -e TRAFFICLAB_TOKEN=... \
-  -e CASELOOP_BASE_URL=http://host.docker.internal:8790 \
-  -e CASELOOP_INGEST_TOKEN=... \
-  verqua-gateway
+cp .env.example .env
+# 生产环境务必替换 .env 中的 VERQUA_SESSION_SECRET、VERQUA_ENCRYPTION_KEY、GATEWAY_INTERNAL_TOKEN
+docker compose up -d --build
 ```
 
-- Linux 上请将 `host.docker.internal` 替换为宿主机可达 IP 或容器服务名；`examples/ruleset-only.yaml`、`examples/trafficlab-only.yaml` 可按需只启用部分集成。
-- 生产环境请显式提供 `VERQUA_SESSION_SECRET`、`VERQUA_ENCRYPTION_KEY` 等密钥，不要使用开发默认值。
-- 该镜像默认不启动 API 与 Web 前端。如需容器化整套控制台，可在同一构建镜像基础上追加 `pnpm --filter @verqua/web build`，用 `node apps/api/dist/node.js` 启动 API，并用 Nginx/静态服务器托管 `apps/web/dist`（将 `/api`、`/v1` 反向代理到 API），数据库指向外部 PostgreSQL。
+- Web 控制台：<http://127.0.0.1:8080>（`VERQUA_WEB_PORT` 可覆盖）；API：<http://127.0.0.1:8790>（`VERQUA_API_PORT`）；网关：<http://127.0.0.1:8787>（`GATEWAY_PORT`）。
+- API 数据持久化在命名卷 `verqua-data`（容器内 `/app/data`），`docker compose down` 不会清除数据；确需清空时执行 `docker compose down -v`。
+- 启用内置 demo 搜索：`docker compose --profile demo up -d --build`。`demo-search` 暴露 7801，网关默认 `SEARCH_ADAPTER=demo` 且 `DEMO_SEARCH_URL=http://demo-search:7801`。接入真实引擎时设置 `SEARCH_ADAPTER=rest_json` / `elasticsearch` / `opensearch` 及 `SEARCH_BASE_URL`、`SEARCH_INDEX` 等网关环境变量。
+- 使用 PostgreSQL：在 `.env` 设置 `VERQUA_PG_URL=postgres://user:pass@host:5432/verqua`（优先于 SQLite），随后 `docker compose up -d api`。默认 SQLite 文件路径由 `VERQUA_SQLITE_PATH` 控制并位于持久化卷内。
+- 网关访问控制面 API 需带 `delivery:read`、`experiments:read`、`experiments:write`、`cases:ingest` 权限的 API Token。首次启动后可在控制台「系统设置 → API Token」或 `POST /api/platform/api-tokens` 创建，将同一个 Token 填入 `.env` 的 `RULEPILOT_DELIVERY_TOKEN`、`TRAFFICLAB_TOKEN`、`CASELOOP_INGEST_TOKEN`，再执行 `docker compose restart gateway`（未配置前网关仍启动并 fail-open）。
+- 单独构建各 target：
+
+  ```bash
+  docker build -t verqua-gateway .                          # 默认 target=gateway
+  docker build --target api -t verqua-api .
+  docker build --target web -t verqua-web .
+  docker build --target demo-search -t verqua-demo-search .
+  ```
+
+- 仅以环境变量运行默认网关镜像（Linux 上请将 `host.docker.internal` 替换为宿主机可达地址或 Compose 服务名）：
+
+  ```bash
+  docker run --rm -p 8787:8787 \
+    -e GATEWAY_INTERNAL_TOKEN=change-me \
+    -e SEARCH_ADAPTER=demo -e DEMO_SEARCH_URL=http://host.docker.internal:7801 \
+    -e RULEPILOT_BASE_URL=http://host.docker.internal:8790 \
+    -e RULEPILOT_DELIVERY_TOKEN=... \
+    -e TRAFFICLAB_BASE_URL=http://host.docker.internal:8790 \
+    -e TRAFFICLAB_TOKEN=... \
+    -e CASELOOP_BASE_URL=http://host.docker.internal:8790 \
+    -e CASELOOP_INGEST_TOKEN=... \
+    verqua-gateway
+  ```
+
+- 静态校验（无需 Docker daemon）：`pnpm check:selfhost` 会解析 `docker-compose.yml` 与 `.env.example`，校验 Dockerfile 各 target/`COPY --from` 引用、Compose 服务/构建 target/命名卷/`demo` profile/环境变量以及 Nginx 反代模板；真实 `docker build` / `docker compose config` 仍需在安装 Docker 的环境执行。
+- `examples/ruleset-only.yaml`、`examples/trafficlab-only.yaml` 可按需只启用部分集成；生产环境请显式提供 `VERQUA_SESSION_SECRET`、`VERQUA_ENCRYPTION_KEY` 等密钥，不要使用开发默认值。
 
 ## 更多验证命令
 
@@ -164,6 +195,7 @@ docker run --rm -p 8787:8787 \
 pnpm test                                   # 全 workspace 单元/集成测试
 pnpm typecheck                              # 全包类型检查
 pnpm --filter @verqua/web build             # 构建 Web 控制台静态产物
+pnpm check:selfhost                         # 校验 Dockerfile/Compose/.env.example/Nginx 自托管资产
 pnpm test:e2e                               # demo-search + gateway smoke
 pnpm test:e2e:fullstack                     # demo-search + API + gateway 真实 HTTP 闭环
 ```

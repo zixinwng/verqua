@@ -1703,6 +1703,16 @@ export const experimentsApi = {
       method: "POST",
     });
   },
+  pauseExperiment(id: string) {
+    return apiRequest<Experiment>(`/api/experiments/experiments/${seg(id)}/pause`, {
+      method: "POST",
+    });
+  },
+  resumeExperiment(id: string) {
+    return apiRequest<Experiment>(`/api/experiments/experiments/${seg(id)}/resume`, {
+      method: "POST",
+    });
+  },
   getAssignmentConfig(query: { layer_id: string; capabilities?: string }) {
     return apiRequest<AssignmentConfigEnvelope>("/api/experiments/assignment/config", {
       query,

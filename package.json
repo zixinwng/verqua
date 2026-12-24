@@ -17,7 +17,8 @@
     "test:e2e": "pnpm build && node scripts/e2e-smoke.mjs",
     "test:e2e:fullstack": "pnpm build && node scripts/e2e-fullstack.mjs",
     "demo": "node scripts/demo.mjs",
-    "dev:fullstack": "node scripts/dev-fullstack.mjs"
+    "dev:fullstack": "node scripts/dev-fullstack.mjs",
+    "check:selfhost": "node scripts/validate-selfhost.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

@@ -242,6 +242,28 @@ keeping their domain boundaries explicit.
   children on SIGINT/SIGTERM. Specs: `web-console/telemetry-and-autopilot`
   and `web-console/admin-forms-and-onboarding`.
 
+### Self-hosted deployment (Docker / Compose)
+
+- Multi-target `Dockerfile`: default/final `gateway` stage (non-root `node`
+  user, port 8787, unchanged gateway env contract), `api` (runs
+  `node apps/api/dist/node.js`, binds `VERQUA_HOST=0.0.0.0` on 8790, defaults
+  `VERQUA_SQLITE_PATH=/app/data/verqua.sqlite` with a writable `/app/data`
+  volume and supports PostgreSQL via `VERQUA_PG_URL`), `web` (nginx serving the
+  `pnpm --filter @verqua/web build` static bundle with SPA fallback and
+  reverse proxy `/api` + `/v1` to `${API_UPSTREAM}`), and `demo-search`
+  (`demo-v1` HTTP engine on 7801).
+- `docker-compose.yml` defines `api` (named volume `verqua-data` mounted at
+  `/app/data`), `web` (`depends_on: api`, `API_UPSTREAM`), `gateway`
+  (`depends_on: api`, env-driven demo adapter/RulePilot/TrafficLab/CaseLoop
+  wiring), and `demo-search` under `profiles: ["demo"]`; `.env.example`
+  documents port mappings, secrets, SQLite/PostgreSQL settings, gateway
+  tokens and token scopes. `pnpm check:selfhost`
+  (`scripts/validate-selfhost.mjs`) statically validates Dockerfile
+  stages/`COPY --from` refs, Compose services/targets/named volume/profiles/
+  environment references, `.env.example` coverage and the nginx template
+  without a Docker daemon; real `docker build` / `docker compose config`
+  require Docker.
+
 ### Agent ecosystem (MCP / CLI)
 
 - `packages/mcp` exposes the closed-loop tool surface over stdio JSON-RPC
@@ -562,21 +584,44 @@ cache that could leak across tenants.
     enforcing non-empty variants, unique keys and exactly one control,
     with optional per-variant `ruleset_version`.
   - `/experiments/:id` (`meta.module = "experiments"`) shows header status
-    badge, start and refresh actions; report KPIs via `MetricTile` and a
-    variant comparison table from `GET /experiments/:id/report` (impressions,
-    clicks, CTR, conversions, conversion rate, `guardrail_zero_result`
-    state) plus `suggested_conclusion` summary; guardrail alerts from
+    badge, start, refresh, `暂停实验` (confirmed via `ElMessageBox` warning that
+    assignment stops) for running experiments and `恢复实验` for paused
+    experiments; report KPIs via `MetricTile`, a variant comparison table
+    from `GET /experiments/:id/report` (impressions, clicks, CTR, conversions,
+    conversion rate, `guardrail_zero_result` state, treatment-relative
+    CTR/CVR lift `+/-x.xx%`, p-value and significance badges
+    `显著正向/显著负向/不显著/样本不足`, control shown as 基准) plus
+    `suggested_conclusion` summary; the report tab renders a dependency-free
+    inline SVG `daily_series` trend chart (CTR/CVR/zero-result metric toggle,
+    distinct control/treatment lines and legend, empty state); guardrail alerts from
     `GET /experiments/:id/alerts` (`alert_type`, `severity`, `variant_key`,
     `message`, `suggested_conclusion`); an `AiInsightCard` conclusion
     interpreter calling `POST /ai/interpret` with deterministic report flags
     (`guardrail_breached`, `srm_breached`, `underpowered`) and an "Adopt
     Recommendation" action that prefills the human-confirmed conclusion
-    dialog; `POST /experiments/:id/conclusions` requires `reason`, sends
-    `human_confirmed: true`, optional `evidence` JSON and `cluster_ids`
-    (embedded in `evidence.cluster_ids` and top-level) so Cases transitions
+    dialog; the conclusion dialog replaces comma-separated ids with a
+    project-scoped problem-cluster multi-select (`GET /cases/clusters`, title
+    + ID, failure tolerated), optional structured `关键指标` and `结论备注`
+    inputs, and a default-collapsed advanced raw evidence JSON section;
+    `POST /experiments/:id/conclusions` requires `reason`, sends
+    `human_confirmed: true`, optional `evidence` (merged with `key_metrics`,
+    `note` and `cluster_ids`) and top-level `cluster_ids` so Cases transitions
     linked clusters; and a button sending experiment/guardrail/query context
     to `/eval/rounds` to open `RoundCreateWizard` with prefilled queries and
     verification round name.
+  - Experiment lifecycle and report backend (`packages/experiments`):
+    `POST /experiments/:id/pause` and `POST /experiments/:id/resume` enforce
+    `running ↔ paused` (`409 invalid_state_transition` otherwise), preserve
+    `started_at`, append audit logs (`experiment.paused` /
+    `experiment.resumed`) and publish `experiments.experiment.paused` /
+    `experiments.experiment.resumed` events with `projectId`; paused
+    experiments are excluded from `GET /assignment/config` and gateway local
+    assignment. Metric reports add `significance` (`control`,
+    `significant_positive`, `significant_negative`, `not_significant`,
+    `insufficient_sample` with a 20-exposure-per-arm minimum and null
+    `z`/`p_value` when insufficient) and UTC `daily_series`
+    (`date` + per-variant exposures/clicks/conversions/zero_results/ctr/cvr/
+    zero_result_rate, excluding `policy_blocked` zero results).
   - `/experiments/guardrails` renders `alert_type` correctly alongside
     experiment name links to `/experiments/:id`, severity badge,
     `variant_key`, `message` and `suggested_conclusion`.

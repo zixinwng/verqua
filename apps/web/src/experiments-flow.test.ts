@@ -555,6 +555,16 @@ describe("Wave 6E experiments closed-loop flow", () => {
         reportCalls += 1;
         return { body: reportFixture };
       }
+      if (url.startsWith("/api/cases/clusters") && method === "GET") {
+        return {
+          body: {
+            items: [
+              { cluster_id: "clu-1", title: "降噪场景缺失" },
+              { cluster_id: "clu-2", title: "排序偏差" },
+            ],
+          },
+        };
+      }
       if (url === "/api/experiments/experiments/exp-1/alerts" && method === "GET") {
         alertCalls += 1;
         return { body: { items: alertFixtures } };
@@ -652,7 +662,21 @@ describe("Wave 6E experiments closed-loop flow", () => {
 
     await setField(wrapper, "conclusion-reason", "确认回滚，护栏触发");
     await setField(wrapper, "conclusion-evidence", "{\"note\":\"线上验证\"}");
-    await setField(wrapper, "conclusion-cluster-ids", "clu-1, clu-2");
+    const clusterSelect = wrapper.find('[data-test="conclusion-cluster-ids"]');
+    expect(clusterSelect.exists()).toBe(true);
+    const clusterRoot = clusterSelect.element as HTMLElement;
+    for (const label of ["降噪场景缺失", "排序偏差"]) {
+      const trigger = clusterRoot.querySelector(".el-select__wrapper") ?? clusterRoot;
+      (trigger as HTMLElement).click();
+      await flushPromises();
+      const options = Array.from(
+        document.body.querySelectorAll(".el-select-dropdown__item"),
+      ) as HTMLElement[];
+      const option = options.find((item) => item.textContent?.includes(label));
+      expect(option, `cluster option ${label}`).toBeTruthy();
+      option!.click();
+      await flushPromises();
+    }
     await click(wrapper, "conclusion-submit");
     await flushPromises();
 

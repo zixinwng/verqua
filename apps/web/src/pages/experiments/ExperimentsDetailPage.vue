@@ -1,17 +1,32 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElMessage, ElTable, ElTableColumn } from "element-plus";
+import {
+  ElButton,
+  ElDialog,
+  ElMessage,
+  ElMessageBox,
+  ElOption,
+  ElSelect,
+  ElTable,
+  ElTableColumn,
+} from "element-plus";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import {
+  casesApi,
   experimentsApi,
+  type CaseCluster,
   type Experiment,
   type ExperimentAlert,
   type ExperimentConclusion,
   type ExperimentConclusionDecision,
   type ExperimentInterpretation,
+  type ExperimentMetricVariantStat,
   type ExperimentReport,
+  type ExperimentSignificance,
 } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
+import { useTenantStore } from "../../stores/tenant";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -29,6 +44,8 @@ import {
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const projectStore = useProjectStore();
+const tenantStore = useTenantStore();
 
 const experimentId = computed(() => String(route.params.id ?? ""));
 const DECISIONS: readonly ExperimentConclusionDecision[] = [
@@ -38,6 +55,20 @@ const DECISIONS: readonly ExperimentConclusionDecision[] = [
   "investigate",
   "investigate_relevance",
 ];
+const SIGNIFICANCES: readonly ExperimentSignificance[] = [
+  "control",
+  "significant_positive",
+  "significant_negative",
+  "not_significant",
+  "insufficient_sample",
+];
+const MIN_SAMPLE_PER_ARM = 20;
+const TREND_METRICS: ReadonlyArray<{ key: TrendMetric; labelKey: string }> = [
+  { key: "ctr", labelKey: "experiments.detail.trendMetricCtr" },
+  { key: "cvr", labelKey: "experiments.detail.trendMetricCvr" },
+  { key: "zero_result_rate", labelKey: "experiments.detail.trendMetricZero" },
+];
+type TrendMetric = "ctr" | "cvr" | "zero_result_rate";
 
 const experiment = ref<Experiment | null>(null);
 const report = ref<ExperimentReport | null>(null);
@@ -48,16 +79,24 @@ const reportError = ref("");
 const alertsError = ref("");
 
 const starting = ref(false);
+const pausing = ref(false);
+const resuming = ref(false);
 const interpreting = ref(false);
 const interpretError = ref("");
 const interpretation = ref<ExperimentInterpretation | null>(null);
+const trendMetric = ref<TrendMetric>("ctr");
 
 const conclusionVisible = ref(false);
 const conclusionDecision = ref<ExperimentConclusionDecision>("rollout");
 const conclusionVariant = ref("");
 const conclusionReason = ref("");
 const conclusionEvidence = ref("");
-const conclusionClusterIds = ref("");
+const conclusionKeyMetrics = ref("");
+const conclusionNote = ref("");
+const conclusionClusterIds = ref<string[]>([]);
+const clusterOptions = ref<CaseCluster[]>([]);
+const clusterOptionsLoading = ref(false);
+const clusterOptionsError = ref("");
 const conclusionError = ref("");
 const concluding = ref(false);
 const lastConclusion = ref<ExperimentConclusion | null>(null);
@@ -71,8 +110,14 @@ interface VariantComparisonRow {
   exposures: number;
   clicks: number;
   ctr_rate: number;
+  ctr_relative_lift: number | null;
+  ctr_p_value: number | null;
+  ctr_significance: ExperimentSignificance;
   conversions: number;
   conversion_rate: number;
+  cvr_relative_lift: number | null;
+  cvr_p_value: number | null;
+  cvr_significance: ExperimentSignificance;
   zero_result_rate: number | null;
   zero_breached: boolean;
   first_click_mrr: number;
@@ -143,6 +188,79 @@ function formatCount(value: unknown): string {
   return String(number);
 }
 
+function resolveSignificance(
+  stat: ExperimentMetricVariantStat | undefined,
+  isControl: boolean,
+): ExperimentSignificance {
+  if (isControl) return "control";
+  if (stat?.significance && SIGNIFICANCES.includes(stat.significance)) {
+    return stat.significance;
+  }
+  if (
+    !stat ||
+    stat.exposures < MIN_SAMPLE_PER_ARM ||
+    stat.p_value === null ||
+    stat.p_value === undefined
+  ) {
+    return "insufficient_sample";
+  }
+  const significant = stat.significant || stat.p_value < 0.05;
+  if (significant && stat.direction === "up") return "significant_positive";
+  if (significant && stat.direction === "down") return "significant_negative";
+  return "not_significant";
+}
+
+function metricRelativeLift(
+  stat: ExperimentMetricVariantStat | undefined,
+  isControl: boolean,
+): number | null {
+  if (!stat) return null;
+  if (isControl) return 0;
+  if (typeof stat.relative_lift === "number" && Number.isFinite(stat.relative_lift)) {
+    return stat.relative_lift;
+  }
+  if (typeof stat.control_rate === "number" && stat.control_rate > 0) {
+    return (stat.rate - stat.control_rate) / stat.control_rate;
+  }
+  return null;
+}
+
+function formatLift(value: number | null, isControl: boolean): string {
+  if (isControl) return t("experiments.detail.liftBaseline");
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  const pct = value * 100;
+  const rounded = Math.abs(pct) < 0.005 ? 0 : pct;
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}%`;
+}
+
+function liftClass(value: number | null): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value === 0) {
+    return "";
+  }
+  return value > 0
+    ? "experiment-lift-cell__value--up"
+    : "experiment-lift-cell__value--down";
+}
+
+function formatPValue(value: number | null): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (value < 0.0001) return "< 0.0001";
+  return value.toFixed(4);
+}
+
+function significanceLabel(value: ExperimentSignificance | undefined): string {
+  if (!value || !SIGNIFICANCES.includes(value)) return "—";
+  return t(`experiments.detail.significance.${value}`);
+}
+
+function significanceTone(value: ExperimentSignificance): StatusTone {
+  if (value === "significant_positive") return "success";
+  if (value === "significant_negative") return "danger";
+  if (value === "insufficient_sample") return "warning";
+  if (value === "control") return "info";
+  return "neutral";
+}
+
 const variantRows = computed<VariantComparisonRow[]>(() => {
   const current = report.value;
   if (!current) return [];
@@ -160,8 +278,14 @@ const variantRows = computed<VariantComparisonRow[]>(() => {
       exposures: ctr?.exposures ?? cvr?.exposures ?? zero?.exposures ?? 0,
       clicks: ctr?.clicks ?? ctr?.count ?? 0,
       ctr_rate: ctr?.rate ?? 0,
+      ctr_relative_lift: metricRelativeLift(ctr, variant.is_control),
+      ctr_p_value: ctr?.p_value ?? null,
+      ctr_significance: resolveSignificance(ctr, variant.is_control),
       conversions: cvr?.conversions ?? cvr?.count ?? 0,
       conversion_rate: cvr?.rate ?? 0,
+      cvr_relative_lift: metricRelativeLift(cvr, variant.is_control),
+      cvr_p_value: cvr?.p_value ?? null,
+      cvr_significance: resolveSignificance(cvr, variant.is_control),
       zero_result_rate: zero?.rate ?? null,
       zero_breached: Boolean(zero?.breached),
       first_click_mrr: variant.first_click_mrr ?? 0,
@@ -169,6 +293,73 @@ const variantRows = computed<VariantComparisonRow[]>(() => {
       p95_latency_ms: variant.p95_latency_ms ?? null,
     };
   });
+});
+
+const dailySeries = computed(() => report.value?.daily_series ?? []);
+const TREND_WIDTH = 640;
+const TREND_HEIGHT = 220;
+const TREND_PADDING = { left: 48, right: 16, top: 16, bottom: 32 };
+
+interface TrendLinePoint {
+  x: number;
+  y: number;
+  value: number;
+  date: string;
+}
+
+interface TrendLine {
+  key: string;
+  isControl: boolean;
+  points: TrendLinePoint[];
+}
+
+const trendChart = computed(() => {
+  const series = dailySeries.value;
+  const dates = series.map((point) => point.date);
+  const firstVariants = series[0]?.variants ?? [];
+  const variantMeta =
+    firstVariants.length > 0
+      ? firstVariants.map((entry) => ({
+          key: entry.variant_key,
+          isControl: entry.is_control,
+        }))
+      : (report.value?.variants ?? []).map((entry) => ({
+          key: entry.variant_key,
+          isControl: entry.is_control,
+        }));
+  const values = series.flatMap((point) =>
+    point.variants.map((entry) => Number(entry[trendMetric.value]) || 0),
+  );
+  const rawMax = Math.max(0, ...values);
+  const max = rawMax > 0 ? rawMax * 1.1 : 1;
+  const plotWidth = TREND_WIDTH - TREND_PADDING.left - TREND_PADDING.right;
+  const plotHeight = TREND_HEIGHT - TREND_PADDING.top - TREND_PADDING.bottom;
+  const xFor = (index: number) =>
+    dates.length <= 1
+      ? TREND_PADDING.left + plotWidth / 2
+      : TREND_PADDING.left + (plotWidth * index) / (dates.length - 1);
+  const yFor = (value: number) =>
+    TREND_PADDING.top +
+    plotHeight -
+    plotHeight * Math.max(0, Math.min(1, value / max));
+  const lines: TrendLine[] = variantMeta.map((meta) => ({
+    ...meta,
+    points: series.map((point, index) => {
+      const entry = point.variants.find((item) => item.variant_key === meta.key);
+      const value = Number(entry?.[trendMetric.value] ?? 0) || 0;
+      return { x: xFor(index), y: yFor(value), value, date: point.date };
+    }),
+  }));
+  const xLabels = dates.map((date, index) => ({ date, x: xFor(index) }));
+  return {
+    dates,
+    lines,
+    xLabels,
+    max,
+    width: TREND_WIDTH,
+    height: TREND_HEIGHT,
+    pad: TREND_PADDING,
+  };
 });
 
 const overallMrr = computed(() => {
@@ -371,6 +562,67 @@ async function startExperiment() {
   }
 }
 
+async function pauseExperiment() {
+  const current = experiment.value;
+  if (!current) return;
+  try {
+    await ElMessageBox.confirm(
+      t("experiments.detail.pauseConfirmMessage", { name: current.name }),
+      t("experiments.detail.pauseConfirmTitle"),
+      {
+        confirmButtonText: t("common.confirm"),
+        cancelButtonText: t("common.cancel"),
+        type: "warning",
+      },
+    );
+  } catch {
+    return;
+  }
+  pausing.value = true;
+  try {
+    experiment.value = await experimentsApi.pauseExperiment(experimentId.value);
+    ElMessage.success(t("experiments.detail.pauseDone"));
+  } catch {
+    ElMessage.error(t("experiments.detail.pauseFailed"));
+  } finally {
+    pausing.value = false;
+  }
+}
+
+async function resumeExperiment() {
+  resuming.value = true;
+  try {
+    experiment.value = await experimentsApi.resumeExperiment(experimentId.value);
+    ElMessage.success(t("experiments.detail.resumeDone"));
+  } catch {
+    ElMessage.error(t("experiments.detail.resumeFailed"));
+  } finally {
+    resuming.value = false;
+  }
+}
+
+async function loadProjectClusters() {
+  clusterOptionsError.value = "";
+  if (!tenantStore.isModuleEnabled("cases")) {
+    clusterOptions.value = [];
+    clusterOptionsError.value = t("experiments.detail.clusterLoadFailed");
+    return;
+  }
+  clusterOptionsLoading.value = true;
+  try {
+    const projectId = projectStore.activeProjectId || undefined;
+    clusterOptions.value = await casesApi.listClusters({
+      ...(projectId ? { project_id: projectId } : {}),
+      limit: 100,
+    });
+  } catch {
+    clusterOptions.value = [];
+    clusterOptionsError.value = t("experiments.detail.clusterLoadFailed");
+  } finally {
+    clusterOptionsLoading.value = false;
+  }
+}
+
 function openConclusionDialog(prefill?: {
   decision?: ExperimentConclusionDecision;
   variantKey?: string;
@@ -382,9 +634,13 @@ function openConclusionDialog(prefill?: {
     prefill?.variantKey ?? report.value?.suggested_conclusion.variant_key ?? "";
   conclusionReason.value = prefill?.reason ?? "";
   conclusionEvidence.value = "";
-  conclusionClusterIds.value = "";
+  conclusionKeyMetrics.value = "";
+  conclusionNote.value = "";
+  conclusionClusterIds.value = [];
+  clusterOptions.value = [];
   conclusionError.value = "";
   conclusionVisible.value = true;
+  void loadProjectClusters();
 }
 
 function adoptRecommendation() {
@@ -415,7 +671,7 @@ async function submitConclusion() {
     conclusionError.value = t("experiments.detail.reasonRequired");
     return;
   }
-  let evidence: Record<string, unknown> = {};
+  const evidence: Record<string, unknown> = {};
   const evidenceText = conclusionEvidence.value.trim();
   if (evidenceText) {
     try {
@@ -423,16 +679,19 @@ async function submitConclusion() {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         throw new Error("invalid");
       }
-      evidence = { ...(parsed as Record<string, unknown>) };
+      Object.assign(evidence, parsed as Record<string, unknown>);
     } catch {
       conclusionError.value = t("experiments.detail.evidenceInvalid");
       return;
     }
   }
+  const keyMetrics = conclusionKeyMetrics.value.trim();
+  if (keyMetrics) evidence.key_metrics = keyMetrics;
+  const note = conclusionNote.value.trim();
+  if (note) evidence.note = note;
   const clusterIds = Array.from(
     new Set(
       conclusionClusterIds.value
-        .split(/[\s,]+/u)
         .map((entry) => entry.trim())
         .filter(Boolean),
     ),
@@ -520,6 +779,26 @@ onMounted(loadAll);
           @click="startExperiment"
         >
           {{ starting ? t("experiments.detail.starting") : t("experiments.detail.startAction") }}
+        </AppButton>
+        <AppButton
+          v-if="experiment?.status === 'running'"
+          variant="secondary"
+          size="sm"
+          :loading="pausing"
+          test-id="experiment-pause"
+          @click="pauseExperiment"
+        >
+          {{ pausing ? t("experiments.detail.pausing") : t("experiments.detail.pauseAction") }}
+        </AppButton>
+        <AppButton
+          v-if="experiment?.status === 'paused'"
+          variant="primary"
+          size="sm"
+          :loading="resuming"
+          test-id="experiment-resume"
+          @click="resumeExperiment"
+        >
+          {{ resuming ? t("experiments.detail.resuming") : t("experiments.detail.resumeAction") }}
         </AppButton>
         <AppButton
           variant="secondary"
@@ -714,11 +993,65 @@ onMounted(loadAll);
               <ElTableColumn :label="t('experiments.detail.colCtr')" width="110">
                 <template #default="{ row }">{{ formatPercent(row.ctr_rate) }}</template>
               </ElTableColumn>
+              <ElTableColumn :label="t('experiments.detail.colCtrLift')" min-width="190">
+                <template #default="{ row }">
+                  <div
+                    class="experiment-lift-cell"
+                    :data-test="`experiment-ctr-lift-${row.variant_key}`"
+                  >
+                    <template v-if="row.is_control">
+                      <span class="sl-field__hint">{{ t("experiments.detail.liftBaseline") }}</span>
+                    </template>
+                    <template v-else>
+                      <span
+                        class="experiment-lift-cell__value"
+                        :class="liftClass(row.ctr_relative_lift)"
+                      >
+                        {{ formatLift(row.ctr_relative_lift, row.is_control) }}
+                      </span>
+                      <StatusBadge
+                        :label="significanceLabel(row.ctr_significance)"
+                        :tone="significanceTone(row.ctr_significance)"
+                      />
+                      <span class="sl-field__hint">
+                        {{ t("experiments.detail.pValueLabel", { value: formatPValue(row.ctr_p_value) }) }}
+                      </span>
+                    </template>
+                  </div>
+                </template>
+              </ElTableColumn>
               <ElTableColumn :label="t('experiments.detail.colConversions')" width="100">
                 <template #default="{ row }">{{ formatCount(row.conversions) }}</template>
               </ElTableColumn>
               <ElTableColumn :label="t('experiments.detail.colCvr')" width="110">
                 <template #default="{ row }">{{ formatPercent(row.conversion_rate) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('experiments.detail.colCvrLift')" min-width="190">
+                <template #default="{ row }">
+                  <div
+                    class="experiment-lift-cell"
+                    :data-test="`experiment-cvr-lift-${row.variant_key}`"
+                  >
+                    <template v-if="row.is_control">
+                      <span class="sl-field__hint">{{ t("experiments.detail.liftBaseline") }}</span>
+                    </template>
+                    <template v-else>
+                      <span
+                        class="experiment-lift-cell__value"
+                        :class="liftClass(row.cvr_relative_lift)"
+                      >
+                        {{ formatLift(row.cvr_relative_lift, row.is_control) }}
+                      </span>
+                      <StatusBadge
+                        :label="significanceLabel(row.cvr_significance)"
+                        :tone="significanceTone(row.cvr_significance)"
+                      />
+                      <span class="sl-field__hint">
+                        {{ t("experiments.detail.pValueLabel", { value: formatPValue(row.cvr_p_value) }) }}
+                      </span>
+                    </template>
+                  </div>
+                </template>
               </ElTableColumn>
               <ElTableColumn :label="t('p2.experimentDetail.colMrr')" width="110">
                 <template #default="{ row }">{{ Number(row.first_click_mrr).toFixed(3) }}</template>
@@ -737,6 +1070,129 @@ onMounted(loadAll);
                 </template>
               </ElTableColumn>
             </ElTable>
+          </section>
+
+          <section class="sl-card sl-stack" data-test="experiment-daily-trend">
+            <div class="experiment-trend__head">
+              <h3 class="sl-card__title">{{ t("experiments.detail.trendTitle") }}</h3>
+              <div class="sl-toolbar">
+                <AppButton
+                  v-for="metric in TREND_METRICS"
+                  :key="metric.key"
+                  :variant="trendMetric === metric.key ? 'primary' : 'secondary'"
+                  size="sm"
+                  :test-id="`experiment-trend-metric-${metric.key}`"
+                  @click="trendMetric = metric.key"
+                >
+                  {{ t(metric.labelKey) }}
+                </AppButton>
+              </div>
+            </div>
+            <p v-if="dailySeries.length === 0" class="sl-field__hint" data-test="experiment-trend-empty">
+              {{ t("experiments.detail.trendEmpty") }}
+            </p>
+            <template v-else>
+              <div class="experiment-trend__legend" data-test="experiment-trend-legend">
+                <span
+                  v-for="line in trendChart.lines"
+                  :key="line.key"
+                  class="experiment-trend__legend-item"
+                >
+                  <span
+                    class="experiment-trend__swatch"
+                    :class="
+                      line.isControl
+                        ? 'experiment-trend__swatch--control'
+                        : 'experiment-trend__swatch--treatment'
+                    "
+                  />
+                  <span>
+                    {{ line.key }} ·
+                    {{
+                      line.isControl
+                        ? t("experiments.detail.trendLegendControl")
+                        : t("experiments.detail.trendLegendTreatment")
+                    }}
+                  </span>
+                </span>
+              </div>
+              <svg
+                class="experiment-trend__svg"
+                :viewBox="`0 0 ${trendChart.width} ${trendChart.height}`"
+                role="img"
+                :aria-label="t('experiments.detail.trendAriaLabel')"
+                data-test="experiment-trend-svg"
+              >
+                <line
+                  class="experiment-trend__axis"
+                  :x1="trendChart.pad.left"
+                  :y1="trendChart.pad.top"
+                  :x2="trendChart.pad.left"
+                  :y2="trendChart.height - trendChart.pad.bottom"
+                />
+                <line
+                  class="experiment-trend__axis"
+                  :x1="trendChart.pad.left"
+                  :y1="trendChart.height - trendChart.pad.bottom"
+                  :x2="trendChart.width - trendChart.pad.right"
+                  :y2="trendChart.height - trendChart.pad.bottom"
+                />
+                <text
+                  class="experiment-trend__axis-label"
+                  :x="trendChart.pad.left - 8"
+                  :y="trendChart.pad.top + 4"
+                  text-anchor="end"
+                >
+                  {{ formatPercent(trendChart.max) }}
+                </text>
+                <text
+                  class="experiment-trend__axis-label"
+                  :x="trendChart.pad.left - 8"
+                  :y="trendChart.height - trendChart.pad.bottom + 4"
+                  text-anchor="end"
+                >
+                  0%
+                </text>
+                <g
+                  v-for="line in trendChart.lines"
+                  :key="line.key"
+                  :data-test="`experiment-trend-line-${line.key}`"
+                >
+                  <polyline
+                    fill="none"
+                    stroke-width="2"
+                    :class="
+                      line.isControl
+                        ? 'experiment-trend__stroke--control'
+                        : 'experiment-trend__stroke--treatment'
+                    "
+                    :points="line.points.map((point) => `${point.x},${point.y}`).join(' ')"
+                  />
+                  <circle
+                    v-for="point in line.points"
+                    :key="`${line.key}-${point.date}`"
+                    r="3"
+                    :cx="point.x"
+                    :cy="point.y"
+                    :class="
+                      line.isControl
+                        ? 'experiment-trend__dot--control'
+                        : 'experiment-trend__dot--treatment'
+                    "
+                  />
+                </g>
+                <text
+                  v-for="label in trendChart.xLabels"
+                  :key="label.date"
+                  class="experiment-trend__axis-label"
+                  :x="label.x"
+                  :y="trendChart.height - 10"
+                  text-anchor="middle"
+                >
+                  {{ label.date.slice(5) }}
+                </text>
+              </svg>
+            </template>
           </section>
 
           <section class="sl-card sl-stack" data-test="experiment-segment-section">
@@ -939,23 +1395,68 @@ onMounted(loadAll);
           />
         </label>
         <label class="sl-field">
-          <span class="sl-field__label">{{ t("experiments.detail.evidenceLabel") }}</span>
-          <textarea
-            v-model="conclusionEvidence"
-            class="sl-textarea"
-            :placeholder="t('experiments.detail.evidencePlaceholder')"
-            data-test="conclusion-evidence"
+          <span class="sl-field__label">{{ t("experiments.detail.clusterIdsLabel") }}</span>
+          <ElSelect
+            v-model="conclusionClusterIds"
+            multiple
+            filterable
+            clearable
+            :loading="clusterOptionsLoading"
+            :placeholder="t('experiments.detail.clusterIdsPlaceholder')"
+            class="experiment-cluster-select"
+            data-test="conclusion-cluster-ids"
+          >
+            <ElOption
+              v-for="cluster in clusterOptions"
+              :key="cluster.cluster_id"
+              :label="`${cluster.title} (${cluster.cluster_id})`"
+              :value="cluster.cluster_id"
+            />
+          </ElSelect>
+          <span v-if="clusterOptionsLoading" class="sl-field__hint">
+            {{ t("experiments.detail.clusterLoading") }}
+          </span>
+          <span
+            v-else-if="clusterOptionsError"
+            class="sl-field__hint"
+            data-test="conclusion-cluster-error"
+          >
+            {{ clusterOptionsError }}
+          </span>
+          <span v-else-if="clusterOptions.length === 0" class="sl-field__hint">
+            {{ t("experiments.detail.clusterEmpty") }}
+          </span>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.detail.keyMetricsLabel") }}</span>
+          <input
+            v-model="conclusionKeyMetrics"
+            class="sl-input"
+            :placeholder="t('experiments.detail.keyMetricsPlaceholder')"
+            data-test="conclusion-key-metrics"
           />
         </label>
         <label class="sl-field">
-          <span class="sl-field__label">{{ t("experiments.detail.clusterIdsLabel") }}</span>
-          <input
-            v-model="conclusionClusterIds"
-            class="sl-input"
-            :placeholder="t('experiments.detail.clusterIdsPlaceholder')"
-            data-test="conclusion-cluster-ids"
+          <span class="sl-field__label">{{ t("experiments.detail.conclusionNoteLabel") }}</span>
+          <textarea
+            v-model="conclusionNote"
+            class="sl-textarea"
+            :placeholder="t('experiments.detail.conclusionNotePlaceholder')"
+            data-test="conclusion-note"
           />
         </label>
+        <details class="experiment-conclusion-advanced" data-test="conclusion-advanced">
+          <summary>{{ t("experiments.detail.advancedEvidenceSummary") }}</summary>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.evidenceLabel") }}</span>
+            <textarea
+              v-model="conclusionEvidence"
+              class="sl-textarea"
+              :placeholder="t('experiments.detail.evidencePlaceholder')"
+              data-test="conclusion-evidence"
+            />
+          </label>
+        </details>
         <p class="sl-field__hint">{{ t("experiments.detail.humanConfirmHint") }}</p>
         <p v-if="conclusionError" class="sl-form-error" role="alert" data-test="conclusion-error">
           {{ conclusionError }}
@@ -979,3 +1480,116 @@ onMounted(loadAll);
     </ElDialog>
   </div>
 </template>
+
+<style scoped>
+.experiment-lift-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.experiment-lift-cell__value {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.experiment-lift-cell__value--up {
+  color: var(--success-on-tint);
+}
+
+.experiment-lift-cell__value--down {
+  color: var(--danger-on-tint);
+}
+
+.experiment-trend__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.experiment-trend__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.experiment-trend__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.experiment-trend__swatch {
+  display: inline-block;
+  width: 24px;
+  border-top: 2px solid var(--viz-blue);
+}
+
+.experiment-trend__swatch--control {
+  border-top-style: dashed;
+  border-top-color: var(--text-muted);
+}
+
+.experiment-trend__swatch--treatment {
+  border-top-color: var(--viz-blue);
+}
+
+.experiment-trend__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.experiment-trend__axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.experiment-trend__axis-label {
+  fill: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.experiment-trend__stroke--control {
+  stroke: var(--text-muted);
+  stroke-dasharray: 6 4;
+}
+
+.experiment-trend__stroke--treatment {
+  stroke: var(--viz-blue);
+}
+
+.experiment-trend__dot--control {
+  fill: var(--text-muted);
+}
+
+.experiment-trend__dot--treatment {
+  fill: var(--viz-blue);
+}
+
+.experiment-cluster-select {
+  width: 100%;
+}
+
+.experiment-conclusion-advanced {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.experiment-conclusion-advanced summary {
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.experiment-conclusion-advanced .sl-field {
+  margin-top: 12px;
+}
+</style>

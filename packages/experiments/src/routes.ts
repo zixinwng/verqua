@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import {
+  appendAudit,
   requireAuth,
   requireModule,
   requireScope,
@@ -17,8 +18,10 @@ import {
   getExperiment,
   listExperiments,
   listLayers,
+  pauseExperiment,
   resolveAssignment,
   resolveServerAssignment,
+  resumeExperiment,
   updateExperimentStatus,
   type CreateExperimentInput,
   type ExperimentStatus,
@@ -252,6 +255,92 @@ export function createExperimentRoutes(
         "running",
         deps.now ? deps.now() : new Date(),
       );
+      return c.json(detail);
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.post("/experiments/:id/pause", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    const now = deps.now ? deps.now() : new Date();
+    const nowIso = now.toISOString();
+    const experimentId = c.req.param("id");
+    try {
+      const detail = await pauseExperiment(deps.db, tenant.id, experimentId, now);
+      const actorId = actor.userId ?? actor.id;
+      await appendAudit(deps.db, {
+        tenantId: tenant.id,
+        actorId,
+        actorType: actor.type,
+        action: "experiment.paused",
+        resourceType: "experiment",
+        resourceId: detail.id,
+        detail: { from: "running", to: "paused", project_id: detail.project_id },
+        now,
+      });
+      if (deps.bus) {
+        await deps.bus.publish({
+          type: "experiments.experiment.paused",
+          tenantId: tenant.id,
+          projectId: detail.project_id,
+          source: "experiments",
+          occurredAt: nowIso,
+          payload: {
+            experiment_id: detail.id,
+            experiment_name: detail.name,
+            project_id: detail.project_id,
+            status: detail.status,
+            previous_status: "running",
+            actor_id: actorId,
+            occurred_at: nowIso,
+          },
+        });
+      }
+      return c.json(detail);
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.post("/experiments/:id/resume", async (c) => {
+    const tenant = c.get("tenant");
+    const actor = c.get("auth");
+    const now = deps.now ? deps.now() : new Date();
+    const nowIso = now.toISOString();
+    const experimentId = c.req.param("id");
+    try {
+      const detail = await resumeExperiment(deps.db, tenant.id, experimentId, now);
+      const actorId = actor.userId ?? actor.id;
+      await appendAudit(deps.db, {
+        tenantId: tenant.id,
+        actorId,
+        actorType: actor.type,
+        action: "experiment.resumed",
+        resourceType: "experiment",
+        resourceId: detail.id,
+        detail: { from: "paused", to: "running", project_id: detail.project_id },
+        now,
+      });
+      if (deps.bus) {
+        await deps.bus.publish({
+          type: "experiments.experiment.resumed",
+          tenantId: tenant.id,
+          projectId: detail.project_id,
+          source: "experiments",
+          occurredAt: nowIso,
+          payload: {
+            experiment_id: detail.id,
+            experiment_name: detail.name,
+            project_id: detail.project_id,
+            status: detail.status,
+            previous_status: "paused",
+            actor_id: actorId,
+            occurred_at: nowIso,
+          },
+        });
+      }
       return c.json(detail);
     } catch (error) {
       return handleError(c, error);
