@@ -23,6 +23,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime } from "../../utils/format";
+import { LLM_PROVIDER_PRESETS } from "./llmProviderPresets";
 
 const { t } = useI18n();
 const LLM_KINDS: LlmProvider["kind"][] = ["openai_compatible", "workers_ai"];
@@ -32,6 +33,7 @@ const dialogVisible = ref(false);
 const editingId = ref<string | null>(null);
 const saving = ref(false);
 const formError = ref("");
+const presetId = ref("");
 const form = reactive({
   name: "",
   kind: "openai_compatible" as LlmProvider["kind"],
@@ -51,8 +53,21 @@ function kindLabel(kind: LlmProvider["kind"]): string {
     : t("admin.llm.kindOpenai");
 }
 
+function applyPreset(value: unknown) {
+  const id = typeof value === "string" ? value : "";
+  presetId.value = id;
+  const preset = LLM_PROVIDER_PRESETS.find((item) => item.id === id);
+  if (!preset) return;
+  form.name = t(preset.nameKey);
+  form.kind = preset.kind;
+  form.base_url = preset.baseUrl;
+  form.model = preset.model;
+  formError.value = "";
+}
+
 function openCreate() {
   editingId.value = null;
+  presetId.value = "";
   form.name = "";
   form.kind = "openai_compatible";
   form.model = "";
@@ -66,6 +81,7 @@ function openCreate() {
 function openEdit(value: unknown) {
   const item = value as LlmProvider;
   editingId.value = item.id;
+  presetId.value = "";
   form.name = item.name;
   form.kind = item.kind;
   form.model = item.model;
@@ -239,6 +255,26 @@ onMounted(state.run);
       data-test="llm-dialog"
     >
       <ElForm label-position="top">
+        <ElFormItem v-if="!editingId" :label="t('admin.llm.formPreset')">
+          <div class="sl-stack" style="gap: 4px; width: 100%">
+            <ElSelect
+              v-model="presetId"
+              clearable
+              style="width: 100%"
+              :placeholder="t('admin.llm.formPresetPlaceholder')"
+              data-test="llm-form-preset"
+              @change="applyPreset"
+            >
+              <ElOption
+                v-for="preset in LLM_PROVIDER_PRESETS"
+                :key="preset.id"
+                :label="t(preset.labelKey)"
+                :value="preset.id"
+              />
+            </ElSelect>
+            <span class="sl-field__hint">{{ t("admin.llm.formPresetHint") }}</span>
+          </div>
+        </ElFormItem>
         <ElFormItem :label="t('admin.llm.formName')">
           <ElInput
             v-model="form.name"

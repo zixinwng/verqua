@@ -446,7 +446,10 @@ cache that could leak across tenants.
   tenant settings/module switches and the production change approval queue
   (`/admin/approvals`, owner/admin only; pending/resolved filters, diff/payload
   detail, approve/reject with note and apply approved requests), combined with
-  `ui-kit` page/state components and centralized `zh-CN` copy.
+  `ui-kit` page/state components and centralized `zh-CN` copy. The LLM provider
+  create dialog offers built-in quick-fill presets for common
+  OpenAI-compatible providers (OpenAI, DeepSeek, Kimi/Moonshot, 通义千问,
+  智谱 GLM, 硅基流动), including editable base URL and default model fields.
 - **Idempotent demo business data (Wave 6B)**: `apps/api/src/seed.ts` seeds
   rich linked demo data across Eval, Cases, Rules and Experiments (projects,
   completed rounds, LLM judgments and gate metrics; badcase clusters/attributions
