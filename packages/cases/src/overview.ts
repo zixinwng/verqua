@@ -218,6 +218,10 @@ async function loadQueryMetrics(
   return out;
 }
 
+function isValidSeverity(value: unknown): value is OverviewSeverity {
+  return value === "low" || value === "medium" || value === "high" || value === "critical";
+}
+
 function severityOfMembers(cases: CaseItemRow[]): OverviewSeverity {
   if (cases.length === 0) return "medium";
   let best: OverviewSeverity = "low";
@@ -369,7 +373,10 @@ export async function getCasesOverview(
       pv,
       pvSource: metrics.known ? "live" : "stored",
       caseCount: members.length > 0 ? members.length : Number(row.case_count ?? 0),
-      severity: severityOfMembers(members),
+      severity:
+        row.severity_source === "human" && isValidSeverity(row.severity)
+          ? (row.severity as OverviewSeverity)
+          : severityOfMembers(members),
     };
   });
 

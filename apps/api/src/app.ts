@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { CasesService, createCasesRoutes } from "@verqua/cases";
-import { createEvalRoutes } from "@verqua/eval";
+import { CasesError, CasesService, createCasesRoutes } from "@verqua/cases";
+import { createEvalRoutes, createRound } from "@verqua/eval";
 import { ExperimentError, createExperimentRoutes } from "@verqua/experiments";
 import {
   ChangeRequestService,
@@ -165,6 +165,96 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       ...(deps.now ? { now: deps.now } : {}),
     }),
     metricsReader: telemetryService.createMetricsReader(),
+    verificationLinks: {
+      async resolveLinks(input) {
+        const result: {
+          ruleset_name?: string;
+          ruleset_slug?: string;
+          ruleset_status?: string;
+          experiment_name?: string;
+          experiment_status?: string;
+        } = {};
+        if (input.rulesetVersion) {
+          const release = await deps.db.get<{
+            status: string;
+            ruleset_name: string | null;
+            ruleset_slug: string | null;
+          }>(
+            `SELECT rr.status, rs.name AS ruleset_name, rs.slug AS ruleset_slug
+             FROM rule_releases rr
+             LEFT JOIN rule_sets rs ON rs.id = rr.ruleset_id AND rs.tenant_id = rr.tenant_id
+             WHERE rr.tenant_id = ? AND rr.project_id = ? AND rr.ruleset_version = ?`,
+            [input.tenantId, input.projectId, input.rulesetVersion],
+          );
+          if (release) {
+            result.ruleset_status = release.status;
+            if (release.ruleset_name) result.ruleset_name = release.ruleset_name;
+            if (release.ruleset_slug) result.ruleset_slug = release.ruleset_slug;
+          }
+        }
+        if (input.experimentId) {
+          const experiment = await deps.db.get<{ name: string; status: string }>(
+            "SELECT name, status FROM exp_experiments WHERE id = ? AND tenant_id = ? AND project_id = ?",
+            [input.experimentId, input.tenantId, input.projectId],
+          );
+          if (experiment) {
+            result.experiment_name = experiment.name;
+            result.experiment_status = experiment.status;
+          }
+        }
+        return Object.keys(result).length > 0 ? result : null;
+      },
+    },
+    evalRounds: {
+      async createRound(input) {
+        const tenantRow = await deps.db.get<{ enabled_modules: string }>(
+          "SELECT enabled_modules FROM tenants WHERE id = ?",
+          [input.tenantId],
+        );
+        let modules: string[] = [];
+        try {
+          const parsed = tenantRow ? (JSON.parse(tenantRow.enabled_modules) as unknown) : [];
+          modules = Array.isArray(parsed)
+            ? parsed.filter((value): value is string => typeof value === "string")
+            : [];
+        } catch {
+          modules = [];
+        }
+        if (!modules.includes("eval")) {
+          throw new CasesError(403, "module_disabled", "Eval module is disabled for this tenant");
+        }
+        const detail = await createRound(
+          deps.db,
+          input.tenantId,
+          input.projectId,
+          {
+            name: input.name,
+            mode: "human",
+            source_mode: "manual",
+            queries: input.queries.map((query) => ({
+              query: query.query,
+              ...(query.category !== undefined ? { category: query.category } : {}),
+              ...(query.daily_pv !== undefined && query.daily_pv !== null
+                ? { daily_pv: query.daily_pv }
+                : {}),
+              ...(query.items && query.items.length > 0
+                ? {
+                    items: query.items.map((item) => ({
+                      item_id: item.item_id,
+                      title: item.title,
+                      ...(item.category !== undefined ? { category: item.category } : {}),
+                      ...(item.price !== undefined ? { price: item.price } : {}),
+                      rank: item.rank,
+                    })),
+                  }
+                : {}),
+            })),
+          },
+          { adapterResolver },
+        );
+        return { round_id: detail.round.id, query_count: detail.queries.length };
+      },
+    },
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });

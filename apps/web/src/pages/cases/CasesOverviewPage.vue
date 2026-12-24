@@ -17,11 +17,13 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatTime } from "../../utils/format";
+import CasesTelemetryScanDialog from "./CasesTelemetryScanDialog.vue";
 
 const { t } = useI18n();
 const projectStore = useProjectStore();
 const WINDOW_DAYS = [7, 14, 30] as const;
 const days = ref(7);
+const scanVisible = ref(false);
 
 const state = useAsyncData(
   () =>
@@ -49,6 +51,10 @@ onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
   void state.run();
 });
+
+async function onScanCompleted() {
+  await state.run();
+}
 
 const overview = computed<CasesOverviewResult | null>(() => {
   const value = state.data.value;
@@ -182,6 +188,9 @@ function stageLink(status: string) {
               </option>
             </select>
           </label>
+          <ElButton data-test="cases-scan-open" @click="scanVisible = true">
+            {{ t("cases.governance.scan.action") }}
+          </ElButton>
           <ElButton
             :loading="state.loading.value"
             data-test="overview-refresh"
@@ -474,6 +483,12 @@ function stageLink(status: string) {
         </section>
       </template>
     </template>
+
+    <CasesTelemetryScanDialog
+      v-model="scanVisible"
+      :project-id="projectStore.activeProjectId || undefined"
+      @completed="onScanCompleted"
+    />
   </div>
 </template>
 

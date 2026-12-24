@@ -234,6 +234,8 @@ export interface QueryMetricsBucket {
   ctr: number;
   cvr: number;
   zero_result_rate: number;
+  rewrite_count?: number;
+  rewrite_rate?: number;
   source: string;
   updated_at: string;
 }

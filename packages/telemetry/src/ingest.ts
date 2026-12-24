@@ -19,6 +19,7 @@ interface RollupIncrements {
   zeroResultCount: number;
   clicks: number;
   conversions: number;
+  rewriteCount: number;
 }
 
 function bucketStarts(occurredAt: string): { hour: string; day: string } {
@@ -28,18 +29,29 @@ function bucketStarts(occurredAt: string): { hour: string; day: string } {
   };
 }
 
+function isRewrittenSearch(event: TelemetryEventV1): boolean {
+  if (event.event_name !== "search") return false;
+  const props = event.props;
+  if (!props) return false;
+  if (props.rewritten === true) return true;
+  const count = props.rewrite_count;
+  return typeof count === "number" && Number.isFinite(count) && count > 0;
+}
+
 function incrementsFor(event: TelemetryEventV1, factor: number): RollupIncrements {
   const increments: RollupIncrements = {
     pv: 0,
     zeroResultCount: 0,
     clicks: 0,
     conversions: 0,
+    rewriteCount: 0,
   };
   if (factor <= 0) return increments;
   switch (event.event_name) {
     case "search":
       increments.pv = factor;
       if (event.result_count === 0) increments.zeroResultCount = factor;
+      if (isRewrittenSearch(event)) increments.rewriteCount = factor;
       break;
     case "zero_result":
       increments.zeroResultCount = factor;
@@ -73,14 +85,15 @@ async function upsertRollup(
   await tx.run(
     `INSERT INTO ${input.table}
        (id, tenant_id, project_id, env, query_hash, query, bucket_start, source,
-        pv, zero_result_count, clicks, conversions, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'embedded', ?, ?, ?, ?, ?)
+        pv, zero_result_count, clicks, conversions, rewrite_count, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'embedded', ?, ?, ?, ?, ?, ?)
      ON CONFLICT (tenant_id, project_id, env, query_hash, bucket_start, source)
      DO UPDATE SET
        pv = pv + excluded.pv,
        zero_result_count = zero_result_count + excluded.zero_result_count,
        clicks = clicks + excluded.clicks,
        conversions = conversions + excluded.conversions,
+       rewrite_count = rewrite_count + excluded.rewrite_count,
        query = COALESCE(excluded.query, query),
        updated_at = excluded.updated_at`,
     [
@@ -95,6 +108,7 @@ async function upsertRollup(
       input.increments.zeroResultCount,
       input.increments.clicks,
       input.increments.conversions,
+      input.increments.rewriteCount,
       input.updatedAt,
     ],
   );
@@ -213,7 +227,8 @@ export async function ingestTelemetryEvents(
         (increments.pv > 0 ||
           increments.zeroResultCount > 0 ||
           increments.clicks > 0 ||
-          increments.conversions > 0)
+          increments.conversions > 0 ||
+          increments.rewriteCount > 0)
       ) {
         const buckets = bucketStarts(occurredAt);
         await upsertRollup(tx, {

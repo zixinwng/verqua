@@ -1,6 +1,7 @@
 export const CORE_DOMAIN_EVENTS = [
   "eval.round.completed",
   "cases.cluster.handoff",
+  "cases.routing.ticket_created",
   "rules.gate.requested",
   "eval.gate.completed",
   "rules.ruleset.published",

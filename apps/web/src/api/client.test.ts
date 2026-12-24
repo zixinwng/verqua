@@ -384,4 +384,147 @@ describe("apiRequest", () => {
       "/api/cases/clusters?status=open&attention=true",
     ]);
   });
-});
+
+  it("calls cases governance filtering, batch, merge suggestion, routing and verification APIs", async () => {
+    setStoredToken("cases-token");
+    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url, method, body });
+      let payload: unknown = { items: [] };
+      if (url.startsWith("/api/cases/cases?")) {
+        payload = { items: [], total: 12, limit: 5, offset: 5 };
+      } else if (url.startsWith("/api/cases/clusters?") && !url.includes("merge-suggestions")) {
+        payload = {
+          items: [],
+          total: 3,
+          limit: 10,
+          offset: 0,
+          queue_counts: { all: 3, pending_attribution: 1, merge_suggestion: 1, handoff_sent: 0, to_verify: 1 },
+        };
+      } else if (url.startsWith("/api/cases/clusters/merge-suggestions?")) {
+        payload = { items: [], total: 0 };
+      } else if (url.includes("/merge-suggestions/refresh")) {
+        payload = { generated: 1, items: [], total: 0, project_id: "proj-1" };
+      } else if (url.endsWith("/confirm") && url.includes("merge-suggestions")) {
+        payload = { suggestion_id: "msg_1", status: "accepted" };
+      } else if (url.endsWith("/ignore") && url.includes("merge-suggestions")) {
+        payload = { suggestion_id: "msg_2", status: "ignored" };
+      } else if (url.endsWith("/attribution/confirm")) {
+        payload = { cluster_id: "clu-1", changed_fields: [], override: false };
+      } else if (url.endsWith("/routing")) {
+        payload = { routing: { track: "model", ready: true }, tickets: [] };
+      } else if (url.endsWith("/tickets") && method === "GET") {
+        payload = { items: [] };
+      } else if (url.endsWith("/tickets") && method === "POST") {
+        payload = { ticket: { id: "tkt_1" }, routing: {}, webhook: { scheduled: 0 } };
+      } else if (url.includes("/api/cases/tickets/")) {
+        payload = { ticket: { id: "tkt_1", status: "resolved" } };
+      } else if (url.endsWith("/query-set")) {
+        payload = { query_set_id: "qset_1", name: "samples", item_count: 2 };
+      } else if (url.includes("/exports/samples")) {
+        payload = { filename: "samples.jsonl", format: "jsonl", content: "{}", row_count: 1 };
+      } else if (url.includes("/exports/brief")) {
+        payload = { filename: "brief.md", format: "markdown", content: "# brief" };
+      } else if (url.includes("/verification?") || url.endsWith("/verification")) {
+        payload = { metrics: { known: false }, trend: [] };
+      } else if (url.endsWith("/verification/serp")) {
+        payload = { query: "耳机", query_hash: "h1", env: "primary", sampled_at: "2026-12-24T00:00:00.000Z", result_count: 1, snapshot_items: [] };
+      } else if (url.endsWith("/confirm-closure")) {
+        payload = { cluster: { cluster_id: "clu-1", status: "closed" }, already_closed: false };
+      } else if (url === "/api/cases/scan/telemetry") {
+        payload = { dry_run: true, ingested: 0, candidates: [] };
+      } else if (url.includes("/batch/assign-cluster")) {
+        payload = { updated: 1, skipped: 0 };
+      } else if (url.includes("/batch/close")) {
+        payload = { updated: 1, skipped: 0, mode: "ignore" };
+      } else if (url.includes("/batch/eval")) {
+        payload = { round_id: "evr_1", query_count: 1, updated: 1 };
+      }
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const page = await casesApi.listCasesPage({
+      project_id: "proj-1",
+      search: "耳机",
+      signal_type: "low_ctr",
+      severity: "high",
+      limit: 5,
+      offset: 5,
+    });
+    expect(page.total).toBe(12);
+    const clustersPage = await casesApi.listClustersPage({
+      project_id: "proj-1",
+      signal: "zero_result",
+      root_cause: "ranking",
+      severity: "high",
+    });
+    expect(clustersPage.queue_counts.merge_suggestion).toBe(1);
+    await casesApi.scanTelemetry({ project_id: "proj-1", dry_run: true });
+    await casesApi.batchAssignCluster({ project_id: "proj-1", case_ids: ["c1"], cluster_id: "clu-1" });
+    await casesApi.batchCloseCases({ project_id: "proj-1", case_ids: ["c1"], mode: "ignore" });
+    await casesApi.batchCreateEval({ project_id: "proj-1", case_ids: ["c1"], name: "Eval" });
+    await casesApi.listMergeSuggestions({ project_id: "proj-1" });
+    await casesApi.refreshMergeSuggestions({ project_id: "proj-1" });
+    await casesApi.confirmMergeSuggestion("msg_1", { project_id: "proj-1" });
+    await casesApi.ignoreMergeSuggestion("msg_2", { project_id: "proj-1" });
+    await casesApi.confirmClusterAttribution("clu-1", { root_cause_category: "data", note: "override" });
+    await casesApi.getClusterRouting("clu-1");
+    await casesApi.createClusterTicket("clu-1", { project_id: "proj-1", assignee_id: "u1", persist_query_set: true });
+    await casesApi.listClusterTickets("clu-1");
+    await casesApi.updateActionTicket("tkt_1", { status: "resolved", external_ref: "JIRA-1" });
+    await casesApi.createClusterQuerySet("clu-1", { project_id: "proj-1", name: "samples" });
+    await casesApi.exportClusterSamples("clu-1", { format: "jsonl", project_id: "proj-1" });
+    await casesApi.exportClusterBrief("clu-1", { format: "markdown", ticket_id: "tkt_1" });
+    await casesApi.getClusterVerification("clu-1", { days: 7 });
+    await casesApi.sampleClusterSerp("clu-1", { env: "primary" });
+    await casesApi.confirmClusterClosure("clu-1", { note: "done" });
+
+    const urls = calls.map((call) => call.url);
+    expect(
+      urls.some(
+        (url) =>
+          url.startsWith("/api/cases/cases?") &&
+          url.includes("search=") &&
+          url.includes("signal_type=low_ctr") &&
+          url.includes("severity=high"),
+      ),
+    ).toBe(true);
+    expect(
+      urls.some(
+        (url) =>
+          url.startsWith("/api/cases/clusters?") &&
+          url.includes("signal=zero_result") &&
+          url.includes("root_cause=ranking") &&
+          url.includes("severity=high"),
+      ),
+    ).toBe(true);
+    expect(urls).toContain("/api/cases/scan/telemetry");
+    expect(urls).toContain("/api/cases/cases/batch/assign-cluster");
+    expect(urls).toContain("/api/cases/cases/batch/close");
+    expect(urls).toContain("/api/cases/cases/batch/eval");
+    expect(urls).toContain("/api/cases/clusters/merge-suggestions/refresh");
+    expect(urls).toContain("/api/cases/clusters/merge-suggestions/msg_1/confirm");
+    expect(urls).toContain("/api/cases/clusters/merge-suggestions/msg_2/ignore");
+    expect(urls).toContain("/api/cases/clusters/clu-1/attribution/confirm");
+    expect(urls).toContain("/api/cases/clusters/clu-1/routing");
+    expect(urls).toContain("/api/cases/clusters/clu-1/tickets");
+    expect(urls).toContain("/api/cases/tickets/tkt_1");
+    expect(urls).toContain("/api/cases/clusters/clu-1/query-set");
+    expect(urls.some((url) => url.includes("/exports/samples?format=jsonl"))).toBe(true);
+    expect(urls.some((url) => url.includes("/exports/brief?format=markdown&ticket_id=tkt_1"))).toBe(true);
+    expect(urls.some((url) => url.includes("/verification?days=7"))).toBe(true);
+    expect(urls).toContain("/api/cases/clusters/clu-1/verification/serp");
+    expect(urls).toContain("/api/cases/clusters/clu-1/confirm-closure");
+    const confirmCall = calls.find((call) => call.url.endsWith("/attribution/confirm"))!;
+    expect(confirmCall.body).toEqual({ root_cause_category: "data", note: "override" });
+    const ticketCall = calls.find((call) => call.url.endsWith("/tickets") && call.method === "POST")!;
+    expect(ticketCall.body).toEqual({ project_id: "proj-1", assignee_id: "u1", persist_query_set: true });
+  });
+})

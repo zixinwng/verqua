@@ -124,6 +124,64 @@ describe("telemetry ingest, keys, rollups and retention", () => {
     expect(row?.pv).toBe(2);
   });
 
+  it("persists rewrite counts from rewritten search events and derives rewrite rate", async () => {
+    await ingestTelemetryEvents(runtime(), {
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      body: {
+        events: [
+          ...Array.from({ length: 7 }, (_, index) =>
+            searchEvent({ event_id: `plain_${index}` }),
+          ),
+          searchEvent({ event_id: "rw_1", props: { rewritten: true } }),
+          searchEvent({ event_id: "rw_2", props: { rewrite_count: 2 } }),
+          searchEvent({
+            event_id: "rw_3",
+            props: { rewritten: true },
+            sample_weight: 2,
+          }),
+          searchEvent({
+            event_id: "click_not_rewrite",
+            event_name: "click",
+            props: { rewritten: true },
+          }),
+        ],
+      },
+    });
+    const result = await queryQueryMetrics(runtime(), {
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      query: "降噪耳机",
+      from: "2026-12-23T00:00:00.000Z",
+      to: "2026-12-24T00:00:00.000Z",
+      granularity: "day",
+    });
+    const bucket = result.items[0]?.buckets[0];
+    expect(bucket).toMatchObject({
+      pv: 11,
+      rewrite_count: 4,
+      rewrite_rate: 4 / 11,
+    });
+    const hourly = await queryQueryMetrics(runtime(), {
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      query: "降噪耳机",
+      from: "2026-12-23T00:00:00.000Z",
+      to: "2026-12-24T00:00:00.000Z",
+      granularity: "hour",
+    });
+    expect(hourly.items[0]?.buckets[0]).toMatchObject({ rewrite_count: 4 });
+    const unknown = await queryQueryMetrics(runtime(), {
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      query: "从未出现过的词",
+      from: "2026-12-23T00:00:00.000Z",
+      to: "2026-12-24T00:00:00.000Z",
+      granularity: "day",
+    });
+    expect(unknown.items[0]).toMatchObject({ known: false, buckets: [] });
+  });
+
   it("computes hourly and daily rollups and derived rates", async () => {
     await ingestTelemetryEvents(runtime(), {
       tenantId: TENANT_ID,

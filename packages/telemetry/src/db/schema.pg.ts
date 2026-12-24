@@ -85,6 +85,7 @@ export const telQueryMetricsHourly = pgTable(
     zeroResultCount: integer("zero_result_count").notNull().default(0),
     clicks: integer("clicks").notNull().default(0),
     conversions: integer("conversions").notNull().default(0),
+    rewriteCount: integer("rewrite_count").notNull().default(0),
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [
@@ -119,6 +120,7 @@ export const telQueryMetricsDaily = pgTable(
     zeroResultCount: integer("zero_result_count").notNull().default(0),
     clicks: integer("clicks").notNull().default(0),
     conversions: integer("conversions").notNull().default(0),
+    rewriteCount: integer("rewrite_count").notNull().default(0),
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [

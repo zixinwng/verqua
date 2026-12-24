@@ -1,7 +1,15 @@
 import { randomId } from "@verqua/platform";
 import { normalizeQuery, sha256Hex } from "@verqua/shared";
-import type { CaseSignalType, ClusterStatus } from "./db/schema.shared.js";
+import {
+  CASE_SEVERITIES,
+  CLUSTER_ROOT_CAUSE_CATEGORIES,
+  CLUSTER_SIGNAL_BUCKETS,
+  type CaseSignalType,
+  type ClusterStatus,
+} from "./db/schema.shared.js";
 import { CasesError } from "./errors.js";
+import { escapeLikePattern } from "./filters.js";
+import { pendingMergeSuggestionClusterIds } from "./merge-store.js";
 import {
   centroidFromQueries,
   cosineSimilarity,
@@ -13,7 +21,10 @@ import {
   insertHistory,
   parseStringArray,
   runtimeNow,
+  serializeAttribution,
   serializeCluster,
+  type AttributionDto,
+  type CaseAttributionRow,
   type CaseClusterRow,
   type CasesRuntime,
   type CaseItemRow,
@@ -46,7 +57,38 @@ export interface ClusterListFilters {
   limit?: number;
   offset?: number;
   sort?: string;
+  search?: string;
+  signal?: string;
+  signal_bucket?: string;
+  signal_type?: string;
+  root_cause?: string;
+  root_cause_category?: string;
+  severity?: string;
 }
+
+export interface ClusterQueueCounts {
+  all: number;
+  pending_attribution: number;
+  merge_suggestion: number;
+  handoff_sent: number;
+  to_verify: number;
+}
+
+export interface ClusterPageResult {
+  items: ClusterDto[];
+  total: number;
+  limit: number;
+  offset: number;
+  queue_counts: ClusterQueueCounts;
+}
+
+const ALL_QUEUES: readonly ClusterQueue[] = [
+  "all",
+  "pending_attribution",
+  "merge_suggestion",
+  "handoff_sent",
+  "to_verify",
+];
 
 export function signalBucketFor(signalType: CaseSignalType | string) {
   switch (signalType) {
@@ -68,11 +110,22 @@ export async function recomputeCluster(
   tenantId: string,
   clusterId: string,
 ): Promise<void> {
-  const aggregate = await runtime.db.get<{ total_pv: number | string | null; total_cases: number | string }>(
-    `SELECT COALESCE(SUM(affected_pv), 0) AS total_pv, COUNT(*) AS total_cases
+  const aggregate = await runtime.db.get<{
+    total_pv: number | string | null;
+    total_cases: number | string;
+    max_severity_rank: number | string | null;
+  }>(
+    `SELECT COALESCE(SUM(affected_pv), 0) AS total_pv, COUNT(*) AS total_cases,
+            MAX(CASE severity
+                  WHEN 'critical' THEN 3
+                  WHEN 'high' THEN 2
+                  WHEN 'medium' THEN 1
+                  ELSE 0
+                END) AS max_severity_rank
      FROM case_items WHERE tenant_id = ? AND cluster_id = ?`,
     [tenantId, clusterId],
   );
+  const derivedSeverity = derivedSeverityFromRank(Number(aggregate?.max_severity_rank ?? 1));
   const members = await runtime.db.all<{ query: string }>(
     `SELECT query FROM case_items
      WHERE tenant_id = ? AND cluster_id = ?
@@ -82,17 +135,27 @@ export async function recomputeCluster(
   const centroid = centroidFromQueries(members.map((member) => member.query));
   await runtime.db.run(
     `UPDATE case_clusters SET
-       affected_pv = ?, case_count = ?, centroid_embedding_json = ?, updated_at = ?
+       affected_pv = ?, case_count = ?, centroid_embedding_json = ?,
+       severity = CASE WHEN severity_source = 'human' THEN severity ELSE ? END,
+       updated_at = ?
      WHERE id = ? AND tenant_id = ?`,
     [
       Number(aggregate?.total_pv ?? 0),
       Number(aggregate?.total_cases ?? 0),
       centroid ? JSON.stringify(centroid) : null,
+      derivedSeverity,
       runtimeNow(runtime),
       clusterId,
       tenantId,
     ],
   );
+}
+
+function derivedSeverityFromRank(rank: number): "low" | "medium" | "high" | "critical" {
+  if (rank >= 3) return "critical";
+  if (rank === 2) return "high";
+  if (rank === 1) return "medium";
+  return "low";
 }
 
 export async function assignCaseToCluster(
@@ -235,81 +298,225 @@ async function clustersWithHistoryPayload(
   return [...ids];
 }
 
-export async function listClusters(
+interface ClusterFilterContext {
+  baseClauses: string[];
+  baseParams: unknown[];
+  mergeSuggestionIds?: string[];
+  handoffIds?: string[];
+}
+
+async function buildClusterFilterContext(
   runtime: CasesRuntime,
   tenantId: string,
-  filters: ClusterListFilters = {},
-): Promise<ClusterDto[]> {
+  filters: ClusterListFilters,
+): Promise<ClusterFilterContext> {
   const statuses =
     typeof filters.status === "string"
       ? filters.status.split(",").map((value) => value.trim()).filter(Boolean)
       : filters.status
         ? [...filters.status]
         : [];
-  const clauses = ["tenant_id = ?"];
-  const params: unknown[] = [tenantId];
+  const baseClauses = ["c.tenant_id = ?"];
+  const baseParams: unknown[] = [tenantId];
   if (filters.project_id) {
-    clauses.push("project_id = ?");
-    params.push(filters.project_id);
+    baseClauses.push("c.project_id = ?");
+    baseParams.push(filters.project_id);
   }
   let effectiveStatuses = statuses;
   if (filters.attention) {
-    effectiveStatuses = effectiveStatuses.length > 0
-      ? effectiveStatuses.filter((status) => ATTENTION_STATUSES.has(status))
-      : [...ATTENTION_STATUSES];
+    effectiveStatuses =
+      effectiveStatuses.length > 0
+        ? effectiveStatuses.filter((status) => ATTENTION_STATUSES.has(status))
+        : [...ATTENTION_STATUSES];
   }
   if (effectiveStatuses.length > 0) {
-    clauses.push(`status IN (${inClause(effectiveStatuses.length)})`);
-    params.push(...effectiveStatuses);
+    baseClauses.push(`c.status IN (${inClause(effectiveStatuses.length)})`);
+    baseParams.push(...effectiveStatuses);
   }
+  const signal = filters.signal_bucket ?? filters.signal ?? filters.signal_type;
+  if (signal) {
+    if (!(CLUSTER_SIGNAL_BUCKETS as readonly string[]).includes(signal)) {
+      throw new CasesError(422, "invalid_params", "signal is invalid");
+    }
+    baseClauses.push("c.signal_bucket = ?");
+    baseParams.push(signal);
+  }
+  const rootCause = filters.root_cause_category ?? filters.root_cause;
+  if (rootCause) {
+    if (!(CLUSTER_ROOT_CAUSE_CATEGORIES as readonly string[]).includes(rootCause)) {
+      throw new CasesError(422, "invalid_params", "root_cause is invalid");
+    }
+    baseClauses.push("c.root_cause_category = ?");
+    baseParams.push(rootCause);
+  }
+  if (filters.severity) {
+    if (!(CASE_SEVERITIES as readonly string[]).includes(filters.severity)) {
+      throw new CasesError(422, "invalid_params", "severity is invalid");
+    }
+    baseClauses.push("c.severity = ?");
+    baseParams.push(filters.severity);
+  }
+  const search = filters.search?.trim();
+  if (search) {
+    if (search.length > 200) {
+      throw new CasesError(422, "invalid_params", "search exceeds 200 characters");
+    }
+    const pattern = `%${escapeLikePattern(search.toLowerCase())}%`;
+    baseClauses.push(
+      `(LOWER(c.title) LIKE ? ESCAPE '\\' OR LOWER(c.id) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM case_items ci WHERE ci.tenant_id = c.tenant_id AND ci.project_id = c.project_id AND ci.cluster_id = c.id AND LOWER(ci.query) LIKE ? ESCAPE '\\'))`,
+    );
+    baseParams.push(pattern, pattern, pattern);
+  }
+  const context: ClusterFilterContext = { baseClauses, baseParams };
+  // Precompute history-backed queue membership once for both list and counts.
   const queue = typeof filters.queue === "string" ? filters.queue.trim() : "";
-  if (queue === "pending_attribution") {
-    clauses.push("(root_cause_category IS NULL OR status = 'open')");
-  } else if (queue === "merge_suggestion") {
-    const ids = await clustersWithHistoryPayload(
+  if (queue === "merge_suggestion") {
+    context.mergeSuggestionIds = await pendingMergeSuggestionClusterIds(
       runtime,
       tenantId,
-      (payload) =>
-        payload.type === "ai_merge_suggestion" &&
-        (payload.status === undefined || payload.status === "pending"),
+      filters.project_id,
     );
-    if (ids.length === 0) return [];
-    clauses.push(`id IN (${inClause(ids.length)})`);
-    params.push(...ids);
   } else if (queue === "handoff_sent") {
-    const ids = await clustersWithHistoryPayload(
+    context.handoffIds = await clustersWithHistoryPayload(
       runtime,
       tenantId,
       (payload) => payload.type === "cluster.handoff" || payload.event === "cluster.handoff",
     );
-    if (ids.length === 0) return [];
-    clauses.push(`id IN (${inClause(ids.length)})`);
-    params.push(...ids);
-  } else if (queue === "to_verify") {
-    clauses.push("status IN ('fixing', 'verified')");
   }
+  return context;
+}
+
+async function resolveQueueIds(
+  runtime: CasesRuntime,
+  tenantId: string,
+  context: ClusterFilterContext,
+  queue: ClusterQueue,
+): Promise<{ ids: string[] | null }> {
+  if (queue === "merge_suggestion") {
+    if (!context.mergeSuggestionIds) {
+      context.mergeSuggestionIds = await pendingMergeSuggestionClusterIds(runtime, tenantId);
+    }
+    return { ids: context.mergeSuggestionIds };
+  }
+  if (queue === "handoff_sent") {
+    if (!context.handoffIds) {
+      context.handoffIds = await clustersWithHistoryPayload(
+        runtime,
+        tenantId,
+        (payload) => payload.type === "cluster.handoff" || payload.event === "cluster.handoff",
+      );
+    }
+    return { ids: context.handoffIds };
+  }
+  return { ids: null };
+}
+
+async function clausesForQueue(
+  runtime: CasesRuntime,
+  tenantId: string,
+  context: ClusterFilterContext,
+  queue: ClusterQueue,
+  params: unknown[],
+): Promise<string[] | null> {
+  if (queue === "all") return [];
+  if (queue === "pending_attribution") {
+    return ["(c.root_cause_category IS NULL OR c.status = 'open')"];
+  }
+  if (queue === "to_verify") {
+    return ["c.status IN ('fixing', 'verified')"];
+  }
+  const { ids } = await resolveQueueIds(runtime, tenantId, context, queue);
+  if (!ids || ids.length === 0) return null;
+  params.push(...ids);
+  if (queue === "merge_suggestion") {
+    return [`c.id IN (${inClause(ids.length)})`, "c.status <> 'closed'"];
+  }
+  return [`c.id IN (${inClause(ids.length)})`];
+}
+
+async function countClusters(
+  runtime: CasesRuntime,
+  tenantId: string,
+  context: ClusterFilterContext,
+  queue: ClusterQueue,
+): Promise<number> {
+  const params = [...context.baseParams];
+  const queueClauses = await clausesForQueue(runtime, tenantId, context, queue, params);
+  if (queueClauses === null) return 0;
+  const clauses = [...context.baseClauses, ...queueClauses];
+  const row = await runtime.db.get<{ total: number | string }>(
+    `SELECT COUNT(*) AS total FROM case_clusters c WHERE ${clauses.join(" AND ")}`,
+    params,
+  );
+  return Number(row?.total ?? 0);
+}
+
+export async function listClustersPage(
+  runtime: CasesRuntime,
+  tenantId: string,
+  filters: ClusterListFilters = {},
+): Promise<ClusterPageResult> {
+  const context = await buildClusterFilterContext(runtime, tenantId, filters);
+  const queueRaw = typeof filters.queue === "string" ? filters.queue.trim() : "";
+  const queue: ClusterQueue = (ALL_QUEUES as readonly string[]).includes(queueRaw)
+    ? (queueRaw as ClusterQueue)
+    : "all";
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
   const offset = Math.max(filters.offset ?? 0, 0);
+
+  const queue_counts: ClusterQueueCounts = {
+    all: await countClusters(runtime, tenantId, context, "all"),
+    pending_attribution: await countClusters(runtime, tenantId, context, "pending_attribution"),
+    merge_suggestion: await countClusters(runtime, tenantId, context, "merge_suggestion"),
+    handoff_sent: await countClusters(runtime, tenantId, context, "handoff_sent"),
+    to_verify: await countClusters(runtime, tenantId, context, "to_verify"),
+  };
+
+  const params = [...context.baseParams];
+  const queueClauses = await clausesForQueue(runtime, tenantId, context, queue, params);
+  if (queueClauses === null) {
+    return { items: [], total: 0, limit, offset, queue_counts };
+  }
+  const clauses = [...context.baseClauses, ...queueClauses];
+  const where = clauses.join(" AND ");
+  const totalRow = await runtime.db.get<{ total: number | string }>(
+    `SELECT COUNT(*) AS total FROM case_clusters c WHERE ${where}`,
+    params,
+  );
   const order =
     filters.sort === "updated_at_desc"
-      ? "updated_at DESC, id ASC"
+      ? "c.updated_at DESC, c.id ASC"
       : filters.sort === "affected_pv_asc"
-        ? "affected_pv ASC, id ASC"
-        : "affected_pv DESC, id ASC";
-  params.push(limit, offset);
+        ? "c.affected_pv ASC, c.id ASC"
+        : "c.affected_pv DESC, c.id ASC";
   const rows = await runtime.db.all<CaseClusterRow>(
-    `SELECT * FROM case_clusters
-     WHERE ${clauses.join(" AND ")}
+    `SELECT c.* FROM case_clusters c
+     WHERE ${where}
      ORDER BY ${order}
      LIMIT ? OFFSET ?`,
-    params,
+    [...params, limit, offset],
   );
   const representatives = await representativesFor(
     runtime,
     tenantId,
     rows.map((row) => row.id),
   );
-  return rows.map((row) => serializeCluster(row, representatives.get(row.id) ?? []));
+  return {
+    items: rows.map((row) => serializeCluster(row, representatives.get(row.id) ?? [])),
+    total: Number(totalRow?.total ?? 0),
+    limit,
+    offset,
+    queue_counts,
+  };
+}
+
+export async function listClusters(
+  runtime: CasesRuntime,
+  tenantId: string,
+  filters: ClusterListFilters = {},
+): Promise<ClusterDto[]> {
+  const page = await listClustersPage(runtime, tenantId, filters);
+  return page.items;
 }
 
 export async function getClusterRow(
@@ -325,14 +532,25 @@ export async function getClusterRow(
   return row;
 }
 
+export type ClusterDetailDto = ClusterDto & { attributions: AttributionDto[] };
+
 export async function getCluster(
   runtime: CasesRuntime,
   tenantId: string,
   clusterId: string,
-): Promise<ClusterDto> {
+): Promise<ClusterDetailDto> {
   const row = await getClusterRow(runtime, tenantId, clusterId);
   const representatives = await representativesFor(runtime, tenantId, [clusterId]);
-  return serializeCluster(row, representatives.get(clusterId) ?? []);
+  const attributionRows = await runtime.db.all<CaseAttributionRow>(
+    `SELECT * FROM case_attributions
+     WHERE tenant_id = ? AND cluster_id = ?
+     ORDER BY created_at DESC, id DESC LIMIT 20`,
+    [tenantId, clusterId],
+  );
+  return {
+    ...serializeCluster(row, representatives.get(clusterId) ?? []),
+    attributions: attributionRows.map(serializeAttribution),
+  };
 }
 
 export async function mergeClusters(

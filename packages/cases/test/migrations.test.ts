@@ -90,12 +90,13 @@ describe("cases dual-dialect schema and migrations", () => {
     expect(splitCasesStatements(CASES_SQLITE_SQL).length).toBeGreaterThan(8);
   });
 
-  it("defines exactly the four case_ tables in both dialects", () => {
+  it("defines exactly the five case_ tables in both dialects", () => {
     const expected = [
       "case_items",
       "case_clusters",
       "case_attributions",
       "case_history_events",
+      "case_action_tickets",
     ];
     for (const sql of [CASES_SQLITE_SQL, CASES_PG_SQL]) {
       const parsed = parseSql(sql);
@@ -103,6 +104,8 @@ describe("cases dual-dialect schema and migrations", () => {
       expect(sql).not.toMatch(/patrol|regression/iu);
       expect(sql).toContain("linked_ruleset_version");
       expect(sql).toContain("linked_experiment_id");
+      expect(sql).toContain("severity_source");
+      expect(sql).toContain("brief_json");
     }
   });
 
@@ -132,6 +135,7 @@ describe("cases dual-dialect schema and migrations", () => {
         "case_clusters",
         "case_attributions",
         "case_history_events",
+        "case_action_tickets",
       ]),
     );
     await db.close();

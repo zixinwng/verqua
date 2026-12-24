@@ -90,6 +90,7 @@ export interface TelQueryMetricsRow {
   zero_result_count: number;
   clicks: number;
   conversions: number;
+  rewrite_count: number;
   updated_at: string;
 }
 

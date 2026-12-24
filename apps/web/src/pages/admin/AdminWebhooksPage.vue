@@ -27,6 +27,7 @@ const WEBHOOK_EVENT_OPTIONS = [
   "eval.round.completed",
   "eval.gate.completed",
   "cases.cluster.handoff",
+  "cases.routing.ticket_created",
   "rules.ruleset.published",
   "rules.gate.completed",
   "experiments.concluded",
