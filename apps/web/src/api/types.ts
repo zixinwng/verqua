@@ -1373,6 +1373,13 @@ export interface AssignmentResolveResponse {
   assignment: ResolvedAssignment | null;
 }
 
+export type ExperimentSignificance =
+  | "control"
+  | "significant_positive"
+  | "significant_negative"
+  | "not_significant"
+  | "insufficient_sample";
+
 export interface ExperimentMetricVariantStat {
   variant_key: string;
   is_control: boolean;
@@ -1388,6 +1395,24 @@ export interface ExperimentMetricVariantStat {
   p_value: number | null;
   significant: boolean;
   direction: "up" | "down" | "flat" | "control";
+  significance?: ExperimentSignificance;
+}
+
+export interface ExperimentDailyVariantMetrics {
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  zero_results: number;
+  ctr: number;
+  cvr: number;
+  zero_result_rate: number;
+}
+
+export interface ExperimentDailySeriesPoint {
+  date: string;
+  variants: ExperimentDailyVariantMetrics[];
 }
 
 export interface ExperimentMetricReport {
@@ -1464,6 +1489,7 @@ export interface ExperimentReport {
   guardrail_zero_result: ExperimentZeroResultGuardrail | null;
   segment_breakdown?: ExperimentSegmentBreakdownRow[];
   segments?: ExperimentSegmentBreakdownRow[];
+  daily_series?: ExperimentDailySeriesPoint[];
   srm?: ExperimentSrmReport;
   alerts: ExperimentAlert[];
   suggested_conclusion: {

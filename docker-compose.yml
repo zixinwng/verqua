@@ -1,0 +1,81 @@
+name: verqua
+
+services:
+  api:
+    image: verqua-api:local
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      VERQUA_HOST: 0.0.0.0
+      VERQUA_PORT: 8790
+      VERQUA_SQLITE_PATH: ${VERQUA_SQLITE_PATH:-/app/data/verqua.sqlite}
+      VERQUA_PG_URL: ${VERQUA_PG_URL:-}
+      VERQUA_DATABASE_URL: ${VERQUA_DATABASE_URL:-}
+      VERQUA_SESSION_SECRET: ${VERQUA_SESSION_SECRET:-verqua-dev-session-secret-at-least-32-bytes}
+      VERQUA_ENCRYPTION_KEY: ${VERQUA_ENCRYPTION_KEY:-00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff}
+      VERQUA_AUTO_SEED: ${VERQUA_AUTO_SEED:-true}
+      DEMO_SEARCH_URL: ${DEMO_SEARCH_URL:-http://demo-search:7801}
+    ports:
+      - "${VERQUA_API_PORT:-8790}:8790"
+    volumes:
+      - verqua-data:/app/data
+
+  web:
+    image: verqua-web:local
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: ${API_UPSTREAM:-http://api:8790}
+    depends_on:
+      - api
+    ports:
+      - "${VERQUA_WEB_PORT:-8080}:80"
+
+  gateway:
+    image: verqua-gateway:local
+    build:
+      context: .
+      target: gateway
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      GATEWAY_PORT: 8787
+      GATEWAY_HOST: 0.0.0.0
+      GATEWAY_INTERNAL_TOKEN: ${GATEWAY_INTERNAL_TOKEN:-verqua-compose-gateway-internal}
+      SEARCH_ADAPTER: ${SEARCH_ADAPTER:-demo}
+      DEMO_SEARCH_URL: ${DEMO_SEARCH_URL:-http://demo-search:7801}
+      SEARCH_BASE_URL: ${SEARCH_BASE_URL:-}
+      SEARCH_INDEX: ${SEARCH_INDEX:-}
+      RULEPILOT_BASE_URL: ${RULEPILOT_BASE_URL:-http://api:8790}
+      RULEPILOT_DELIVERY_TOKEN: ${RULEPILOT_DELIVERY_TOKEN:-verqua-compose-gateway-token}
+      RULEPILOT_DEFAULT_SLUG: ${RULEPILOT_DEFAULT_SLUG:-main}
+      TRAFFICLAB_BASE_URL: ${TRAFFICLAB_BASE_URL:-http://api:8790}
+      TRAFFICLAB_TOKEN: ${TRAFFICLAB_TOKEN:-verqua-compose-gateway-token}
+      TRAFFICLAB_LAYER_ID: ${TRAFFICLAB_LAYER_ID:-search}
+      CASELOOP_BASE_URL: ${CASELOOP_BASE_URL:-http://api:8790}
+      CASELOOP_INGEST_TOKEN: ${CASELOOP_INGEST_TOKEN:-verqua-compose-gateway-token}
+    depends_on:
+      - api
+    ports:
+      - "${GATEWAY_PORT:-8787}:8787"
+
+  demo-search:
+    image: verqua-demo-search:local
+    profiles:
+      - demo
+    build:
+      context: .
+      target: demo-search
+    restart: unless-stopped
+    environment:
+      DEMO_SEARCH_PORT: 7801
+    ports:
+      - "${DEMO_SEARCH_PORT:-7801}:7801"
+
+volumes:
+  verqua-data:

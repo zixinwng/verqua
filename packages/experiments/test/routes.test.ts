@@ -348,6 +348,170 @@ describe("experiment HTTP routes", () => {
     });
   });
 
+  it("pauses and resumes running experiments with audit/events and excludes paused experiments from assignment", async () => {
+    const layerRes = await app.request("/layers", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ name: "pause-layer" }),
+    });
+    const layer = await jsonBody(layerRes);
+    const layerId = layer.id as string;
+    const experimentRes = await app.request("/experiments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        layer_id: layerId,
+        name: "Pausable experiment",
+        status: "running",
+        variants: [
+          { variant_key: "control", weight: 50, is_control: true },
+          { variant_key: "treatment", weight: 50 },
+        ],
+      }),
+    });
+    expect(experimentRes.status).toBe(201);
+    const experiment = (await jsonBody(experimentRes)) as {
+      id: string;
+      project_id: string;
+      started_at: string | null;
+    };
+    const experimentId = experiment.id;
+
+    const configBefore = (await jsonBody(
+      await app.request(`/assignment/config?capabilities=local_resolve&layer_id=${layerId}`, {
+        headers: auth(token),
+      }),
+    )) as { experiments: Array<{ experiment_id: string }> };
+    expect(configBefore.experiments.map((entry) => entry.experiment_id)).toContain(experimentId);
+
+    const pauseEvents: Array<Record<string, unknown>> = [];
+    const resumeEvents: Array<Record<string, unknown>> = [];
+    bus.subscribe("experiments.experiment.paused", (event) =>
+      pauseEvents.push(event.payload as Record<string, unknown>),
+    );
+    bus.subscribe("experiments.experiment.resumed", (event) =>
+      resumeEvents.push(event.payload as Record<string, unknown>),
+    );
+
+    const pausedRes = await app.request(`/experiments/${experimentId}/pause`, {
+      method: "POST",
+      headers: auth(token),
+    });
+    expect(pausedRes.status).toBe(200);
+    expect(await pausedRes.json()).toMatchObject({
+      id: experimentId,
+      status: "paused",
+      started_at: experiment.started_at,
+    });
+
+    const configPaused = (await jsonBody(
+      await app.request(`/assignment/config?capabilities=local_resolve&layer_id=${layerId}`, {
+        headers: auth(token),
+      }),
+    )) as { experiments: Array<{ experiment_id: string }> };
+    expect(configPaused.experiments.map((entry) => entry.experiment_id)).not.toContain(experimentId);
+
+    const pauseAudit = await db.get<{
+      action: string;
+      actor_id: string | null;
+      actor_type: string;
+      resource_type: string;
+      resource_id: string | null;
+      detail: string;
+    }>(
+      `SELECT action, actor_id, actor_type, resource_type, resource_id, detail
+       FROM audit_logs WHERE action = 'experiment.paused' AND resource_id = ?`,
+      [experimentId],
+    );
+    expect(pauseAudit).toMatchObject({
+      action: "experiment.paused",
+      actor_type: "user",
+      resource_type: "experiment",
+      resource_id: experimentId,
+    });
+    expect(JSON.parse(pauseAudit!.detail)).toMatchObject({
+      from: "running",
+      to: "paused",
+      project_id: experiment.project_id,
+    });
+    expect(pauseEvents).toHaveLength(1);
+    expect(pauseEvents[0]).toMatchObject({
+      experiment_id: experimentId,
+      project_id: experiment.project_id,
+      status: "paused",
+      previous_status: "running",
+    });
+
+    const pauseAgain = await app.request(`/experiments/${experimentId}/pause`, {
+      method: "POST",
+      headers: auth(token),
+    });
+    expect(pauseAgain.status).toBe(409);
+    expect(await pauseAgain.json()).toMatchObject({ error: "invalid_state_transition" });
+
+    const resumedRes = await app.request(`/experiments/${experimentId}/resume`, {
+      method: "POST",
+      headers: auth(token),
+    });
+    expect(resumedRes.status).toBe(200);
+    expect(await resumedRes.json()).toMatchObject({
+      id: experimentId,
+      status: "running",
+      started_at: experiment.started_at,
+    });
+    const configResumed = (await jsonBody(
+      await app.request(`/assignment/config?capabilities=local_resolve&layer_id=${layerId}`, {
+        headers: auth(token),
+      }),
+    )) as { experiments: Array<{ experiment_id: string }> };
+    expect(configResumed.experiments.map((entry) => entry.experiment_id)).toContain(experimentId);
+
+    const resumeAudit = await db.get<{ action: string; detail: string }>(
+      `SELECT action, detail FROM audit_logs WHERE action = 'experiment.resumed' AND resource_id = ?`,
+      [experimentId],
+    );
+    expect(resumeAudit?.action).toBe("experiment.resumed");
+    expect(JSON.parse(resumeAudit!.detail)).toMatchObject({
+      from: "paused",
+      to: "running",
+    });
+    expect(resumeEvents).toHaveLength(1);
+    expect(resumeEvents[0]).toMatchObject({
+      experiment_id: experimentId,
+      project_id: experiment.project_id,
+      status: "running",
+      previous_status: "paused",
+    });
+
+    const resumeRunning = await app.request(`/experiments/${experimentId}/resume`, {
+      method: "POST",
+      headers: auth(token),
+    });
+    expect(resumeRunning.status).toBe(409);
+    expect(await resumeRunning.json()).toMatchObject({ error: "invalid_state_transition" });
+
+    const draftRes = await app.request("/experiments", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        layer_id: layerId,
+        name: "Draft experiment",
+        status: "draft",
+        variants: [
+          { variant_key: "control", weight: 50, is_control: true },
+          { variant_key: "treatment", weight: 50 },
+        ],
+      }),
+    });
+    const draft = (await jsonBody(draftRes)) as { id: string };
+    const pauseDraft = await app.request(`/experiments/${draft.id}/pause`, {
+      method: "POST",
+      headers: auth(token),
+    });
+    expect(pauseDraft.status).toBe(409);
+    expect(await pauseDraft.json()).toMatchObject({ error: "invalid_state_transition" });
+  });
+
   it("returns 404 for unknown layers/experiments and enforces tenant isolation", async () => {
     const missingConfig = await app.request(
       "/assignment/config?capabilities=local_resolve&layer_id=missing",

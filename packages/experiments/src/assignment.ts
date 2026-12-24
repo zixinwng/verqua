@@ -599,6 +599,51 @@ export async function updateExperimentStatus(
   return (await getExperiment(db, tenantId, experimentId))!;
 }
 
+async function transitionRunState(
+  db: PlatformDatabase,
+  tenantId: string,
+  experimentId: string,
+  from: ExperimentStatus,
+  to: ExperimentStatus,
+  now: Date,
+): Promise<ExperimentDetail> {
+  const existing = await getExperiment(db, tenantId, experimentId);
+  if (!existing) throw new ExperimentError(404, "not_found");
+  if (existing.status !== from) {
+    throw new ExperimentError(
+      409,
+      "invalid_state_transition",
+      `cannot transition experiment from ${existing.status} to ${to}`,
+    );
+  }
+  const nowIso = now.toISOString();
+  await db.run(
+    `UPDATE exp_experiments SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?`,
+    [to, nowIso, experimentId, tenantId],
+  );
+  return (await getExperiment(db, tenantId, experimentId))!;
+}
+
+/** Pause a running experiment (`running -> paused`). */
+export async function pauseExperiment(
+  db: PlatformDatabase,
+  tenantId: string,
+  experimentId: string,
+  now: Date = new Date(),
+): Promise<ExperimentDetail> {
+  return transitionRunState(db, tenantId, experimentId, "running", "paused", now);
+}
+
+/** Resume a paused experiment (`paused -> running`). */
+export async function resumeExperiment(
+  db: PlatformDatabase,
+  tenantId: string,
+  experimentId: string,
+  now: Date = new Date(),
+): Promise<ExperimentDetail> {
+  return transitionRunState(db, tenantId, experimentId, "paused", "running", now);
+}
+
 /* ------------------------------------------------------------------ */
 /* Assignment config compilation & local resolution                    */
 /* ------------------------------------------------------------------ */

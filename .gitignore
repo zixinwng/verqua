@@ -17,6 +17,7 @@ pnpm-debug.log*
 .dev.vars
 .env
 .env.*
+!.env.example
 .demo-reset-token
 .superpowers/
 .DS_Store

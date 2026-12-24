@@ -15,6 +15,15 @@ export interface SuggestedConclusion {
   reason: string;
 }
 
+export type MetricSignificance =
+  | "control"
+  | "significant_positive"
+  | "significant_negative"
+  | "not_significant"
+  | "insufficient_sample";
+
+export const MIN_SAMPLE_PER_ARM = 20;
+
 export interface MetricVariantStat {
   variant_key: string;
   is_control: boolean;
@@ -30,6 +39,24 @@ export interface MetricVariantStat {
   p_value: number | null;
   significant: boolean;
   direction: "up" | "down" | "flat" | "control";
+  significance: MetricSignificance;
+}
+
+export interface DailyVariantMetrics {
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  zero_results: number;
+  ctr: number;
+  cvr: number;
+  zero_result_rate: number;
+}
+
+export interface DailySeriesPoint {
+  date: string;
+  variants: DailyVariantMetrics[];
 }
 
 export interface MetricReport {
@@ -99,6 +126,7 @@ export interface ExperimentReport {
   guardrail_zero_result: ZeroResultGuardrailReport | null;
   segment_breakdown: SegmentBreakdownRow[];
   segments: SegmentBreakdownRow[];
+  daily_series: DailySeriesPoint[];
   srm: SrmReport;
   alerts: ExperimentAlert[];
   suggested_conclusion: SuggestedConclusion;
@@ -296,9 +324,10 @@ function buildMetricReport(
         p_value: null,
         significant: false,
         direction: "control",
+        significance: "control",
       };
     }
-    if (controlExposures <= 0 || exposures <= 0) {
+    if (controlExposures < MIN_SAMPLE_PER_ARM || exposures < MIN_SAMPLE_PER_ARM) {
       return {
         variant_key: variant.variant_key,
         is_control: false,
@@ -313,10 +342,19 @@ function buildMetricReport(
         p_value: null,
         significant: false,
         direction: rate > controlRate ? "up" : rate < controlRate ? "down" : "flat",
+        significance: "insufficient_sample",
       };
     }
     const test = zTestTwoProps(controlRate, controlExposures, rate, exposures);
     const significant = Number.isFinite(test.p) && test.p < 0.05;
+    const direction = rate > controlRate ? "up" : rate < controlRate ? "down" : "flat";
+    const significance: MetricSignificance = significant
+      ? direction === "up"
+        ? "significant_positive"
+        : direction === "down"
+          ? "significant_negative"
+          : "not_significant"
+      : "not_significant";
     return {
       variant_key: variant.variant_key,
       is_control: false,
@@ -330,7 +368,8 @@ function buildMetricReport(
       z: test.z,
       p_value: test.p,
       significant,
-      direction: rate > controlRate ? "up" : rate < controlRate ? "down" : "flat",
+      direction,
+      significance,
     };
   });
   return {
@@ -338,6 +377,24 @@ function buildMetricReport(
     control_variant_key: control?.variant_key ?? null,
     variants: stats,
   };
+}
+
+interface DailyCounts {
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  zeroResults: number;
+}
+
+function emptyDailyCounts(): DailyCounts {
+  return { exposures: 0, clicks: 0, conversions: 0, zeroResults: 0 };
+}
+
+function utcDateKey(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim() === "") return null;
+  if (/^\d{4}-\d{2}-\d{2}/u.test(value)) return value.slice(0, 10);
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : null;
 }
 
 export async function computeExperimentReport(
@@ -393,8 +450,9 @@ export async function computeExperimentReport(
     latency_ms: number | null;
     rewritten: number | null;
     props: string;
+    occurred_at: string;
   }>(
-    `SELECT variant_key, event_name, query_bucket, first_click_rank, latency_ms, rewritten, props
+    `SELECT variant_key, event_name, query_bucket, first_click_rank, latency_ms, rewritten, props, occurred_at
      FROM exp_events WHERE experiment_id = ?`,
     [experimentId],
   );
@@ -405,24 +463,43 @@ export async function computeExperimentReport(
   const zeroCounts = new Map<string, number>();
   const variantAccumulators = new Map<string, MetricAccumulator>();
   const segmentAccumulators = new Map<string, MetricAccumulator>();
+  const dailyAccumulators = new Map<string, Map<string, DailyCounts>>();
+  const dailyCountsFor = (date: string, variantKey: string): DailyCounts => {
+    let byVariant = dailyAccumulators.get(date);
+    if (!byVariant) {
+      byVariant = new Map<string, DailyCounts>();
+      dailyAccumulators.set(date, byVariant);
+    }
+    let counts = byVariant.get(variantKey);
+    if (!counts) {
+      counts = emptyDailyCounts();
+      byVariant.set(variantKey, counts);
+    }
+    return counts;
+  };
   for (const row of eventRows) {
     if (row.variant_key === null) continue;
     const key = row.variant_key;
     if (!variantAccumulators.has(key)) variantAccumulators.set(key, emptyAccumulator());
     const acc = variantAccumulators.get(key)!;
+    const dayKey = utcDateKey(row.occurred_at);
+    const dayCounts = dayKey ? dailyCountsFor(dayKey, key) : null;
     if (row.event_name === "exposure") {
       exposureCounts.set(key, (exposureCounts.get(key) ?? 0) + 1);
       acc.exposures += 1;
       if (Number(row.rewritten) === 1) acc.rewriteHits += 1;
+      if (dayCounts) dayCounts.exposures += 1;
     } else if (row.event_name === "click") {
       clickCounts.set(key, (clickCounts.get(key) ?? 0) + 1);
       acc.clicks += 1;
+      if (dayCounts) dayCounts.clicks += 1;
       if (typeof row.first_click_rank === "number" && row.first_click_rank >= 1) {
         acc.firstClickRanks.push(row.first_click_rank);
       }
     } else if (row.event_name === "conversion") {
       conversionCounts.set(key, (conversionCounts.get(key) ?? 0) + 1);
       acc.conversions += 1;
+      if (dayCounts) dayCounts.conversions += 1;
     } else if (row.event_name === "zero_result") {
       let policyBlocked = false;
       try {
@@ -431,7 +508,10 @@ export async function computeExperimentReport(
       } catch {
         policyBlocked = false;
       }
-      if (!policyBlocked) zeroCounts.set(key, (zeroCounts.get(key) ?? 0) + 1);
+      if (!policyBlocked) {
+        zeroCounts.set(key, (zeroCounts.get(key) ?? 0) + 1);
+        if (dayCounts) dayCounts.zeroResults += 1;
+      }
     }
     if (typeof row.latency_ms === "number" && Number.isFinite(row.latency_ms)) {
       acc.latencies.push(Number(row.latency_ms));
@@ -510,6 +590,30 @@ export async function computeExperimentReport(
     })),
     exposureCounts,
   );
+
+  const dailySeries: DailySeriesPoint[] = Array.from(dailyAccumulators.keys())
+    .sort()
+    .map((date) => {
+      const byVariant = dailyAccumulators.get(date)!;
+      return {
+        date,
+        variants: variants.map((variant) => {
+          const counts = byVariant.get(variant.variant_key) ?? emptyDailyCounts();
+          return {
+            variant_key: variant.variant_key,
+            is_control: variant.is_control,
+            exposures: counts.exposures,
+            clicks: counts.clicks,
+            conversions: counts.conversions,
+            zero_results: counts.zeroResults,
+            ctr: counts.exposures > 0 ? counts.clicks / counts.exposures : 0,
+            cvr: counts.exposures > 0 ? counts.conversions / counts.exposures : 0,
+            zero_result_rate:
+              counts.exposures > 0 ? counts.zeroResults / counts.exposures : 0,
+          };
+        }),
+      };
+    });
 
   let guardrail: ZeroResultGuardrailReport | null = null;
   if (experiment.guardrail_zero_result_max !== null) {
@@ -622,6 +726,7 @@ export async function computeExperimentReport(
     guardrail_zero_result: guardrail,
     segment_breakdown: segmentBreakdown,
     segments: segmentBreakdown,
+    daily_series: dailySeries,
     srm,
     alerts,
     suggested_conclusion: suggested,

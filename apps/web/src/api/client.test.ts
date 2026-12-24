@@ -4,6 +4,7 @@ import {
   apiRequest,
   casesApi,
   evalApi,
+  experimentsApi,
   getStoredToken,
   platformApi,
   setStoredToken,
@@ -198,6 +199,98 @@ describe("apiRequest", () => {
     ]);
     const approveInit = fetchMock.mock.calls[2]?.[1] as RequestInit;
     expect(JSON.parse(String(approveInit.body))).toEqual({ note: "ok" });
+  });
+
+  it("calls experiment pause/resume routes and reads decision report fields", async () => {
+    setStoredToken("tok-123");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/experiments/exp-1/pause") && method === "POST") {
+        return new Response(JSON.stringify({ id: "exp-1", status: "paused" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/experiments/exp-1/resume") && method === "POST") {
+        return new Response(JSON.stringify({ id: "exp-1", status: "running" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/experiments/exp-1/report")) {
+        return new Response(
+          JSON.stringify({
+            experiment_id: "exp-1",
+            daily_series: [
+              {
+                date: "2026-12-15",
+                variants: [
+                  {
+                    variant_key: "control",
+                    is_control: true,
+                    exposures: 2,
+                    clicks: 1,
+                    conversions: 0,
+                    zero_results: 0,
+                    ctr: 0.5,
+                    cvr: 0,
+                    zero_result_rate: 0,
+                  },
+                ],
+              },
+            ],
+            ctr: {
+              metric: "ctr",
+              control_variant_key: "control",
+              variants: [
+                {
+                  variant_key: "treatment",
+                  is_control: false,
+                  exposures: 25,
+                  count: 10,
+                  clicks: 10,
+                  rate: 0.4,
+                  control_rate: 0.2,
+                  absolute_lift: 0.2,
+                  relative_lift: 1,
+                  z: 3.1,
+                  p_value: 0.001,
+                  significant: true,
+                  direction: "up",
+                  significance: "significant_positive",
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const paused = await experimentsApi.pauseExperiment("exp-1");
+    expect(paused.status).toBe("paused");
+    const resumed = await experimentsApi.resumeExperiment("exp-1");
+    expect(resumed.status).toBe("running");
+    const report = await experimentsApi.getReport("exp-1");
+    expect(report.daily_series?.[0]?.date).toBe("2026-12-15");
+    expect(report.ctr.variants[0]?.significance).toBe("significant_positive");
+
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).toEqual([
+      "/api/experiments/experiments/exp-1/pause",
+      "/api/experiments/experiments/exp-1/resume",
+      "/api/experiments/experiments/exp-1/report",
+    ]);
+    const methods = fetchMock.mock.calls.map(
+      ([, init]) => (init as RequestInit | undefined)?.method,
+    );
+    expect(methods).toEqual(["POST", "POST", "GET"]);
   });
 
   it("covers the Wave 6A eval AI routes and exact cluster query params", async () => {
