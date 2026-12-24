@@ -607,6 +607,98 @@ export interface CaseImportResult {
   duplicate?: boolean;
 }
 
+export interface CaseOrganizeCluster {
+  cluster_id: string;
+  title: string;
+  case_ids: string[];
+  created: boolean;
+}
+
+export interface CaseOrganizeResult {
+  applied: boolean;
+  source: "ai" | "deterministic" | "none";
+  fallback: boolean;
+  llm_error?: string;
+  clusters: CaseOrganizeCluster[];
+}
+
+export interface CaseEvalImportQueryInput {
+  query: string;
+  query_hash?: string;
+  avg_score?: number;
+  zero_result?: boolean;
+  signal_type?: CaseItem["signal_type"];
+  severity?: CaseItem["severity"];
+  symptom_tags?: string[];
+  reasons?: string[];
+  daily_pv?: number | null;
+  top_k_items?: Array<Record<string, unknown>>;
+  snapshot_items?: Array<Record<string, unknown>>;
+  title?: string;
+  description?: string;
+}
+
+export interface CaseEvalImportBody {
+  project_id?: string;
+  round_id: string;
+  queries: CaseEvalImportQueryInput[];
+  organize?: boolean;
+}
+
+export interface CaseEvalImportResult {
+  ingest: CaseIngestResult;
+  organization: CaseOrganizeResult;
+}
+
+export interface CaseAutoDiagnosisMetrics {
+  known: boolean;
+  pv: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  ctr: number | null;
+  cvr: number | null;
+  zero_result_rate: number | null;
+  sources: string[];
+  window: {
+    from: string;
+    to: string;
+    granularity: "day" | "hour";
+  } | null;
+  updated_at: string | null;
+  reason?: string;
+}
+
+export interface CaseAutoDiagnosisAnalysis {
+  title: string;
+  description: string;
+  signal_type: CaseItem["signal_type"];
+  severity: CaseItem["severity"];
+  symptom_tags: string[];
+  reasons: string[];
+  source: "llm" | "heuristic";
+  fallback: boolean;
+  llm_error?: string;
+}
+
+export interface CaseAutoDiagnoseResult {
+  case: CaseItem;
+  analysis: CaseAutoDiagnosisAnalysis;
+  evidence: {
+    query: string;
+    query_hash: string;
+    env: string;
+    snapshot_items: Array<Record<string, unknown>>;
+    result_count: number;
+    effective_query?: string;
+    expanded_queries?: string[];
+    matched_rules?: Array<Record<string, unknown>>;
+    connector?: { name?: string; type?: string } | null;
+    ruleset_version?: string | null;
+    metrics: CaseAutoDiagnosisMetrics;
+  };
+  ingest: CaseIngestResult;
+}
+
 /* ------------------------------------------------------------------ */
 /* Rules                                                               */
 /* ------------------------------------------------------------------ */

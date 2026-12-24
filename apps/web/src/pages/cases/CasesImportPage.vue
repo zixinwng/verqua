@@ -6,15 +6,179 @@ import {
   ElTable,
   ElTableColumn,
 } from "element-plus";
-import { computed, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { casesApi, type CaseImportResult } from "../../api/client";
+import {
+  casesApi,
+  evalApi,
+  type CaseEvalImportResult,
+  type CaseImportResult,
+  type EvalLowScoreQuery,
+  type EvalRound,
+} from "../../api/client";
 import { useProjectStore } from "../../stores/project";
+import { useTenantStore } from "../../stores/tenant";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import StatusBadge from "../../ui-kit/StatusBadge.vue";
 
 const { t } = useI18n();
 const projectStore = useProjectStore();
+const tenantStore = useTenantStore();
+
+const evalEnabled = computed(() => tenantStore.isModuleEnabled("eval"));
+const evalRounds = ref<EvalRound[]>([]);
+const evalRoundsLoading = ref(false);
+const selectedEvalRoundId = ref("");
+const evalMaxScore = ref("1.5");
+const evalSymptomTag = ref("");
+const evalCandidates = ref<EvalLowScoreQuery[]>([]);
+const evalCandidatesLoaded = ref(false);
+const evalCandidatesLoading = ref(false);
+const selectedEvalQueryHashes = ref<string[]>([]);
+const evalImportLoading = ref(false);
+const evalError = ref("");
+const evalImportResult = ref<CaseEvalImportResult | null>(null);
+
+async function loadEvalRounds() {
+  if (!evalEnabled.value) return;
+  evalRoundsLoading.value = true;
+  try {
+    evalRounds.value = await evalApi.listRounds({
+      ...(projectStore.activeProjectId
+        ? { project_id: projectStore.activeProjectId }
+        : {}),
+    });
+  } catch {
+    evalError.value = t("cases.import.evalRoundsLoadFailed");
+  } finally {
+    evalRoundsLoading.value = false;
+  }
+}
+
+function toggleEvalCandidate(hash: string, checked: boolean) {
+  if (checked) {
+    if (!selectedEvalQueryHashes.value.includes(hash)) {
+      selectedEvalQueryHashes.value = [...selectedEvalQueryHashes.value, hash];
+    }
+  } else {
+    selectedEvalQueryHashes.value = selectedEvalQueryHashes.value.filter((item) => item !== hash);
+  }
+}
+
+function onEvalCandidateToggle(hash: string, event: Event) {
+  const target = event.target as HTMLInputElement | null;
+  toggleEvalCandidate(hash, Boolean(target?.checked));
+}
+
+async function loadEvalCandidates() {
+  evalError.value = "";
+  evalImportResult.value = null;
+  if (!selectedEvalRoundId.value) {
+    evalError.value = t("cases.import.evalRoundRequired");
+    return;
+  }
+  const maxScore = Number(evalMaxScore.value);
+  if (!Number.isFinite(maxScore) || maxScore <= 0) {
+    evalError.value = t("cases.import.evalMaxScoreInvalid");
+    return;
+  }
+  evalCandidatesLoading.value = true;
+  try {
+    const result = await evalApi.getLowScoreQueries(selectedEvalRoundId.value, {
+      max_score: maxScore,
+      limit: 200,
+      ...(evalSymptomTag.value.trim() ? { symptom_tag: evalSymptomTag.value.trim() } : {}),
+    });
+    evalCandidates.value = result.queries ?? [];
+    selectedEvalQueryHashes.value = evalCandidates.value.map((item) => item.query_hash);
+    evalCandidatesLoaded.value = true;
+  } catch {
+    evalCandidates.value = [];
+    evalCandidatesLoaded.value = true;
+    evalError.value = t("cases.import.evalCandidatesLoadFailed");
+  } finally {
+    evalCandidatesLoading.value = false;
+  }
+}
+
+const selectedEvalQueries = computed(() =>
+  evalCandidates.value.filter((item) =>
+    selectedEvalQueryHashes.value.includes(item.query_hash),
+  ),
+);
+
+async function runEvalImport() {
+  evalError.value = "";
+  if (!selectedEvalRoundId.value) {
+    evalError.value = t("cases.import.evalRoundRequired");
+    return;
+  }
+  if (selectedEvalQueries.value.length === 0) {
+    evalError.value = t("cases.import.evalSelectRequired");
+    return;
+  }
+  evalImportLoading.value = true;
+  try {
+    const result = await casesApi.importCasesFromEval({
+      ...(projectStore.activeProjectId
+        ? { project_id: projectStore.activeProjectId }
+        : {}),
+      round_id: selectedEvalRoundId.value,
+      queries: selectedEvalQueries.value.map((item) => ({
+        query: item.query,
+        query_hash: item.query_hash,
+        avg_score: item.avg_score,
+        zero_result: item.zero_result,
+        symptom_tags: item.symptom_tags,
+        reasons: item.reasons,
+        daily_pv: item.daily_pv,
+        top_k_items: (item.top_k_items ?? []).map((entry) => ({ ...entry })),
+      })),
+      organize: true,
+    });
+    evalImportResult.value = result;
+    ElMessage.success(
+      t("cases.import.evalImportSucceeded", {
+        created: result.ingest.ingested ?? 0,
+        deduplicated: result.ingest.deduplicated ?? 0,
+        clusters: result.organization.clusters.length,
+      }),
+    );
+  } catch {
+    evalError.value = t("cases.import.evalImportFailed");
+  } finally {
+    evalImportLoading.value = false;
+  }
+}
+
+function organizationSourceLabel(source: string, fallback: boolean): string {
+  if (source === "ai") return t("cases.import.evalOrganizeAi");
+  if (source === "deterministic") {
+    return fallback
+      ? t("cases.import.evalOrganizeFallback")
+      : t("cases.import.evalOrganizeDeterministic");
+  }
+  return source;
+}
+
+watch(
+  () => projectStore.activeProjectId,
+  () => {
+    selectedEvalRoundId.value = "";
+    evalCandidates.value = [];
+    evalCandidatesLoaded.value = false;
+    selectedEvalQueryHashes.value = [];
+    evalImportResult.value = null;
+    evalError.value = "";
+    void loadEvalRounds();
+  },
+);
+
+onMounted(async () => {
+  if (!projectStore.loaded) await projectStore.load();
+  if (projectStore.activeProjectId) void loadEvalRounds();
+});
 
 const format = ref<"csv" | "jsonl">("csv");
 const content = ref("");
@@ -125,6 +289,154 @@ async function confirmImport() {
       :title="t('cases.import.title')"
       :subtitle="t('cases.import.subtitle')"
     />
+
+    <section v-if="evalEnabled" class="sl-card sl-stack" data-test="import-eval-panel">
+      <h2 class="sl-card__title">{{ t("cases.import.evalTitle") }}</h2>
+      <p class="sl-card__description">{{ t("cases.import.evalHint") }}</p>
+      <div class="sl-form-grid">
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.import.evalRound") }}</span>
+          <select
+            v-model="selectedEvalRoundId"
+            class="sl-select"
+            data-test="import-eval-round"
+            :disabled="evalRoundsLoading"
+            @change="loadEvalCandidates"
+          >
+            <option value="">{{ t("cases.import.evalRoundPlaceholder") }}</option>
+            <option v-for="round in evalRounds" :key="round.id" :value="round.id">
+              {{ round.name }} ({{ round.status }})
+            </option>
+          </select>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.import.evalMaxScore") }}</span>
+          <input
+            v-model="evalMaxScore"
+            class="sl-input"
+            data-test="import-eval-max-score"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.import.evalSymptomTag") }}</span>
+          <input
+            v-model="evalSymptomTag"
+            class="sl-input"
+            :placeholder="t('cases.import.evalSymptomTagPlaceholder')"
+            data-test="import-eval-symptom-tag"
+          />
+        </label>
+      </div>
+      <div class="sl-inline" style="flex-wrap: wrap">
+        <ElButton
+          :loading="evalCandidatesLoading"
+          data-test="import-eval-load"
+          @click="loadEvalCandidates"
+        >
+          {{
+            evalCandidatesLoading
+              ? t("cases.import.evalCandidatesLoading")
+              : t("cases.import.evalCandidatesAction")
+          }}
+        </ElButton>
+        <ElButton
+          type="primary"
+          :loading="evalImportLoading"
+          data-test="import-eval-submit"
+          @click="runEvalImport"
+        >
+          {{
+            evalImportLoading
+              ? t("cases.import.evalImporting")
+              : t("cases.import.evalImportAction")
+          }}
+        </ElButton>
+      </div>
+      <p v-if="evalError" class="sl-form-error" role="alert" data-test="import-eval-error">
+        {{ evalError }}
+      </p>
+      <ElTable
+        v-if="evalCandidates.length > 0"
+        :data="evalCandidates"
+        row-key="query_hash"
+        style="width: 100%"
+        data-test="import-eval-candidates"
+      >
+        <ElTableColumn :label="t('cases.import.evalColSelect')" width="70">
+          <template #default="{ row }">
+            <input
+              type="checkbox"
+              :data-test="`import-eval-select-${row.query_hash}`"
+              :checked="selectedEvalQueryHashes.includes(row.query_hash)"
+              @change="onEvalCandidateToggle(row.query_hash, $event)"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.import.previewQuery')" prop="query" min-width="150" />
+        <ElTableColumn :label="t('cases.import.evalColScore')" width="100">
+          <template #default="{ row }">{{ Number(row.avg_score).toFixed(2) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.import.evalColZero')" width="100">
+          <template #default="{ row }">
+            {{ row.zero_result ? t("common.yes") : t("common.no") }}
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.import.previewPv')" width="100">
+          <template #default="{ row }">{{ row.daily_pv ?? "—" }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('cases.import.previewTags')" min-width="150">
+          <template #default="{ row }">{{ (row.symptom_tags ?? []).join(", ") || "—" }}</template>
+        </ElTableColumn>
+      </ElTable>
+      <p
+        v-else-if="evalCandidatesLoaded"
+        class="sl-card__description"
+        data-test="import-eval-empty"
+      >
+        {{ t("cases.import.evalCandidatesEmpty") }}
+      </p>
+      <div
+        v-if="evalImportResult"
+        class="sl-stack"
+        data-test="import-eval-result"
+      >
+        <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+          <MetricTile
+            :label="t('cases.import.resultCreated')"
+            :value="evalImportResult.ingest.ingested ?? 0"
+            tone="success"
+          />
+          <MetricTile
+            :label="t('cases.import.resultDeduplicated')"
+            :value="evalImportResult.ingest.deduplicated ?? 0"
+            tone="info"
+          />
+          <MetricTile
+            :label="t('cases.import.evalResultClusters')"
+            :value="evalImportResult.organization.clusters.length"
+            tone="accent"
+          />
+        </div>
+        <span class="sl-field__hint">
+          {{ t("cases.import.evalOrganizeSource") }}:
+          {{ organizationSourceLabel(evalImportResult.organization.source, evalImportResult.organization.fallback) }}
+        </span>
+        <div
+          v-for="cluster in evalImportResult.organization.clusters"
+          :key="cluster.cluster_id"
+          class="sl-inline"
+          style="flex-wrap: wrap"
+          data-test="import-eval-cluster"
+        >
+          <StatusBadge
+            :label="cluster.created ? t('cases.import.evalClusterCreated') : t('cases.import.evalClusterReused')"
+            :tone="cluster.created ? 'accent' : 'info'"
+          />
+          <strong>{{ cluster.title }}</strong>
+          <span class="sl-field__hint">{{ cluster.case_ids.length }}</span>
+        </div>
+      </div>
+    </section>
 
     <section class="sl-card sl-stack">
       <p class="sl-card__description">{{ t("cases.import.hint") }}</p>

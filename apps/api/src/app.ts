@@ -15,6 +15,7 @@ import {
 import { RulesService, createRulesRoutes } from "@verqua/rules";
 import { TelemetryService, createTelemetryRoutes } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
+import { createCaseAutoDiagnoser } from "./auto-diagnosis.js";
 import { buildPipelineOverview } from "./pipeline-overview.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
@@ -156,6 +157,13 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     eventBus: bus,
     service: casesService,
+    autoDiagnosis: createCaseAutoDiagnoser({
+      db: deps.db,
+      adapterResolver,
+      rulesService,
+      telemetry: telemetryService,
+      ...(deps.now ? { now: deps.now } : {}),
+    }),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });

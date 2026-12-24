@@ -8,7 +8,10 @@ import {
 import type { AuthActor } from "@verqua/platform";
 import { CasesError, isCasesError } from "./errors.js";
 import { CasesService, type CasesRouteDeps } from "./service.js";
+import { importCasesFromEval } from "./import-eval.js";
+import { organizeCases } from "./organize.js";
 import type { CasesActor } from "./model.js";
+import { resolveCasesProjectId } from "./model.js";
 
 export interface CasesRoutesDeps extends CasesRouteDeps {
   service?: CasesService;
@@ -104,6 +107,66 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
       body,
       actorOf(c.get("auth")),
     );
+    return c.json(result);
+  });
+
+  app.post("/import/eval", ingestScope, async (c) => {
+    const body = await readJson(c);
+    const result = await service.importFromEval(
+      tenantIdOf(c),
+      body,
+      actorOf(c.get("auth")),
+    );
+    return c.json(result);
+  });
+
+  app.post("/auto-diagnose", ingestScope, async (c) => {
+    if (!deps.autoDiagnosis) {
+      return c.json(
+        { error: "auto_diagnosis_unavailable", message: "Auto diagnosis provider is not configured" },
+        503,
+      );
+    }
+    const body = await readJson(c);
+    if (typeof body.query !== "string" || !body.query.trim()) {
+      throw new CasesError(422, "invalid_params", "query is required");
+    }
+    const envRaw = body.env;
+    if (envRaw !== undefined && envRaw !== "primary" && envRaw !== "staging") {
+      throw new CasesError(422, "invalid_params", "env must be primary or staging");
+    }
+    const result = await service.autoDiagnoseBadcase(deps.autoDiagnosis, {
+      tenantId: tenantIdOf(c),
+      ...(typeof body.project_id === "string" && body.project_id.trim()
+        ? { projectKey: body.project_id.trim() }
+        : {}),
+      query: body.query,
+      ...(envRaw ? { env: envRaw } : {}),
+      actor: actorOf(c.get("auth")),
+    });
+    return c.json(result, 201);
+  });
+
+  app.post("/organize", ingestScope, async (c) => {
+    const body = await readJson(c);
+    const projectKey =
+      typeof body.project_id === "string" && body.project_id.trim()
+        ? await resolveCasesProjectId(deps.db, tenantIdOf(c), body.project_id)
+        : undefined;
+    const result = await service.organizeClusters(tenantIdOf(c), {
+      ...(projectKey ? { projectId: projectKey } : {}),
+      ...(typeof body.batch_id === "string" && body.batch_id.trim()
+        ? { batchId: body.batch_id.trim() }
+        : {}),
+      ...(Array.isArray(body.case_ids)
+        ? {
+            caseIds: body.case_ids.filter(
+              (value): value is string => typeof value === "string",
+            ),
+          }
+        : {}),
+      ...(body.use_ai === false ? { useAi: false } : {}),
+    });
     return c.json(result);
   });
 

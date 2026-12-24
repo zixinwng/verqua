@@ -62,6 +62,53 @@ describe("apiRequest", () => {
     expect((error as ApiError).code).toBe("network_error");
   });
 
+  it("calls the cases eval import, organize and auto-diagnose routes", async () => {
+    setStoredToken("tok-123");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/import/eval")) {
+        return new Response(
+          JSON.stringify({
+            ingest: { ingested: 1, deduplicated: 0, cluster_ids: ["clu_1"], batch_id: "eval_round_r1" },
+            organization: { applied: false, source: "deterministic", fallback: true, clusters: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/organize")) {
+        return new Response(
+          JSON.stringify({ applied: false, source: "deterministic", fallback: true, clusters: [] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/auto-diagnose")) {
+        return new Response(
+          JSON.stringify({ case: { id: "cas_1" }, analysis: { source: "heuristic" } }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const imported = await casesApi.importCasesFromEval({
+      round_id: "r1",
+      queries: [{ query: "降噪耳机", avg_score: 0.4, daily_pv: 100 }],
+    });
+    expect(imported.organization.source).toBe("deterministic");
+    const organized = await casesApi.organizeClusters({ batch_id: "eval_round_r1" });
+    expect(organized.applied).toBe(false);
+    const diagnosed = await casesApi.autoDiagnoseBadcase({ query: "降噪耳机" });
+    expect(diagnosed.case.id).toBe("cas_1");
+
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).toEqual([
+      "/api/cases/import/eval",
+      "/api/cases/organize",
+      "/api/cases/auto-diagnose",
+    ]);
+  });
+
   it("calls change-request approval endpoints", async () => {
     setStoredToken("tok-123");
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

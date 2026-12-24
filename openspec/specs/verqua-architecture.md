@@ -366,6 +366,26 @@ cache that could leak across tenants.
     /cases/:id`). `/cases/import` fixes the import contract to
     `{ format: "csv" | "jsonl", content, dry_run, skip_invalid }`, supports
     file upload or paste, dry-run preview/issue tables and confirm import.
+  - **Cases workflow improvements (evidence/auto-triage)**: `POST
+    /api/cases/import/eval` accepts selected eval low-score candidates
+    (`round_id`, `avg_score`, `zero_result`, `top_k_items`, `daily_pv`) and
+    maps them to `source=queryjudge` cases with snapshot/PV/round metadata;
+    ingest is followed by AI semantic cluster organization
+    (`packages/cases/src/organize.ts`, LLM groups with existing open cluster
+    reuse, validated case ids, transaction + history, aggregate recompute;
+    deterministic fallback when no LLM/invalid output). `POST
+    /api/cases/organize` exposes manual re-organization, and
+    `eval.round.completed` consumption also triggers best-effort organization.
+    `POST /api/cases/auto-diagnose` takes only a query: apps/api
+    (`apps/api/src/auto-diagnosis.ts`) pulls live adapter/rules preview
+    snapshot, attaches telemetry query metrics (7-day PV/CTR/CVR/zero-result
+    with `known` + source provenance; unknown not zero-filled) and runs
+    LLM/heuristic badcase drafting before ingest. `/cases/import` adds an
+    offline eval import panel (round, max score/symptom filter, candidate
+    selection, import + cluster result); `/cases/items` adds a query-only
+    smart-add dialog and renders detail evidence as structured snapshot rows,
+    metric provenance and diagnosis context with raw JSON moved to collapsible
+    debug.
   - `/rules/rulesets` creates rulesets (`name`, `slug`), opens a detail
     drawer loading rules, adds all rule types (`synonym`, `rewrite`, `boost`,
     `bury`, `pin`, `block`, `filter` alias for attribute `block`, plus

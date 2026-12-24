@@ -10,6 +10,10 @@ import type {
   CaseImportResult,
   CaseIngestResult,
   CaseItem,
+  CaseEvalImportBody,
+  CaseEvalImportResult,
+  CaseAutoDiagnoseResult,
+  CaseOrganizeResult,
   ChangeRequest,
   CreateChangeRequestBody,
   Connector,
@@ -1020,6 +1024,33 @@ export const casesApi = {
   },
   importCases(body: unknown) {
     return apiRequest<CaseImportResult>("/api/cases/ingest/import", { method: "POST", body });
+  },
+  importCasesFromEval(body: CaseEvalImportBody) {
+    return apiRequest<CaseEvalImportResult>("/api/cases/import/eval", {
+      method: "POST",
+      body,
+    });
+  },
+  organizeClusters(body: {
+    project_id?: string;
+    batch_id?: string;
+    case_ids?: string[];
+    use_ai?: boolean;
+  }) {
+    return apiRequest<CaseOrganizeResult>("/api/cases/organize", {
+      method: "POST",
+      body,
+    });
+  },
+  autoDiagnoseBadcase(body: {
+    project_id?: string;
+    query: string;
+    env?: "primary" | "staging";
+  }) {
+    return apiRequest<CaseAutoDiagnoseResult>("/api/cases/auto-diagnose", {
+      method: "POST",
+      body,
+    });
   },
   async listClusters(
     query: {

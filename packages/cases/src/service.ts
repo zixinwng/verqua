@@ -1,5 +1,7 @@
 import { randomId } from "@verqua/platform";
 import { ingestBadcases, importCases, type ImportResult } from "./ingest.js";
+import { importCasesFromEval, type EvalImportResult } from "./import-eval.js";
+import { organizeCases, type OrganizeClustersInput, type OrganizeClustersResult } from "./organize.js";
 import {
   attributeCluster,
   handoffCluster,
@@ -32,10 +34,16 @@ import {
   type ClusterDto,
   type IngestBatchResult,
 } from "./model.js";
+import {
+  autoDiagnoseBadcase,
+  type AutoDiagnoseResult,
+  type CaseAutoDiagnoser,
+} from "./auto-diagnose.js";
 import { CasesError } from "./errors.js";
 
 export interface CasesRouteDeps extends CasesRuntime {
   sessionSecret: string;
+  autoDiagnosis?: CaseAutoDiagnoser;
 }
 
 export interface CasesServiceDeps extends CasesRuntime {}
@@ -97,6 +105,34 @@ export class CasesService {
     actor: CasesActor = { type: "system", id: "import" },
   ): Promise<ImportResult> {
     return importCases(this.runtime, tenantId, raw, actor);
+  }
+
+  importFromEval(
+    tenantId: string,
+    raw: unknown,
+    actor: CasesActor = { type: "system", id: "eval_import" },
+  ): Promise<EvalImportResult> {
+    return importCasesFromEval(this.runtime, tenantId, raw, actor);
+  }
+
+  organizeClusters(
+    tenantId: string,
+    input: OrganizeClustersInput = {},
+  ): Promise<OrganizeClustersResult> {
+    return organizeCases(this.runtime, tenantId, input);
+  }
+
+  autoDiagnoseBadcase(
+    diagnoser: CaseAutoDiagnoser,
+    input: {
+      tenantId: string;
+      projectKey?: string;
+      query: string;
+      env?: "primary" | "staging";
+      actor?: CasesActor;
+    },
+  ): Promise<AutoDiagnoseResult> {
+    return autoDiagnoseBadcase(this.runtime, diagnoser, input);
   }
 
   listCases(

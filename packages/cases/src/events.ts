@@ -2,6 +2,7 @@ import type { VerquaEventEnvelope } from "@verqua/platform";
 import type { CaseSeverity, CaseSignalType } from "./db/schema.shared.js";
 import { ingestBadcases } from "./ingest.js";
 import {
+  resolveCasesProjectId,
   inClause,
   insertHistory,
   isRecord,
@@ -10,6 +11,7 @@ import {
   type CaseClusterRow,
   type CaseItemRow,
 } from "./model.js";
+import { organizeCases } from "./organize.js";
 
 function stringArray(value: unknown): string[] {
   return Array.isArray(value)
@@ -94,6 +96,17 @@ export async function handleEvalRoundCompleted(
     },
     { type: "system", id: "eval" },
   );
+  try {
+    const projectId = event.projectId
+      ? event.projectId
+      : await resolveCasesProjectId(runtime.db, event.tenantId);
+    await organizeCases(runtime, event.tenantId, {
+      projectId,
+      batchId: `eval_round_${roundId}`,
+    });
+  } catch {
+    // Organization is best-effort; deterministic clustering remains intact.
+  }
 }
 
 export async function handleRulesetEvent(

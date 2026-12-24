@@ -12,7 +12,12 @@ import {
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
-import { casesApi, type CaseCluster, type CaseItem } from "../../api/client";
+import {
+  casesApi,
+  type CaseAutoDiagnoseResult,
+  type CaseCluster,
+  type CaseItem,
+} from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -87,6 +92,200 @@ const drawerVisible = ref(false);
 const detailLoading = ref(false);
 const detailError = ref("");
 const selectedCase = ref<CaseItem | null>(null);
+
+const smartAddVisible = ref(false);
+const smartAddSubmitting = ref(false);
+const smartAddError = ref("");
+const smartAddQuery = ref("");
+
+function openSmartAddDialog() {
+  smartAddQuery.value = "";
+  smartAddError.value = "";
+  smartAddVisible.value = true;
+}
+
+async function submitSmartAdd() {
+  smartAddError.value = "";
+  const query = smartAddQuery.value.trim();
+  if (!query) {
+    smartAddError.value = t("cases.items.queryRequired");
+    return;
+  }
+  smartAddSubmitting.value = true;
+  try {
+    const result: CaseAutoDiagnoseResult = await casesApi.autoDiagnoseBadcase({
+      ...(projectStore.activeProjectId
+        ? { project_id: projectStore.activeProjectId }
+        : {}),
+      query,
+    });
+    selectedCase.value = result.case;
+    detailError.value = "";
+    drawerVisible.value = true;
+    smartAddVisible.value = false;
+    ElMessage.success(t("cases.items.smartAddSucceeded"));
+    await Promise.all([state.run(), clustersState.run()]);
+  } catch {
+    smartAddError.value = t("cases.items.smartAddFailed");
+  } finally {
+    smartAddSubmitting.value = false;
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
+    : [];
+}
+
+interface SnapshotDisplayRow {
+  rank: string;
+  title: string;
+  itemId: string;
+  score: string;
+  category: string;
+  price: string;
+  tags: string;
+}
+
+const snapshotRows = computed<SnapshotDisplayRow[]>(() => {
+  const items = selectedCase.value?.snapshot_items ?? [];
+  return items.map((entry, index) => {
+    const record = asRecord(entry);
+    const rank =
+      typeof record.rank === "number" || typeof record.rank === "string"
+        ? String(record.rank)
+        : String(index + 1);
+    const itemId =
+      typeof record.item_id === "string"
+        ? record.item_id
+        : typeof record.product_id === "string"
+          ? record.product_id
+          : "—";
+    const title =
+      typeof record.title === "string" && record.title.trim()
+        ? record.title
+        : itemId;
+    const grade =
+      typeof record.grade === "number" ? String(record.grade) : "";
+    const score =
+      typeof record.score === "number" ? record.score.toFixed(2) : "";
+    return {
+      rank,
+      title,
+      itemId,
+      score: grade || score || "—",
+      category: typeof record.category === "string" ? record.category || "—" : "—",
+      price: typeof record.price === "number" ? String(record.price) : "—",
+      tags: asStringArray(record.symptom_tags).join(", ") || "—",
+    };
+  });
+});
+
+const diagnosisMetrics = computed<{
+  known: boolean;
+  pv: string;
+  clicks: string;
+  conversions: string;
+  ctr: string;
+  cvr: string;
+  zeroResultRate: string;
+  sources: string;
+  updatedAt: string;
+  window: string;
+  reason: string;
+} | null>(() => {
+  const metadata = asRecord(selectedCase.value?.metadata);
+  const metrics = metadata.metrics;
+  if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return null;
+  const record = asRecord(metrics);
+  const known = record.known === true;
+  const percent = (value: unknown): string =>
+    typeof value === "number" && Number.isFinite(value)
+      ? `${(value * 100).toFixed(2)}%`
+      : "—";
+  const numberValue = (value: unknown): string =>
+    typeof value === "number" && Number.isFinite(value) ? String(value) : "—";
+  const windowRecord = asRecord(record.window);
+  return {
+    known,
+    pv: numberValue(record.pv),
+    clicks: numberValue(record.clicks),
+    conversions: numberValue(record.conversions),
+    ctr: percent(record.ctr),
+    cvr: percent(record.cvr),
+    zeroResultRate: percent(record.zero_result_rate),
+    sources: asStringArray(record.sources).join(", ") || "—",
+    updatedAt:
+      typeof record.updated_at === "string" && record.updated_at
+        ? formatTime(record.updated_at)
+        : "—",
+    window:
+      typeof windowRecord.from === "string" && typeof windowRecord.to === "string"
+        ? `${formatTime(windowRecord.from)} ~ ${formatTime(windowRecord.to)}`
+        : "—",
+    reason: typeof record.reason === "string" ? record.reason : "",
+  };
+});
+
+const diagnosisContext = computed<Array<{ labelKey: string; value: string }>>(() => {
+  const metadata = asRecord(selectedCase.value?.metadata);
+  const context = asRecord(metadata.diagnosis_context);
+  if (Object.keys(context).length === 0) return [];
+  const rows: Array<{ labelKey: string; value: string }> = [];
+  if (typeof context.effective_query === "string" && context.effective_query) {
+    rows.push({
+      labelKey: "cases.items.contextEffectiveQuery",
+      value: context.effective_query,
+    });
+  }
+  if (Array.isArray(context.expanded_queries) && context.expanded_queries.length > 0) {
+    rows.push({
+      labelKey: "cases.items.contextExpandedQueries",
+      value: context.expanded_queries.filter((v): v is string => typeof v === "string").join(", "),
+    });
+  }
+  const connector = asRecord(context.connector);
+  if (typeof connector.name === "string" || typeof connector.type === "string") {
+    rows.push({
+      labelKey: "cases.items.contextConnector",
+      value: [connector.name, connector.type]
+        .filter((v): v is string => typeof v === "string" && v.length > 0)
+        .join(" · ") || "—",
+    });
+  }
+  if (typeof context.ruleset_version === "string" && context.ruleset_version) {
+    rows.push({
+      labelKey: "cases.items.contextRuleset",
+      value: context.ruleset_version,
+    });
+  }
+  if (Array.isArray(context.matched_rules) && context.matched_rules.length > 0) {
+    rows.push({
+      labelKey: "cases.items.contextMatchedRules",
+      value: String(context.matched_rules.length),
+    });
+  }
+  if (typeof context.result_count === "number") {
+    rows.push({
+      labelKey: "cases.items.contextResultCount",
+      value: String(context.result_count),
+    });
+  }
+  if (typeof metadata.analysis_source === "string") {
+    rows.push({
+      labelKey: "cases.items.contextAnalysisSource",
+      value: metadata.analysis_source,
+    });
+  }
+  return rows;
+});
 
 function statusLabel(status: unknown): string {
   if (typeof status !== "string" || !status) return "—";
@@ -222,7 +421,14 @@ onMounted(async () => {
       :subtitle="t('cases.items.subtitle')"
     >
       <template #actions>
-        <ElButton type="primary" data-test="badcase-add-button" @click="openAddDialog">
+        <ElButton
+          type="primary"
+          data-test="badcase-smart-add-button"
+          @click="openSmartAddDialog"
+        >
+          {{ t("cases.items.smartAddAction") }}
+        </ElButton>
+        <ElButton data-test="badcase-add-button" @click="openAddDialog">
           {{ t("cases.items.addAction") }}
         </ElButton>
       </template>
@@ -418,6 +624,45 @@ onMounted(async () => {
       </template>
     </ElDialog>
 
+    <ElDialog
+      v-model="smartAddVisible"
+      :title="t('cases.items.smartAddTitle')"
+      width="520px"
+      :close-on-click-modal="false"
+      data-test="smart-add-dialog"
+    >
+      <div class="sl-stack">
+        <p class="sl-card__description">{{ t("cases.items.smartAddHint") }}</p>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.items.formQuery") }}</span>
+          <ElInput
+            v-model="smartAddQuery"
+            :placeholder="t('cases.items.formQueryPlaceholder')"
+            data-test="smart-add-query"
+            @keyup.enter="submitSmartAdd"
+          />
+        </label>
+        <p v-if="smartAddError" class="sl-form-error" role="alert" data-test="smart-add-error">
+          {{ smartAddError }}
+        </p>
+      </div>
+      <template #footer>
+        <ElButton @click="smartAddVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="smartAddSubmitting"
+          data-test="smart-add-submit"
+          @click="submitSmartAdd"
+        >
+          {{
+            smartAddSubmitting
+              ? t("cases.items.smartAddSubmitting")
+              : t("cases.items.smartAddSubmit")
+          }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
     <ElDrawer
       v-model="drawerVisible"
       :title="t('cases.items.detailTitle')"
@@ -445,14 +690,99 @@ onMounted(async () => {
             <h3 class="sl-card__title">{{ t("cases.items.detailReasons") }}</h3>
             <span>{{ (selectedCase.reasons ?? []).join("; ") || "—" }}</span>
           </section>
-          <section class="sl-card sl-stack">
+          <section class="sl-card sl-stack" data-test="case-detail-evidence">
             <h3 class="sl-card__title">{{ t("cases.items.detailSnapshots") }}</h3>
+            <p
+              v-if="snapshotRows.length === 0"
+              class="sl-card__description"
+              data-test="case-snapshot-empty"
+            >
+              {{ t("cases.items.snapshotEmpty") }}
+            </p>
+            <ElTable
+              v-else
+              :data="snapshotRows"
+              size="small"
+              style="width: 100%"
+              data-test="case-snapshot-table"
+            >
+              <ElTableColumn :label="t('cases.items.snapshotColRank')" prop="rank" width="64" />
+              <ElTableColumn :label="t('cases.items.snapshotColTitle')" prop="title" min-width="140" />
+              <ElTableColumn :label="t('cases.items.snapshotColItemId')" prop="itemId" min-width="110" />
+              <ElTableColumn :label="t('cases.items.snapshotColScore')" prop="score" width="84" />
+              <ElTableColumn :label="t('cases.items.snapshotColTags')" prop="tags" min-width="110" />
+            </ElTable>
+          </section>
+
+          <section
+            v-if="diagnosisMetrics"
+            class="sl-card sl-stack"
+            data-test="case-detail-metrics"
+          >
+            <h3 class="sl-card__title">{{ t("cases.items.detailMetrics") }}</h3>
+            <template v-if="!diagnosisMetrics.known">
+              <p class="sl-card__description" data-test="case-metrics-unknown">
+                {{ t("cases.items.metricsUnknown") }}
+              </p>
+              <span v-if="diagnosisMetrics.reason" class="sl-field__hint">
+                {{ diagnosisMetrics.reason }}
+              </span>
+            </template>
+            <template v-else>
+              <div class="sl-form-grid">
+                <span>
+                  <strong>{{ t("cases.items.metricPv") }}:</strong>
+                  {{ diagnosisMetrics.pv }}
+                </span>
+                <span>
+                  <strong>{{ t("cases.items.metricCtr") }}:</strong>
+                  {{ diagnosisMetrics.ctr }}
+                </span>
+                <span>
+                  <strong>{{ t("cases.items.metricCvr") }}:</strong>
+                  {{ diagnosisMetrics.cvr }}
+                </span>
+                <span>
+                  <strong>{{ t("cases.items.metricZeroRate") }}:</strong>
+                  {{ diagnosisMetrics.zeroResultRate }}
+                </span>
+                <span>
+                  <strong>{{ t("cases.items.metricClicks") }}:</strong>
+                  {{ diagnosisMetrics.clicks }}
+                </span>
+                <span>
+                  <strong>{{ t("cases.items.metricConversions") }}:</strong>
+                  {{ diagnosisMetrics.conversions }}
+                </span>
+              </div>
+              <span class="sl-field__hint">
+                {{ t("cases.items.metricProvenance", {
+                  sources: diagnosisMetrics.sources,
+                  updatedAt: diagnosisMetrics.updatedAt,
+                  window: diagnosisMetrics.window,
+                }) }}
+              </span>
+            </template>
+          </section>
+
+          <section
+            v-if="diagnosisContext.length > 0"
+            class="sl-card sl-stack"
+            data-test="case-detail-context"
+          >
+            <h3 class="sl-card__title">{{ t("cases.items.detailContext") }}</h3>
+            <span v-for="row in diagnosisContext" :key="row.labelKey">
+              <strong>{{ t(row.labelKey) }}:</strong> {{ row.value }}
+            </span>
+          </section>
+
+          <details class="sl-card sl-stack" data-test="case-detail-debug">
+            <summary class="sl-card__title">{{ t("cases.items.detailDebug") }}</summary>
+            <span class="sl-field__label">{{ t("cases.items.detailSnapshots") }}</span>
             <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(selectedCase.snapshot_items ?? []) }}</pre>
-          </section>
-          <section class="sl-card sl-stack">
-            <h3 class="sl-card__title">{{ t("cases.items.detailMetadata") }}</h3>
+            <span class="sl-field__label">{{ t("cases.items.detailMetadata") }}</span>
             <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(selectedCase.metadata ?? {}) }}</pre>
-          </section>
+          </details>
         </template>
         <p v-else-if="detailLoading" class="sl-card__description">{{ t("common.loading") }}</p>
       </div>
