@@ -26,7 +26,7 @@ describe("dual-dialect migrations", () => {
     expect(splitMigrationStatements(SQLITE_BASELINE_SQL).length).toBeGreaterThan(15);
   });
 
-  it("defines the nine platform tables in both dialects", () => {
+  it("defines the platform tables in both dialects", () => {
     const expected = [
       "tenants",
       "users",
@@ -37,6 +37,7 @@ describe("dual-dialect migrations", () => {
       "llm_providers",
       "outbound_webhooks",
       "webhook_deliveries",
+      "change_requests",
     ];
     for (const sql of [SQLITE_BASELINE_SQL, PG_BASELINE_SQL]) {
       for (const table of expected) {
@@ -65,6 +66,7 @@ describe("dual-dialect migrations", () => {
         "llm_providers",
         "outbound_webhooks",
         "webhook_deliveries",
+        "change_requests",
       ]),
     );
 
@@ -139,6 +141,38 @@ describe("dual-dialect migrations", () => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ["whd1", "t1", "dlv1", "platform", "eval.round.completed", "delivered", at, at],
     );
+    await db.run(
+      `INSERT INTO change_requests
+        (id, tenant_id, project_id, kind, risk_level, title, summary, diff_json, payload_json,
+         proposer_type, proposer_id, status, expires_at, decided_by, decided_at, decision_note,
+         applied_by, applied_at, apply_result_json, apply_error, idempotency_key, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        "chr1",
+        "t1",
+        null,
+        "telemetry.source.activate",
+        "medium",
+        "Activate source",
+        null,
+        "{}",
+        "{}",
+        "user",
+        "u1",
+        "pending",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        "idem-1",
+        at,
+        at,
+      ],
+    );
 
     expect((await db.all("SELECT * FROM tenants")).length).toBe(1);
     expect((await db.get<{ role: string }>("SELECT role FROM memberships WHERE id = ?", ["m1"]))?.role).toBe("owner");
@@ -148,6 +182,11 @@ describe("dual-dialect migrations", () => {
       ["whd1"],
     );
     expect(delivery?.delivery_id).toBe("dlv1");
+    const changeRequest = await db.get<{ status: string; idempotency_key: string }>(
+      "SELECT status, idempotency_key FROM change_requests WHERE id = ?",
+      ["chr1"],
+    );
+    expect(changeRequest).toEqual({ status: "pending", idempotency_key: "idem-1" });
 
     await db.transaction(async (tx) => {
       await tx.run("UPDATE tenants SET name = ? WHERE id = ?", ["Acme 2", "t1"]);

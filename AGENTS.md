@@ -4,23 +4,27 @@
 
 Verqua 将 SearchLab 的 5 个独立项目（`QueryJudge`、`CaseLoop`、`RulePilot`、`TrafficLab`、`SearchGateway`）整合为单一搜索质量平台，覆盖「离线评估 → Badcase 治理 → 规则生成与沙箱回放 → 线上实验分流 → 线上搜索接管」闭环。
 
-- **数据面（平台基础设施，不受租户模块开关控制）**：`packages/shared`（契约/类型/哈希/签名）、`packages/runtime`（可插拔阶段管线引擎：`recall`/`rank`/`rerank`/`ad_mix`/`rule_hook`，在线与 `executeRuleset` 沙箱共用，内置 8 步兼容 `default` pipeline）、`packages/adapters`（ES/OpenSearch/REST/Demo 适配器与 rank/rerank/ad-mix HTTP providers）、`packages/demo-search`（`demo-v1` 214 条目录与 HTTP 演示引擎）、`apps/gateway`（Node/Workers 网关，YAML+env 配置，支持 per-project `pipeline` profiles/providers、实验 `algorithm_params.pipeline` 覆盖与 `meta.stage_traces`）。
+- **数据面（平台基础设施，不受租户模块开关控制）**：`packages/shared`（契约/类型/哈希/签名，含 `TelemetryEventV1`/`MetricsReader` 契约）、`packages/runtime`（可插拔阶段管线引擎：`recall`/`rank`/`rerank`/`ad_mix`/`rule_hook`，在线与 `executeRuleset` 沙箱共用，内置 8 步兼容 `default` pipeline）、`packages/adapters`（ES/OpenSearch/REST/Demo 适配器与 rank/rerank/ad-mix HTTP providers）、`packages/demo-search`（`demo-v1` 214 条目录与 HTTP 演示引擎）、`packages/telemetry`（第一方埋点存储/查询指标聚合/`MetricsReader`/可插拔驱动与只读 `http_pull` 拉数，表前缀 `tel_*`）、`apps/gateway`（Node/Workers 网关，YAML+env 配置，支持 per-project `pipeline` profiles/providers、实验 `algorithm_params.pipeline` 覆盖与 `meta.stage_traces`）。
   - 核心内核必须保持纯 TS、零 Node 专属依赖以兼容 Node 22 / Cloudflare Workers / 浏览器；Node 入口隔离在 `cli.ts`、`./server` 子路径、`node.ts` 等文件中。
-- **平台底座**：`packages/platform` —— 租户/用户/会话、搜索项目 `projects`、租户模块开关、API Token、连接器、LLM 抽象、`DomainEventBus` + Outbound Webhook、双数据库客户端与迁移。
+- **平台底座**：`packages/platform` —— 租户/用户/会话、搜索项目 `projects`、租户模块开关、API Token、连接器、LLM 抽象、`DomainEventBus` + Outbound Webhook、生产变更审批队列 `change_requests`/`ChangeRequestService`、双数据库客户端与迁移。
 - **业务模块**：`packages/eval`（`eval`，`eval_project_configs`）、`packages/cases`（`cases`）、`packages/rules`（`rules`，两级黑名单 `project_id IS NULL` 组织合规 + 项目级合并，版本 `rp-<project_slug>-<ruleset_slug>-v<n>`）、`packages/experiments`（`experiments`）。模块间不直接导入彼此内部实现，通过 `@verqua/shared` 契约或内部事件协作；可使用 `runtime`/`adapters` 基础内核。
-- **应用与客户端**：`apps/api`（Hono 统一宿主，同时挂载 `/v1` 与 `/api` 前缀）、`apps/web`（Vue 3 + Pinia + Vue I18n + `ui-kit` + Element Plus 控制台）、`packages/{sdk,cli,mcp}`。
+- **应用与客户端**：`apps/api`（Hono 统一宿主，同时挂载 `/v1` 与 `/api` 前缀，含 `/telemetry` 与 `/platform/change-requests`）、`apps/web`（Vue 3 + Pinia + Vue I18n + `ui-kit` + Element Plus 控制台，含 `/admin/approvals` 审批队列）、`packages/{sdk,cli,mcp}`（`@verqua/sdk` 提供通用埋点客户端 `createTelemetryClient`）。
 - **架构基线**：[`openspec/specs/verqua-architecture.md`](./openspec/specs/verqua-architecture.md) 与当前源码/测试为事实来源。`openspec/changes/archive/` 与 SearchLab 下的兄弟仓库只读，不能作为新需求依据。
-- **OpenSpec 变更状态**：当前无进行中的变更；全部已完成变更已归档至 `openspec/changes/archive/`，主规格已同步至 `openspec/specs/`（可用 `openspec validate --specs` 校验）。新增需求按 explore → propose → apply → archive 流程创建新变更。
+- **OpenSpec 变更状态**：用 `openspec list` 查看进行中的变更；已完成变更归档至 `openspec/changes/archive/`，主规格同步至 `openspec/specs/`（可用 `openspec validate --specs` 校验）。新增需求按 explore → propose → apply → archive 流程创建新变更。
 
 ## 关键约束与易踩点
 
 - **双数据库方言（SQLite/D1 + PostgreSQL）**：涉及 Schema 修改必须同步更新每个所属包的 5 处：`src/db/schema.sqlite.ts`、`src/db/schema.pg.ts`、`drizzle/0001_init.sql`、`drizzle-pg/0001_init.sql`、`src/db/migrations.ts` 中的内联 SQL 常量；随后必须跑 `pnpm build:pg`（逐包独立编译 PG Schema，校验表/列/类型/索引、双方言等价、内联 SQL 与迁移文件一致、跨包表名唯一）。
   - 当前没有历史数据迁移包袱：Schema 基线直接重置 `0001_init`，不新增 `0002` 增量迁移。
-  - 数据库迁移顺序固定为 `platform → eval → cases → rules → experiments`（`apps/api/src/bootstrap.ts`）。
-  - 域表带模块前缀（`eval_*` / `case_*` / `rule_*` / `exp_*`），平台表不带前缀；业务包不导入其他业务包的 Drizzle Schema，跨包引用用索引化 `TEXT` id 并在 service/route 边界校验归属。
-- **租户模块开关**：`enabled_modules`（`eval | cases | rules | experiments`）同时约束顶部导航、前端路由 `meta.module`、后端中间件（`requireModule` → `403 module_disabled`）和 `DomainEventBus` 订阅者所属模块。`meta.admin` 仅 `owner/admin` 可见；当前 `admin@verqua.dev` 为 owner、`reviewer@verqua.dev` 为 editor。Gateway 是数据面基础设施，不做模块开关。
+  - 数据库迁移顺序固定为 `platform → telemetry → eval → cases → rules → experiments`（`apps/api/src/bootstrap.ts`）。
+  - 域表带模块前缀（`eval_*` / `case_*` / `rule_*` / `exp_*`），遥测数据面表带 `tel_*` 前缀，平台表不带前缀（含 `change_requests`）；业务包不导入其他业务包的 Drizzle Schema，跨包引用用索引化 `TEXT` id 并在 service/route 边界校验归属。
+- **遥测与生产变更审批**：
+  - 通用埋点 SDK 走项目只写 ingest key（`vtk_<secret>`，`x-verqua-ingest-key`）调用 `POST /v1/telemetry/events`；允许上报原始 `query` 文本，服务端派生 `query_hash`；`event_id` 幂等，重复投递计入 `duplicates` 不重复累计。写入 `tel_events` 并按 UTC 小时/天 UPSERT 到 `tel_query_metrics_hourly`/`tel_query_metrics_daily`；原始事件按保留期用 `POST /v1/telemetry/retention/prune` 清理，汇总保留。
+  - `GET /v1/telemetry/metrics/queries` 与 `MetricsReader` 返回带 `source`/`updated_at` 溯源的指标；无数据时 `known: false` 且不补零。默认内嵌 provider；重分布式驱动只留接口。`http_pull` 外部源用加密密钥配置，经审批后执行只读拉数并把窗口内快照替换写入 `pull:<source_id>` 汇总，记录 `tel_metrics_sync_runs` 与水印。
+  - 所有涉及生产环境影响的变更建议（遥测源启用/配置修改/停用/外部拉数等）必须通过 `change_requests` 提交并由人工确认后 `apply`；单人人审即可（租户 `owner`/`admin` 或对应 `project_admin`），不需要双人复核；API Token、系统、AI 和自动化不能审批。激活后的遥测源不可直接 PATCH/删除（`409 change_request_required`），执行端幂等；内嵌事件写入/汇总与指标读取不设审批门禁。
+- **租户模块开关**：`enabled_modules`（`eval | cases | rules | experiments`）同时约束顶部导航、前端路由 `meta.module`、后端中间件（`requireModule` → `403 module_disabled`）和 `DomainEventBus` 订阅者所属模块。`meta.admin` 仅 `owner/admin` 可见；当前 `admin@verqua.dev` 为 owner、`reviewer@verqua.dev` 为 editor。Gateway 与 telemetry 是数据面基础设施，不做模块开关。
 - **内部事件总线**：事件类型 `<module>.<aggregate>.<action>`；业务模块事件（`eval.*`/`cases.*`/`rules.*`/`experiments.*`）发布时必须带非空 `projectId`，`platform.*` 可选；消费者订阅时声明所属模块。合成门禁轮次不得自动发布 `eval.round.completed`。事件投递至少一次，消费者需幂等。
-- **API 宿主与 Demo Seed**：Node 启动时先执行 5 包迁移，再幂等 seed `demo` 租户；设置 `VERQUA_AUTO_SEED=false` 可禁用，`DEMO_SEARCH_URL` 覆盖 demo 连接器地址。默认端口 `8790`（`VERQUA_PORT`/`PORT`），默认 SQLite 内存库，可用 `VERQUA_SQLITE_PATH`、`VERQUA_DATABASE_URL` 或 `VERQUA_PG_URL` 切换。Demo 账号：`admin@verqua.dev / verqua123`、`reviewer@verqua.dev / verqua123`。
+- **API 宿主与 Demo Seed**：Node 启动时先执行 6 包迁移，再幂等 seed `demo` 租户；设置 `VERQUA_AUTO_SEED=false` 可禁用，`DEMO_SEARCH_URL` 覆盖 demo 连接器地址。默认端口 `8790`（`VERQUA_PORT`/`PORT`），默认 SQLite 内存库，可用 `VERQUA_SQLITE_PATH`、`VERQUA_DATABASE_URL` 或 `VERQUA_PG_URL` 切换。Demo 账号：`admin@verqua.dev / verqua123`、`reviewer@verqua.dev / verqua123`。
 - **Web 控制台**：双层 UI —— `src/ui-kit/`（Field Instrument tokens/组件，纯 props/slots/emits）+ Element Plus；样式变量统一从 `tokens.css` 与 `ui-kit/el-overrides.css` 桥接，避免页面级内联布局样式。后端 DTO/客户端是手写的，改接口时同步 `src/api/types.ts`、`src/api/client.ts` 及测试。重构页面时保留既有 `data-test` 选择器与流程测试依赖的 DOM/行为。「干预与规则」包含阶段管线只读页（`/rules/pipeline`，消费 `GET /rules/pipeline/catalog`）、规则集 Hook/条件标签、沙箱 `stage_traces` 轨迹；实验新建页支持结构化 `pipeline.profile` + `tunables` 编辑。
 - **规则集与管线关系**：规则集是按版本发布的确定性规则包，规则类型固定落到管线 Hook（改写/同义词→`pre_recall`、屏蔽/兜底→`post_recall`、加权/降权→`score_adjust`、置顶→`finalize`）；管线 profile 定义阶段骨架、Provider 绑定与可调参数，实验 variant 可分别绑定 `ruleset_version` 与 `algorithm_params.pipeline`。管线 profile 通过控制面 `rule_pipeline_profiles`/`rule_pipeline_versions` 持久化（草稿→发布不可变版本→启用旧版本回滚），经 `GET /v1/rules/delivery/pipelines/active` 由网关拉取并覆盖 YAML/内置 profile（失败 fail-open）。`GET /api/rules/pipeline/overview` 聚合运行中实验流量分支、变体分组、生效管线/版本与各 Hook 规则分布，`/rules/pipeline` 顶部以流量分流条+分支→管线阶段流程图呈现，并区分系统预设/自定义/覆盖默认/草稿未生效；占比为配置计划流量。
 - **Golden Vectors**：`contracts/vectors/` 是 shared/runtime/gateway 的契约基线。修改哈希或分桶逻辑后运行 `node scripts/generate-vectors.mjs`（只重新生成 `query-hash.json`/`bucketing.json` 并规范化其余文件；`pipeline.json`/`fail-open.json`/`stage-pipeline.json` 为人工维护）。可插拔管线新增语义覆盖在 `stage-pipeline.json`，旧向量期望不变。
@@ -30,7 +34,7 @@ Verqua 将 SearchLab 的 5 个独立项目（`QueryJudge`、`CaseLoop`、`RulePi
 ```bash
 pnpm install
 
-# 测试（workspace 共 15 个包/应用）
+# 测试（workspace 共 16 个包/应用）
 pnpm test
 pnpm --filter @verqua/<pkg> test <file-or-pattern>   # 聚焦运行；不要加 `--`，否则 Vitest 会跑全量
 pnpm --filter @verqua/<pkg> exec vitest run test/foo.test.ts

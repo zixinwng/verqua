@@ -44,6 +44,9 @@ importers:
       '@verqua/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@verqua/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       hono:
         specifier: ^5.0.2
         version: 5.0.3
@@ -261,6 +264,21 @@ importers:
         version: link:../shared
 
   packages/shared: {}
+
+  packages/telemetry:
+    dependencies:
+      '@verqua/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@verqua/shared':
+        specifier: workspace:*
+        version: link:../shared
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@types/better-sqlite3@7.6.13)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(pg@8.23.1)
+      hono:
+        specifier: ^5.0.2
+        version: 5.0.3
 
 packages:
 

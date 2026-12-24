@@ -171,6 +171,54 @@ export interface AuditLog {
   created_at: string;
 }
 
+export type ChangeRequestStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "expired"
+  | "applied"
+  | "failed";
+export type ChangeRequestRiskLevel = "low" | "medium" | "high";
+export type ChangeRequestProposerType = "user" | "ai" | "automation";
+
+export interface ChangeRequest {
+  id: string;
+  tenant_id: string;
+  project_id: string | null;
+  kind: string;
+  risk_level: ChangeRequestRiskLevel;
+  title: string;
+  summary: string | null;
+  diff: unknown;
+  payload: Record<string, unknown>;
+  proposer_type: ChangeRequestProposerType;
+  proposer_id: string | null;
+  status: ChangeRequestStatus;
+  expires_at: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  applied_by: string | null;
+  applied_at: string | null;
+  apply_result: unknown;
+  apply_error: string | null;
+  idempotency_key: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateChangeRequestBody {
+  project_id?: string | null;
+  kind: string;
+  risk_level?: ChangeRequestRiskLevel;
+  title: string;
+  summary?: string | null;
+  diff?: unknown;
+  payload: Record<string, unknown>;
+  expires_at?: string | null;
+  idempotency_key?: string | null;
+}
+
 /* ------------------------------------------------------------------ */
 /* Eval                                                                */
 /* ------------------------------------------------------------------ */

@@ -17,12 +17,11 @@ keeping their domain boundaries explicit.
 | `rules` | RulePilot | `packages/rules` | Rule generation, compilation, sandbox replay and versioned delivery. |
 | `experiments` | TrafficLab | `packages/experiments` | Online experiment configuration, assignment, telemetry and traffic analysis. |
 | Data plane | SearchGateway | `packages/runtime`, `packages/adapters`, `packages/demo-search`, `apps/gateway` | Deterministic runtime kernel, search-engine adapters, demo search engine, and zero-intrusion online search takeover gateway (Node 22 + Cloudflare Workers). |
+| Telemetry data plane | Verqua telemetry | `packages/telemetry`, `packages/sdk` | First-party behavior telemetry SDK/ingest, lightweight dual-dialect query-metrics rollups, provenance-aware `MetricsReader`, pluggable embedded/`http_pull` providers and project ingest keys. |
 
 ### Shared & Platform foundation
 
-- `packages/shared` (`@verqua/shared`): cross-module contracts, shared types and schema primitives.
-- `packages/platform` (`@verqua/platform`): tenants, auth, projects, tenant module switches, internal event bus, dual-dialect database schema (`drizzle/` for SQLite/D1, `drizzle-pg/` for PostgreSQL) and migrations.
-- `packages/sdk`, `packages/cli`, `packages/mcp`: public clients and automation surfaces over the Verqua API.
+- `packages/shared` (`@verqua/shared`): cross-module contracts, shared types and schema primitives (including `TelemetryEventV1`, `MetricsReader` and query-metrics DTOs).\n- `packages/platform` (`@verqua/platform`): tenants, auth, projects, tenant module switches, internal event bus, production change-request approval gate (`ChangeRequestService`), dual-dialect database schema (`drizzle/` for SQLite/D1, `drizzle-pg/` for PostgreSQL) and migrations.\n- `packages/telemetry` (`@verqua/telemetry`): platform data-plane telemetry storage/ingest, query metrics rollups, `MetricsReader` provider, pluggable telemetry drivers and read-only `http_pull` source sync (not tenant-module gated).\n- `packages/sdk`, `packages/cli`, `packages/mcp`: public clients and automation surfaces over the Verqua API (`@verqua/sdk` also exposes browser/server-safe `createTelemetryClient` with batching, retries, sampling, queue storage and beacon flush).
 
 ### Cross-boundary rules
 
@@ -36,7 +35,9 @@ keeping their domain boundaries explicit.
   CSS variables and component surfaces mapped onto `tokens.css`. Navigation is a top
   Nav for module switching plus a left Sidebar for module pages.
 - No legacy data migration. The baseline schema starts fresh at migration `0001_init`;
-  demo data is planned separately.
+  demo data is planned separately. Migration order is `platform -> telemetry -> eval ->
+  cases -> rules -> experiments`; telemetry is platform data-plane infrastructure
+  (like gateway) and is not controlled by `enabled_modules`.
 
 ### Data-plane pluggable stage pipeline (Wave 6F)
 
@@ -171,16 +172,21 @@ QueryJudge's `drizzle/` + `drizzle-pg/` layout and `pnpm build:pg` validation ga
 | `case_*` | `cases` module | `case_clusters`, `case_items`, `case_attributions`, `case_history_events` |
 | `rule_*` | `rules` module | `rule_sets`, `rule_items`, `rule_releases`, `rule_approvals`, `rule_blocklist_entries`, `rule_autopilot_runs` |
 | `exp_*` | `experiments` module | `exp_layers`, `exp_experiments`, `exp_variants`, `exp_events`, `exp_alerts`, `exp_conclusions` |
-| No prefix | Platform | `tenants`, `users`, `memberships`, `api_tokens`, `audit_logs`, `connectors`, `llm_providers`, `outbound_webhooks`, `webhook_deliveries`, `projects` |
+| `tel_*` | `telemetry` data plane | `tel_events`, `tel_ingest_keys`, `tel_query_metrics_hourly`, `tel_query_metrics_daily`, `tel_metrics_sources`, `tel_metrics_sync_runs` |
+| No prefix | Platform | `tenants`, `users`, `memberships`, `api_tokens`, `audit_logs`, `connectors`, `llm_providers`, `outbound_webhooks`, `webhook_deliveries`, `projects`, `change_requests` |
 
 Conventions:
 
 - Domain tables always carry their module prefix (`eval_*`, `case_*`, `rule_*`, `exp_*`);
-  only platform-owned tables are unprefixed.
+  telemetry data-plane tables use `tel_*`; only platform-owned tables are unprefixed.
 - Table names use `snake_case` and plural nouns.
 - Both dialects stay structurally equivalent; cross-dialect type checks and migration
   validation are enforced by `pnpm build:pg`.
 - Baseline migration is `0001_init`; no historical data backfill is required.
+- **Telemetry and approval gate**:
+  - `tel_ingest_keys` stores write-only project ingest keys (`vtk_<secret>`, SHA-256 hash + prefix, optional `revoked_at`), created/revoked only by human owner/admin sessions and sent via `x-verqua-ingest-key` to `POST /v1/telemetry/events` (`/api` alias). `tel_events` holds append-only raw events with `UNIQUE(tenant_id, project_id, event_id)` for retry idempotency and retention pruning; `tel_query_metrics_hourly`/`tel_query_metrics_daily` hold per `(tenant_id, project_id, env, query_hash, bucket_start, source)` counters (`pv`, `zero_result_count`, `clicks`, `conversions`) with rates derived at read time.
+  - `GET /v1/telemetry/metrics/queries` (project viewer role) and the shared `MetricsReader` contract return per-query buckets with `source` provenance and explicit `known: false` when no rows exist (never zero-filled). Embedded provider is the default; `http_pull` sources store encrypted secrets in `tel_metrics_sources` and pull absolute snapshots into `pull:<source_id>` rollups with `tel_metrics_sync_runs` ledgers. Heavy distributed drivers are interfaces only in v1.
+  - `change_requests` (platform) and `ChangeRequestService` implement `pending -> approved | rejected | expired` and `approved -> applied | failed` with expiry, idempotency keys, handler validation/idempotent apply and audit logs (`change_request.*`). A single human user with tenant `owner`/`admin` (or matching `project_admin`) may approve/reject; API tokens, system, AI and automation are rejected (no dual control required in v1). Telemetry source activation/config updates/disable and external pull syncs must be submitted as pending change requests (`telemetry.source.activate|update|disable|sync`); direct edits to active sources return `409 change_request_required`; only approved+applied requests invoke side effects. Embedded ingestion/rollups and metrics reads are ungated.
 - **System-level Search Projects (`projects`)**: `projects` is platform-owned (unique `(tenant_id, slug)`, single atomic `is_default` per tenant, `primary_connector_id` / `staging_connector_id` referencing tenant `connectors`, `DELETE /connectors/:id` guarded by `409 connector_in_use`). Every business module scopes its aggregates by `project_id`:
   - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings including `qc_config` (exam/golden-mix/circuit-breaker policy); `eval_queries` serves as the project query library (`query_type`, `daily_pv`, `category`); `eval_rounds` carries `source_mode`, `connector_id`, and optional `query_set_id` / `reuse_gold_labels`; `eval_gold_labels` separates curated standard-bank entries (`is_standard = true`, used for LLM calibration, qualification exams, and in-task opaque QC mixing) from round-completed reuse labels (`is_standard = false`); `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, and `eval_resample_tasks` back qualification exams, in-task golden mixing, circuit-breaker suspension, and resample QC. Regression gates (`eval_gate_runs`) support `query_set_id` auto-SERP replay via injected `GateReplayResolver` wired in `apps/api`.
   - `platform` query sets: `query_sets` carries `method` (`manual | random | stratified | pps`) and `spec_json`; `query_set_items` carries `stratum` and `inclusion_prob`.
@@ -315,9 +321,11 @@ cache that could leak across tenants.
   Experiments endpoint surface.
 - **Admin full CRUD (Wave 6B)**: `pages/admin/*.vue` provides Element Plus
   tables/dialogs/drawers for connectors, LLM providers, API tokens (one-time
-  plaintext token dialog), outbound webhooks, filtered/paginated audit logs and
-  tenant settings/module switches, combined with `ui-kit` page/state components
-  and centralized `zh-CN` copy.
+  plaintext token dialog), outbound webhooks, filtered/paginated audit logs,
+  tenant settings/module switches and the production change approval queue
+  (`/admin/approvals`, owner/admin only; pending/resolved filters, diff/payload
+  detail, approve/reject with note and apply approved requests), combined with
+  `ui-kit` page/state components and centralized `zh-CN` copy.
 - **Idempotent demo business data (Wave 6B)**: `apps/api/src/seed.ts` seeds
   rich linked demo data across Eval, Cases, Rules and Experiments (projects,
   completed rounds, LLM judgments and gate metrics; badcase clusters/attributions

@@ -17,4 +17,5 @@ export * from "./events/index.js";
 export * from "./query-sets.js";
 export * from "./rbac.js";
 export * from "./gateways.js";
+export * from "./change-requests.js";
 export * from "./routes.js";

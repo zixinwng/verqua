@@ -1,0 +1,283 @@
+import { randomId, type PlatformDatabase } from "@verqua/platform";
+import {
+  TELEMETRY_LIMITS,
+  queryHash as hashQuery,
+  validateTelemetryEventShape,
+  type TelemetryEventV1,
+  type TelemetryIngestResult,
+} from "@verqua/shared";
+import { TEL_DEFAULT_ENV, TEL_DEFAULT_RETENTION_DAYS } from "./db/schema.shared.js";
+import { TelemetryError } from "./errors.js";
+import { isRecord, runtimeNow, type TelemetryRuntime } from "./model.js";
+
+export interface IngestEnvelopeResult extends TelemetryIngestResult {
+  batch_size: number;
+}
+
+interface RollupIncrements {
+  pv: number;
+  zeroResultCount: number;
+  clicks: number;
+  conversions: number;
+}
+
+function bucketStarts(occurredAt: string): { hour: string; day: string } {
+  return {
+    hour: `${occurredAt.slice(0, 13)}:00:00.000Z`,
+    day: `${occurredAt.slice(0, 10)}T00:00:00.000Z`,
+  };
+}
+
+function incrementsFor(event: TelemetryEventV1, factor: number): RollupIncrements {
+  const increments: RollupIncrements = {
+    pv: 0,
+    zeroResultCount: 0,
+    clicks: 0,
+    conversions: 0,
+  };
+  if (factor <= 0) return increments;
+  switch (event.event_name) {
+    case "search":
+      increments.pv = factor;
+      if (event.result_count === 0) increments.zeroResultCount = factor;
+      break;
+    case "zero_result":
+      increments.zeroResultCount = factor;
+      break;
+    case "click":
+      increments.clicks = factor;
+      break;
+    case "conversion":
+      increments.conversions = factor;
+      break;
+    default:
+      break;
+  }
+  return increments;
+}
+
+async function upsertRollup(
+  tx: PlatformDatabase,
+  input: {
+    table: "tel_query_metrics_hourly" | "tel_query_metrics_daily";
+    tenantId: string;
+    projectId: string;
+    env: string;
+    queryHash: string;
+    query: string | null;
+    bucketStart: string;
+    increments: RollupIncrements;
+    updatedAt: string;
+  },
+): Promise<void> {
+  await tx.run(
+    `INSERT INTO ${input.table}
+       (id, tenant_id, project_id, env, query_hash, query, bucket_start, source,
+        pv, zero_result_count, clicks, conversions, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'embedded', ?, ?, ?, ?, ?)
+     ON CONFLICT (tenant_id, project_id, env, query_hash, bucket_start, source)
+     DO UPDATE SET
+       pv = pv + excluded.pv,
+       zero_result_count = zero_result_count + excluded.zero_result_count,
+       clicks = clicks + excluded.clicks,
+       conversions = conversions + excluded.conversions,
+       query = COALESCE(excluded.query, query),
+       updated_at = excluded.updated_at`,
+    [
+      randomId("tqm"),
+      input.tenantId,
+      input.projectId,
+      input.env,
+      input.queryHash,
+      input.query,
+      input.bucketStart,
+      input.increments.pv,
+      input.increments.zeroResultCount,
+      input.increments.clicks,
+      input.increments.conversions,
+      input.updatedAt,
+    ],
+  );
+}
+
+function extractEvents(body: unknown): unknown[] {
+  if (Array.isArray(body)) return body;
+  if (isRecord(body) && Array.isArray(body.events)) return body.events;
+  throw new TelemetryError(
+    400,
+    "invalid_request",
+    "Request body must be a JSON object with an events array",
+  );
+}
+
+function envOf(event: TelemetryEventV1): string {
+  const raw = event.context?.env;
+  if (typeof raw === "string" && raw.trim()) {
+    return raw.trim().slice(0, 64);
+  }
+  return TEL_DEFAULT_ENV;
+}
+
+function factorOf(event: TelemetryEventV1): number {
+  if (event.sample_weight === undefined || event.sample_weight === null) return 1;
+  if (event.sample_weight <= 0) return 0;
+  return Math.max(1, Math.round(event.sample_weight));
+}
+
+export async function ingestTelemetryEvents(
+  runtime: TelemetryRuntime,
+  input: {
+    tenantId: string;
+    projectId: string;
+    body: unknown;
+  },
+): Promise<IngestEnvelopeResult> {
+  const rawEvents = extractEvents(input.body);
+  if (rawEvents.length > TELEMETRY_LIMITS.maxBatchEvents) {
+    throw new TelemetryError(
+      413,
+      "batch_too_large",
+      `Batch exceeds ${TELEMETRY_LIMITS.maxBatchEvents} events`,
+      { max_events: TELEMETRY_LIMITS.maxBatchEvents },
+    );
+  }
+  const receivedAt = runtimeNow(runtime);
+  let accepted = 0;
+  let invalid = 0;
+  let duplicates = 0;
+  const invalidSamples: unknown[] = [];
+
+  await runtime.db.transaction(async (tx) => {
+    for (let index = 0; index < rawEvents.length; index += 1) {
+      const raw = rawEvents[index];
+      const issues = validateTelemetryEventShape(raw);
+      if (issues.length > 0) {
+        invalid += 1;
+        if (invalidSamples.length < 5) {
+          invalidSamples.push({ index, issues });
+        }
+        continue;
+      }
+      const event = raw as TelemetryEventV1;
+      const occurredAt = new Date(event.occurred_at).toISOString();
+      const query =
+        typeof event.query === "string" && event.query.trim()
+          ? event.query.trim()
+          : null;
+      const queryHash = query ? hashQuery(query) : event.query_hash ?? null;
+      const env = envOf(event);
+      const factor = factorOf(event);
+      const increments = incrementsFor(event, factor);
+      const inserted = await tx.run(
+        `INSERT INTO tel_events (
+           id, tenant_id, project_id, event_id, event_name, occurred_at, received_at,
+           unit_id, session_id, query, query_hash, trace_id, result_count, rank, item_id,
+           dwell_ms, value, experiment_id, variant_key, ruleset_version,
+           props_json, context_json, sample_weight, source
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (tenant_id, project_id, event_id) DO NOTHING`,
+        [
+          randomId("tev"),
+          input.tenantId,
+          input.projectId,
+          event.event_id,
+          event.event_name,
+          occurredAt,
+          receivedAt,
+          event.unit_id,
+          event.session_id ?? null,
+          query,
+          queryHash,
+          event.trace_id ?? null,
+          event.result_count ?? null,
+          event.rank ?? null,
+          event.item_id ?? null,
+          event.dwell_ms ?? null,
+          event.value ?? null,
+          event.experiment_id ?? null,
+          event.variant_key ?? null,
+          event.ruleset_version ?? null,
+          event.props === undefined ? null : JSON.stringify(event.props),
+          event.context === undefined ? null : JSON.stringify(event.context),
+          event.sample_weight ?? 1,
+          "sdk",
+        ],
+      );
+      if (inserted.changes === 0) {
+        duplicates += 1;
+        continue;
+      }
+      accepted += 1;
+      if (
+        queryHash &&
+        (increments.pv > 0 ||
+          increments.zeroResultCount > 0 ||
+          increments.clicks > 0 ||
+          increments.conversions > 0)
+      ) {
+        const buckets = bucketStarts(occurredAt);
+        await upsertRollup(tx, {
+          table: "tel_query_metrics_hourly",
+          tenantId: input.tenantId,
+          projectId: input.projectId,
+          env,
+          queryHash,
+          query,
+          bucketStart: buckets.hour,
+          increments,
+          updatedAt: receivedAt,
+        });
+        await upsertRollup(tx, {
+          table: "tel_query_metrics_daily",
+          tenantId: input.tenantId,
+          projectId: input.projectId,
+          env,
+          queryHash,
+          query,
+          bucketStart: buckets.day,
+          increments,
+          updatedAt: receivedAt,
+        });
+      }
+    }
+  });
+
+  return {
+    accepted,
+    invalid,
+    duplicates,
+    invalid_samples: invalidSamples,
+    batch_size: rawEvents.length,
+  };
+}
+
+export async function pruneTelemetryEvents(
+  runtime: TelemetryRuntime,
+  options: { tenantId?: string; before?: string; retentionDays?: number } = {},
+): Promise<{ deleted: number; cutoff: string }> {
+  let cutoff: string;
+  if (options.before !== undefined) {
+    const parsed = Date.parse(options.before);
+    if (!Number.isFinite(parsed)) {
+      throw new TelemetryError(422, "invalid_params", "before must be an ISO-8601 timestamp");
+    }
+    cutoff = new Date(parsed).toISOString();
+  } else {
+    const days =
+      options.retentionDays ??
+      runtime.retentionDays ??
+      TEL_DEFAULT_RETENTION_DAYS;
+    if (!Number.isFinite(days) || days <= 0) {
+      throw new TelemetryError(422, "invalid_params", "retentionDays must be positive");
+    }
+    const nowMs = (runtime.now ? runtime.now() : new Date()).getTime();
+    cutoff = new Date(nowMs - days * 24 * 60 * 60 * 1000).toISOString();
+  }
+  const result = options.tenantId
+    ? await runtime.db.run(
+        "DELETE FROM tel_events WHERE tenant_id = ? AND occurred_at < ?",
+        [options.tenantId, cutoff],
+      )
+    : await runtime.db.run("DELETE FROM tel_events WHERE occurred_at < ?", [cutoff]);
+  return { deleted: result.changes, cutoff };
+}

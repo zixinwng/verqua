@@ -28,6 +28,7 @@
     "@verqua/rules": "workspace:*",
     "@verqua/runtime": "workspace:*",
     "@verqua/shared": "workspace:*",
+    "@verqua/telemetry": "workspace:*",
     "hono": "^5.0.2"
   }
 }

@@ -214,6 +214,38 @@ CREATE TABLE IF NOT EXISTS "gateway_nodes" (
 CREATE UNIQUE INDEX IF NOT EXISTS "gateway_nodes_tenant_node_unique" ON "gateway_nodes" ("tenant_id", "node_id");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "gateway_nodes_tenant_id_idx" ON "gateway_nodes" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "change_requests" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text,
+  "kind" text NOT NULL,
+  "risk_level" text NOT NULL DEFAULT 'medium',
+  "title" text NOT NULL,
+  "summary" text,
+  "diff_json" text,
+  "payload_json" text NOT NULL DEFAULT '{}',
+  "proposer_type" text NOT NULL,
+  "proposer_id" text,
+  "status" text NOT NULL DEFAULT 'pending',
+  "expires_at" text,
+  "decided_by" text,
+  "decided_at" text,
+  "decision_note" text,
+  "applied_by" text,
+  "applied_at" text,
+  "apply_result_json" text,
+  "apply_error" text,
+  "idempotency_key" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "change_requests_tenant_status_idx" ON "change_requests" ("tenant_id", "status");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "change_requests_tenant_project_status_idx" ON "change_requests" ("tenant_id", "project_id", "status");
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "change_requests_tenant_idempotency_unique" ON "change_requests" ("tenant_id", "idempotency_key");
 `;
 
 /** PostgreSQL baseline migration. Mirrors `packages/platform/drizzle-pg/0001_init.sql`. */
@@ -424,6 +456,38 @@ CREATE TABLE IF NOT EXISTS "gateway_nodes" (
 CREATE UNIQUE INDEX IF NOT EXISTS "gateway_nodes_tenant_node_unique" ON "gateway_nodes" ("tenant_id", "node_id");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "gateway_nodes_tenant_id_idx" ON "gateway_nodes" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "change_requests" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text,
+  "kind" text NOT NULL,
+  "risk_level" text NOT NULL DEFAULT 'medium',
+  "title" text NOT NULL,
+  "summary" text,
+  "diff_json" text,
+  "payload_json" text NOT NULL DEFAULT '{}',
+  "proposer_type" text NOT NULL,
+  "proposer_id" text,
+  "status" text NOT NULL DEFAULT 'pending',
+  "expires_at" text,
+  "decided_by" text,
+  "decided_at" text,
+  "decision_note" text,
+  "applied_by" text,
+  "applied_at" text,
+  "apply_result_json" text,
+  "apply_error" text,
+  "idempotency_key" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "change_requests_tenant_status_idx" ON "change_requests" ("tenant_id", "status");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "change_requests_tenant_project_status_idx" ON "change_requests" ("tenant_id", "project_id", "status");
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "change_requests_tenant_idempotency_unique" ON "change_requests" ("tenant_id", "idempotency_key");
 `;
 
 export const BASELINE_SQL: Record<Dialect, string> = {

@@ -17,6 +17,10 @@ import { mountQuerySetRoutes } from "./query-sets.js";
 import { mountRbacRoutes } from "./rbac.js";
 import { mountGatewayRoutes } from "./gateways.js";
 import {
+  ChangeRequestService,
+} from "./change-requests.js";
+import { mountChangeRequestRoutes } from "./change-request-routes.js";
+import {
   parseEnabledModules,
   safeJsonParse,
   serializeTenant,
@@ -41,6 +45,7 @@ export interface PlatformRoutesDeps {
   sessionTtlSeconds?: number;
   connectorTestTimeoutMs?: number;
   gatewayInternalToken?: string;
+  changeRequests?: ChangeRequestService;
 }
 
 const CONNECTOR_TYPES = ["demo", "rest_json", "elasticsearch", "opensearch"] as const;
@@ -1382,6 +1387,14 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     },
     auth,
   );
+
+  /* ---------------------------------------------------------------- */
+  /* Production change requests                                       */
+  /* ---------------------------------------------------------------- */
+
+  const changeRequests =
+    deps.changeRequests ?? new ChangeRequestService({ db, now });
+  mountChangeRequestRoutes(app, { db, service: changeRequests }, auth);
 
   return app;
 }

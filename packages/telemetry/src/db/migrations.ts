@@ -1,0 +1,281 @@
+import type { Dialect, PlatformDatabase } from "@verqua/platform";
+
+export const TEL_MIGRATION_ID = "0001_init";
+
+/** SQLite/D1 baseline migration; kept byte-identical (trimmed) with drizzle/0001_init.sql. */
+export const TEL_SQLITE_SQL = `CREATE TABLE IF NOT EXISTS "tel_ingest_keys" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "name" text NOT NULL,
+  "key_prefix" text NOT NULL,
+  "key_hash" text NOT NULL,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "revoked_at" text
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_ingest_keys_key_hash_unique" ON "tel_ingest_keys" ("key_hash");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_ingest_keys_tenant_project_idx" ON "tel_ingest_keys" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_events" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "event_id" text NOT NULL,
+  "event_name" text NOT NULL,
+  "occurred_at" text NOT NULL,
+  "received_at" text NOT NULL,
+  "unit_id" text NOT NULL,
+  "session_id" text,
+  "query" text,
+  "query_hash" text,
+  "trace_id" text,
+  "result_count" integer,
+  "rank" integer,
+  "item_id" text,
+  "dwell_ms" integer,
+  "value" real,
+  "experiment_id" text,
+  "variant_key" text,
+  "ruleset_version" text,
+  "props_json" text,
+  "context_json" text,
+  "sample_weight" real NOT NULL DEFAULT 1,
+  "source" text NOT NULL DEFAULT 'sdk'
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_events_tenant_project_event_unique" ON "tel_events" ("tenant_id", "project_id", "event_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_events_tenant_project_query_idx" ON "tel_events" ("tenant_id", "project_id", "query_hash", "occurred_at");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_events_tenant_occurred_idx" ON "tel_events" ("tenant_id", "occurred_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_query_metrics_hourly" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "env" text NOT NULL DEFAULT 'production',
+  "query_hash" text NOT NULL,
+  "query" text,
+  "bucket_start" text NOT NULL,
+  "source" text NOT NULL,
+  "pv" integer NOT NULL DEFAULT 0,
+  "zero_result_count" integer NOT NULL DEFAULT 0,
+  "clicks" integer NOT NULL DEFAULT 0,
+  "conversions" integer NOT NULL DEFAULT 0,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_query_metrics_hourly_identity_unique" ON "tel_query_metrics_hourly" ("tenant_id", "project_id", "env", "query_hash", "bucket_start", "source");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_query_metrics_hourly_bucket_idx" ON "tel_query_metrics_hourly" ("tenant_id", "project_id", "bucket_start");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_query_metrics_daily" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "env" text NOT NULL DEFAULT 'production',
+  "query_hash" text NOT NULL,
+  "query" text,
+  "bucket_start" text NOT NULL,
+  "source" text NOT NULL,
+  "pv" integer NOT NULL DEFAULT 0,
+  "zero_result_count" integer NOT NULL DEFAULT 0,
+  "clicks" integer NOT NULL DEFAULT 0,
+  "conversions" integer NOT NULL DEFAULT 0,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_query_metrics_daily_identity_unique" ON "tel_query_metrics_daily" ("tenant_id", "project_id", "env", "query_hash", "bucket_start", "source");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_query_metrics_daily_bucket_idx" ON "tel_query_metrics_daily" ("tenant_id", "project_id", "bucket_start");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_metrics_sources" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "name" text NOT NULL,
+  "kind" text NOT NULL,
+  "config_json" text NOT NULL DEFAULT '{}',
+  "encrypted_secrets" text,
+  "status" text NOT NULL DEFAULT 'draft',
+  "watermark" text,
+  "last_sync_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_metrics_sources_tenant_project_name_unique" ON "tel_metrics_sources" ("tenant_id", "project_id", "name");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_metrics_sources_tenant_project_status_idx" ON "tel_metrics_sources" ("tenant_id", "project_id", "status");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_metrics_sync_runs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "source_id" text NOT NULL,
+  "change_request_id" text,
+  "status" text NOT NULL,
+  "window_from" text NOT NULL,
+  "window_to" text NOT NULL,
+  "granularity" text NOT NULL,
+  "rows_upserted" integer NOT NULL DEFAULT 0,
+  "watermark" text,
+  "error" text,
+  "started_at" text NOT NULL,
+  "finished_at" text
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_metrics_sync_runs_source_idx" ON "tel_metrics_sync_runs" ("tenant_id", "project_id", "source_id", "started_at");
+`;
+
+/** PostgreSQL baseline migration; kept byte-identical (trimmed) with drizzle-pg/0001_init.sql. */
+export const TEL_PG_SQL = `CREATE TABLE IF NOT EXISTS "tel_ingest_keys" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "name" text NOT NULL,
+  "key_prefix" text NOT NULL,
+  "key_hash" text NOT NULL,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "revoked_at" text
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_ingest_keys_key_hash_unique" ON "tel_ingest_keys" ("key_hash");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_ingest_keys_tenant_project_idx" ON "tel_ingest_keys" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_events" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "event_id" text NOT NULL,
+  "event_name" text NOT NULL,
+  "occurred_at" text NOT NULL,
+  "received_at" text NOT NULL,
+  "unit_id" text NOT NULL,
+  "session_id" text,
+  "query" text,
+  "query_hash" text,
+  "trace_id" text,
+  "result_count" integer,
+  "rank" integer,
+  "item_id" text,
+  "dwell_ms" integer,
+  "value" real,
+  "experiment_id" text,
+  "variant_key" text,
+  "ruleset_version" text,
+  "props_json" text,
+  "context_json" text,
+  "sample_weight" real NOT NULL DEFAULT 1,
+  "source" text NOT NULL DEFAULT 'sdk'
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_events_tenant_project_event_unique" ON "tel_events" ("tenant_id", "project_id", "event_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_events_tenant_project_query_idx" ON "tel_events" ("tenant_id", "project_id", "query_hash", "occurred_at");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_events_tenant_occurred_idx" ON "tel_events" ("tenant_id", "occurred_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_query_metrics_hourly" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "env" text NOT NULL DEFAULT 'production',
+  "query_hash" text NOT NULL,
+  "query" text,
+  "bucket_start" text NOT NULL,
+  "source" text NOT NULL,
+  "pv" integer NOT NULL DEFAULT 0,
+  "zero_result_count" integer NOT NULL DEFAULT 0,
+  "clicks" integer NOT NULL DEFAULT 0,
+  "conversions" integer NOT NULL DEFAULT 0,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_query_metrics_hourly_identity_unique" ON "tel_query_metrics_hourly" ("tenant_id", "project_id", "env", "query_hash", "bucket_start", "source");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_query_metrics_hourly_bucket_idx" ON "tel_query_metrics_hourly" ("tenant_id", "project_id", "bucket_start");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_query_metrics_daily" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "env" text NOT NULL DEFAULT 'production',
+  "query_hash" text NOT NULL,
+  "query" text,
+  "bucket_start" text NOT NULL,
+  "source" text NOT NULL,
+  "pv" integer NOT NULL DEFAULT 0,
+  "zero_result_count" integer NOT NULL DEFAULT 0,
+  "clicks" integer NOT NULL DEFAULT 0,
+  "conversions" integer NOT NULL DEFAULT 0,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_query_metrics_daily_identity_unique" ON "tel_query_metrics_daily" ("tenant_id", "project_id", "env", "query_hash", "bucket_start", "source");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_query_metrics_daily_bucket_idx" ON "tel_query_metrics_daily" ("tenant_id", "project_id", "bucket_start");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_metrics_sources" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "name" text NOT NULL,
+  "kind" text NOT NULL,
+  "config_json" text NOT NULL DEFAULT '{}',
+  "encrypted_secrets" text,
+  "status" text NOT NULL DEFAULT 'draft',
+  "watermark" text,
+  "last_sync_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_metrics_sources_tenant_project_name_unique" ON "tel_metrics_sources" ("tenant_id", "project_id", "name");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_metrics_sources_tenant_project_status_idx" ON "tel_metrics_sources" ("tenant_id", "project_id", "status");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "tel_metrics_sync_runs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "source_id" text NOT NULL,
+  "change_request_id" text,
+  "status" text NOT NULL,
+  "window_from" text NOT NULL,
+  "window_to" text NOT NULL,
+  "granularity" text NOT NULL,
+  "rows_upserted" integer NOT NULL DEFAULT 0,
+  "watermark" text,
+  "error" text,
+  "started_at" text NOT NULL,
+  "finished_at" text
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_metrics_sync_runs_source_idx" ON "tel_metrics_sync_runs" ("tenant_id", "project_id", "source_id", "started_at");
+`;
+
+export const TEL_MIGRATION_SQL: Record<Dialect, string> = {
+  sqlite: TEL_SQLITE_SQL,
+  pg: TEL_PG_SQL,
+};
+
+export function splitTelemetryStatements(sql: string): string[] {
+  return sql
+    .split("--> statement-breakpoint")
+    .map((statement) => statement.trim())
+    .filter((statement) => statement.length > 0);
+}
+
+export async function applyTelemetryMigrations(db: PlatformDatabase): Promise<void> {
+  for (const statement of splitTelemetryStatements(TEL_MIGRATION_SQL[db.dialect])) {
+    await db.exec(statement);
+  }
+}

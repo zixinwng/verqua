@@ -10,6 +10,8 @@ import type {
   CaseImportResult,
   CaseIngestResult,
   CaseItem,
+  ChangeRequest,
+  CreateChangeRequestBody,
   Connector,
   ConnectorTestResult,
   CreateApiTokenResponse,
@@ -578,6 +580,49 @@ export const platformApi = {
   ) {
     return unwrapItems<AuditLog>(
       await apiRequest<ListResponse<AuditLog>>("/api/platform/audit-logs", { query }),
+    );
+  },
+
+  async listChangeRequests(
+    query: {
+      project_id?: string;
+      status?: string;
+      kind?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) {
+    return unwrapItems<ChangeRequest>(
+      await apiRequest<ListResponse<ChangeRequest>>("/api/platform/change-requests", {
+        query,
+      }),
+    );
+  },
+  getChangeRequest(id: string) {
+    return apiRequest<ChangeRequest>(`/api/platform/change-requests/${seg(id)}`);
+  },
+  createChangeRequest(body: CreateChangeRequestBody) {
+    return apiRequest<ChangeRequest>("/api/platform/change-requests", {
+      method: "POST",
+      body,
+    });
+  },
+  approveChangeRequest(id: string, body: { note?: string } = {}) {
+    return apiRequest<ChangeRequest>(
+      `/api/platform/change-requests/${seg(id)}/approve`,
+      { method: "POST", body },
+    );
+  },
+  rejectChangeRequest(id: string, body: { note?: string } = {}) {
+    return apiRequest<ChangeRequest>(
+      `/api/platform/change-requests/${seg(id)}/reject`,
+      { method: "POST", body },
+    );
+  },
+  applyChangeRequest(id: string) {
+    return apiRequest<ChangeRequest>(
+      `/api/platform/change-requests/${seg(id)}/apply`,
+      { method: "POST", body: {} },
     );
   },
 };

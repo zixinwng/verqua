@@ -8,3 +8,4 @@ export {
   verifySignatureHeader,
 } from "./hmac.js";
 export * from "./types.js";
+export * from "./telemetry.js";

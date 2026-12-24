@@ -4,7 +4,7 @@
  *
  * Boots three real HTTP services on OS-assigned random ports:
  *  - @verqua/demo-search (catalog + HTTP search server)
- *  - @verqua/api (Node HTTP API backed by a temp SQLite file, all 5 package
+ *  - @verqua/api (Node HTTP API backed by a temp SQLite file, all 6 package
  *    migrations and the DomainEventBus)
  *  - @verqua/gateway (Node HTTP gateway wired to demo-search and apps/api via
  *    the unified `/v1/experiments` and `/v1/rules/delivery` API paths)
@@ -224,7 +224,7 @@ async function http(baseUrl, path, options = {}) {
 try {
   // ------------------------------------------------------------------
   // Seed a fresh SQLite database with a tenant and two approving users.
-  // The API process applies all five package migrations on startup too.
+  // The API process applies all six package migrations on startup too.
   // ------------------------------------------------------------------
   const now = new Date().toISOString();
   const passwordHash = await hashPassword(PASSWORD);
@@ -286,7 +286,7 @@ try {
   const health = await http(apiUrl, "/healthz");
   expectStatus("api healthz", health, 200);
   check(
-    "verqua-api boots with all five package migrations and DomainEventBus",
+    "verqua-api boots with all six package migrations and DomainEventBus",
     health.body?.status === "ok" && health.body?.dialect === "sqlite",
     JSON.stringify(health.body),
   );

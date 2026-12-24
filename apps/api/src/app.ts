@@ -3,6 +3,7 @@ import { CasesService, createCasesRoutes } from "@verqua/cases";
 import { createEvalRoutes } from "@verqua/eval";
 import { createExperimentRoutes } from "@verqua/experiments";
 import {
+  ChangeRequestService,
   DomainEventBus,
   createPlatformRoutes,
   createProjectAdapterResolver,
@@ -12,6 +13,7 @@ import {
   type PlatformEnv,
 } from "@verqua/platform";
 import { RulesService, createRulesRoutes } from "@verqua/rules";
+import { TelemetryService, createTelemetryRoutes } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
 import { buildPipelineOverview } from "./pipeline-overview.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
@@ -46,7 +48,14 @@ export interface ApiRuntimeWithApp extends ApiRuntime {
   app: Hono<PlatformEnv>;
 }
 
-const MOUNTED_MODULES = ["platform", "eval", "cases", "rules", "experiments"] as const;
+const MOUNTED_MODULES = [
+  "platform",
+  "telemetry",
+  "eval",
+  "cases",
+  "rules",
+  "experiments",
+] as const;
 
 export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
   const bus =
@@ -83,10 +92,35 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       ...(deps.now ? { now: deps.now } : {}),
     });
 
+  const telemetryService =
+    deps.services?.telemetry ??
+    new TelemetryService({
+      db: deps.db,
+      encryptionKey: deps.encryptionKey,
+      ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    });
+  const changeRequests = new ChangeRequestService({
+    db: deps.db,
+    ...(deps.now ? { now: deps.now } : {}),
+  });
+  telemetryService.registerChangeHandlers(changeRequests);
+
   const platformRoutes = createPlatformRoutes({
     db: deps.db,
     sessionSecret: deps.sessionSecret,
     encryptionKey: deps.encryptionKey,
+    changeRequests,
+    ...(deps.now ? { now: deps.now } : {}),
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+  });
+
+  const telemetryRoutes = createTelemetryRoutes({
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    encryptionKey: deps.encryptionKey,
+    changeRequests,
+    service: telemetryService,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
   });
@@ -178,6 +212,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     Hono<PlatformEnv>
   > = {
     platform: platformRoutes,
+    telemetry: telemetryRoutes,
     eval: evalRoutes,
     cases: casesRoutes,
     rules: rulesRoutes,

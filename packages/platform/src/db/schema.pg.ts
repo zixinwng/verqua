@@ -299,3 +299,44 @@ export const webhookDeliveries = pgTable(
     ),
   ],
 );
+
+export const changeRequests = pgTable(
+  "change_requests",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id"),
+    kind: text("kind").notNull(),
+    riskLevel: text("risk_level").notNull().default("medium"),
+    title: text("title").notNull(),
+    summary: text("summary"),
+    diffJson: text("diff_json"),
+    payloadJson: text("payload_json").notNull().default("{}"),
+    proposerType: text("proposer_type").notNull(),
+    proposerId: text("proposer_id"),
+    status: text("status").notNull().default("pending"),
+    expiresAt: text("expires_at"),
+    decidedBy: text("decided_by"),
+    decidedAt: text("decided_at"),
+    decisionNote: text("decision_note"),
+    appliedBy: text("applied_by"),
+    appliedAt: text("applied_at"),
+    applyResultJson: text("apply_result_json"),
+    applyError: text("apply_error"),
+    idempotencyKey: text("idempotency_key"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("change_requests_tenant_status_idx").on(t.tenantId, t.status),
+    index("change_requests_tenant_project_status_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.status,
+    ),
+    uniqueIndex("change_requests_tenant_idempotency_unique").on(
+      t.tenantId,
+      t.idempotencyKey,
+    ),
+  ],
+);

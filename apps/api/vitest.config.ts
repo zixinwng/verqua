@@ -11,6 +11,7 @@ export default defineConfig({
       "@verqua/adapters": fromRoot("../../packages/adapters/src/index.ts"),
       "@verqua/demo-search": fromRoot("../../packages/demo-search/src/index.ts"),
       "@verqua/platform": fromRoot("../../packages/platform/src/index.ts"),
+      "@verqua/telemetry": fromRoot("../../packages/telemetry/src/index.ts"),
       "@verqua/eval": fromRoot("../../packages/eval/src/index.ts"),
       "@verqua/cases": fromRoot("../../packages/cases/src/index.ts"),
       "@verqua/rules": fromRoot("../../packages/rules/src/index.ts"),

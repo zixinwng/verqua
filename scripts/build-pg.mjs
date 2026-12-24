@@ -37,6 +37,12 @@ const PACKAGES = [
     pgConst: "EVAL_PG_INIT_SQL",
   },
   {
+    name: "@verqua/telemetry",
+    dir: "packages/telemetry",
+    sqliteConst: "TEL_SQLITE_SQL",
+    pgConst: "TEL_PG_SQL",
+  },
+  {
     name: "@verqua/cases",
     dir: "packages/cases",
     sqliteConst: "CASES_SQLITE_SQL",

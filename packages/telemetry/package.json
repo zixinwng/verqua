@@ -1,0 +1,27 @@
+{
+  "name": "@verqua/telemetry",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Telemetry data plane: event ingestion, query metrics rollups, pull sources and provider interfaces.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@verqua/platform": "workspace:*",
+    "@verqua/shared": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.2"
+  }
+}

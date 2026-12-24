@@ -20,6 +20,7 @@ import {
 import { RulesService } from "@verqua/rules";
 import { applyCasesMigrations } from "@verqua/cases";
 import { applyRulesMigrations } from "@verqua/rules";
+import { TelemetryService, applyTelemetryMigrations } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
 
 /** Unified Verqua database handle (SQLite / D1 / PostgreSQL). */
@@ -27,6 +28,7 @@ export type VerquaDb = PlatformDatabase;
 
 export const MIGRATION_ORDER = [
   "platform",
+  "telemetry",
   "eval",
   "cases",
   "rules",
@@ -87,9 +89,10 @@ export async function createVerquaDatabase(
 
 export const createVerquaDb = createVerquaDatabase;
 
-/** Sequentially applies all five package migrations. */
+/** Sequentially applies all six package migrations. */
 export async function runAllMigrations(db: VerquaDb): Promise<void> {
   await applyMigrations(db);
+  await applyTelemetryMigrations(db);
   await applyEvalMigrations(db);
   await applyCasesMigrations(db);
   await applyRulesMigrations(db);
@@ -114,6 +117,7 @@ export interface ApiBootstrapOptions extends VerquaDatabaseSelection {
 export interface ApiRuntimeServices {
   cases: CasesService;
   rules: RulesService;
+  telemetry: TelemetryService;
 }
 
 export interface ApiRuntime {
@@ -126,8 +130,8 @@ export interface ApiRuntime {
 }
 
 /**
- * Unified API wiring: creates the database, applies platform → eval → cases →
- * rules → experiments migrations in order, creates the DomainEventBus and
+ * Unified API wiring: creates the database, applies platform → telemetry →
+ * eval → cases → rules → experiments migrations in order, creates the DomainEventBus and
  * subscribes the domain modules that consume internal events:
  * - `eval` consumes `rules.gate.requested`
  * - `cases` consumes `eval.round.completed`, `rules.ruleset.*`, `experiments.concluded`
@@ -170,6 +174,12 @@ export async function bootstrapApi(
     ...(options.llmClient !== undefined ? { llmClient: options.llmClient } : {}),
     ...(options.now ? { now: options.now } : {}),
   });
+  const telemetry = new TelemetryService({
+    db,
+    encryptionKey: options.encryptionKey,
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.now ? { now: options.now } : {}),
+  });
 
   const gateReplayResolver = createGateReplayResolver({
     adapterResolver,
@@ -200,7 +210,7 @@ export async function bootstrapApi(
     db,
     dialect: db.dialect,
     bus,
-    services: { cases, rules },
+    services: { cases, rules, telemetry },
     async close() {
       if (closed) return;
       closed = true;

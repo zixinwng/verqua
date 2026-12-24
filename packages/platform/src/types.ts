@@ -226,6 +226,32 @@ export interface WebhookDeliveryRow {
   expires_at: string;
 }
 
+export interface ChangeRequestRow {
+  id: string;
+  tenant_id: string;
+  project_id: string | null;
+  kind: string;
+  risk_level: string;
+  title: string;
+  summary: string | null;
+  diff_json: string | null;
+  payload_json: string;
+  proposer_type: string;
+  proposer_id: string | null;
+  status: string;
+  expires_at: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  applied_by: string | null;
+  applied_at: string | null;
+  apply_result_json: string | null;
+  apply_error: string | null;
+  idempotency_key: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
   try {

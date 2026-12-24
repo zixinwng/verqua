@@ -6,6 +6,7 @@
     { "path": "./packages/adapters" },
     { "path": "./packages/demo-search" },
     { "path": "./packages/platform" },
+    { "path": "./packages/telemetry" },
     { "path": "./packages/eval" },
     { "path": "./packages/cases" },
     { "path": "./packages/rules" },

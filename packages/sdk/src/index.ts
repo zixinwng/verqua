@@ -13,3 +13,4 @@ export const PACKAGE_NAME = "@verqua/sdk";
 export * from "./errors.js";
 export * from "./local.js";
 export * from "./client.js";
+export * from "./telemetry.js";

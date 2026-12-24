@@ -5,6 +5,7 @@ import {
   casesApi,
   evalApi,
   getStoredToken,
+  platformApi,
   setStoredToken,
 } from "./client";
 
@@ -59,6 +60,50 @@ describe("apiRequest", () => {
     const error = await apiRequest("/api/platform/tenant").catch((err: unknown) => err);
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).code).toBe("network_error");
+  });
+
+  it("calls change-request approval endpoints", async () => {
+    setStoredToken("tok-123");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body =
+        url.endsWith("/approve") || url.endsWith("/reject")
+          ? JSON.parse(String(init?.body ?? "{}"))
+          : undefined;
+      return new Response(
+        JSON.stringify({
+          id: "chr_1",
+          status: url.endsWith("/approve") ? "approved" : url.endsWith("/reject") ? "rejected" : "pending",
+          ...(body ? { decision_note: (body as { note?: string }).note ?? null } : {}),
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const list = await platformApi.listChangeRequests({ status: "pending" });
+    expect(Array.isArray(list)).toBe(true);
+    const created = await platformApi.createChangeRequest({
+      kind: "telemetry.source.activate",
+      title: "Activate",
+      payload: { source_id: "tms_1" },
+    });
+    expect(created.id).toBe("chr_1");
+    await platformApi.approveChangeRequest("chr_1", { note: "ok" });
+    await platformApi.rejectChangeRequest("chr_1", { note: "no" });
+    await platformApi.applyChangeRequest("chr_1");
+
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).toEqual([
+      "/api/platform/change-requests?status=pending",
+      "/api/platform/change-requests",
+      "/api/platform/change-requests/chr_1/approve",
+      "/api/platform/change-requests/chr_1/reject",
+      "/api/platform/change-requests/chr_1/apply",
+    ]);
+    const approveInit = fetchMock.mock.calls[2]?.[1] as RequestInit;
+    expect(JSON.parse(String(approveInit.body))).toEqual({ note: "ok" });
   });
 
   it("covers the Wave 6A eval AI routes and exact cluster query params", async () => {

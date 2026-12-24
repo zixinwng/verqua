@@ -10,6 +10,7 @@
   "references": [
     { "path": "../../packages/shared" },
     { "path": "../../packages/platform" },
+    { "path": "../../packages/telemetry" },
     { "path": "../../packages/eval" },
     { "path": "../../packages/cases" },
     { "path": "../../packages/runtime" },

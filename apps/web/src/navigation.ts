@@ -250,6 +250,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         labelKey: "nav.sidebar.admin.audit",
         icon: "Document",
       },
+      {
+        id: "admin-approvals",
+        to: "/admin/approvals",
+        labelKey: "nav.sidebar.admin.approvals",
+        icon: "CircleCheck",
+      },
     ],
   },
 };
