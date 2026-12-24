@@ -4,11 +4,32 @@ import {
   ProjectAdapterError,
   requireAuth,
   resolveTenantProject,
+  tryGenerateStructured,
+  type LlmClient,
   type PlatformDatabase,
   type PlatformEnv,
   type ProjectAdapterResolver,
 } from "@verqua/platform";
-import type { RulesService, RuleSource } from "@verqua/rules";
+import {
+  buildSandboxPreviewInput,
+  getPipelineProfile,
+  getPipelineVersionByVersion,
+  listPipelineProfiles,
+  listPipelineVersions,
+  parseRuleInput,
+  resolveSandboxPreviewContext,
+  RulesError,
+  type AppliedRuleInfo,
+  type AppliedRulesetInfo,
+  type ConflictSummary,
+  type RuleProvenance,
+  type RuleSource,
+  type RulesService,
+  type SandboxPreviewContext,
+  type SandboxPreviewResult,
+  type SerpQueryDiff,
+} from "@verqua/rules";
+import { DEFAULT_PIPELINE_VERSION, type PipelineDefinition } from "@verqua/runtime";
 import { normalizeQuery, queryHash } from "@verqua/shared";
 
 interface WorkbenchDeps {
@@ -17,6 +38,7 @@ interface WorkbenchDeps {
   now?: () => Date;
   adapterResolver: ProjectAdapterResolver;
   rulesService: RulesService;
+  llmClient?: LlmClient | null;
 }
 
 function safeJson<T>(raw: string | null | undefined, fallback: T): T {
@@ -26,6 +48,14 @@ function safeJson<T>(raw: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function trimmed(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }
 
 function ruleMatchesQuery(rule: RuleSource, normalizedQuery: string): boolean {
@@ -48,6 +78,1598 @@ function ruleMatchesQuery(rule: RuleSource, normalizedQuery: string): boolean {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Selection types & parsing                                           */
+/* ------------------------------------------------------------------ */
+
+export interface WorkbenchSelectionInput {
+  pipeline_profile_id?: string;
+  pipeline_version?: string;
+  pipeline_mode?: "draft" | "active";
+  ruleset_id?: string;
+  ruleset_version?: string;
+  ruleset_mode?: "draft" | "active";
+}
+
+export interface WorkbenchPipelineSelection {
+  profile_id: string | null;
+  profile_slug: string;
+  profile_name: string | null;
+  version: string;
+  status: string | null;
+  source: "online" | "draft" | "version" | "profile_active" | "default";
+}
+
+export interface WorkbenchRulesetSelection {
+  ruleset_id: string | null;
+  ruleset_slug: string | null;
+  ruleset_name: string | null;
+  version: string | null;
+  status: string | null;
+  source: "online" | "draft" | "version" | "active" | "none";
+}
+
+export interface WorkbenchSelectionInfo {
+  mode: "online" | "custom";
+  pipeline: WorkbenchPipelineSelection;
+  ruleset: WorkbenchRulesetSelection | null;
+  applied_rulesets: AppliedRulesetInfo[];
+}
+
+export interface WorkbenchRuleDetail {
+  rule_id: string;
+  type: string;
+  match_mode: string;
+  match_pattern: string;
+  priority: number;
+  payload: Record<string, unknown>;
+  group_name: string | null;
+  ruleset_id: string | null;
+  ruleset_slug: string | null;
+  ruleset_version: string | null;
+}
+
+export interface WorkbenchMatchedRule extends Omit<WorkbenchRuleDetail, "rule_id"> {
+  id: string;
+}
+
+export interface WorkbenchEngineItem {
+  item_id: string;
+  title: string;
+  score: number;
+  rank: number;
+  category?: string;
+  price?: number | null;
+  brand?: string;
+  shop_id?: string;
+}
+
+export interface WorkbenchEnginePayload {
+  error?: string;
+  message?: string;
+  connector: { id: string; name: string; type: string } | null;
+  ruleset_version: string | null;
+  blocklist_version: string | null;
+  matched_rules: WorkbenchMatchedRule[];
+  rule_details: WorkbenchRuleDetail[];
+  applied_rules: AppliedRuleInfo[];
+  applied_rulesets: AppliedRulesetInfo[];
+  selection: WorkbenchSelectionInfo;
+  blocklist_blocked: boolean;
+  blocked_item_ids: string[];
+  before_items: WorkbenchEngineItem[];
+  after_items: WorkbenchEngineItem[];
+  effective_query: string;
+  expanded_queries: string[];
+  warnings: unknown[];
+  serp_diff: SerpQueryDiff | null;
+  conflicts?: ConflictSummary;
+}
+
+function defaultPipelineSelection(): WorkbenchPipelineSelection {
+  return {
+    profile_id: null,
+    profile_slug: "default",
+    profile_name: null,
+    version: DEFAULT_PIPELINE_VERSION,
+    status: "system_preset",
+    source: "default",
+  };
+}
+
+export function parseWorkbenchSelectionInput(
+  raw: Record<string, unknown>,
+): WorkbenchSelectionInput {
+  const out: WorkbenchSelectionInput = {};
+  const pipelineProfileId =
+    trimmed(raw.pipeline_profile_id) ?? trimmed(raw.pipeline_id);
+  if (pipelineProfileId) out.pipeline_profile_id = pipelineProfileId;
+  const pipelineVersion = trimmed(raw.pipeline_version);
+  if (pipelineVersion) out.pipeline_version = pipelineVersion;
+  if (raw.pipeline_mode !== undefined && raw.pipeline_mode !== "") {
+    if (raw.pipeline_mode !== "draft" && raw.pipeline_mode !== "active") {
+      throw new RulesError(400, "invalid_request", "pipeline_mode must be draft or active");
+    }
+    out.pipeline_mode = raw.pipeline_mode;
+  }
+  const rulesetId = trimmed(raw.ruleset_id);
+  if (rulesetId) out.ruleset_id = rulesetId;
+  const rulesetVersion = trimmed(raw.ruleset_version);
+  if (rulesetVersion) out.ruleset_version = rulesetVersion;
+  if (raw.ruleset_mode !== undefined && raw.ruleset_mode !== "") {
+    if (raw.ruleset_mode !== "draft" && raw.ruleset_mode !== "active") {
+      throw new RulesError(400, "invalid_request", "ruleset_mode must be draft or active");
+    }
+    out.ruleset_mode = raw.ruleset_mode;
+  }
+  return out;
+}
+
+export function hasCustomSelection(input: WorkbenchSelectionInput): boolean {
+  return Boolean(
+    input.pipeline_profile_id ||
+      input.pipeline_version ||
+      input.ruleset_id ||
+      input.ruleset_version,
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Rule / release mapping helpers                                      */
+/* ------------------------------------------------------------------ */
+
+interface ResolvedRules {
+  rules: RuleSource[];
+  provenance: Record<string, RuleProvenance>;
+}
+
+function rulesFromRelease(release: {
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_version: string;
+  compiled_payload: unknown;
+}): ResolvedRules {
+  const payload = isRecord(release.compiled_payload) ? release.compiled_payload : {};
+  const rawRules = Array.isArray(payload.rules) ? payload.rules.filter(isRecord) : [];
+  const rules: RuleSource[] = [];
+  const provenance: Record<string, RuleProvenance> = {};
+  for (const raw of rawRules) {
+    const match = isRecord(raw.match) ? raw.match : {};
+    const ruleId = String(raw.rule_id ?? raw.id ?? "");
+    if (!ruleId) continue;
+    rules.push({
+      id: ruleId,
+      type: raw.type as RuleSource["type"],
+      match_mode: String(match.mode ?? "any") as RuleSource["match_mode"],
+      match_pattern: String(match.pattern ?? ""),
+      priority: Number(raw.priority ?? 0),
+      payload: (isRecord(raw.payload) ? raw.payload : {}) as RuleSource["payload"],
+      starts_at: typeof raw.starts_at === "string" ? raw.starts_at : null,
+      expires_at: typeof raw.expires_at === "string" ? raw.expires_at : null,
+      enabled: true,
+      ...(isRecord(raw.conditions)
+        ? { conditions: raw.conditions as Record<string, string[]> }
+        : {}),
+    });
+    provenance[ruleId] = {
+      ruleset_id: release.ruleset_id,
+      ruleset_slug: release.ruleset_slug,
+      ruleset_version: release.ruleset_version,
+      group_name: typeof raw.group_name === "string" ? raw.group_name : null,
+    };
+  }
+  return { rules, provenance };
+}
+
+async function rulesFromRulesetItems(
+  service: RulesService,
+  tenantId: string,
+  ruleset: { id: string; slug: string; active_ruleset_version?: string | null },
+  versionLabel: string,
+): Promise<ResolvedRules> {
+  const items = await service.listRules(tenantId, ruleset.id);
+  const rules: RuleSource[] = [];
+  const provenance: Record<string, RuleProvenance> = {};
+  for (const item of items) {
+    if (!item.enabled) continue;
+    rules.push({
+      id: item.id,
+      type: item.type as RuleSource["type"],
+      match_mode: item.match.mode as RuleSource["match_mode"],
+      match_pattern: item.match.pattern,
+      priority: item.priority,
+      payload: item.payload as RuleSource["payload"],
+      starts_at: item.starts_at,
+      expires_at: item.expires_at,
+      enabled: item.enabled,
+      ...(item.conditions && Object.keys(item.conditions).length > 0
+        ? { conditions: item.conditions }
+        : {}),
+    });
+    provenance[item.id] = {
+      ruleset_id: ruleset.id,
+      ruleset_slug: ruleset.slug,
+      ruleset_version: versionLabel,
+      group_name: item.group_name ?? null,
+    };
+  }
+  return { rules, provenance };
+}
+
+/* ------------------------------------------------------------------ */
+/* Online + explicit selection resolution                              */
+/* ------------------------------------------------------------------ */
+
+interface OnlinePipelineInfo {
+  profile_id: string;
+  profile_slug: string;
+  profile_name: string;
+  version: string;
+  status: string;
+}
+
+async function resolveOnlinePipeline(
+  deps: WorkbenchDeps,
+  tenantId: string,
+  project: { id: string; slug: string },
+): Promise<OnlinePipelineInfo | null> {
+  const runtime = deps.rulesService.runtime;
+  const profiles = await listPipelineProfiles(runtime, tenantId, {
+    project_id: project.id,
+  });
+  if (profiles.length === 0) return null;
+
+  let gatewayPipelineVersion: string | null = null;
+  try {
+    const nodes = await deps.db.all<{
+      project_slugs_json: string | null;
+      active_versions_json: string | null;
+    }>(
+      `SELECT project_slugs_json, active_versions_json
+       FROM gateway_nodes WHERE tenant_id = ?
+       ORDER BY last_heartbeat_at DESC, id ASC`,
+      [tenantId],
+    );
+    for (const node of nodes) {
+      const slugs = safeJson<unknown>(node.project_slugs_json, []);
+      if (!Array.isArray(slugs) || !slugs.includes(project.slug)) continue;
+      const active = safeJson<Record<string, unknown>>(node.active_versions_json, {});
+      const pipeline = typeof active.pipeline === "string" ? active.pipeline.trim() : "";
+      if (pipeline) {
+        gatewayPipelineVersion = pipeline;
+        break;
+      }
+    }
+  } catch {
+    gatewayPipelineVersion = null;
+  }
+
+  let chosen: (typeof profiles)[number] | null = null;
+  let chosenVersion: string | null = null;
+  if (gatewayPipelineVersion) {
+    for (const profile of profiles) {
+      if (profile.active_version === gatewayPipelineVersion) {
+        chosen = profile;
+        chosenVersion = profile.active_version;
+        break;
+      }
+      const versions = await listPipelineVersions(runtime, tenantId, profile.id).catch(
+        () => [],
+      );
+      const match = versions.find(
+        (version) =>
+          version.pipeline_version === gatewayPipelineVersion && version.status === "active",
+      );
+      if (match) {
+        chosen = profile;
+        chosenVersion = match.pipeline_version;
+        break;
+      }
+    }
+  }
+  if (!chosen) {
+    const activeProfiles = profiles.filter((profile) => Boolean(profile.active_version));
+    if (activeProfiles.length > 0) {
+      const preferred =
+        activeProfiles.find((profile) => profile.slug === "default") ?? activeProfiles[0]!;
+      chosen = preferred;
+      chosenVersion = preferred.active_version;
+    }
+  }
+  if (!chosen || !chosenVersion) return null;
+  try {
+    const versionRow = await getPipelineVersionByVersion(runtime, tenantId, chosenVersion);
+    if (versionRow.project_id !== project.id) return null;
+    return {
+      profile_id: chosen.id,
+      profile_slug: chosen.slug,
+      profile_name: chosen.name,
+      version: versionRow.pipeline_version,
+      status: versionRow.status,
+    };
+  } catch {
+    return null;
+  }
+}
+
+interface ResolvedPipelineOverride {
+  body: Record<string, unknown>;
+  info: WorkbenchPipelineSelection;
+}
+
+async function resolvePipelineOverride(
+  service: RulesService,
+  tenantId: string,
+  project: { id: string },
+  input: WorkbenchSelectionInput,
+): Promise<ResolvedPipelineOverride | null> {
+  if (!input.pipeline_version && !input.pipeline_profile_id) return null;
+  if (input.pipeline_version) {
+    const row = await getPipelineVersionByVersion(
+      service.runtime,
+      tenantId,
+      input.pipeline_version,
+    );
+    if (row.project_id !== project.id) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "Pipeline version belongs to a different project",
+      );
+    }
+    let profile = null;
+    if (input.pipeline_profile_id) {
+      profile = await getPipelineProfile(service.runtime, tenantId, input.pipeline_profile_id);
+      if (profile.project_id !== project.id) {
+        throw new RulesError(
+          400,
+          "cross_project_operation_forbidden",
+          "Pipeline profile belongs to a different project",
+        );
+      }
+      if (row.profile_id !== profile.id) {
+        throw new RulesError(
+          400,
+          "invalid_request",
+          "pipeline_version does not belong to pipeline_profile_id",
+        );
+      }
+    } else {
+      profile = await getPipelineProfile(service.runtime, tenantId, row.profile_id);
+    }
+    return {
+      body: { pipeline_version: row.pipeline_version },
+      info: {
+        profile_id: profile.id,
+        profile_slug: profile.slug,
+        profile_name: profile.name,
+        version: row.pipeline_version,
+        status: row.status,
+        source: "version",
+      },
+    };
+  }
+  const profile = await getPipelineProfile(
+    service.runtime,
+    tenantId,
+    input.pipeline_profile_id!,
+  );
+  if (profile.project_id !== project.id) {
+    throw new RulesError(
+      400,
+      "cross_project_operation_forbidden",
+      "Pipeline profile belongs to a different project",
+    );
+  }
+  const mode = input.pipeline_mode === "active" ? "active" : "draft";
+  if (mode === "active") {
+    if (!profile.active_version) {
+      throw new RulesError(
+        404,
+        "active_pipeline_not_found",
+        "Pipeline profile has no active version",
+      );
+    }
+    const versions = await listPipelineVersions(service.runtime, tenantId, profile.id);
+    const versionRow = versions.find(
+      (version) => version.pipeline_version === profile.active_version,
+    );
+    return {
+      body: { pipeline_profile_id: profile.id, pipeline_mode: "active" },
+      info: {
+        profile_id: profile.id,
+        profile_slug: profile.slug,
+        profile_name: profile.name,
+        version: profile.active_version,
+        status: versionRow?.status ?? "active",
+        source: "profile_active",
+      },
+    };
+  }
+  return {
+    body: { pipeline_profile_id: profile.id, pipeline_mode: "draft" },
+    info: {
+      profile_id: profile.id,
+      profile_slug: profile.slug,
+      profile_name: profile.name,
+      version: profile.draft_version,
+      status: "draft",
+      source: "draft",
+    },
+  };
+}
+
+interface ResolvedRulesetOverride {
+  rules: RuleSource[];
+  provenance: Record<string, RuleProvenance>;
+  applied: AppliedRulesetInfo;
+  info: WorkbenchRulesetSelection;
+}
+
+async function resolveRulesetOverride(
+  service: RulesService,
+  tenantId: string,
+  project: { id: string },
+  rulesets: Array<{
+    id: string;
+    project_id: string;
+    slug: string;
+    name: string;
+    active_ruleset_version: string | null;
+  }>,
+  input: WorkbenchSelectionInput,
+): Promise<ResolvedRulesetOverride | null> {
+  if (!input.ruleset_id && !input.ruleset_version) return null;
+  let ruleset = input.ruleset_id
+    ? rulesets.find((entry) => entry.id === input.ruleset_id)
+    : undefined;
+  if (input.ruleset_id && !ruleset) {
+    const row = await service.getRuleset(tenantId, input.ruleset_id).catch(() => null);
+    if (row && row.project_id !== project.id) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "Ruleset belongs to a different project",
+      );
+    }
+    throw new RulesError(404, "ruleset_not_found", "Ruleset not found");
+  }
+
+  if (input.ruleset_version) {
+    const release = await service.getRelease(tenantId, input.ruleset_version);
+    if (release.project_id !== project.id) {
+      throw new RulesError(
+        400,
+        "cross_project_operation_forbidden",
+        "Ruleset release belongs to a different project",
+      );
+    }
+    if (ruleset && release.ruleset_id !== ruleset.id) {
+      throw new RulesError(
+        400,
+        "invalid_request",
+        "ruleset_version does not belong to ruleset_id",
+      );
+    }
+    const resolved = rulesFromRelease(release);
+    const rs =
+      rulesets.find((entry) => entry.id === release.ruleset_id) ??
+      (await service.getRuleset(tenantId, release.ruleset_id).catch(() => null));
+    return {
+      ...resolved,
+      applied: {
+        ruleset_id: release.ruleset_id,
+        ruleset_slug: release.ruleset_slug,
+        ruleset_version: release.ruleset_version,
+        binding_order: 0,
+      },
+      info: {
+        ruleset_id: release.ruleset_id,
+        ruleset_slug: release.ruleset_slug,
+        ruleset_name: rs?.name ?? release.ruleset_slug,
+        version: release.ruleset_version,
+        status: release.status,
+        source: "version",
+      },
+    };
+  }
+
+  const rs = ruleset!;
+  const mode = input.ruleset_mode === "active" ? "active" : "draft";
+  if (mode === "active") {
+    if (!rs.active_ruleset_version) {
+      throw new RulesError(
+        404,
+        "active_ruleset_not_found",
+        "Ruleset has no active version",
+      );
+    }
+    const release = await service
+      .getRelease(tenantId, rs.active_ruleset_version)
+      .catch(() => null);
+    if (release && release.project_id === project.id) {
+      const resolved = rulesFromRelease(release);
+      return {
+        ...resolved,
+        applied: {
+          ruleset_id: release.ruleset_id,
+          ruleset_slug: release.ruleset_slug,
+          ruleset_version: release.ruleset_version,
+          binding_order: 0,
+        },
+        info: {
+          ruleset_id: rs.id,
+          ruleset_slug: rs.slug,
+          ruleset_name: rs.name,
+          version: release.ruleset_version,
+          status: release.status,
+          source: "active",
+        },
+      };
+    }
+    // Active version exists but no compiled release yet: fall back to current rule items.
+    const versionLabel = rs.active_ruleset_version;
+    const resolved = await rulesFromRulesetItems(service, tenantId, rs, versionLabel);
+    return {
+      ...resolved,
+      applied: {
+        ruleset_id: rs.id,
+        ruleset_slug: rs.slug,
+        ruleset_version: versionLabel,
+        binding_order: 0,
+      },
+      info: {
+        ruleset_id: rs.id,
+        ruleset_slug: rs.slug,
+        ruleset_name: rs.name,
+        version: versionLabel,
+        status: "active",
+        source: "active",
+      },
+    };
+  }
+
+  const versionLabel = `draft:${rs.slug}`;
+  const resolved = await rulesFromRulesetItems(service, tenantId, rs, versionLabel);
+  return {
+    ...resolved,
+    applied: {
+      ruleset_id: rs.id,
+      ruleset_slug: rs.slug,
+      ruleset_version: versionLabel,
+      binding_order: 0,
+    },
+    info: {
+      ruleset_id: rs.id,
+      ruleset_slug: rs.slug,
+      ruleset_name: rs.name,
+      version: versionLabel,
+      status: "draft",
+      source: "draft",
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Engine diagnosis execution                                          */
+/* ------------------------------------------------------------------ */
+
+export interface WorkbenchEngineExecution {
+  engine: WorkbenchEnginePayload;
+  selection: WorkbenchSelectionInfo;
+  ruleDetails: WorkbenchRuleDetail[];
+  matchedRules: WorkbenchMatchedRule[];
+  preview: SandboxPreviewResult | null;
+}
+
+export async function executeWorkbenchEngine(
+  deps: WorkbenchDeps,
+  input: {
+    tenantId: string;
+    project: { id: string; slug: string };
+    query: string;
+    env: "primary" | "staging";
+    selection: WorkbenchSelectionInput;
+    now: Date;
+  },
+): Promise<WorkbenchEngineExecution> {
+  const { tenantId, project, query, env, selection: selectionInput, now } = input;
+  const rulesets = await deps.rulesService.listRulesets(tenantId, {
+    project_id: project.id,
+  });
+  const custom = hasCustomSelection(selectionInput);
+
+  let context: SandboxPreviewContext;
+  let selectionInfo: WorkbenchSelectionInfo;
+
+  if (!custom) {
+    const online = await resolveOnlinePipeline(deps, tenantId, project);
+    let onlineContext: SandboxPreviewContext | null = null;
+    let onlinePipeline: WorkbenchPipelineSelection | null = null;
+    if (online) {
+      try {
+        onlineContext = await resolveSandboxPreviewContext(deps.rulesService, tenantId, {
+          project_id: project.id,
+          env,
+          pipeline_version: online.version,
+        });
+        onlinePipeline = {
+          profile_id: online.profile_id,
+          profile_slug: online.profile_slug,
+          profile_name: online.profile_name,
+          version: online.version,
+          status: online.status,
+          source: "online",
+        };
+      } catch {
+        onlineContext = null;
+        onlinePipeline = null;
+      }
+    }
+    if (onlineContext && onlinePipeline) {
+      context = onlineContext;
+      const applied = context.appliedRulesets ?? [];
+      const primary = applied[0];
+      const activeRuleset = primary
+        ? rulesets.find((entry) => entry.id === primary.ruleset_id) ?? null
+        : null;
+      const primaryIsActive =
+        Boolean(primary) &&
+        activeRuleset?.active_ruleset_version === primary?.ruleset_version;
+      selectionInfo = {
+        mode: "online",
+        pipeline: onlinePipeline,
+        ruleset: primary
+          ? {
+              ruleset_id: primary.ruleset_id,
+              ruleset_slug: primary.ruleset_slug,
+              ruleset_name: activeRuleset?.name ?? primary.ruleset_slug,
+              version: primary.ruleset_version,
+              status: primaryIsActive ? "active" : null,
+              source: primaryIsActive ? "online" : "draft",
+            }
+          : null,
+        applied_rulesets: applied,
+      };
+    } else {
+      const activeRuleset =
+        rulesets.find((entry) => Boolean(entry.active_ruleset_version)) ?? null;
+      const body: Record<string, unknown> = activeRuleset
+        ? { project_id: project.id, env, ruleset_id: activeRuleset.id }
+        : { project_id: project.id, env, rules: [] };
+      context = await resolveSandboxPreviewContext(deps.rulesService, tenantId, body);
+      selectionInfo = {
+        mode: "online",
+        pipeline: defaultPipelineSelection(),
+        ruleset: activeRuleset
+          ? {
+              ruleset_id: activeRuleset.id,
+              ruleset_slug: activeRuleset.slug,
+              ruleset_name: activeRuleset.name,
+              version: activeRuleset.active_ruleset_version,
+              status: "active",
+              source: "online",
+            }
+          : null,
+        applied_rulesets: context.appliedRulesets ?? [],
+      };
+    }
+  } else {
+    const rulesetOverride = await resolveRulesetOverride(
+      deps.rulesService,
+      tenantId,
+      project,
+      rulesets,
+      selectionInput,
+    );
+    const pipelineOverride = await resolvePipelineOverride(
+      deps.rulesService,
+      tenantId,
+      project,
+      selectionInput,
+    );
+    const pipelineInfo = pipelineOverride?.info ?? defaultPipelineSelection();
+    let resolvedContext: SandboxPreviewContext;
+    if (rulesetOverride) {
+      resolvedContext = await resolveSandboxPreviewContext(deps.rulesService, tenantId, {
+        project_id: project.id,
+        env,
+        rules: rulesetOverride.rules,
+        ...(pipelineOverride?.body ?? {}),
+      });
+      resolvedContext.appliedRulesets = [rulesetOverride.applied];
+      resolvedContext.ruleProvenance = rulesetOverride.provenance;
+      resolvedContext.rulesetMeta = {
+        ruleset_id: rulesetOverride.applied.ruleset_id,
+        ruleset_slug: rulesetOverride.applied.ruleset_slug,
+        ruleset_version: rulesetOverride.applied.ruleset_version,
+      };
+    } else {
+      const body: Record<string, unknown> = {
+        project_id: project.id,
+        env,
+        ...(pipelineOverride?.body ?? {}),
+      };
+      if (!pipelineOverride) body.rules = [];
+      resolvedContext = await resolveSandboxPreviewContext(deps.rulesService, tenantId, body);
+    }
+    context = resolvedContext;
+    let rulesetInfo: WorkbenchRulesetSelection | null = rulesetOverride?.info ?? null;
+    if (!rulesetInfo && (context.appliedRulesets?.length ?? 0) > 0) {
+      const primary = context.appliedRulesets[0]!;
+      const rs = rulesets.find((entry) => entry.id === primary.ruleset_id);
+      const isActive = rs?.active_ruleset_version === primary.ruleset_version;
+      rulesetInfo = {
+        ruleset_id: primary.ruleset_id,
+        ruleset_slug: primary.ruleset_slug,
+        ruleset_name: rs?.name ?? primary.ruleset_slug,
+        version: primary.ruleset_version,
+        status: isActive ? "active" : null,
+        source: isActive ? "online" : "draft",
+      };
+    }
+    selectionInfo = {
+      mode: "custom",
+      pipeline: pipelineInfo,
+      ruleset: rulesetInfo,
+      applied_rulesets: context.appliedRulesets ?? [],
+    };
+  }
+
+  const rules = context.rules;
+  const provenance = context.ruleProvenance ?? {};
+  const ruleDetails: WorkbenchRuleDetail[] = rules.map((rule) => ({
+    rule_id: rule.id,
+    type: rule.type,
+    match_mode: rule.match_mode,
+    match_pattern: rule.match_pattern,
+    priority: rule.priority,
+    payload: (isRecord(rule.payload) ? rule.payload : {}) as Record<string, unknown>,
+    group_name: provenance[rule.id]?.group_name ?? null,
+    ruleset_id: provenance[rule.id]?.ruleset_id ?? null,
+    ruleset_slug: provenance[rule.id]?.ruleset_slug ?? null,
+    ruleset_version: provenance[rule.id]?.ruleset_version ?? null,
+  }));
+  const normalizedQuery = normalizeQuery(query);
+  const nowMs = now.getTime();
+  const matchedRules: WorkbenchMatchedRule[] = rules
+    .filter((rule) => {
+      if (rule.enabled === false) return false;
+      if (rule.starts_at && Date.parse(rule.starts_at) > nowMs) return false;
+      if (rule.expires_at && Date.parse(rule.expires_at) <= nowMs) return false;
+      return ruleMatchesQuery(rule, normalizedQuery);
+    })
+    .map((rule) => {
+      const detail = ruleDetails.find((entry) => entry.rule_id === rule.id);
+      return {
+        id: rule.id,
+        type: rule.type,
+        match_mode: rule.match_mode,
+        match_pattern: rule.match_pattern,
+        priority: rule.priority,
+        payload: detail?.payload ?? {},
+        group_name: detail?.group_name ?? null,
+        ruleset_id: detail?.ruleset_id ?? null,
+        ruleset_slug: detail?.ruleset_slug ?? null,
+        ruleset_version: detail?.ruleset_version ?? null,
+      };
+    });
+
+  let engine: WorkbenchEnginePayload;
+  let preview: SandboxPreviewResult | null = null;
+  try {
+    const resolved = await deps.adapterResolver.resolve({
+      tenantId,
+      projectId: project.id,
+      env,
+    });
+    const previewInput = buildSandboxPreviewInput(context, tenantId, query);
+    preview = await deps.rulesService.preview({
+      ...previewInput,
+      adapter: resolved.adapter,
+      now,
+    });
+    const result = preview.result;
+    engine = {
+      connector: resolved.connector,
+      ruleset_version: selectionInfo.ruleset?.version ?? null,
+      blocklist_version: result.blocklist_version,
+      matched_rules: matchedRules,
+      rule_details: ruleDetails,
+      applied_rules: preview.applied_rules,
+      applied_rulesets: preview.applied_rulesets,
+      selection: selectionInfo,
+      blocklist_blocked:
+        Boolean(result.policy_blocked) || (result.blocked_item_ids?.length ?? 0) > 0,
+      blocked_item_ids: result.blocked_item_ids ?? [],
+      before_items: preview.before_items.map((item) => ({
+        item_id: item.item_id,
+        title: item.title,
+        score: item.score,
+        rank: item.rank,
+        category: item.category ?? "",
+        price: item.price ?? null,
+        brand: item.brand ?? "",
+        shop_id: item.shop_id ?? "",
+      })),
+      after_items: result.items.map((item) => ({
+        item_id: item.item_id,
+        title: item.title,
+        score: item.score,
+        rank: item.rank,
+        category: item.category,
+        price: item.price,
+        brand: item.brand ?? "",
+        shop_id: item.shop_id ?? "",
+      })),
+      effective_query: result.effective_query,
+      expanded_queries: result.expanded_queries,
+      warnings: result.warnings,
+      serp_diff: preview.serp_diff,
+      conflicts: preview.conflicts,
+    };
+  } catch (error) {
+    const code =
+      error instanceof ProjectAdapterError
+        ? error.code
+        : error instanceof RulesError
+          ? error.code
+          : typeof (error as { code?: unknown })?.code === "string"
+            ? String((error as { code: string }).code)
+            : "engine_error";
+    const message = error instanceof Error ? error.message : undefined;
+    engine = {
+      error: code,
+      ...(message ? { message } : {}),
+      connector: null,
+      ruleset_version: selectionInfo.ruleset?.version ?? null,
+      blocklist_version: null,
+      matched_rules: matchedRules,
+      rule_details: ruleDetails,
+      applied_rules: [],
+      applied_rulesets: selectionInfo.applied_rulesets,
+      selection: selectionInfo,
+      blocklist_blocked: false,
+      blocked_item_ids: [],
+      before_items: [],
+      after_items: [],
+      effective_query: query,
+      expanded_queries: [],
+      warnings: [],
+      serp_diff: null,
+    };
+  }
+
+  return { engine, selection: selectionInfo, ruleDetails, matchedRules, preview };
+}
+
+/* ------------------------------------------------------------------ */
+/* Options endpoint (project-scoped selectable versions)               */
+/* ------------------------------------------------------------------ */
+
+async function buildWorkbenchOptions(
+  deps: WorkbenchDeps,
+  tenantId: string,
+  project: { id: string; slug: string; name: string },
+) {
+  const runtime = deps.rulesService.runtime;
+  const [profiles, rulesets] = await Promise.all([
+    listPipelineProfiles(runtime, tenantId, { project_id: project.id }),
+    deps.rulesService.listRulesets(tenantId, { project_id: project.id }),
+  ]);
+
+  const pipelines = [];
+  for (const profile of profiles) {
+    const versions = await listPipelineVersions(runtime, tenantId, profile.id).catch(() => []);
+    pipelines.push({
+      profile_id: profile.id,
+      profile_slug: profile.slug,
+      profile_name: profile.name,
+      description: profile.description,
+      active_version: profile.active_version,
+      draft_version: profile.draft_version,
+      versions: versions.map((version) => ({
+        version: version.pipeline_version,
+        status: version.status,
+        created_at: version.created_at,
+        activated_at: version.activated_at,
+        published_at: version.published_at,
+        is_active: version.pipeline_version === profile.active_version,
+      })),
+    });
+  }
+
+  const rulesetsOut = [];
+  for (const ruleset of rulesets) {
+    const releases = await deps.rulesService
+      .listReleases(tenantId, { project_id: project.id, ruleset_id: ruleset.id })
+      .catch(() => []);
+    rulesetsOut.push({
+      ruleset_id: ruleset.id,
+      ruleset_slug: ruleset.slug,
+      ruleset_name: ruleset.name,
+      active_ruleset_version: ruleset.active_ruleset_version,
+      versions: releases.map((release) => ({
+        version: release.ruleset_version,
+        status: release.status,
+        created_at: release.created_at,
+        published_at: release.published_at,
+        is_active: release.ruleset_version === ruleset.active_ruleset_version,
+      })),
+    });
+  }
+
+  const online = await resolveOnlinePipeline(deps, tenantId, project);
+  const activeRuleset = rulesets.find((entry) => Boolean(entry.active_ruleset_version)) ?? null;
+  return {
+    project_id: project.id,
+    online: {
+      pipeline: online
+        ? {
+            profile_id: online.profile_id,
+            profile_slug: online.profile_slug,
+            profile_name: online.profile_name,
+            version: online.version,
+            status: online.status,
+          }
+        : null,
+      ruleset: activeRuleset
+        ? {
+            ruleset_id: activeRuleset.id,
+            ruleset_slug: activeRuleset.slug,
+            ruleset_name: activeRuleset.name,
+            version: activeRuleset.active_ruleset_version,
+            status: "active",
+          }
+        : null,
+    },
+    pipelines,
+    rulesets: rulesetsOut,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* AI diagnosis (LLM + deterministic heuristic fallback)               */
+/* ------------------------------------------------------------------ */
+
+export const WORKBENCH_AI_ISSUES = [
+  "zero_result",
+  "category_drift",
+  "relevance_drift",
+  "ranking_anomaly",
+  "rule_false_positive",
+] as const;
+export type WorkbenchAiIssue = (typeof WORKBENCH_AI_ISSUES)[number];
+
+export const WORKBENCH_AI_ROOT_CAUSES = [
+  "zero_result",
+  "category_drift",
+  "relevance_drift",
+  "ranking_anomaly",
+  "rule_false_positive",
+  "healthy",
+] as const;
+export type WorkbenchAiRootCause = (typeof WORKBENCH_AI_ROOT_CAUSES)[number];
+
+export const WORKBENCH_AI_INCLINATIONS = [
+  "recall",
+  "ranking",
+  "rule",
+  "blocklist",
+  "data",
+  "none",
+] as const;
+export type WorkbenchAiInclination = (typeof WORKBENCH_AI_INCLINATIONS)[number];
+
+const SIGNAL_TYPES = ["zero_result", "low_relevance", "low_ctr", "feedback", "other"] as const;
+type SignalType = (typeof SIGNAL_TYPES)[number];
+const SEVERITIES = ["low", "medium", "high", "critical"] as const;
+type Severity = (typeof SEVERITIES)[number];
+
+export interface WorkbenchSuggestedRule {
+  type: string;
+  match: { mode: string; pattern: string };
+  priority: number;
+  payload: Record<string, unknown>;
+  reason: string;
+}
+
+export interface WorkbenchAiDiagnosis {
+  summary: string;
+  root_cause: WorkbenchAiRootCause;
+  root_cause_inclination: WorkbenchAiInclination;
+  issues: WorkbenchAiIssue[];
+  evidence: string[];
+  suggested_tags: string[];
+  suggested_signal_type: SignalType;
+  suggested_severity: Severity;
+  suggested_rule: WorkbenchSuggestedRule;
+}
+
+function categoryOf(item: WorkbenchEngineItem): string {
+  return typeof item.category === "string" ? item.category.trim() : "";
+}
+
+function topCategoryOf(items: WorkbenchEngineItem[]): { category: string; share: number } | null {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const category = categoryOf(item);
+    if (!category) continue;
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+  }
+  let best: { category: string; share: number } | null = null;
+  const total = items.filter((item) => categoryOf(item)).length;
+  if (total === 0) return null;
+  for (const [category, count] of counts) {
+    if (!best || count > best.share * total || (count === best.share * total && category < best.category)) {
+      best = { category, share: count / total };
+    }
+  }
+  return best;
+}
+
+function queryTokens(query: string): string[] {
+  const normalized = query.toLowerCase().trim();
+  if (!normalized) return [];
+  const tokens = new Set<string>();
+  for (const word of normalized.split(/\s+/u).filter(Boolean)) {
+    tokens.add(word);
+    const chars = Array.from(word);
+    if (chars.length >= 3 && !/[a-z0-9]/iu.test(word)) {
+      for (let index = 0; index < chars.length - 1; index += 1) {
+        tokens.add(`${chars[index]}${chars[index + 1]}`);
+      }
+    }
+  }
+  return [...tokens];
+}
+
+function relevanceScore(item: WorkbenchEngineItem, tokens: string[]): number {
+  if (tokens.length === 0) return 0;
+  const haystack = `${item.title ?? ""} ${categoryOf(item)}`.toLowerCase();
+  const hits = tokens.filter((token) => haystack.includes(token)).length;
+  return hits / tokens.length;
+}
+
+function average(values: number[]): number {
+  if (values.length === 0) return 0;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function uniqueStrings(values: string[], max = 8): string[] {
+  const out: string[] = [];
+  for (const value of values) {
+    const trimmedValue = value.trim();
+    if (!trimmedValue || out.includes(trimmedValue)) continue;
+    out.push(trimmedValue.slice(0, 160));
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function cleanStringList(value: unknown, max = 8): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const trimmedEntry = entry.trim();
+    if (!trimmedEntry) continue;
+    if (!out.includes(trimmedEntry)) out.push(trimmedEntry.slice(0, 200));
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function safeSuggestedRule(
+  candidate: WorkbenchSuggestedRule,
+  fallbackQuery: string,
+): WorkbenchSuggestedRule {
+  try {
+    const parsed = parseRuleInput({
+      type: candidate.type,
+      match: candidate.match,
+      priority: candidate.priority,
+      payload: candidate.payload,
+    });
+    return {
+      type: parsed.type,
+      match: { mode: parsed.match.mode, pattern: parsed.match.pattern },
+      priority: parsed.priority,
+      payload: parsed.payload as Record<string, unknown>,
+      reason: candidate.reason,
+    };
+  } catch {
+    const pattern = fallbackQuery.slice(0, 200);
+    return {
+      type: "rewrite",
+      match: { mode: "contains", pattern },
+      priority: 100,
+      payload: { target_query: pattern },
+      reason: "无法解析候选规则，已回退为查询改写建议",
+    };
+  }
+}
+
+export interface WorkbenchHeuristicInput {
+  query: string;
+  effective_query?: string;
+  expanded_queries?: string[];
+  before_items: WorkbenchEngineItem[];
+  after_items: WorkbenchEngineItem[];
+  blocked_item_ids?: string[];
+  policy_blocked?: boolean;
+  matched_rules?: WorkbenchMatchedRule[];
+  rule_details?: WorkbenchRuleDetail[];
+  applied_rules?: AppliedRuleInfo[];
+  serp_diff?: SerpQueryDiff | null;
+  ruleset_version?: string | null;
+  pipeline_version?: string | null;
+}
+
+export function buildHeuristicWorkbenchDiagnosis(
+  input: WorkbenchHeuristicInput,
+): WorkbenchAiDiagnosis {
+  const query = input.query;
+  const beforeItems = input.before_items ?? [];
+  const afterItems = input.after_items ?? [];
+  const serpDiff = input.serp_diff ?? null;
+  const matchedRules = input.matched_rules ?? [];
+  const ruleDetails = input.rule_details ?? [];
+  const appliedRules = input.applied_rules ?? [];
+  const blockedIds = new Set<string>([
+    ...(input.blocked_item_ids ?? []),
+    ...((serpDiff?.blocked_items ?? []).map((item) => item.item_id)),
+  ]);
+  const policyBlocked = Boolean(input.policy_blocked || serpDiff?.policy_blocked);
+  const effectiveQuery = input.effective_query || query;
+  const expandedQueries = input.expanded_queries ?? serpDiff?.expanded_queries ?? [];
+
+  const zeroResult = afterItems.length === 0;
+  const beforeTop3 = beforeItems
+    .filter((item) => item.rank <= 3)
+    .map((item) => item.item_id);
+  const blockedTopItem = beforeTop3.some((id) => blockedIds.has(id));
+
+  let ruleFalsePositive = policyBlocked || (blockedIds.size > 0 && (zeroResult || blockedTopItem));
+  const diffItems = serpDiff?.items ?? [];
+  for (const item of diffItems) {
+    if (
+      item.movement === "down" &&
+      item.rank_delta !== null &&
+      item.rank_delta <= -3 &&
+      item.matched_rules.some(
+        (hit) => hit.type === "bury" || hit.type === "block",
+      )
+    ) {
+      ruleFalsePositive = true;
+    }
+  }
+  const hasBlockRuleApplied = ruleDetails.some(
+    (rule) => rule.type === "block",
+  );
+  if (hasBlockRuleApplied && blockedIds.size > 0 && (zeroResult || blockedTopItem)) {
+    ruleFalsePositive = true;
+  }
+
+  const tokens = queryTokens(query);
+  const beforeRelevance = average(
+    beforeItems.slice(0, 5).map((item) => relevanceScore(item, tokens)),
+  );
+  const afterRelevance = average(
+    afterItems.slice(0, 5).map((item) => relevanceScore(item, tokens)),
+  );
+  const queryChanged =
+    Boolean(expandedQueries.length > 0) ||
+    normalizeQuery(effectiveQuery) !== normalizeQuery(query);
+  const queryRuleHit =
+    matchedRules.some((rule) => ["synonym", "rewrite", "fallback"].includes(rule.type)) ||
+    appliedRules.some((rule) => ["synonym", "rewrite", "fallback"].includes(rule.type));
+  const relevanceDrift =
+    beforeItems.length > 0 &&
+    afterItems.length > 0 &&
+    beforeRelevance >= 0.3 &&
+    afterRelevance <= beforeRelevance - 0.25 &&
+    (queryChanged || queryRuleHit || afterRelevance < 0.1);
+
+  const beforeTop = topCategoryOf(beforeItems);
+  const afterTop = topCategoryOf(afterItems);
+  const beforeTopCategory = beforeTop?.category ?? null;
+  const afterTopCategory = afterTop?.category ?? null;
+  let categoryDrift = false;
+  if (
+    beforeItems.length >= 2 &&
+    afterItems.length >= 2 &&
+    beforeTopCategory &&
+    afterTopCategory &&
+    beforeTopCategory !== afterTopCategory
+  ) {
+    const beforeTopCount = beforeItems.filter((item) => categoryOf(item) === beforeTopCategory).length;
+    const afterBeforeTopCount = afterItems.filter(
+      (item) => categoryOf(item) === beforeTopCategory,
+    ).length;
+    categoryDrift =
+      beforeTopCount / beforeItems.length >= 0.5 || afterBeforeTopCount === 0;
+  }
+
+  let maxRankMove = 0;
+  let newTopItem = false;
+  for (const item of diffItems) {
+    if (
+      item.rank_delta !== null &&
+      ((item.before_rank !== null && item.before_rank <= 5) ||
+        (item.after_rank !== null && item.after_rank <= 5))
+    ) {
+      maxRankMove = Math.max(maxRankMove, Math.abs(item.rank_delta));
+    }
+    if (item.movement === "new" && item.after_rank !== null && item.after_rank <= 3) {
+      newTopItem = true;
+    }
+  }
+  const hasPinApplied =
+    appliedRules.some((rule) => rule.type === "pin") ||
+    ruleDetails.some((rule) => rule.type === "pin");
+  const rankingAnomaly = maxRankMove >= 3 || newTopItem || (hasPinApplied && maxRankMove >= 1);
+
+  const issues: WorkbenchAiIssue[] = [];
+  if (zeroResult) issues.push("zero_result");
+  if (ruleFalsePositive) issues.push("rule_false_positive");
+  if (relevanceDrift) issues.push("relevance_drift");
+  if (categoryDrift) issues.push("category_drift");
+  if (rankingAnomaly) issues.push("ranking_anomaly");
+
+  let rootCause: WorkbenchAiRootCause = "healthy";
+  if (zeroResult) rootCause = "zero_result";
+  else if (ruleFalsePositive) rootCause = "rule_false_positive";
+  else if (relevanceDrift) rootCause = "relevance_drift";
+  else if (categoryDrift) rootCause = "category_drift";
+  else if (rankingAnomaly) rootCause = "ranking_anomaly";
+
+  let inclination: WorkbenchAiInclination = "none";
+  if (rootCause === "zero_result") {
+    inclination = policyBlocked || blockedIds.size > 0 ? "blocklist" : "recall";
+  } else if (rootCause === "rule_false_positive") {
+    inclination = policyBlocked ? "blocklist" : "rule";
+  } else if (rootCause === "ranking_anomaly") {
+    inclination = "ranking";
+  } else if (rootCause === "category_drift") {
+    inclination = matchedRules.length > 0 || appliedRules.length > 0 ? "rule" : "data";
+  } else if (rootCause === "relevance_drift") {
+    inclination = matchedRules.length > 0 || appliedRules.length > 0 ? "rule" : "recall";
+  }
+
+  let summary: string;
+  if (rootCause === "zero_result") {
+    if (policyBlocked) {
+      summary = `查询「${query}」被全局黑名单整体拦截，干预后无结果，根因倾向黑名单误拦。`;
+    } else if (blockedIds.size > 0) {
+      summary = `查询「${query}」干预后结果为空（${blockedIds.size} 条商品被拦截），根因倾向规则或黑名单误伤。`;
+    } else {
+      summary = `查询「${query}」干预后零结果，根因倾向召回不足。`;
+    }
+  } else if (rootCause === "rule_false_positive") {
+    summary = `查询「${query}」干预后有 ${blockedIds.size || "多"} 条结果被规则拦截或大幅降权，根因倾向规则误伤。`;
+  } else if (rootCause === "relevance_drift") {
+    summary =
+      inclination === "rule"
+        ? `查询「${query}」干预后头部结果与查询相关性下降，根因倾向改写或同义词规则导致相关性漂移。`
+        : `查询「${query}」干预后头部结果与查询相关性下降，根因倾向召回相关性不足。`;
+  } else if (rootCause === "category_drift") {
+    summary = `查询「${query}」干预后头部类目由「${beforeTopCategory}」漂移至「${afterTopCategory}」，根因倾向${
+      inclination === "rule" ? "规则干预" : "类目数据偏差"
+    }。`;
+  } else if (rootCause === "ranking_anomaly") {
+    summary = `查询「${query}」干预后排名出现异常波动（最大位移 ${maxRankMove} 位${
+      newTopItem ? "，且存在新结果进入前三" : ""
+    }），根因倾向排序权重异常。`;
+  } else {
+    summary = `查询「${query}」干预前后结果整体稳定，未发现明显相关性漂移、零结果或规则误伤。`;
+  }
+
+  const evidence: string[] = [];
+  evidence.push(`干预前 ${beforeItems.length} 条结果，干预后 ${afterItems.length} 条结果`);
+  evidence.push(
+    matchedRules.length > 0
+      ? `查询命中 ${matchedRules.length} 条规则：${matchedRules
+          .slice(0, 3)
+          .map((rule) => `${rule.type}(${rule.match_pattern || rule.match_mode})`)
+          .join("、")}`
+      : "查询未命中直接规则",
+  );
+  if (policyBlocked) evidence.push("查询命中全局黑名单，整体结果被拦截");
+  else if (blockedIds.size > 0) {
+    evidence.push(`拦截商品：${[...blockedIds].slice(0, 5).join(", ")}`);
+  }
+  if (input.ruleset_version) evidence.push(`生效规则版本：${input.ruleset_version}`);
+  if (input.pipeline_version) evidence.push(`生效管线版本：${input.pipeline_version}`);
+  if (beforeTopCategory || afterTopCategory) {
+    evidence.push(
+      `头部类目：${beforeTopCategory ?? "—"} → ${afterTopCategory ?? "—"}`,
+    );
+  }
+  if (beforeItems.length > 0 && afterItems.length > 0) {
+    evidence.push(
+      `头部相关性评分：${beforeRelevance.toFixed(2)} → ${afterRelevance.toFixed(2)}`,
+    );
+  }
+  if (maxRankMove > 0) evidence.push(`最大排名位移：${maxRankMove} 位`);
+
+  const signalType: SignalType = zeroResult
+    ? "zero_result"
+    : rootCause === "healthy"
+      ? "other"
+      : "low_relevance";
+  const severity: Severity =
+    rootCause === "zero_result" ||
+    rootCause === "rule_false_positive" ||
+    rootCause === "ranking_anomaly"
+      ? "high"
+      : rootCause === "category_drift" || rootCause === "relevance_drift"
+        ? "medium"
+        : "low";
+
+  const suggestedTags = uniqueStrings(
+    ["ai_diagnosed", rootCause, ...issues.filter((issue) => issue !== rootCause)],
+    8,
+  );
+
+  const pattern = query.slice(0, 200);
+  let ruleCandidate: WorkbenchSuggestedRule;
+  if (rootCause === "zero_result" || rootCause === "rule_false_positive") {
+    const lostItemId = blockedIds.values().next().value as string | undefined;
+    if (rootCause === "rule_false_positive" && !policyBlocked && lostItemId) {
+      ruleCandidate = {
+        type: "boost",
+        match: { mode: "contains", pattern },
+        priority: 100,
+        payload: { scope: "items", values: [lostItemId], mode: "multiply", weight: 1.5 },
+        reason: "被拦截或降权的头部商品建议通过加权恢复展示",
+      };
+    } else {
+      ruleCandidate = {
+        type: "fallback",
+        match: { mode: "contains", pattern },
+        priority: 100,
+        payload: {
+          min_results: 3,
+          strategy: "fallback_query",
+          fallback_query: `${pattern} 推荐`,
+        },
+        reason: "干预后零结果或无可用结果，建议增加保底召回",
+      };
+    }
+  } else if (rootCause === "relevance_drift") {
+    ruleCandidate = {
+      type: "rewrite",
+      match: { mode: "contains", pattern },
+      priority: 100,
+      payload: { target_query: normalizeQuery(effectiveQuery) || pattern },
+      reason: "结果相关性漂移，建议规范查询改写目标",
+    };
+  } else if (rootCause === "category_drift") {
+    if (beforeTopCategory) {
+      ruleCandidate = {
+        type: "boost",
+        match: { mode: "contains", pattern },
+        priority: 100,
+        payload: {
+          scope: "categories",
+          values: [beforeTopCategory],
+          mode: "multiply",
+          weight: 1.2,
+        },
+        reason: `头部类目由「${beforeTopCategory}」漂移，建议扶持原头部类目`,
+      };
+    } else {
+      ruleCandidate = {
+        type: "rewrite",
+        match: { mode: "contains", pattern },
+        priority: 100,
+        payload: { target_query: pattern },
+        reason: "类目漂移且缺少明确目标类目，建议规范化查询改写",
+      };
+    }
+  } else if (rootCause === "ranking_anomaly") {
+    const topBeforeId = beforeItems[0]?.item_id;
+    if (topBeforeId) {
+      ruleCandidate = {
+        type: "boost",
+        match: { mode: "contains", pattern },
+        priority: 100,
+        payload: { scope: "items", values: [topBeforeId], mode: "multiply", weight: 1.3 },
+        reason: "排名异常波动，建议提升原头部结果权重以稳定排序",
+      };
+    } else {
+      ruleCandidate = {
+        type: "rewrite",
+        match: { mode: "contains", pattern },
+        priority: 100,
+        payload: { target_query: pattern },
+        reason: "排名异常且缺少基线头部结果，建议规范化查询改写",
+      };
+    }
+  } else {
+    ruleCandidate = {
+      type: "rewrite",
+      match: { mode: "contains", pattern },
+      priority: 100,
+      payload: {
+        target_query:
+          normalizeQuery(effectiveQuery) !== normalizeQuery(query)
+            ? normalizeQuery(effectiveQuery)
+            : pattern,
+      },
+      reason: "结果整体稳定，保留规范化的查询改写建议",
+    };
+  }
+
+  return {
+    summary,
+    root_cause: rootCause,
+    root_cause_inclination: inclination,
+    issues,
+    evidence: uniqueStrings(evidence, 8),
+    suggested_tags: suggestedTags,
+    suggested_signal_type: signalType,
+    suggested_severity: severity,
+    suggested_rule: safeSuggestedRule(ruleCandidate, query),
+  };
+}
+
+function isAiIssue(value: unknown): value is WorkbenchAiIssue {
+  return typeof value === "string" && (WORKBENCH_AI_ISSUES as readonly string[]).includes(value);
+}
+
+function isRootCause(value: unknown): value is WorkbenchAiRootCause {
+  return (
+    typeof value === "string" && (WORKBENCH_AI_ROOT_CAUSES as readonly string[]).includes(value)
+  );
+}
+
+function isInclination(value: unknown): value is WorkbenchAiInclination {
+  return (
+    typeof value === "string" &&
+    (WORKBENCH_AI_INCLINATIONS as readonly string[]).includes(value)
+  );
+}
+
+function parseLlmDiagnosis(
+  raw: unknown,
+  heuristic: WorkbenchAiDiagnosis,
+  query: string,
+): WorkbenchAiDiagnosis {
+  if (!isRecord(raw)) throw new Error("diagnosis must be an object");
+  const summary = typeof raw.summary === "string" ? raw.summary.trim() : "";
+  if (!summary) throw new Error("summary is required");
+  if (!isRootCause(raw.root_cause)) throw new Error("invalid root_cause");
+  const rootCause = raw.root_cause;
+  const inclination = isInclination(raw.root_cause_inclination)
+    ? raw.root_cause_inclination
+    : heuristic.root_cause_inclination;
+  const issues = Array.isArray(raw.issues)
+    ? raw.issues.filter(isAiIssue)
+    : [];
+  const dedupedIssues = [...new Set(issues)];
+  if (rootCause !== "healthy" && isAiIssue(rootCause) && !dedupedIssues.includes(rootCause)) {
+    dedupedIssues.unshift(rootCause);
+  }
+  const evidence = cleanStringList(raw.evidence, 8);
+  const suggestedTags = cleanStringList(raw.suggested_tags, 8);
+  const tags = uniqueStrings(
+    ["ai_diagnosed", rootCause, ...suggestedTags, ...dedupedIssues],
+    8,
+  );
+  const signalType =
+    typeof raw.suggested_signal_type === "string" &&
+    (SIGNAL_TYPES as readonly string[]).includes(raw.suggested_signal_type)
+      ? (raw.suggested_signal_type as SignalType)
+      : heuristic.suggested_signal_type;
+  const severity =
+    typeof raw.suggested_severity === "string" &&
+    (SEVERITIES as readonly string[]).includes(raw.suggested_severity)
+      ? (raw.suggested_severity as Severity)
+      : heuristic.suggested_severity;
+  let suggestedRule = heuristic.suggested_rule;
+  if (isRecord(raw.suggested_rule) && isRecord(raw.suggested_rule.match)) {
+    const candidate: WorkbenchSuggestedRule = {
+      type: typeof raw.suggested_rule.type === "string" ? raw.suggested_rule.type : "rewrite",
+      match: {
+        mode:
+          typeof raw.suggested_rule.match.mode === "string"
+            ? raw.suggested_rule.match.mode
+            : "contains",
+        pattern:
+          typeof raw.suggested_rule.match.pattern === "string"
+            ? raw.suggested_rule.match.pattern
+            : query,
+      },
+      priority:
+        typeof raw.suggested_rule.priority === "number"
+          ? raw.suggested_rule.priority
+          : 100,
+      payload: isRecord(raw.suggested_rule.payload) ? raw.suggested_rule.payload : {},
+      reason:
+        typeof raw.suggested_rule.reason === "string"
+          ? raw.suggested_rule.reason
+          : heuristic.suggested_rule.reason,
+    };
+    suggestedRule = safeSuggestedRule(candidate, query);
+  }
+  return {
+    summary: summary.slice(0, 500),
+    root_cause: rootCause,
+    root_cause_inclination: inclination,
+    issues: dedupedIssues,
+    evidence: evidence.length > 0 ? evidence : heuristic.evidence,
+    suggested_tags: tags.length > 0 ? tags : heuristic.suggested_tags,
+    suggested_signal_type: signalType,
+    suggested_severity: severity,
+    suggested_rule: suggestedRule,
+  };
+}
+
+const AI_SYSTEM_PROMPT = [
+  "你是 Verqua 查询诊断工作台的搜索质量分析助手。",
+  "根据 Query、生效版本、命中规则、干预前后 SERP（排名、类目、分数、规则命中）判断是否存在：zero_result（零结果）、category_drift（类目漂移）、relevance_drift（相关性偏差）、ranking_anomaly（排序异常）、rule_false_positive（规则误伤）。",
+  '只输出 JSON：{"summary":"一句话中文诊断结论","root_cause":"zero_result|category_drift|relevance_drift|ranking_anomaly|rule_false_positive|healthy","root_cause_inclination":"recall|ranking|rule|blocklist|data|none","issues":["zero_result"],"evidence":["证据"],"suggested_tags":["ai_diagnosed"],"suggested_signal_type":"zero_result|low_relevance|low_ctr|feedback|other","suggested_severity":"low|medium|high|critical","suggested_rule":{"type":"rewrite|synonym|fallback|boost|bury|pin|block|filter","match":{"mode":"exact|contains|regex|any","pattern":"..."},"priority":100,"payload":{...},"reason":"..."}}。',
+  "只依据给定证据，不要编造未出现的结果或规则。",
+].join("\n");
+
+async function analyzeWorkbenchWithLlm(
+  client: LlmClient,
+  input: {
+    query: string;
+    env: string;
+    engine: WorkbenchEnginePayload;
+    heuristic: WorkbenchAiDiagnosis;
+  },
+): Promise<WorkbenchAiDiagnosis> {
+  const { query, env, engine, heuristic } = input;
+  const attempt = await tryGenerateStructured<WorkbenchAiDiagnosis>(client, {
+    system: AI_SYSTEM_PROMPT,
+    user: JSON.stringify({
+      query,
+      env,
+      effective_query: engine.effective_query,
+      expanded_queries: engine.expanded_queries,
+      selection: engine.selection,
+      before_items: engine.before_items.slice(0, 10),
+      after_items: engine.after_items.slice(0, 10),
+      blocked_item_ids: engine.blocked_item_ids,
+      blocklist_blocked: engine.blocklist_blocked,
+      matched_rules: engine.matched_rules.slice(0, 20),
+      rule_details: engine.rule_details.slice(0, 30),
+      applied_rules: engine.applied_rules,
+      serp_items: engine.serp_diff?.items.slice(0, 20) ?? [],
+      heuristic,
+    }),
+    temperature: 0.1,
+    maxTokens: 1200,
+    parse: (raw: unknown) => parseLlmDiagnosis(raw, heuristic, query),
+  });
+  if (!attempt.ok) throw new Error(attempt.error.code);
+  return attempt.result.data;
+}
+
+/* ------------------------------------------------------------------ */
+/* Route registration                                                  */
+/* ------------------------------------------------------------------ */
+
+function errorResponse(c: Context<PlatformEnv>, error: unknown) {
+  if (error instanceof RulesError) {
+    return c.json(
+      { error: error.code, message: error.message },
+      error.status as 400 | 401 | 403 | 404 | 409 | 422 | 500,
+    );
+  }
+  if (error instanceof ProjectAdapterError) {
+    return c.json(
+      { error: error.code, message: error.message },
+      error.status as 400 | 401 | 403 | 404 | 409 | 422 | 500,
+    );
+  }
+  return c.json({ error: "internal_error" }, 500);
+}
+
 export function registerWorkbenchRoutes(
   app: Hono<PlatformEnv>,
   deps: WorkbenchDeps,
@@ -59,6 +1681,22 @@ export function registerWorkbenchRoutes(
     ...(deps.now ? { now: deps.now } : {}),
   });
 
+  const optionsHandler = async (c: Context<PlatformEnv>) => {
+    const tenant = c.get("tenant");
+    const project = await resolveTenantProject(
+      db,
+      tenant.id,
+      c.req.query("project_id"),
+    );
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    try {
+      const options = await buildWorkbenchOptions(deps, tenant.id, project);
+      return c.json(options);
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  };
+
   const handler = async (c: Context<PlatformEnv>) => {
     const tenant = c.get("tenant");
     const query = (c.req.query("query") ?? "").trim();
@@ -66,6 +1704,12 @@ export function registerWorkbenchRoutes(
     const envParam = c.req.query("env") ?? "primary";
     if (envParam !== "primary" && envParam !== "staging") {
       return c.json({ error: "invalid_request", field: "env" }, 400);
+    }
+    let selectionInput: WorkbenchSelectionInput;
+    try {
+      selectionInput = parseWorkbenchSelectionInput(c.req.query() as Record<string, unknown>);
+    } catch (error) {
+      return errorResponse(c, error);
     }
     const project = await resolveTenantProject(
       db,
@@ -79,118 +1723,19 @@ export function registerWorkbenchRoutes(
     const now = deps.now ? deps.now() : new Date();
 
     /* ---------------- Engine + rules + blocklist ---------------- */
-    let engine: Record<string, unknown>;
+    let engine: WorkbenchEnginePayload;
     try {
-      const resolved = await deps.adapterResolver.resolve({
+      const execution = await executeWorkbenchEngine(deps, {
         tenantId: tenant.id,
-        projectId: project.id,
-        env: envParam,
-      });
-      const rulesets = await deps.rulesService.listRulesets(tenant.id, {
-        project_id: project.id,
-      });
-      const activeRuleset =
-        rulesets.find((ruleset) => Boolean(ruleset.active_ruleset_version)) ?? null;
-      const ruleItems = activeRuleset
-        ? await deps.rulesService.listRules(tenant.id, activeRuleset.id)
-        : [];
-      const rules: RuleSource[] = ruleItems
-        .filter((item) => item.enabled)
-        .map((item) => ({
-          id: item.id,
-          type: item.type,
-          match_mode: item.match.mode as RuleSource["match_mode"],
-          match_pattern: item.match.pattern,
-          priority: item.priority,
-          payload: item.payload,
-          starts_at: item.starts_at,
-          expires_at: item.expires_at,
-          enabled: item.enabled,
-        }));
-      const before = await resolved.adapter.search({ query, top_k: 10 });
-      const preview = await deps.rulesService.preview({
-        rules,
+        project,
         query,
-        top_k: 10,
-        tenant_id: tenant.id,
-        project_id: project.id,
         env: envParam,
-        adapter: resolved.adapter,
+        selection: selectionInput,
         now,
-        ruleset_id: activeRuleset?.id ?? "rs_none",
-        ruleset_slug: activeRuleset?.slug ?? "none",
-        ruleset_version:
-          activeRuleset?.active_ruleset_version ?? "no-active-ruleset",
-        status: "active",
       });
-      const result = preview.result;
-      const normalizedQuery = normalizeQuery(query);
-      const nowMs = now.getTime();
-      const matchedRules = rules
-        .filter((rule) => {
-          if (rule.enabled === false) return false;
-          if (rule.starts_at && Date.parse(rule.starts_at) > nowMs) return false;
-          if (rule.expires_at && Date.parse(rule.expires_at) <= nowMs) return false;
-          return ruleMatchesQuery(rule, normalizedQuery);
-        })
-        .map((rule) => ({
-          id: rule.id,
-          type: rule.type,
-          match_mode: rule.match_mode,
-          match_pattern: rule.match_pattern,
-          priority: rule.priority,
-        }));
-      engine = {
-        connector: resolved.connector,
-        ruleset_version: activeRuleset?.active_ruleset_version ?? null,
-        blocklist_version: result.blocklist_version,
-        matched_rules: matchedRules,
-        blocklist_blocked:
-          Boolean(result.policy_blocked) ||
-          (result.blocked_item_ids?.length ?? 0) > 0,
-        blocked_item_ids: result.blocked_item_ids ?? [],
-        before_items: (before.items ?? []).map((item, index) => ({
-          item_id: item.item_id,
-          title: item.title ?? "",
-          score: item.score ?? 0,
-          rank: item.rank ?? index + 1,
-          category: item.category ?? "",
-          price: item.price ?? null,
-        })),
-        after_items: result.items.map((item) => ({
-          item_id: item.item_id,
-          title: item.title,
-          score: item.score,
-          rank: item.rank,
-          category: item.category,
-          price: item.price,
-        })),
-        effective_query: result.effective_query,
-        expanded_queries: result.expanded_queries,
-        warnings: result.warnings,
-      };
+      engine = execution.engine;
     } catch (error) {
-      const code =
-        error instanceof ProjectAdapterError
-          ? error.code
-          : typeof (error as { code?: unknown })?.code === "string"
-            ? String((error as { code: string }).code)
-            : "engine_error";
-      const message = error instanceof Error ? error.message : undefined;
-      engine = {
-        error: code,
-        ...(message ? { message } : {}),
-        connector: null,
-        ruleset_version: null,
-        blocklist_version: null,
-        matched_rules: [],
-        blocklist_blocked: false,
-        blocked_item_ids: [],
-        before_items: [],
-        after_items: [],
-        effective_query: query,
-        expanded_queries: [],
-      };
+      return errorResponse(c, error);
     }
 
     /* ---------------- Cases ---------------- */
@@ -371,12 +1916,128 @@ export function registerWorkbenchRoutes(
       query_hash: hash,
       env: envParam,
       engine,
+      selection: engine.selection,
       cases,
       experiments,
       eval: evalSection,
     });
   };
 
+  const aiDiagnoseHandler = async (c: Context<PlatformEnv>) => {
+    const tenant = c.get("tenant");
+    let body: Record<string, unknown> = {};
+    try {
+      const raw: unknown = await c.req.json();
+      if (isRecord(raw)) body = raw;
+    } catch {
+      return c.json({ error: "invalid_json" }, 400);
+    }
+    const query = typeof body.query === "string" ? body.query.trim() : "";
+    if (!query) return c.json({ error: "invalid_request", field: "query" }, 400);
+    const envParam = body.env === undefined || body.env === "" ? "primary" : body.env;
+    if (envParam !== "primary" && envParam !== "staging") {
+      return c.json({ error: "invalid_request", field: "env" }, 400);
+    }
+    let selectionInput: WorkbenchSelectionInput;
+    try {
+      selectionInput = parseWorkbenchSelectionInput(body);
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+    const project = await resolveTenantProject(
+      db,
+      tenant.id,
+      typeof body.project_id === "string" ? body.project_id : undefined,
+    );
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const now = deps.now ? deps.now() : new Date();
+
+    let execution: WorkbenchEngineExecution;
+    try {
+      execution = await executeWorkbenchEngine(deps, {
+        tenantId: tenant.id,
+        project,
+        query,
+        env: envParam,
+        selection: selectionInput,
+        now,
+      });
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+    const engine = execution.engine;
+    if (engine.error) {
+      return c.json(
+        {
+          error: "engine_error",
+          engine_error: engine.error,
+          message: engine.message ?? engine.error,
+          engine,
+        },
+        502,
+      );
+    }
+
+    const heuristic = buildHeuristicWorkbenchDiagnosis({
+      query,
+      effective_query: engine.effective_query,
+      expanded_queries: engine.expanded_queries,
+      before_items: engine.before_items,
+      after_items: engine.after_items,
+      blocked_item_ids: engine.blocked_item_ids,
+      policy_blocked: Boolean(engine.serp_diff?.policy_blocked),
+      matched_rules: engine.matched_rules,
+      rule_details: engine.rule_details,
+      applied_rules: engine.applied_rules,
+      serp_diff: engine.serp_diff,
+      ruleset_version: engine.selection.ruleset?.version ?? null,
+      pipeline_version: engine.selection.pipeline.version,
+    });
+
+    let diagnosis = heuristic;
+    let source: "llm" | "heuristic" = "heuristic";
+    let fallback = true;
+    let llmError: string | undefined;
+    const client = deps.llmClient ?? null;
+    if (client) {
+      try {
+        diagnosis = await analyzeWorkbenchWithLlm(client, {
+          query,
+          env: envParam,
+          engine,
+          heuristic,
+        });
+        source = "llm";
+        fallback = false;
+      } catch (error) {
+        llmError = error instanceof Error ? error.message : String(error);
+        diagnosis = heuristic;
+        source = "heuristic";
+        fallback = true;
+      }
+    } else {
+      llmError = "llm_not_configured";
+    }
+
+    return c.json({
+      project_id: project.id,
+      query,
+      query_hash: queryHash(query),
+      env: envParam,
+      selection: execution.selection,
+      engine,
+      diagnosis,
+      source,
+      fallback,
+      llm_available: Boolean(client),
+      ...(llmError ? { llm_error: llmError } : {}),
+    });
+  };
+
   app.get("/v1/platform/workbench/query", auth, handler);
   app.get("/api/platform/workbench/query", auth, handler);
+  app.get("/v1/platform/workbench/options", auth, optionsHandler);
+  app.get("/api/platform/workbench/options", auth, optionsHandler);
+  app.post("/v1/platform/workbench/ai-diagnose", auth, aiDiagnoseHandler);
+  app.post("/api/platform/workbench/ai-diagnose", auth, aiDiagnoseHandler);
 }

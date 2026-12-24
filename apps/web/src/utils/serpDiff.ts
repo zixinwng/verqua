@@ -1,4 +1,4 @@
-import type { SandboxPreviewResult, SerpItemDiff, SerpQueryDiff } from "../api/types";
+import type { SandboxPreviewResult, SerpItemDiff, SerpQueryDiff, SerpRuleHit } from "../api/types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -169,4 +169,52 @@ export function serpQueriesFromSnapshot(
       warnings: Array.isArray(result.warnings) ? result.warnings : [],
     }),
   ];
+}
+
+export function serpQueriesFromWorkbench(
+  engine: {
+    serp_diff?: SerpQueryDiff | null;
+    before_items?: unknown;
+    after_items?: unknown;
+    blocked_item_ids?: unknown;
+    effective_query?: string;
+    expanded_queries?: unknown;
+    warnings?: unknown;
+    blocklist_blocked?: boolean;
+    matched_rules?: Array<{
+      id: string;
+      type: string;
+      match_mode: string;
+      match_pattern: string;
+      priority: number;
+    }>;
+  },
+  query: string,
+): SerpQueryDiff[] {
+  if (engine.serp_diff) return [engine.serp_diff];
+  const derived = deriveSerpQuery({
+    query,
+    beforeItems: engine.before_items ?? [],
+    resultItems: engine.after_items ?? [],
+    blockedItemIds: engine.blocked_item_ids ?? [],
+    effectiveQuery: engine.effective_query ?? query,
+    expandedQueries: engine.expanded_queries ?? [],
+    warnings: engine.warnings ?? [],
+  });
+  derived.policy_blocked = Boolean(engine.blocklist_blocked);
+  const hits: SerpRuleHit[] = (engine.matched_rules ?? []).map((rule) => ({
+    rule_id: rule.id,
+    type: rule.type as SerpRuleHit["type"],
+    match_mode: rule.match_mode,
+    match_pattern: rule.match_pattern,
+    priority: rule.priority,
+    scope: "query",
+  }));
+  if (hits.length > 0) {
+    for (const item of [...derived.items, ...derived.blocked_items]) {
+      if (item.matched_rules.length === 0) item.matched_rules = hits;
+    }
+    derived.matched_rules = hits;
+  }
+  return [derived];
 }

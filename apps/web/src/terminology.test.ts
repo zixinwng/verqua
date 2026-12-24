@@ -172,7 +172,10 @@ describe("terminology guard (zh-CN single source)", () => {
   });
 
   it("ships exactly the zh-CN and en-US locale catalogs", () => {
-    const locales = readdirSync(join(SRC_ROOT, "locales")).sort();
+    const localesDir = join(SRC_ROOT, "locales");
+    const locales = readdirSync(localesDir)
+      .filter((entry) => statSync(join(localesDir, entry)).isFile())
+      .sort();
     expect(locales).toEqual(["en-US.ts", "zh-CN.ts"]);
   });
 });
