@@ -184,8 +184,20 @@ describe("overview command center API", () => {
         `INSERT INTO exp_alerts (
            id, tenant_id, project_id, experiment_id, alert_type, severity, variant_key,
            message, details, suggested_conclusion, status, created_at, updated_at
-         ) VALUES ('alert_ov', ?, ?, ?, 'zero_result_guardrail', 'critical', 'treatment', 'zero result breached', '{}', 'rollback', 'open', ?, ?)`,
-        [seeded.tenantId, project.id, experiment.id, at, at],
+         ) VALUES ('alert_ov', ?, ?, ?, 'zero_result_guardrail', 'critical', 'treatment', 'zero result breached', '{}', 'rollback', 'open', ?, ?),
+                  ('alert_ov_p95', ?, ?, ?, 'p95_latency_guardrail', 'medium', 'treatment', 'p95 latency breached', '{}', NULL, 'open', ?, ?)`,
+        [
+          seeded.tenantId,
+          project.id,
+          experiment.id,
+          at,
+          at,
+          seeded.tenantId,
+          project.id,
+          experiment.id,
+          at,
+          at,
+        ],
       );
 
       // Admin pending change request fixture
@@ -239,11 +251,33 @@ describe("overview command center API", () => {
         traffic_pct: 25,
         guardrail_status: "critical",
       });
+      expect(body.health.guardrail_alerts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            experiment_id: experiment.id,
+            experiment_name: "排序实验",
+            alert_type: "zero_result_guardrail",
+            metric: "zero_result_rate",
+            severity: "critical",
+            status: "open",
+          }),
+          expect.objectContaining({
+            experiment_id: experiment.id,
+            experiment_name: "排序实验",
+            alert_type: "p95_latency_guardrail",
+            metric: "p95_latency_ms",
+            severity: "medium",
+            status: "open",
+          }),
+        ]),
+      );
       const inbox = Object.fromEntries(
         body.inbox.items.map((item: any) => [item.key, item]),
       );
       expect(inbox.pending_approvals).toMatchObject({
         count: 2,
+        priority_code: "P1",
+        priority_rank: 1,
         breakdown: { ruleset_releases: 1, pipeline_releases: 0, change_requests: 1 },
       });
       expect(inbox.pending_approvals.links).toEqual(
@@ -253,17 +287,42 @@ describe("overview command center API", () => {
         ]),
       );
       expect(inbox.autopilot.count).toBe(1);
+      expect(inbox.autopilot.priority_code).toBe("P2");
+      expect(inbox.autopilot.priority_rank).toBe(2);
       expect(inbox.autopilot.breakdown.model_track_recommended).toBe(1);
       expect(inbox.alerts).toMatchObject({
         count: 1,
+        priority_code: "P0",
+        priority_rank: 0,
         route: `/experiments/${experiment.id}`,
       });
       expect(inbox.attributions.count).toBe(1);
+      expect(inbox.attributions.priority_code).toBe("P3");
+      expect(inbox.attributions.priority_rank).toBe(3);
       expect(inbox.attributions.route).toBe("/cases/clusters/clu_open");
       expect(inbox.attributions.context.first_cluster_id).toBe("clu_open");
-      expect(inbox.eval_arbitration.count).toBe(0);
-      expect(inbox.eval_manual_review.count).toBe(0);
+      expect(inbox.eval_arbitration).toMatchObject({
+        count: 0,
+        priority_code: "P3",
+        priority_rank: 4,
+      });
+      expect(inbox.eval_manual_review).toMatchObject({
+        count: 0,
+        priority_code: "P3",
+        priority_rank: 5,
+      });
       expect(body.degraded_sections).toEqual([]);
+
+      // Organization-wide scope is still supported by the backend.
+      const allRes = await api.app.request("/api/overview?scope=all&days=7", {
+        headers: { authorization: `Bearer ${seeded.token}` },
+      });
+      expect(allRes.status).toBe(200);
+      const allBody = (await allRes.json()) as any;
+      expect(allBody.project_id).toBeNull();
+      expect(allBody.scope).toBe("all");
+      expect(allBody.active_experiments).toHaveLength(1);
+      expect(allBody.health.guardrail_alerts.length).toBeGreaterThanOrEqual(2);
 
       // Non-admin editor: change requests omitted without leaking data
       await api.db.run(
@@ -322,6 +381,7 @@ describe("overview command center API", () => {
       const body = (await res.json()) as any;
       expect(body.modules).toEqual({ eval: true, cases: false, rules: true, experiments: false });
       expect(body.active_experiments).toEqual([]);
+      expect(body.health.guardrail_alerts).toEqual([]);
       const keys = body.inbox.items.map((item: any) => item.key);
       expect(keys).not.toContain("alerts");
       expect(keys).not.toContain("attributions");

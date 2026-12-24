@@ -227,4 +227,69 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
       `Expected /api/overview to include project_id=proj_main; got ${requestedUrls.filter((u) => u.startsWith("/api/overview")).join(", ")}`,
     ).toBe(true);
   });
+
+  it("offers the organization-wide all-projects view at the top of the global switcher for admins and Overview follows it", async () => {
+    const requestedUrls: string[] = [];
+    installFetchMock((url) => {
+      requestedUrls.push(url);
+      if (url.startsWith("/api/platform/projects")) {
+        return { body: { items: PROJECTS_FIXTURE } };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp({ role: "owner" });
+    const wrapper = await mountAt(ctx, "/overview");
+    await flushPromises();
+
+    const store = useProjectStore(ctx.pinia);
+    const switcher = wrapper.find('[data-test="project-switcher"]');
+    const options = switcher.findAll("option");
+    expect(options.length).toBe(3);
+    expect(options[0].text()).toContain("全部项目（组织视角）");
+    expect(options[0].attributes("value")).toBe("all");
+    expect(switcher.find('[data-test="project-switcher-all-option"]').exists()).toBe(true);
+    expect(store.isAllProjects).toBe(false);
+
+    await switcher.setValue("all");
+    await flushPromises();
+    expect(store.isAllProjects).toBe(true);
+    expect(store.activeProjectId).toBe("proj_main");
+    const allOverviewCalls = requestedUrls.filter((url) => url.startsWith("/api/overview"));
+    const lastAll = allOverviewCalls.at(-1) ?? "";
+    expect(lastAll).toContain("scope=all");
+    expect(lastAll).not.toContain("project_id=");
+
+    await switcher.setValue("proj_shop");
+    await flushPromises();
+    expect(store.isAllProjects).toBe(false);
+    expect(store.activeProjectId).toBe("proj_shop");
+    const lastProject = requestedUrls.filter((url) => url.startsWith("/api/overview")).at(-1) ?? "";
+    expect(lastProject).toContain("project_id=proj_shop");
+    expect(lastProject).toContain("scope=project");
+  });
+
+  it("hides the all-projects option for non-admin roles and resets an org view back to a project", async () => {
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/projects")) {
+        return { body: { items: PROJECTS_FIXTURE } };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp({ role: "editor" });
+    const wrapper = await mountAt(ctx, "/overview");
+    await flushPromises();
+
+    const switcher = wrapper.find('[data-test="project-switcher"]');
+    expect(switcher.find('[data-test="project-switcher-all-option"]').exists()).toBe(false);
+    expect(switcher.findAll("option").map((option) => option.text())).toEqual([
+      "主搜 (main-search)",
+      "商家搜索 (shop-search)",
+    ]);
+
+    const store = useProjectStore(ctx.pinia);
+    store.setAllProjects();
+    await flushPromises();
+    expect(store.isAllProjects).toBe(false);
+    expect(store.activeProjectId).toBe("proj_main");
+  });
 });

@@ -8,6 +8,10 @@ import {
 } from "../api/client";
 
 const STORAGE_KEY = "verqua-active-project";
+const ALL_PROJECTS_STORAGE_KEY = "verqua-all-projects";
+
+/** Value used by the global top-bar project switcher for the organization-wide view. */
+export const ALL_PROJECTS_VALUE = "all";
 
 function readStoredProjectId(): string {
   try {
@@ -26,6 +30,23 @@ function writeStoredProjectId(id: string): void {
   }
 }
 
+function readStoredAllProjects(): boolean {
+  try {
+    return window.localStorage.getItem(ALL_PROJECTS_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredAllProjects(enabled: boolean): void {
+  try {
+    if (enabled) window.localStorage.setItem(ALL_PROJECTS_STORAGE_KEY, "1");
+    else window.localStorage.removeItem(ALL_PROJECTS_STORAGE_KEY);
+  } catch {
+    // storage unavailable
+  }
+}
+
 function readQueryProjectSlug(): string {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -38,9 +59,12 @@ function readQueryProjectSlug(): string {
 export const useProjectStore = defineStore("project", () => {
   const projects = ref<SearchProject[]>([]);
   const activeProjectId = ref<string>(readStoredProjectId());
+  const allProjects = ref<boolean>(readStoredAllProjects());
   const loaded = ref(false);
   const loading = ref(false);
   const error = ref<string | null>(null);
+
+  const isAllProjects = computed(() => allProjects.value);
 
   const activeProject = computed<SearchProject | null>(() => {
     const list = projects.value;
@@ -57,7 +81,21 @@ export const useProjectStore = defineStore("project", () => {
     const matched = projects.value.find((p) => p.id === idOrSlug || p.slug === idOrSlug);
     const nextId = matched ? matched.id : idOrSlug;
     activeProjectId.value = nextId;
+    allProjects.value = false;
     writeStoredProjectId(nextId);
+    writeStoredAllProjects(false);
+  }
+
+  function setAllProjects() {
+    if (!activeProjectId.value) {
+      const fallback = projects.value.find((p) => p.is_default) ?? projects.value[0] ?? null;
+      if (fallback) {
+        activeProjectId.value = fallback.id;
+        writeStoredProjectId(fallback.id);
+      }
+    }
+    allProjects.value = true;
+    writeStoredAllProjects(true);
   }
 
   async function load() {
@@ -86,6 +124,10 @@ export const useProjectStore = defineStore("project", () => {
         activeProjectId.value = fallback?.id ?? "";
         writeStoredProjectId(activeProjectId.value);
       }
+      if (list.length === 0 && allProjects.value) {
+        allProjects.value = false;
+        writeStoredAllProjects(false);
+      }
       loaded.value = true;
     } catch (err) {
       error.value = err instanceof Error ? err.message : "failed to load projects";
@@ -112,20 +154,25 @@ export const useProjectStore = defineStore("project", () => {
   function reset() {
     projects.value = [];
     activeProjectId.value = "";
+    allProjects.value = false;
     loaded.value = false;
     error.value = null;
     writeStoredProjectId("");
+    writeStoredAllProjects(false);
   }
 
   return {
     projects,
     activeProjectId,
+    allProjects,
+    isAllProjects,
     activeProject,
     loaded,
     loading,
     error,
     load,
     setActiveProject,
+    setAllProjects,
     createProject,
     updateProject,
     reset,
