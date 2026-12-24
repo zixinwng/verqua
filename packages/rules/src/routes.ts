@@ -33,6 +33,7 @@ import {
 import { buildSandboxPreviewInput, resolveSandboxPreviewContext } from "./sandbox-context.js";
 import { runSandboxBatchPreview, type SandboxBatchResolver } from "./sandbox-batch.js";
 import { runSandboxReleaseHandoff } from "./sandbox-release.js";
+import type { RuleScopeOptionsResponse } from "./scope-options.js";
 
 export interface RulesRoutesDeps extends RulesRouteDeps {
   service?: RulesService;
@@ -41,6 +42,8 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
     tenantId: string,
     projectId?: string,
   ) => Promise<import("./pipeline-overview.js").PipelineOverviewResponse>;
+  /** Optional shop/category option provider for rule scope pickers. */
+  scopeOptions?: () => RuleScopeOptionsResponse | Promise<RuleScopeOptionsResponse>;
 }
 
 async function readJson(c: Context<PlatformEnv>): Promise<Record<string, unknown>> {
@@ -348,6 +351,13 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       profiles: response.profiles,
       experiment_versions: response.experiment_versions,
     });
+  });
+
+  app.get("/scope-options", async (c) => {
+    const options: RuleScopeOptionsResponse = deps.scopeOptions
+      ? await deps.scopeOptions()
+      : { shops: [], categories: [] };
+    return c.json(options);
   });
 
   app.get("/rulesets", async (c) => {

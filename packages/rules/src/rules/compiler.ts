@@ -50,13 +50,36 @@ function directMutableFields(payload: {
   item_ids?: string[];
   categories?: string[];
   brands?: string[];
+  shops?: string[];
   attr_match?: Record<string, string | number | Array<string | number>>;
 }): Record<string, unknown> {
   return {
     item_ids: unique(payload.item_ids),
     categories: unique(payload.categories),
     brands: unique(payload.brands),
+    ...(payload.shops !== undefined ? { shops: unique(payload.shops) } : {}),
     attr_match: payload.attr_match ?? {},
+  };
+}
+
+function hasCategoryHierarchy(payload: {
+  parent_category?: string;
+  sub_categories?: string[];
+}): boolean {
+  return Boolean(
+    (typeof payload.parent_category === "string" && payload.parent_category.trim() !== "") ||
+      (payload.sub_categories && payload.sub_categories.length > 0),
+  );
+}
+
+function hierarchyFields(payload: {
+  parent_category?: string;
+  sub_categories?: string[];
+}): Record<string, unknown> {
+  if (!hasCategoryHierarchy(payload)) return {};
+  return {
+    parent_category: payload.parent_category ?? "",
+    sub_categories: unique(payload.sub_categories),
   };
 }
 
@@ -92,21 +115,26 @@ export function compilePayload(
     }
     case "boost": {
       const boost = payload as BoostPayload;
+      const boostHierarchy = hasCategoryHierarchy(boost);
       if (
         boost.scope !== undefined &&
-        boost.values !== undefined &&
+        (boost.values !== undefined || boostHierarchy) &&
         boost.item_ids === undefined &&
         boost.categories === undefined &&
         boost.brands === undefined &&
+        boost.shops === undefined &&
         boost.attr_match === undefined
       ) {
         const compiled: Record<string, unknown> = {
           item_ids: boost.scope === "items" ? unique(boost.values) : [],
-          categories: boost.scope === "categories" ? unique(boost.values) : [],
+          categories:
+            boost.scope === "categories" && !boostHierarchy ? unique(boost.values) : [],
           brands: boost.scope === "brands" ? unique(boost.values) : [],
+          ...(boost.scope === "shops" ? { shops: unique(boost.values) } : {}),
           attr_match:
             boost.scope === "attr" ? attrMatch(boost.attr_key, boost.values) : {},
           mode: boost.mode,
+          ...(boostHierarchy ? hierarchyFields(boost) : {}),
         };
         if (boost.mode === "multiply") {
           compiled.multiplier = boost.weight ?? boost.multiplier;
@@ -118,6 +146,7 @@ export function compilePayload(
       const compiled: Record<string, unknown> = {
         ...directMutableFields(boost),
         mode: boost.mode,
+        ...(boostHierarchy ? hierarchyFields(boost) : {}),
       };
       if (boost.mode === "multiply") {
         compiled.multiplier = boost.multiplier ?? boost.weight;
@@ -128,21 +157,26 @@ export function compilePayload(
     }
     case "bury": {
       const bury = payload as BuryPayload;
+      const buryHierarchy = hasCategoryHierarchy(bury);
       if (
         bury.scope !== undefined &&
-        bury.values !== undefined &&
+        (bury.values !== undefined || buryHierarchy) &&
         bury.item_ids === undefined &&
         bury.categories === undefined &&
         bury.brands === undefined &&
+        bury.shops === undefined &&
         bury.attr_match === undefined
       ) {
         const compiled: Record<string, unknown> = {
           item_ids: bury.scope === "items" ? unique(bury.values) : [],
-          categories: bury.scope === "categories" ? unique(bury.values) : [],
+          categories:
+            bury.scope === "categories" && !buryHierarchy ? unique(bury.values) : [],
           brands: bury.scope === "brands" ? unique(bury.values) : [],
+          ...(bury.scope === "shops" ? { shops: unique(bury.values) } : {}),
           attr_match:
             bury.scope === "attr" ? attrMatch(bury.attr_key, bury.values) : {},
           mode: bury.mode,
+          ...(buryHierarchy ? hierarchyFields(bury) : {}),
         };
         if (bury.mode === "multiply") {
           compiled.multiplier = bury.weight ?? bury.multiplier;
@@ -152,6 +186,7 @@ export function compilePayload(
       const compiled: Record<string, unknown> = {
         ...directMutableFields(bury),
         mode: bury.mode,
+        ...(buryHierarchy ? hierarchyFields(bury) : {}),
       };
       if (bury.mode === "multiply") {
         compiled.multiplier = bury.multiplier ?? bury.weight;

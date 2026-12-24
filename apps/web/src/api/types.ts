@@ -1519,6 +1519,7 @@ export interface AppliedRuleInfo {
   ruleset_id?: string;
   ruleset_slug?: string;
   ruleset_version?: string;
+  payload?: Record<string, unknown>;
 }
 
 export interface SerpRuleHit {
@@ -1528,6 +1529,7 @@ export interface SerpRuleHit {
   match_pattern: string;
   priority: number;
   scope: "query" | "item" | "warning";
+  payload?: Record<string, unknown>;
 }
 
 export interface SerpItemDiff {

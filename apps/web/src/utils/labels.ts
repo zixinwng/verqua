@@ -97,3 +97,51 @@ export const formatAlertTypeLabel = formatEnumLabel;
 
 /** Alias for decision/verdict formatting. */
 export const formatDecisionLabel = formatEnumLabel;
+
+/* ------------------------------------------------------------------ */
+/* Rules business-intent information architecture (UX-RU-01)           */
+/* ------------------------------------------------------------------ */
+
+export type RuleIntentGroup =
+  | "semantic_recall"
+  | "traffic_control"
+  | "position_fallback"
+  | "block_filter";
+
+export const RULE_INTENT_GROUPS: readonly RuleIntentGroup[] = [
+  "semantic_recall",
+  "traffic_control",
+  "position_fallback",
+  "block_filter",
+] as const;
+
+export const RULE_TYPES_BY_INTENT_GROUP: Record<RuleIntentGroup, readonly string[]> = {
+  semantic_recall: ["synonym", "rewrite"],
+  traffic_control: ["boost", "bury"],
+  position_fallback: ["pin", "fallback"],
+  block_filter: ["block", "filter"],
+};
+
+export const RULE_INTENT_GROUP_BY_TYPE: Record<string, RuleIntentGroup> = {
+  synonym: "semantic_recall",
+  rewrite: "semantic_recall",
+  boost: "traffic_control",
+  bury: "traffic_control",
+  pin: "position_fallback",
+  fallback: "position_fallback",
+  block: "block_filter",
+  filter: "block_filter",
+};
+
+export function ruleIntentGroupForType(type: string | null | undefined): RuleIntentGroup | null {
+  if (typeof type !== "string") return null;
+  return RULE_INTENT_GROUP_BY_TYPE[type.trim()] ?? null;
+}
+
+export function ruleTypesForIntentGroup(group: RuleIntentGroup): readonly string[] {
+  return RULE_TYPES_BY_INTENT_GROUP[group];
+}
+
+export function defaultRuleTypeForIntentGroup(group: RuleIntentGroup): string {
+  return RULE_TYPES_BY_INTENT_GROUP[group][0] ?? "synonym";
+}

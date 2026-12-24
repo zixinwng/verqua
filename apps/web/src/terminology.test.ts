@@ -171,8 +171,14 @@ describe("terminology guard (zh-CN single source)", () => {
     }
   });
 
-  it("ships exactly the zh-CN and en-US locale catalogs", () => {
+  it("ships exactly the zh-CN and en-US locale catalogs plus mirrored ux catalogs", () => {
     const locales = readdirSync(join(SRC_ROOT, "locales")).sort();
-    expect(locales).toEqual(["en-US.ts", "zh-CN.ts"]);
+    expect(locales).toEqual(["en-US.ts", "ux", "zh-CN.ts"]);
+    const uxFiles = readdirSync(join(SRC_ROOT, "locales/ux")).sort();
+    const zhFiles = uxFiles.filter((name) => name.endsWith(".zh-CN.ts"));
+    expect(zhFiles.length).toBeGreaterThan(0);
+    for (const file of zhFiles) {
+      expect(uxFiles).toContain(file.replace(/\.zh-CN\.ts$/u, ".en-US.ts"));
+    }
   });
 });

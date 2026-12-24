@@ -25,6 +25,7 @@ import {
   type RuleItem,
   type RuleSet,
 } from "../../api/client";
+import { rulesUxApi, type RuleScopeOptionsResponse } from "../../api/ux/rules";
 import { useProjectStore } from "../../stores/project";
 import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -32,15 +33,26 @@ import FormSection from "../../ui-kit/FormSection.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { BreadcrumbItem } from "../../ui-kit/types";
+import {
+  RULE_INTENT_GROUPS,
+  defaultRuleTypeForIntentGroup,
+  ruleIntentGroupForType,
+  ruleTypesForIntentGroup,
+  type RuleIntentGroup,
+} from "../../utils/labels";
 import { formatRulePayload } from "../../utils/ruleFormat";
 import {
   RULE_CONDITION_KEYS,
+  deserializeCategoryScope,
   deserializeConditions,
   deserializePins,
+  deserializeShopScope,
   parseConditionsJson,
   parseLegacyPins,
+  serializeCategoryScope,
   serializeConditionRows,
   serializePinRows,
+  splitTriggerTerms,
   validateRuleTimeRange,
   type PinSerializeError,
   type RuleConditionRow,
@@ -84,22 +96,28 @@ const RULE_TYPES = [
   "filter",
   "fallback",
 ] as const;
+type RulesetRuleType = (typeof RULE_TYPES)[number];
 
 const loading = ref(false);
 const loadError = ref("");
 const ruleset = ref<RuleSet | null>(null);
 const rules = ref<RuleItem[]>([]);
-const activeHookTab = ref<"all" | "pre_recall" | "post_recall" | "score_adjust" | "finalize">("all");
+const activeIntentFilter = ref<"all" | RuleIntentGroup>("all");
 const searchKeyword = ref("");
+
+const emptyScopeOptions = (): RuleScopeOptionsResponse => ({ shops: [], categories: [] });
+const scopeOptions = ref<RuleScopeOptionsResponse>(emptyScopeOptions());
 
 const ruleDialogVisible = ref(false);
 const editingRuleId = ref<string | null>(null);
 const savingRule = ref(false);
 const ruleError = ref("");
 const ruleForm = reactive({
-  type: "synonym" as (typeof RULE_TYPES)[number],
+  type: "synonym" as RulesetRuleType,
   matchMode: "contains",
   pattern: "",
+  triggerPackInput: "",
+  extraPatterns: [] as string[],
   priority: "100",
   enabled: true,
   sourceClusterId: "",
@@ -117,6 +135,9 @@ const ruleForm = reactive({
   fallbackQuery: "",
   scope: "items",
   values: "",
+  shopValues: [] as string[],
+  parentCategory: "",
+  subCategories: [] as string[],
   attrKey: "",
   weight: "1.5",
   mode: "multiply",
@@ -151,6 +172,38 @@ async function loadClusters() {
   } finally {
     clustersLoading.value = false;
   }
+}
+
+async function loadScopeOptions() {
+  try {
+    const data = await rulesUxApi.getScopeOptions(
+      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+    );
+    scopeOptions.value = {
+      shops: Array.isArray(data?.shops) ? data.shops : [],
+      categories: Array.isArray(data?.categories) ? data.categories : [],
+    };
+  } catch {
+    scopeOptions.value = emptyScopeOptions();
+  }
+}
+
+const shopNameById = computed(
+  () => new Map(scopeOptions.value.shops.map((shop) => [shop.id, shop.name] as const)),
+);
+
+function resolveShopName(id: string): string | undefined {
+  return shopNameById.value.get(id);
+}
+
+function shopDisplayName(id: string): string {
+  return shopNameById.value.get(id) ?? id;
+}
+
+function formatPayload(rule: { type: string; payload?: Record<string, unknown> | null }): string {
+  return formatRulePayload(rule, (key, params) => t(key, params ?? {}), {
+    resolveShopName,
+  });
 }
 
 function conditionKeyLabel(key: string): string {
@@ -254,11 +307,14 @@ const breadcrumbs = computed<BreadcrumbItem[]>(() => [
 const filteredRules = computed(() => {
   const kw = searchKeyword.value.trim().toLowerCase();
   return rules.value.filter((rule) => {
-    if (activeHookTab.value !== "all" && hookForRuleType(rule.type) !== activeHookTab.value) {
+    if (
+      activeIntentFilter.value !== "all" &&
+      ruleIntentGroupForType(rule.type) !== activeIntentFilter.value
+    ) {
       return false;
     }
     if (kw) {
-      const payloadText = formatRulePayload(rule, (key, params) => t(key, params ?? {}));
+      const payloadText = formatPayload(rule);
       const haystack = `${rule.match?.pattern ?? ""} ${rule.group_name ?? ""} ${payloadText} ${rule.id}`.toLowerCase();
       if (!haystack.includes(kw)) return false;
     }
@@ -266,12 +322,79 @@ const filteredRules = computed(() => {
   });
 });
 
-const scopeOptions = computed(() => {
-  if (ruleForm.type === "block" || ruleForm.type === "filter") {
-    return ["items", "categories", "shops", "attr"];
-  }
-  return ["items", "categories", "brands", "attr"];
+const scopeOptionsForType = computed(() => {
+  const base =
+    ruleForm.type === "block" || ruleForm.type === "filter"
+      ? ["items", "categories", "shops", "attr"]
+      : ["items", "categories", "brands", "shops", "attr"];
+  return ruleForm.scope && !base.includes(ruleForm.scope)
+    ? [...base, ruleForm.scope]
+    : base;
 });
+
+const usesCategoryHierarchy = computed(
+  () =>
+    (ruleForm.type === "boost" || ruleForm.type === "bury") &&
+    ruleForm.scope === "categories",
+);
+
+const usesShopScope = computed(() => ruleForm.scope === "shops");
+const hasCatalogShops = computed(() => scopeOptions.value.shops.length > 0);
+
+const categoryParentOptions = computed(() => {
+  const names = scopeOptions.value.categories.map((category) => category.name);
+  const current = ruleForm.parentCategory.trim();
+  if (current && !names.includes(current)) names.push(current);
+  return names;
+});
+
+const subCategoryOptions = computed(() => {
+  const parent = ruleForm.parentCategory.trim();
+  const found = scopeOptions.value.categories.find((category) => category.name === parent);
+  const subs = found ? [...found.sub_categories] : [];
+  for (const sub of ruleForm.subCategories) {
+    if (!subs.includes(sub)) subs.push(sub);
+  }
+  return subs;
+});
+
+const shopSelectOptions = computed(() => {
+  const out = scopeOptions.value.shops.map((shop) => ({
+    value: shop.id,
+    label: shop.name === shop.id ? shop.id : `${shop.name} (${shop.id})`,
+  }));
+  for (const id of ruleForm.shopValues) {
+    if (!out.some((option) => option.value === id)) out.push({ value: id, label: id });
+  }
+  return out;
+});
+
+const selectedIntentGroup = computed<RuleIntentGroup>(
+  () => ruleIntentGroupForType(ruleForm.type) ?? "semantic_recall",
+);
+
+function intentGroupLabel(group: RuleIntentGroup | null): string {
+  if (!group) return "—";
+  const key = `ux.rules.intent.groups.${group}`;
+  const fallback = `ux.rules.intent.groups.${group}`;
+  const translated = t(key);
+  return translated === fallback ? group : translated;
+}
+
+function intentGroupHint(group: RuleIntentGroup): string {
+  return t(`ux.rules.intent.groupHints.${group}`);
+}
+
+function intentTabLabel(group: RuleIntentGroup): string {
+  const count = rules.value.filter((rule) => ruleIntentGroupForType(rule.type) === group).length;
+  return t("ux.rules.intent.tabCount", { label: intentGroupLabel(group), count });
+}
+
+function selectIntentGroup(group: RuleIntentGroup) {
+  if (ruleIntentGroupForType(ruleForm.type) === group) return;
+  ruleForm.type = defaultRuleTypeForIntentGroup(group) as RulesetRuleType;
+  onRuleTypeChange();
+}
 
 function hookForRuleType(type: unknown): string {
   return typeof type === "string" ? RULE_HOOK_BY_TYPE[type] ?? "—" : "—";
@@ -320,7 +443,7 @@ function modeLabel(mode: string): string {
 }
 
 function rulePayloadText(rule: RuleItem): string {
-  return formatRulePayload(rule, (key, params) => t(key, params ?? {}));
+  return formatPayload(rule);
 }
 
 function conditionBadges(conditions: unknown): Array<{ key: string; text: string }> {
@@ -370,19 +493,20 @@ watch(rulesetId, () => {
 onMounted(() => {
   void loadAll();
   void loadClusters();
+  void loadScopeOptions();
 });
 
-function defaultTypeForTab(): (typeof RULE_TYPES)[number] {
-  if (activeHookTab.value === "post_recall") return "block";
-  if (activeHookTab.value === "score_adjust") return "boost";
-  if (activeHookTab.value === "finalize") return "pin";
-  return "synonym";
+function defaultTypeForTab(): RulesetRuleType {
+  if (activeIntentFilter.value === "all") return "synonym";
+  return defaultRuleTypeForIntentGroup(activeIntentFilter.value) as RulesetRuleType;
 }
 
-function resetRuleForm(defaultType: (typeof RULE_TYPES)[number] = "synonym") {
+function resetRuleForm(defaultType: RulesetRuleType = "synonym") {
   ruleForm.type = defaultType;
   ruleForm.matchMode = "contains";
   ruleForm.pattern = "";
+  ruleForm.triggerPackInput = "";
+  ruleForm.extraPatterns = [];
   ruleForm.priority = "100";
   ruleForm.enabled = true;
   ruleForm.sourceClusterId = "";
@@ -400,6 +524,9 @@ function resetRuleForm(defaultType: (typeof RULE_TYPES)[number] = "synonym") {
   ruleForm.fallbackQuery = "";
   ruleForm.scope = "items";
   ruleForm.values = "";
+  ruleForm.shopValues = [];
+  ruleForm.parentCategory = "";
+  ruleForm.subCategories = [];
   ruleForm.attrKey = "";
   ruleForm.weight = "1.5";
   ruleForm.mode = "multiply";
@@ -410,7 +537,6 @@ function resetRuleForm(defaultType: (typeof RULE_TYPES)[number] = "synonym") {
 }
 
 function onRuleTypeChange() {
-  if (editingRuleId.value) return;
   if (ruleForm.type === "boost") {
     ruleForm.mode = "multiply";
     ruleForm.weight = "1.5";
@@ -429,19 +555,112 @@ function onRuleTypeChange() {
   }
 }
 
+function onScopeChange() {
+  if (ruleForm.scope === "shops") {
+    if (ruleForm.shopValues.length === 0 && ruleForm.values.trim()) {
+      ruleForm.shopValues = splitCsv(ruleForm.values);
+    }
+  } else if (ruleForm.shopValues.length > 0 && !ruleForm.values.trim()) {
+    ruleForm.values = ruleForm.shopValues.join(",");
+  }
+}
+
+function onCategoryParentChange() {
+  ruleForm.subCategories = [];
+}
+
+function addTriggerPack() {
+  const terms = splitTriggerTerms(ruleForm.triggerPackInput);
+  if (terms.length === 0) {
+    ruleError.value = t("ux.rules.form.triggerPackInvalid");
+    return;
+  }
+  const seen = new Set(
+    [ruleForm.pattern.trim(), ...ruleForm.extraPatterns].filter(Boolean),
+  );
+  const next = [...ruleForm.extraPatterns];
+  for (const term of terms) {
+    if (seen.has(term)) continue;
+    seen.add(term);
+    next.push(term);
+  }
+  ruleForm.extraPatterns = next;
+  ruleForm.triggerPackInput = "";
+  ruleError.value = "";
+}
+
+function removeTriggerTerm(index: number) {
+  ruleForm.extraPatterns = ruleForm.extraPatterns.filter((_, idx) => idx !== index);
+}
+
+function effectiveTriggerPatterns(): string[] {
+  if (ruleForm.matchMode === "any") return [""];
+  const out: string[] = [];
+  const primary = ruleForm.pattern.trim();
+  if (primary) out.push(primary);
+  for (const term of ruleForm.extraPatterns) {
+    const trimmed = term.trim();
+    if (trimmed && !out.includes(trimmed)) out.push(trimmed);
+  }
+  return out;
+}
+
 function openAddRule() {
   editingRuleId.value = null;
   resetRuleForm(defaultTypeForTab());
   ruleDialogVisible.value = true;
 }
 
+function inferLegacyScopeValue(payload: Record<string, unknown>): {
+  scope: string;
+  values: string[];
+} {
+  const explicitScope = typeof payload.scope === "string" ? payload.scope : "";
+  const arrays: Array<[string, unknown]> = [
+    ["items", payload.item_ids],
+    ["categories", payload.categories],
+    ["brands", payload.brands],
+    ["shops", payload.shops],
+  ];
+  if (!explicitScope) {
+    for (const [scope, raw] of arrays) {
+      if (Array.isArray(raw) && raw.length > 0) {
+        return {
+          scope,
+          values: raw.filter((entry): entry is string => typeof entry === "string"),
+        };
+      }
+    }
+    if (payload.attr_match && typeof payload.attr_match === "object" && !Array.isArray(payload.attr_match)) {
+      return { scope: "attr", values: [] };
+    }
+  }
+  const rawValues = payload.values;
+  const values = Array.isArray(rawValues)
+    ? rawValues.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  if (values.length > 0) return { scope: explicitScope || "items", values };
+  if (explicitScope) {
+    const match = arrays.find(([scope]) => scope === explicitScope);
+    if (match && Array.isArray(match[1])) {
+      return {
+        scope: explicitScope,
+        values: (match[1] as unknown[]).filter((entry): entry is string => typeof entry === "string"),
+      };
+    }
+  }
+  return { scope: explicitScope || "items", values: [] };
+}
+
 function openEditRule(rule: RuleItem) {
   editingRuleId.value = rule.id;
-  ruleForm.type = (RULE_TYPES.includes(rule.type as (typeof RULE_TYPES)[number])
+  ruleForm.type = (RULE_TYPES.includes(rule.type as RulesetRuleType)
     ? rule.type
-    : "synonym") as (typeof RULE_TYPES)[number];
+    : "synonym") as RulesetRuleType;
   ruleForm.matchMode = rule.match?.mode ?? "contains";
   ruleForm.pattern = rule.match?.pattern ?? "";
+  ruleForm.triggerPackInput = "";
+  ruleForm.extraPatterns = [];
   ruleForm.priority = String(rule.priority ?? 100);
   ruleForm.enabled = Boolean(rule.enabled);
   ruleForm.sourceClusterId = rule.source_cluster_id ?? "";
@@ -461,8 +680,19 @@ function openEditRule(rule: RuleItem) {
   ruleForm.strategy = p.strategy === "inject_items" ? "inject_items" : "fallback_query";
   ruleForm.itemIds = Array.isArray(p.item_ids) ? p.item_ids.join(",") : "";
   ruleForm.fallbackQuery = typeof p.fallback_query === "string" ? p.fallback_query : "";
-  ruleForm.scope = typeof p.scope === "string" ? p.scope : "items";
-  ruleForm.values = Array.isArray(p.values) ? p.values.join(",") : "";
+  const inferred = inferLegacyScopeValue(p);
+  ruleForm.scope = inferred.scope;
+  ruleForm.values =
+    Array.isArray(p.values) && p.values.length > 0
+      ? p.values.join(",")
+      : inferred.values.join(",");
+  const hierarchy = deserializeCategoryScope(p);
+  ruleForm.parentCategory = hierarchy.parentCategory;
+  ruleForm.subCategories = hierarchy.subCategories;
+  ruleForm.shopValues = deserializeShopScope(p);
+  if (ruleForm.scope === "shops" && ruleForm.shopValues.length === 0 && ruleForm.values.trim()) {
+    ruleForm.shopValues = splitCsv(ruleForm.values);
+  }
   ruleForm.attrKey = typeof p.attr_key === "string" ? p.attr_key : "";
   ruleForm.weight = typeof p.weight === "number" ? String(p.weight) : "1.5";
   ruleForm.mode = typeof p.mode === "string" ? p.mode : "multiply";
@@ -470,6 +700,55 @@ function openEditRule(rule: RuleItem) {
   ruleForm.pinsRaw = canonicalPinsText();
   ruleError.value = "";
   ruleDialogVisible.value = true;
+}
+
+function resolveScopeBase(): { base?: Record<string, unknown>; error?: string } {
+  const scope = ruleForm.scope;
+  const attrKey = ruleForm.attrKey.trim();
+  if (scope === "attr" && !attrKey) {
+    return { error: t("rules.rulesets.attrKeyRequired") };
+  }
+  if (scope === "shops") {
+    const rawShops =
+      ruleForm.shopValues.length > 0 ? ruleForm.shopValues : splitCsv(ruleForm.values);
+    const shops = [...new Set(rawShops.map((entry) => entry.trim()).filter(Boolean))];
+    if (shops.length === 0) return { error: t("rules.rulesets.valuesRequired") };
+    return { base: { scope, values: shops } };
+  }
+  if (
+    (ruleForm.type === "boost" || ruleForm.type === "bury") &&
+    scope === "categories" &&
+    (ruleForm.parentCategory.trim() !== "" || ruleForm.subCategories.length > 0)
+  ) {
+    const hierarchy = serializeCategoryScope(
+      ruleForm.parentCategory,
+      ruleForm.subCategories,
+    );
+    if ("error" in hierarchy) {
+      return {
+        error:
+          hierarchy.error === "parent_required"
+            ? t("ux.rules.form.categoryParentRequired")
+            : t("ux.rules.form.categorySubsRequired"),
+      };
+    }
+    return {
+      base: {
+        scope,
+        parent_category: hierarchy.parent_category,
+        sub_categories: hierarchy.sub_categories,
+      },
+    };
+  }
+  const values = splitCsv(ruleForm.values);
+  if (values.length === 0) return { error: t("rules.rulesets.valuesRequired") };
+  return {
+    base: {
+      scope,
+      values,
+      ...(scope === "attr" ? { attr_key: attrKey } : {}),
+    },
+  };
 }
 
 function buildPayload(type: string): { payload?: Record<string, unknown>; error?: string } {
@@ -511,14 +790,11 @@ function buildPayload(type: string): { payload?: Record<string, unknown>; error?
     }
     return { payload: { pins: resolved.pins } };
   }
-  const scope = ruleForm.scope;
-  const values = splitCsv(ruleForm.values);
-  if (values.length === 0) return { error: t("rules.rulesets.valuesRequired") };
-  const attrKey = ruleForm.attrKey.trim();
-  if (scope === "attr" && !attrKey) return { error: t("rules.rulesets.attrKeyRequired") };
   if (type === "boost" || type === "bury") {
-    const weight = Number(ruleForm.weight);
-    if (!Number.isFinite(weight)) return { error: t("rules.rulesets.weightInvalid") };
+    const resolved = resolveScopeBase();
+    if (resolved.error || !resolved.base) {
+      return { error: resolved.error ?? t("rules.rulesets.valuesRequired") };
+    }
     const mode =
       type === "boost"
         ? ruleForm.mode === "add"
@@ -527,28 +803,203 @@ function buildPayload(type: string): { payload?: Record<string, unknown>; error?
         : ruleForm.mode === "demote_to_bottom"
           ? "demote_to_bottom"
           : "multiply";
-    const payload: Record<string, unknown> = {
-      scope,
-      values,
-      mode,
-      ...(scope === "attr" ? { attr_key: attrKey } : {}),
-    };
-    if (mode !== "demote_to_bottom") payload.weight = weight;
-    return { payload };
+    if (mode === "demote_to_bottom") {
+      return { payload: { ...resolved.base, mode } };
+    }
+    const weight = Number(ruleForm.weight);
+    if (ruleForm.weight.trim() === "" || !Number.isFinite(weight)) {
+      return { error: t("rules.rulesets.weightInvalid") };
+    }
+    return { payload: { ...resolved.base, mode, weight } };
   }
-  return {
-    payload: {
-      scope,
-      values,
-      ...(scope === "attr" ? { attr_key: attrKey } : {}),
-    },
-  };
+  const resolved = resolveScopeBase();
+  if (resolved.error || !resolved.base) {
+    return { error: resolved.error ?? t("rules.rulesets.valuesRequired") };
+  }
+  return { payload: resolved.base };
 }
+
+function previewPatternList(): string[] {
+  const patterns = effectiveTriggerPatterns();
+  return patterns.length > 0 ? patterns : [""];
+}
+
+function previewTrigger(): string {
+  if (ruleForm.matchMode === "any") return t("ux.rules.preview.triggerAny");
+  const patterns = previewPatternList();
+  const join = t("ux.rules.preview.patternJoin");
+  if (ruleForm.matchMode === "regex") {
+    const rendered = patterns
+      .map((pattern) => (pattern.trim() ? `/${pattern.trim()}/` : "/…/"))
+      .join(join);
+    return t("ux.rules.preview.triggerRegex", { pattern: rendered });
+  }
+  const rendered = patterns
+    .map((pattern) =>
+      t("ux.rules.preview.patternTerm", { pattern: pattern.trim() || "…" }),
+    )
+    .join(join);
+  if (ruleForm.matchMode === "exact") {
+    return t("ux.rules.preview.triggerExact", { pattern: rendered });
+  }
+  return t("ux.rules.preview.triggerContains", { pattern: rendered });
+}
+
+function previewScopeValues(): string[] {
+  if (ruleForm.scope === "shops") {
+    return ruleForm.shopValues.length > 0 ? ruleForm.shopValues : splitCsv(ruleForm.values);
+  }
+  return splitCsv(ruleForm.values);
+}
+
+function previewTarget(): string {
+  const separator = t("ux.rules.preview.targetSeparator");
+  if (
+    (ruleForm.type === "boost" || ruleForm.type === "bury") &&
+    ruleForm.scope === "categories" &&
+    (ruleForm.parentCategory.trim() !== "" || ruleForm.subCategories.length > 0)
+  ) {
+    return t("ux.rules.preview.targetCategoryHierarchy", {
+      parent: ruleForm.parentCategory.trim() || "…",
+      subcategories: ruleForm.subCategories.length
+        ? ruleForm.subCategories.join(separator)
+        : "…",
+    });
+  }
+  const scope = ruleForm.scope;
+  const values = previewScopeValues();
+  const joined =
+    values.length > 0
+      ? (scope === "shops"
+          ? values.map(shopDisplayName)
+          : values
+        ).join(separator)
+      : "…";
+  if (scope === "categories") return t("ux.rules.preview.targetCategories", { values: joined });
+  if (scope === "brands") return t("ux.rules.preview.targetBrands", { values: joined });
+  if (scope === "shops") return t("ux.rules.preview.targetShops", { values: joined });
+  if (scope === "attr") {
+    return t("ux.rules.preview.targetAttr", {
+      attrKey: ruleForm.attrKey.trim() || "…",
+      values: joined,
+    });
+  }
+  return t("ux.rules.preview.targetItems", { values: joined });
+}
+
+function previewAction(): string {
+  const type = ruleForm.type;
+  const incomplete = t("ux.rules.preview.incomplete");
+  if (type === "rewrite") {
+    const target = ruleForm.targetQuery.trim();
+    return target ? t("ux.rules.preview.rewrite", { target }) : incomplete;
+  }
+  if (type === "synonym") {
+    const terms = splitCsv(ruleForm.terms);
+    if (terms.length < 2) return incomplete;
+    return t("ux.rules.preview.synonym", {
+      direction:
+        ruleForm.direction === "one_way"
+          ? t("rules.rulesets.directionOneWay")
+          : t("rules.rulesets.directionTwoWay"),
+      terms: terms.join(t("ux.rules.preview.listSeparator")),
+    });
+  }
+  if (type === "boost" || type === "bury") {
+    const built = buildPayload(type);
+    if (built.error) return incomplete;
+    const target = previewTarget();
+    if (type === "bury" && ruleForm.mode === "demote_to_bottom") {
+      return t("ux.rules.preview.demoteBottom", { target });
+    }
+    const weightRaw = ruleForm.weight.trim();
+    const weight = Number(weightRaw);
+    if (weightRaw === "" || !Number.isFinite(weight)) return incomplete;
+    if (type === "boost" && ruleForm.mode === "add") {
+      const delta = weight >= 0 ? `+${weight}` : String(weight);
+      return t("ux.rules.preview.scoreAdd", { target, delta });
+    }
+    return t(
+      type === "bury"
+        ? "ux.rules.preview.scoreBuryMultiply"
+        : "ux.rules.preview.scoreMultiply",
+      { target, weight: String(weight) },
+    );
+  }
+  if (type === "pin") {
+    const built = buildPayload(type);
+    if (built.error || !built.payload) return incomplete;
+    const rows = Array.isArray(built.payload.pins)
+      ? (built.payload.pins as Array<{ item_id: string; position: number }>)
+      : [];
+    if (rows.length === 0) return incomplete;
+    const pins = rows
+      .map((row) =>
+        t("ux.rules.preview.pinEntry", { item: row.item_id, position: row.position }),
+      )
+      .join(t("ux.rules.preview.listSeparator"));
+    return t("ux.rules.preview.pin", { pins });
+  }
+  if (type === "fallback") {
+    const built = buildPayload(type);
+    if (built.error || !built.payload) return incomplete;
+    const min = built.payload.min_results;
+    if (built.payload.strategy === "inject_items") {
+      const ids = Array.isArray(built.payload.item_ids)
+        ? (built.payload.item_ids as string[]).join(t("ux.rules.preview.targetSeparator"))
+        : "";
+      return t("ux.rules.preview.fallbackInject", { min, items: ids || "…" });
+    }
+    return t("ux.rules.preview.fallbackQuery", {
+      min,
+      query: String(built.payload.fallback_query ?? "…"),
+    });
+  }
+  if (type === "block" || type === "filter") {
+    const built = buildPayload(type);
+    if (built.error) return incomplete;
+    return t(type === "block" ? "ux.rules.preview.block" : "ux.rules.preview.filter", {
+      target: previewTarget(),
+    });
+  }
+  return incomplete;
+}
+
+const rulePreviewSentence = computed(() =>
+  t("ux.rules.preview.template", {
+    trigger: previewTrigger(),
+    action: previewAction(),
+  }),
+);
+
+const rawPayloadPreview = computed(() => {
+  const built = buildPayload(ruleForm.type);
+  const patterns = effectiveTriggerPatterns();
+  return {
+    type: ruleForm.type,
+    match: {
+      mode: ruleForm.matchMode,
+      pattern: ruleForm.matchMode === "any" ? "" : (patterns[0] ?? ruleForm.pattern.trim()),
+    },
+    ...(patterns.length > 1 ? { pattern_pack: patterns } : {}),
+    payload: built.payload ?? { incomplete: built.error ?? true },
+    priority: Number.isFinite(Number(ruleForm.priority))
+      ? Number(ruleForm.priority)
+      : ruleForm.priority,
+    conditions: serializeConditionRows(ruleForm.conditionRows).conditions,
+    starts_at: ruleForm.startsAt || null,
+    expires_at: ruleForm.expiresAt || null,
+    enabled: ruleForm.enabled,
+    group_name: ruleForm.groupName.trim() || null,
+    source_cluster_id: ruleForm.sourceClusterId.trim() || null,
+  };
+});
 
 async function submitRule() {
   if (!ruleset.value) return;
   ruleError.value = "";
-  if (ruleForm.matchMode !== "any" && !ruleForm.pattern.trim()) {
+  const patterns = effectiveTriggerPatterns();
+  if (ruleForm.matchMode !== "any" && patterns.length === 0) {
     ruleError.value = t("rules.rulesets.patternRequired");
     return;
   }
@@ -591,12 +1042,8 @@ async function submitRule() {
         : t("rules.rulesets.timeInvalid");
     return;
   }
-  const body: RuleInputBody = {
+  const baseBody: Omit<RuleInputBody, "match"> = {
     type: ruleForm.type,
-    match: {
-      mode: ruleForm.matchMode,
-      pattern: ruleForm.matchMode === "any" ? "" : ruleForm.pattern.trim(),
-    },
     priority,
     payload: built.payload,
     group_name: ruleForm.groupName.trim() || null,
@@ -609,10 +1056,21 @@ async function submitRule() {
   savingRule.value = true;
   try {
     if (editingRuleId.value) {
-      await rulesApi.updateRule(ruleset.value.id, editingRuleId.value, body);
+      const pattern = ruleForm.matchMode === "any" ? "" : patterns[0] ?? "";
+      await rulesApi.updateRule(ruleset.value.id, editingRuleId.value, {
+        ...baseBody,
+        match: { mode: ruleForm.matchMode, pattern },
+      });
       ElMessage.success(t("rules.rulesets.ruleUpdated"));
     } else {
-      await rulesApi.addRule(ruleset.value.id, body);
+      const targets = ruleForm.matchMode === "any" ? [""] : patterns;
+      for (const pattern of targets) {
+        const body: RuleInputBody = {
+          ...baseBody,
+          match: { mode: ruleForm.matchMode, pattern },
+        };
+        await rulesApi.addRule(ruleset.value.id, body);
+      }
       ElMessage.success(t("rules.rulesets.ruleAdded"));
     }
     ruleDialogVisible.value = false;
@@ -678,7 +1136,7 @@ async function openDiagnostics() {
 
 function locateRuleFromDiag(ruleId: string) {
   diagnosticsVisible.value = false;
-  activeHookTab.value = "all";
+  activeIntentFilter.value = "all";
   highlightRuleId.value = ruleId;
 }
 
@@ -789,12 +1247,17 @@ function rowClassName({ row }: { row: RuleItem }): string {
 
       <section class="sl-card sl-stack">
         <div class="sl-inline sl-between">
-          <ElTabs v-model="activeHookTab" data-test="ruleset-hook-tabs">
-            <ElTabPane :label="t('rules.ia.tabAllCount', { count: rules.length })" name="all" />
-            <ElTabPane :label="t('rules.ia.tabPreRecall')" name="pre_recall" />
-            <ElTabPane :label="t('rules.ia.tabPostRecall')" name="post_recall" />
-            <ElTabPane :label="t('rules.ia.tabScoreAdjust')" name="score_adjust" />
-            <ElTabPane :label="t('rules.ia.tabFinalize')" name="finalize" />
+          <ElTabs v-model="activeIntentFilter" data-test="ruleset-intent-tabs">
+            <ElTabPane
+              :label="t('ux.rules.intent.tabAll', { count: rules.length })"
+              name="all"
+            />
+            <ElTabPane
+              v-for="group in RULE_INTENT_GROUPS"
+              :key="group"
+              :label="intentTabLabel(group)"
+              :name="group"
+            />
           </ElTabs>
           <ElInput
             v-model="searchKeyword"
@@ -814,8 +1277,15 @@ function rowClassName({ row }: { row: RuleItem }): string {
           style="width: 100%"
           data-test="ruleset-rules-table"
         >
-          <ElTableColumn :label="t('rules.rulesets.colRuleType')" width="104">
-            <template #default="{ row }">{{ typeLabel(row.type) }}</template>
+          <ElTableColumn :label="t('rules.rulesets.colRuleType')" width="132">
+            <template #default="{ row }">
+              <div class="sl-stack rule-type-cell">
+                <span>{{ typeLabel(row.type) }}</span>
+                <span class="sl-field__hint" :data-test="`rule-intent-${row.id}`">
+                  {{ intentGroupLabel(ruleIntentGroupForType(row.type)) }}
+                </span>
+              </div>
+            </template>
           </ElTableColumn>
           <ElTableColumn :label="t('rules.rulesets.colHook')" width="112">
             <template #default="{ row }">
@@ -899,14 +1369,19 @@ function rowClassName({ row }: { row: RuleItem }): string {
     <ElDialog
       v-model="ruleDialogVisible"
       :title="editingRuleId ? t('rules.rulesets.editRuleTitle') : t('rules.rulesets.addRuleTitle')"
-      width="620px"
+      width="680px"
       :close-on-click-modal="false"
       data-test="rule-add-dialog"
     >
       <div class="sl-stack">
+        <div class="rule-preview-banner" data-test="rule-form-preview" aria-live="polite">
+          <span class="sl-field__label">{{ t("ux.rules.form.previewLabel") }}</span>
+          <p class="rule-preview-banner__text">{{ rulePreviewSentence }}</p>
+        </div>
+
         <FormSection
-          :title="t('uxStandards.rules.sections.triggerTitle')"
-          :description="t('uxStandards.rules.sections.triggerDesc')"
+          :title="t('ux.rules.form.triggerTitle')"
+          :description="t('ux.rules.form.triggerDesc')"
           step="1"
           test-id="rule-form-section-trigger"
         >
@@ -928,19 +1403,86 @@ function rowClassName({ row }: { row: RuleItem }): string {
               <span class="sl-field__label">{{ t("rules.rulesets.formPattern") }}</span>
               <ElInput
                 v-model="ruleForm.pattern"
+                :disabled="ruleForm.matchMode === 'any'"
                 :placeholder="t('rules.rulesets.formPatternPlaceholder')"
                 data-test="rule-form-pattern"
               />
             </label>
           </div>
+          <div v-if="!editingRuleId && ruleForm.matchMode !== 'any'" class="sl-field">
+            <span class="sl-field__label">{{ t("ux.rules.form.triggerPackLabel") }}</span>
+            <div class="sl-inline">
+              <ElInput
+                v-model="ruleForm.triggerPackInput"
+                :placeholder="t('ux.rules.form.triggerPackPlaceholder')"
+                data-test="rule-form-pattern-pack"
+                @keyup.enter="addTriggerPack"
+              />
+              <ElButton
+                size="small"
+                data-test="rule-form-pattern-pack-add"
+                @click="addTriggerPack"
+              >
+                {{ t("ux.rules.form.triggerPackAdd") }}
+              </ElButton>
+            </div>
+            <span class="sl-field__hint">{{ t("ux.rules.form.triggerPackHint") }}</span>
+            <div
+              v-if="ruleForm.extraPatterns.length > 0"
+              class="sl-inline sl-wrap"
+              data-test="rule-form-pattern-pack-list"
+            >
+              <span
+                v-for="(term, index) in ruleForm.extraPatterns"
+                :key="`${term}-${index}`"
+                class="rule-trigger-chip"
+                :data-test="`rule-form-pattern-chip-${index}`"
+              >
+                <span>{{ term }}</span>
+                <button
+                  type="button"
+                  class="rule-trigger-chip__remove"
+                  :aria-label="t('ux.rules.form.triggerPackRemove')"
+                  :data-test="`rule-form-pattern-chip-remove-${index}`"
+                  @click="removeTriggerTerm(index)"
+                >
+                  ×
+                </button>
+              </span>
+            </div>
+            <span v-else class="sl-field__hint" data-test="rule-form-pattern-pack-empty">
+              {{ t("ux.rules.form.triggerPackEmpty") }}
+            </span>
+          </div>
         </FormSection>
 
         <FormSection
-          :title="t('uxStandards.rules.sections.actionTitle')"
-          :description="t('uxStandards.rules.sections.actionDesc')"
+          :title="t('ux.rules.form.actionTitle')"
+          :description="t('ux.rules.form.actionDesc')"
           step="2"
           test-id="rule-form-section-action"
         >
+          <div
+            class="rule-intent-grid"
+            role="radiogroup"
+            :aria-label="t('ux.rules.intent.label')"
+          >
+            <button
+              v-for="group in RULE_INTENT_GROUPS"
+              :key="group"
+              type="button"
+              class="rule-intent-option"
+              :class="{ 'is-active': selectedIntentGroup === group }"
+              role="radio"
+              :aria-checked="selectedIntentGroup === group"
+              :data-test="`rule-intent-${group}`"
+              @click="selectIntentGroup(group)"
+            >
+              <strong>{{ intentGroupLabel(group) }}</strong>
+              <span class="sl-field__hint">{{ intentGroupHint(group) }}</span>
+            </button>
+          </div>
+
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.rulesets.formRuleType") }}</span>
             <select
@@ -949,146 +1491,296 @@ function rowClassName({ row }: { row: RuleItem }): string {
               data-test="rule-form-type"
               @change="onRuleTypeChange"
             >
-              <option v-for="type in RULE_TYPES" :key="type" :value="type">
-                {{ typeLabel(type) }}
-              </option>
+              <optgroup
+                v-for="group in RULE_INTENT_GROUPS"
+                :key="group"
+                :label="intentGroupLabel(group)"
+              >
+                <option
+                  v-for="type in ruleTypesForIntentGroup(group)"
+                  :key="type"
+                  :value="type"
+                >
+                  {{ typeLabel(type) }}
+                </option>
+              </optgroup>
             </select>
           </label>
 
           <template v-if="ruleForm.type === 'rewrite'">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.fieldTargetQuery") }}</span>
-            <ElInput v-model="ruleForm.targetQuery" data-test="rule-payload-target-query" />
-          </label>
-        </template>
-        <template v-else-if="ruleForm.type === 'synonym'">
-          <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.fieldDirection") }}</span>
-              <select v-model="ruleForm.direction" class="sl-select" data-test="rule-payload-direction">
-                <option value="two_way">{{ t("rules.rulesets.directionTwoWay") }}</option>
-                <option value="one_way">{{ t("rules.rulesets.directionOneWay") }}</option>
-              </select>
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldTargetQuery") }}</span>
+              <ElInput v-model="ruleForm.targetQuery" data-test="rule-payload-target-query" />
             </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.fieldTerms") }}</span>
-              <ElInput v-model="ruleForm.terms" data-test="rule-payload-terms" />
-            </label>
-          </div>
-        </template>
-        <template v-else-if="ruleForm.type === 'fallback'">
-          <div class="sl-form-grid sl-form-grid--two">
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.fieldMinResults") }}</span>
-              <ElInput v-model="ruleForm.minResults" data-test="rule-payload-min-results" />
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.fieldStrategy") }}</span>
-              <select v-model="ruleForm.strategy" class="sl-select" data-test="rule-payload-strategy">
-                <option value="fallback_query">{{ t("rules.rulesets.strategyFallbackQuery") }}</option>
-                <option value="inject_items">{{ t("rules.rulesets.strategyInjectItems") }}</option>
-              </select>
-            </label>
-          </div>
-          <label v-if="ruleForm.strategy === 'inject_items'" class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.fieldItemIds") }}</span>
-            <ElInput v-model="ruleForm.itemIds" data-test="rule-payload-item-ids" />
-          </label>
-          <label v-else class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.fieldFallbackQuery") }}</span>
-            <ElInput v-model="ruleForm.fallbackQuery" data-test="rule-payload-fallback-query" />
-          </label>
-        </template>
-        <template v-else-if="ruleForm.type === 'pin'">
-          <div class="sl-stack" data-test="rule-pins-editor">
-            <div class="sl-inline sl-between">
-              <span class="sl-field__label">{{ t("rules.rulesets.pinsTitle") }}</span>
-              <ElButton size="small" data-test="rule-pin-add" @click="addPinRow">
-                {{ t("rules.rulesets.pinAdd") }}
-              </ElButton>
+          </template>
+          <template v-else-if="ruleForm.type === 'synonym'">
+            <div class="sl-form-grid sl-form-grid--two">
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldDirection") }}</span>
+                <select
+                  v-model="ruleForm.direction"
+                  class="sl-select"
+                  data-test="rule-payload-direction"
+                >
+                  <option value="two_way">{{ t("rules.rulesets.directionTwoWay") }}</option>
+                  <option value="one_way">{{ t("rules.rulesets.directionOneWay") }}</option>
+                </select>
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldTerms") }}</span>
+                <ElInput
+                  v-model="ruleForm.terms"
+                  :placeholder="t('rules.rulesets.fieldTermsPlaceholder')"
+                  data-test="rule-payload-terms"
+                />
+              </label>
             </div>
+          </template>
+          <template v-else-if="ruleForm.type === 'fallback'">
+            <div class="sl-form-grid sl-form-grid--two">
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldMinResults") }}</span>
+                <ElInput v-model="ruleForm.minResults" data-test="rule-payload-min-results" />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldStrategy") }}</span>
+                <select
+                  v-model="ruleForm.strategy"
+                  class="sl-select"
+                  data-test="rule-payload-strategy"
+                >
+                  <option value="fallback_query">{{ t("rules.rulesets.strategyFallbackQuery") }}</option>
+                  <option value="inject_items">{{ t("rules.rulesets.strategyInjectItems") }}</option>
+                </select>
+              </label>
+            </div>
+            <label v-if="ruleForm.strategy === 'inject_items'" class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldItemIds") }}</span>
+              <ElInput
+                v-model="ruleForm.itemIds"
+                :placeholder="t('rules.rulesets.fieldItemIdsPlaceholder')"
+                data-test="rule-payload-item-ids"
+              />
+            </label>
+            <label v-else class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldFallbackQuery") }}</span>
+              <ElInput
+                v-model="ruleForm.fallbackQuery"
+                :placeholder="t('rules.rulesets.fieldFallbackQueryPlaceholder')"
+                data-test="rule-payload-fallback-query"
+              />
+            </label>
+          </template>
+          <template v-else-if="ruleForm.type === 'pin'">
+            <div class="sl-stack" data-test="rule-pins-editor">
+              <div class="sl-inline sl-between">
+                <span class="sl-field__label">{{ t("rules.rulesets.pinsTitle") }}</span>
+                <ElButton size="small" data-test="rule-pin-add" @click="addPinRow">
+                  {{ t("rules.rulesets.pinAdd") }}
+                </ElButton>
+              </div>
+              <div
+                v-for="(row, index) in ruleForm.pinRows"
+                :key="`pin-${index}`"
+                class="sl-form-grid sl-form-grid--two"
+              >
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("rules.rulesets.pinItemLabel") }}</span>
+                  <ElInput
+                    v-model="row.item_id"
+                    placeholder="sku_1"
+                    :data-test="`rule-pin-row-${index}-item`"
+                  />
+                </label>
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("rules.rulesets.pinPositionLabel") }}</span>
+                  <div class="sl-inline">
+                    <ElInput
+                      v-model="row.position"
+                      type="number"
+                      min="1"
+                      :data-test="`rule-pin-row-${index}-position`"
+                    />
+                    <ElButton
+                      size="small"
+                      link
+                      type="danger"
+                      :data-test="`rule-pin-remove-${index}`"
+                      @click="removePinRow(index)"
+                    >
+                      {{ t("rules.rulesets.pinRemove") }}
+                    </ElButton>
+                  </div>
+                </label>
+              </div>
+            </div>
+          </template>
+          <template v-else>
+            <div class="sl-form-grid sl-form-grid--two">
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldScope") }}</span>
+                <select
+                  v-model="ruleForm.scope"
+                  class="sl-select"
+                  data-test="rule-payload-scope"
+                  @change="onScopeChange"
+                >
+                  <option v-for="scope in scopeOptionsForType" :key="scope" :value="scope">
+                    {{ scopeLabel(scope) }}
+                  </option>
+                </select>
+              </label>
+              <label
+                v-if="!usesShopScope && !usesCategoryHierarchy"
+                class="sl-field"
+              >
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldValues") }}</span>
+                <ElInput
+                  v-model="ruleForm.values"
+                  :placeholder="t('rules.rulesets.fieldValuesPlaceholder')"
+                  data-test="rule-payload-values"
+                />
+              </label>
+            </div>
+
             <div
-              v-for="(row, index) in ruleForm.pinRows"
-              :key="`pin-${index}`"
+              v-if="usesCategoryHierarchy"
+              class="sl-surface-muted sl-stack rule-category-cascade"
+            >
+              <div class="sl-form-grid sl-form-grid--two">
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.rules.form.categoryParentLabel") }}</span>
+                  <ElSelect
+                    v-model="ruleForm.parentCategory"
+                    filterable
+                    allow-create
+                    default-first-option
+                    clearable
+                    :placeholder="t('ux.rules.form.categoryParentPlaceholder')"
+                    style="width: 100%"
+                    data-test="rule-payload-category-parent"
+                    @change="onCategoryParentChange"
+                  >
+                    <ElOption
+                      v-for="name in categoryParentOptions"
+                      :key="name"
+                      :label="name"
+                      :value="name"
+                    />
+                  </ElSelect>
+                </label>
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.rules.form.categorySubsLabel") }}</span>
+                  <ElSelect
+                    v-model="ruleForm.subCategories"
+                    multiple
+                    filterable
+                    allow-create
+                    default-first-option
+                    :disabled="!ruleForm.parentCategory.trim()"
+                    :placeholder="t('ux.rules.form.categorySubsPlaceholder')"
+                    style="width: 100%"
+                    data-test="rule-payload-category-subs"
+                  >
+                    <ElOption
+                      v-for="sub in subCategoryOptions"
+                      :key="sub"
+                      :label="sub"
+                      :value="sub"
+                    />
+                  </ElSelect>
+                </label>
+              </div>
+              <span class="sl-field__hint">{{ t("ux.rules.form.categoryHierarchyHint") }}</span>
+              <details
+                class="sl-advanced-json rule-inline-disclosure"
+                data-test="rule-payload-category-flat"
+              >
+                <summary class="sl-advanced-json__summary">
+                  {{ t("ux.rules.form.categoryFlatLabel") }}
+                </summary>
+                <div class="sl-advanced-json__body">
+                  <span class="sl-field__hint">{{ t("ux.rules.form.categoryFlatHint") }}</span>
+                  <ElInput
+                    v-model="ruleForm.values"
+                    :placeholder="t('rules.rulesets.fieldValuesPlaceholder')"
+                    data-test="rule-payload-values"
+                  />
+                </div>
+              </details>
+            </div>
+
+            <label v-if="usesShopScope && hasCatalogShops" class="sl-field">
+              <span class="sl-field__label">{{ t("ux.rules.form.shopLabel") }}</span>
+              <ElSelect
+                v-model="ruleForm.shopValues"
+                multiple
+                filterable
+                allow-create
+                default-first-option
+                :reserve-keyword="false"
+                :placeholder="t('ux.rules.form.shopPlaceholder')"
+                style="width: 100%"
+                data-test="rule-payload-shops"
+              >
+                <ElOption
+                  v-for="shop in shopSelectOptions"
+                  :key="shop.value"
+                  :label="shop.label"
+                  :value="shop.value"
+                />
+              </ElSelect>
+              <span class="sl-field__hint">{{ t("ux.rules.form.shopManualAdd") }}</span>
+            </label>
+            <label v-else-if="usesShopScope" class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldValues") }}</span>
+              <ElInput
+                v-model="ruleForm.values"
+                :placeholder="t('ux.rules.form.shopEmptyOptions')"
+                data-test="rule-payload-values"
+              />
+              <span class="sl-field__hint">{{ t("ux.rules.form.shopEmptyOptions") }}</span>
+            </label>
+
+            <label v-if="ruleForm.scope === 'attr'" class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldAttrKey") }}</span>
+              <ElInput
+                v-model="ruleForm.attrKey"
+                :placeholder="t('rules.rulesets.fieldAttrKeyPlaceholder')"
+                data-test="rule-payload-attr-key"
+              />
+            </label>
+
+            <div
+              v-if="ruleForm.type === 'boost' || ruleForm.type === 'bury'"
               class="sl-form-grid sl-form-grid--two"
             >
               <label class="sl-field">
-                <span class="sl-field__label">{{ t("rules.rulesets.pinItemLabel") }}</span>
-                <ElInput
-                  v-model="row.item_id"
-                  placeholder="sku_1"
-                  :data-test="`rule-pin-row-${index}-item`"
-                />
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldMode") }}</span>
+                <select v-model="ruleForm.mode" class="sl-select" data-test="rule-payload-mode">
+                  <template v-if="ruleForm.type === 'boost'">
+                    <option value="multiply">{{ modeLabel("multiply") }}</option>
+                    <option value="add">{{ modeLabel("add") }}</option>
+                  </template>
+                  <template v-else>
+                    <option value="multiply">{{ modeLabel("multiply") }}</option>
+                    <option value="demote_to_bottom">{{ modeLabel("demote_to_bottom") }}</option>
+                  </template>
+                </select>
               </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("rules.rulesets.pinPositionLabel") }}</span>
-                <div class="sl-inline">
-                  <ElInput
-                    v-model="row.position"
-                    type="number"
-                    min="1"
-                    :data-test="`rule-pin-row-${index}-position`"
-                  />
-                  <ElButton
-                    size="small"
-                    link
-                    type="danger"
-                    :data-test="`rule-pin-remove-${index}`"
-                    @click="removePinRow(index)"
-                  >
-                    {{ t("rules.rulesets.pinRemove") }}
-                  </ElButton>
-                </div>
+              <label v-if="ruleForm.mode !== 'demote_to_bottom'" class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldWeight") }}</span>
+                <ElInput v-model="ruleForm.weight" data-test="rule-payload-weight" />
               </label>
             </div>
-          </div>
-        </template>
-        <template v-else>
-          <div class="sl-form-grid sl-form-grid--two">
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.fieldScope") }}</span>
-              <select v-model="ruleForm.scope" class="sl-select" data-test="rule-payload-scope">
-                <option v-for="scope in scopeOptions" :key="scope" :value="scope">
-                  {{ scopeLabel(scope) }}
-                </option>
-              </select>
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.fieldValues") }}</span>
-              <ElInput v-model="ruleForm.values" data-test="rule-payload-values" />
-            </label>
-          </div>
-          <label v-if="ruleForm.scope === 'attr'" class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.fieldAttrKey") }}</span>
-            <ElInput v-model="ruleForm.attrKey" data-test="rule-payload-attr-key" />
-          </label>
-          <div v-if="ruleForm.type === 'boost' || ruleForm.type === 'bury'" class="sl-form-grid sl-form-grid--two">
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.fieldMode") }}</span>
-              <select v-model="ruleForm.mode" class="sl-select" data-test="rule-payload-mode">
-                <template v-if="ruleForm.type === 'boost'">
-                  <option value="multiply">{{ modeLabel("multiply") }}</option>
-                  <option value="add">{{ modeLabel("add") }}</option>
-                </template>
-                <template v-else>
-                  <option value="multiply">{{ modeLabel("multiply") }}</option>
-                  <option value="demote_to_bottom">{{ modeLabel("demote_to_bottom") }}</option>
-                </template>
-              </select>
-            </label>
-            <label v-if="ruleForm.mode !== 'demote_to_bottom'" class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.fieldWeight") }}</span>
-              <ElInput v-model="ruleForm.weight" data-test="rule-payload-weight" />
-            </label>
-          </div>
-        </template>
-
+          </template>
         </FormSection>
 
         <FormSection
-          :title="t('uxStandards.rules.sections.advancedTitle')"
-          :description="t('uxStandards.rules.sections.advancedDesc')"
+          :title="t('ux.rules.form.advancedTitle')"
+          :description="t('ux.rules.form.advancedDesc')"
           step="3"
+          collapsible
           test-id="rule-form-section-advanced"
         >
           <div class="sl-form-grid sl-form-grid--two">
@@ -1221,6 +1913,11 @@ function rowClassName({ row }: { row: RuleItem }): string {
               />
             </label>
           </AdvancedJsonDisclosure>
+          <AdvancedJsonDisclosure
+            :title="t('ux.rules.form.rawJsonTitle')"
+            test-id="rule-payload-json-preview"
+            :value="rawPayloadPreview"
+          />
         </FormSection>
 
         <p v-if="ruleError" class="sl-form-error" role="alert" data-test="rule-form-error">
@@ -1352,6 +2049,100 @@ function rowClassName({ row }: { row: RuleItem }): string {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.rule-type-cell {
+  gap: 0;
+}
+
+.rule-preview-banner {
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rule-preview-banner__text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.rule-intent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rule-intent-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rule-intent-option strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.rule-intent-option:hover {
+  border-color: var(--accent-line);
+}
+
+.rule-intent-option.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.rule-trigger-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-muted);
+  font-size: 12px;
+}
+
+.rule-trigger-chip__remove {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.rule-trigger-chip__remove:hover {
+  color: var(--danger);
+}
+
+.rule-category-cascade {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+}
+
+.rule-inline-disclosure {
+  border-top-style: dashed;
+  padding-top: 8px;
+}
+
+@media (max-width: 560px) {
+  .rule-intent-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 :deep(.is-highlighted) {

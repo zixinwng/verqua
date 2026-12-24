@@ -91,6 +91,7 @@ export interface AppliedRuleInfo {
   ruleset_id?: string;
   ruleset_slug?: string;
   ruleset_version?: string;
+  payload?: Record<string, unknown>;
 }
 
 export interface SandboxPreviewInput {
@@ -254,6 +255,9 @@ export async function previewRuleset(
       ...(provenance?.ruleset_slug ? { ruleset_slug: provenance.ruleset_slug } : {}),
       ...(provenance?.ruleset_version
         ? { ruleset_version: provenance.ruleset_version }
+        : {}),
+      ...(rule?.payload && typeof rule.payload === "object"
+        ? { payload: rule.payload as Record<string, unknown> }
         : {}),
     };
   });

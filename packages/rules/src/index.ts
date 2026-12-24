@@ -17,6 +17,7 @@ export * from "./sandbox-diff.js";
 export * from "./sandbox-batch.js";
 export * from "./sandbox-release.js";
 export * from "./serp-diff.js";
+export * from "./scope-options.js";
 export * from "./delivery.js";
 export * from "./ai/suggest.js";
 export * from "./autopilot/store.js";

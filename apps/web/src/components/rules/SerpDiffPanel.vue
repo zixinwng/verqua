@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import type { SerpItemDiff, SerpQueryDiff, SerpRuleHit } from "../../api/types";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import { formatRulePayload } from "../../utils/ruleFormat";
 
 const props = withDefaults(
   defineProps<{
@@ -80,6 +81,13 @@ function ruleTypeLabel(type: string): string {
 }
 
 function ruleHitLabel(hit: SerpRuleHit): string {
+  if (hit.payload && typeof hit.payload === "object") {
+    const summary = formatRulePayload(
+      { type: hit.type, payload: hit.payload },
+      (key, params) => t(key, params ?? {}),
+    );
+    if (summary && summary !== "—") return summary;
+  }
   return `${ruleTypeLabel(hit.type)}${hit.match_pattern ? ` · ${hit.match_pattern}` : ""}`;
 }
 

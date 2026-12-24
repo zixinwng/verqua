@@ -134,6 +134,9 @@ export const defaultMockHandler = (url: string): MockRoute => {
       },
     };
   }
+  if (url.includes("/api/rules/scope-options")) {
+    return { body: { shops: [], categories: [] } };
+  }
   if (url.includes("/api/rules/eligible-options")) {
     return {
       body: {
