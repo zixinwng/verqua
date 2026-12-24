@@ -7,6 +7,7 @@ import {
 } from "@verqua/platform";
 import type { AuthActor } from "@verqua/platform";
 import { CasesError, isCasesError } from "./errors.js";
+import { parseDaysParam } from "./metrics.js";
 import { CasesService, type CasesRouteDeps } from "./service.js";
 import { importCasesFromEval } from "./import-eval.js";
 import { organizeCases } from "./organize.js";
@@ -237,29 +238,108 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
   app.get("/cases", async (c) => {
     const limitRaw = Number(c.req.query("limit"));
     const offsetRaw = Number(c.req.query("offset"));
+    const days = parseDaysParam(c.req.query("days"));
     const projectRaw = c.req.query("project_id")?.trim();
     const projectId = projectRaw
       ? await resolveCasesProjectId(deps.db, tenantIdOf(c), projectRaw)
       : undefined;
-    const page = await service.listCasesPage(tenantIdOf(c), {
-      ...(projectId ? { project_id: projectId } : {}),
-      ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
-      ...(c.req.query("cluster_id") ? { cluster_id: c.req.query("cluster_id")! } : {}),
-      ...(c.req.query("query_hash") ? { query_hash: c.req.query("query_hash")! } : {}),
-      ...(c.req.query("search")?.trim() ? { search: c.req.query("search")!.trim() } : {}),
-      ...(c.req.query("signal_type")?.trim()
-        ? { signal_type: c.req.query("signal_type")!.trim() }
-        : {}),
-      ...(c.req.query("severity")?.trim() ? { severity: c.req.query("severity")!.trim() } : {}),
-      ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
-      ...(Number.isFinite(offsetRaw) && offsetRaw >= 0 ? { offset: offsetRaw } : {}),
-    });
+    const page = await service.listCasesPage(
+      tenantIdOf(c),
+      {
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
+        ...(c.req.query("cluster_id") ? { cluster_id: c.req.query("cluster_id")! } : {}),
+        ...(c.req.query("query_hash") ? { query_hash: c.req.query("query_hash")! } : {}),
+        ...(c.req.query("search")?.trim() ? { search: c.req.query("search")!.trim() } : {}),
+        ...(c.req.query("signal_type")?.trim()
+          ? { signal_type: c.req.query("signal_type")!.trim() }
+          : {}),
+        ...(c.req.query("severity")?.trim() ? { severity: c.req.query("severity")!.trim() } : {}),
+        ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
+        ...(Number.isFinite(offsetRaw) && offsetRaw >= 0 ? { offset: offsetRaw } : {}),
+        days,
+      },
+      {
+        ...(deps.metricsReader ? { metricsReader: deps.metricsReader } : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      },
+    );
     return c.json(page);
   });
 
+  app.post("/cases/:id/discover-similar", ingestScope, async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const bodyRecord =
+      body && typeof body === "object" && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    const envRaw = bodyRecord.env;
+    if (envRaw !== undefined && envRaw !== null && envRaw !== "primary" && envRaw !== "staging") {
+      throw new CasesError(422, "invalid_params", "env must be primary or staging");
+    }
+    const result = await service.discoverSimilarBadcases(
+      tenantIdOf(c),
+      {
+        caseId: c.req.param("id"),
+        ...(envRaw === "primary" || envRaw === "staging" ? { env: envRaw } : {}),
+        ...(typeof bodyRecord.limit === "number" ? { limit: bodyRecord.limit } : {}),
+        ...(typeof bodyRecord.days === "number" ? { days: bodyRecord.days } : {}),
+      },
+      {
+        ...(deps.autoDiagnosis ? { diagnoser: deps.autoDiagnosis } : {}),
+        ...(deps.metricsReader ? { metricsReader: deps.metricsReader } : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      },
+    );
+    return c.json(result);
+  });
+
   app.get("/cases/:id", async (c) => {
-    const item = await service.getCase(tenantIdOf(c), c.req.param("id"));
+    const days = parseDaysParam(c.req.query("days"));
+    const item = await service.getCase(tenantIdOf(c), c.req.param("id"), {
+      days,
+      ...(deps.metricsReader ? { metricsReader: deps.metricsReader } : {}),
+      ...(deps.now ? { now: deps.now() } : {}),
+    });
     return c.json(item);
+  });
+
+  app.post("/clusters/:id/discover-similar", ingestScope, async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const bodyRecord =
+      body && typeof body === "object" && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    const envRaw = bodyRecord.env;
+    if (envRaw !== undefined && envRaw !== null && envRaw !== "primary" && envRaw !== "staging") {
+      throw new CasesError(422, "invalid_params", "env must be primary or staging");
+    }
+    const result = await service.discoverSimilarBadcases(
+      tenantIdOf(c),
+      {
+        clusterId: c.req.param("id"),
+        ...(envRaw === "primary" || envRaw === "staging" ? { env: envRaw } : {}),
+        ...(typeof bodyRecord.limit === "number" ? { limit: bodyRecord.limit } : {}),
+        ...(typeof bodyRecord.days === "number" ? { days: bodyRecord.days } : {}),
+      },
+      {
+        ...(deps.autoDiagnosis ? { diagnoser: deps.autoDiagnosis } : {}),
+        ...(deps.metricsReader ? { metricsReader: deps.metricsReader } : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      },
+    );
+    return c.json(result);
+  });
+
+  app.post("/clusters/:id/expanded-badcases", ingestScope, async (c) => {
+    const body = await readJson(c);
+    const result = await service.createExpandedBadcases(
+      tenantIdOf(c),
+      String(c.req.param("id") ?? ""),
+      body,
+      actorOf(c.get("auth")),
+    );
+    return c.json(result, 201);
   });
 
   app.get("/clusters", async (c) => {
@@ -268,6 +348,7 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
       c.req.query("attention") === "true";
     const limitRaw = Number(c.req.query("limit"));
     const offsetRaw = Number(c.req.query("offset"));
+    const days = parseDaysParam(c.req.query("days"));
     const projectRaw = c.req.query("project_id")?.trim();
     const projectId = projectRaw
       ? await resolveCasesProjectId(deps.db, tenantIdOf(c), projectRaw)
@@ -276,22 +357,30 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
       const value = c.req.query(name)?.trim();
       return value ? value : undefined;
     };
-    const page = await service.listClustersPage(tenantIdOf(c), {
-      ...(projectId ? { project_id: projectId } : {}),
-      ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
-      ...(attention ? { attention: true } : {}),
-      ...(q("queue") ? { queue: q("queue")! } : {}),
-      ...(q("sort") ? { sort: q("sort")! } : {}),
-      ...(q("search") ? { search: q("search")! } : {}),
-      ...(q("signal") ? { signal: q("signal")! } : {}),
-      ...(q("signal_bucket") ? { signal_bucket: q("signal_bucket")! } : {}),
-      ...(q("signal_type") ? { signal_type: q("signal_type")! } : {}),
-      ...(q("root_cause") ? { root_cause: q("root_cause")! } : {}),
-      ...(q("root_cause_category") ? { root_cause_category: q("root_cause_category")! } : {}),
-      ...(q("severity") ? { severity: q("severity")! } : {}),
-      ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
-      ...(Number.isFinite(offsetRaw) && offsetRaw >= 0 ? { offset: offsetRaw } : {}),
-    });
+    const page = await service.listClustersPage(
+      tenantIdOf(c),
+      {
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
+        ...(attention ? { attention: true } : {}),
+        ...(q("queue") ? { queue: q("queue")! } : {}),
+        ...(q("sort") ? { sort: q("sort")! } : {}),
+        ...(q("search") ? { search: q("search")! } : {}),
+        ...(q("signal") ? { signal: q("signal")! } : {}),
+        ...(q("signal_bucket") ? { signal_bucket: q("signal_bucket")! } : {}),
+        ...(q("signal_type") ? { signal_type: q("signal_type")! } : {}),
+        ...(q("root_cause") ? { root_cause: q("root_cause")! } : {}),
+        ...(q("root_cause_category") ? { root_cause_category: q("root_cause_category")! } : {}),
+        ...(q("severity") ? { severity: q("severity")! } : {}),
+        ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
+        ...(Number.isFinite(offsetRaw) && offsetRaw >= 0 ? { offset: offsetRaw } : {}),
+        days,
+      },
+      {
+        ...(deps.metricsReader ? { metricsReader: deps.metricsReader } : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      },
+    );
     return c.json(page);
   });
 
@@ -544,7 +633,12 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
   });
 
   app.get("/clusters/:id", async (c) => {
-    const cluster = await service.getCluster(tenantIdOf(c), c.req.param("id"));
+    const days = parseDaysParam(c.req.query("days"));
+    const cluster = await service.getCluster(tenantIdOf(c), c.req.param("id"), {
+      days,
+      ...(deps.metricsReader ? { metricsReader: deps.metricsReader } : {}),
+      ...(deps.now ? { now: deps.now() } : {}),
+    });
     return c.json(cluster);
   });
 

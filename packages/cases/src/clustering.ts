@@ -1,5 +1,12 @@
 import { randomId } from "@verqua/platform";
+import type { MetricsReader } from "@verqua/shared";
 import { normalizeQuery, sha256Hex } from "@verqua/shared";
+import {
+  computeClusterInsights,
+  emptyClusterExtras,
+  type ClusterInsightExtras,
+} from "./cluster-insights.js";
+import { parseDaysParam, type MetricsWindow } from "./metrics.js";
 import {
   CASE_SEVERITIES,
   CLUSTER_ROOT_CAUSE_CATEGORIES,
@@ -64,6 +71,12 @@ export interface ClusterListFilters {
   root_cause?: string;
   root_cause_category?: string;
   severity?: string;
+  days?: number;
+}
+
+export interface ClusterQueryOptions {
+  metricsReader?: MetricsReader | undefined;
+  now?: Date | undefined;
 }
 
 export interface ClusterQueueCounts {
@@ -80,6 +93,26 @@ export interface ClusterPageResult {
   limit: number;
   offset: number;
   queue_counts: ClusterQueueCounts;
+  pending_unclustered_badcases: number;
+  window: MetricsWindow;
+}
+
+function clusterExtrasForDto(
+  extras: ClusterInsightExtras | undefined,
+  window: MetricsWindow,
+): Partial<ClusterDto> {
+  if (!extras) return { metrics_window: window };
+  return {
+    stored_affected_pv: extras.stored_affected_pv,
+    pv: extras.pv,
+    pv_source: extras.pv_source,
+    metrics: extras.metrics,
+    offline_metrics: extras.offline_metrics,
+    stage: extras.stage,
+    provenance: extras.provenance,
+    attribution_meta: extras.attribution_meta,
+    metrics_window: window,
+  };
 }
 
 const ALL_QUEUES: readonly ClusterQueue[] = [
@@ -451,11 +484,32 @@ async function countClusters(
   return Number(row?.total ?? 0);
 }
 
+async function countPendingUnclustered(
+  runtime: CasesRuntime,
+  tenantId: string,
+  projectId: string | undefined,
+): Promise<number> {
+  const clauses = ["tenant_id = ?", "status <> 'closed'", "(cluster_id IS NULL OR cluster_id = '')"];
+  const params: unknown[] = [tenantId];
+  if (projectId) {
+    clauses.push("project_id = ?");
+    params.push(projectId);
+  }
+  const row = await runtime.db.get<{ total: number | string }>(
+    `SELECT COUNT(*) AS total FROM case_items WHERE ${clauses.join(" AND ")}`,
+    params,
+  );
+  return Number(row?.total ?? 0);
+}
+
 export async function listClustersPage(
   runtime: CasesRuntime,
   tenantId: string,
   filters: ClusterListFilters = {},
+  options: ClusterQueryOptions = {},
 ): Promise<ClusterPageResult> {
+  const days = parseDaysParam(filters.days);
+  const now = options.now ?? (runtime.now ? runtime.now() : new Date());
   const context = await buildClusterFilterContext(runtime, tenantId, filters);
   const queueRaw = typeof filters.queue === "string" ? filters.queue.trim() : "";
   const queue: ClusterQueue = (ALL_QUEUES as readonly string[]).includes(queueRaw)
@@ -471,11 +525,29 @@ export async function listClustersPage(
     handoff_sent: await countClusters(runtime, tenantId, context, "handoff_sent"),
     to_verify: await countClusters(runtime, tenantId, context, "to_verify"),
   };
+  const pending_unclustered_badcases = await countPendingUnclustered(
+    runtime,
+    tenantId,
+    filters.project_id,
+  );
 
   const params = [...context.baseParams];
   const queueClauses = await clausesForQueue(runtime, tenantId, context, queue, params);
   if (queueClauses === null) {
-    return { items: [], total: 0, limit, offset, queue_counts };
+    const empty = await computeClusterInsights(runtime, tenantId, [], {
+      ...(options.metricsReader ? { metricsReader: options.metricsReader } : {}),
+      days,
+      now,
+    });
+    return {
+      items: [],
+      total: 0,
+      limit,
+      offset,
+      queue_counts,
+      pending_unclustered_badcases,
+      window: empty.window,
+    };
   }
   const clauses = [...context.baseClauses, ...queueClauses];
   const where = clauses.join(" AND ");
@@ -483,30 +555,71 @@ export async function listClustersPage(
     `SELECT COUNT(*) AS total FROM case_clusters c WHERE ${where}`,
     params,
   );
-  const order =
-    filters.sort === "updated_at_desc"
-      ? "c.updated_at DESC, c.id ASC"
-      : filters.sort === "affected_pv_asc"
-        ? "c.affected_pv ASC, c.id ASC"
-        : "c.affected_pv DESC, c.id ASC";
-  const rows = await runtime.db.all<CaseClusterRow>(
-    `SELECT c.* FROM case_clusters c
-     WHERE ${where}
-     ORDER BY ${order}
-     LIMIT ? OFFSET ?`,
-    [...params, limit, offset],
-  );
+  const sort = filters.sort === "updated_at_desc" || filters.sort === "affected_pv_asc"
+    ? filters.sort
+    : "affected_pv_desc";
+  const useLiveSort = sort === "affected_pv_desc" || sort === "affected_pv_asc";
+  const rows = useLiveSort
+    ? await runtime.db.all<CaseClusterRow>(
+        `SELECT c.* FROM case_clusters c
+         WHERE ${where}
+         ORDER BY c.affected_pv DESC, c.case_count DESC, c.id ASC
+         LIMIT 2000`,
+        params,
+      )
+    : await runtime.db.all<CaseClusterRow>(
+        `SELECT c.* FROM case_clusters c
+         WHERE ${where}
+         ORDER BY c.updated_at DESC, c.id ASC
+         LIMIT ? OFFSET ?`,
+        [...params, limit, offset],
+      );
+
+  const insights = await computeClusterInsights(runtime, tenantId, rows, {
+    ...(options.metricsReader ? { metricsReader: options.metricsReader } : {}),
+    days,
+    now,
+  });
+
+  let pageRows: CaseClusterRow[];
+  if (useLiveSort) {
+    const pvOf = (row: CaseClusterRow): number =>
+      insights.extras.get(row.id)?.pv ?? Number(row.affected_pv ?? 0);
+    const caseCountOf = (row: CaseClusterRow): number =>
+      insights.extras.get(row.id)?.resolved_case_count ?? Number(row.case_count ?? 0);
+    const sorted = [...rows].sort((left, right) => {
+      const pvDiff = pvOf(left) - pvOf(right);
+      if (pvDiff !== 0) return sort === "affected_pv_asc" ? pvDiff : -pvDiff;
+      if (sort === "affected_pv_desc") {
+        const countDiff = caseCountOf(right) - caseCountOf(left);
+        if (countDiff !== 0) return countDiff;
+      }
+      return left.id.localeCompare(right.id);
+    });
+    pageRows = sorted.slice(offset, offset + limit);
+  } else {
+    pageRows = rows;
+  }
+
   const representatives = await representativesFor(
     runtime,
     tenantId,
-    rows.map((row) => row.id),
+    pageRows.map((row) => row.id),
   );
   return {
-    items: rows.map((row) => serializeCluster(row, representatives.get(row.id) ?? [])),
+    items: pageRows.map((row) =>
+      serializeCluster(
+        row,
+        representatives.get(row.id) ?? [],
+        clusterExtrasForDto(insights.extras.get(row.id), insights.window),
+      ),
+    ),
     total: Number(totalRow?.total ?? 0),
     limit,
     offset,
     queue_counts,
+    pending_unclustered_badcases,
+    window: insights.window,
   };
 }
 
@@ -514,8 +627,9 @@ export async function listClusters(
   runtime: CasesRuntime,
   tenantId: string,
   filters: ClusterListFilters = {},
+  options: ClusterQueryOptions = {},
 ): Promise<ClusterDto[]> {
-  const page = await listClustersPage(runtime, tenantId, filters);
+  const page = await listClustersPage(runtime, tenantId, filters, options);
   return page.items;
 }
 
@@ -538,8 +652,11 @@ export async function getCluster(
   runtime: CasesRuntime,
   tenantId: string,
   clusterId: string,
+  options: ClusterQueryOptions & { days?: number | undefined } = {},
 ): Promise<ClusterDetailDto> {
   const row = await getClusterRow(runtime, tenantId, clusterId);
+  const days = parseDaysParam(options.days);
+  const now = options.now ?? (runtime.now ? runtime.now() : new Date());
   const representatives = await representativesFor(runtime, tenantId, [clusterId]);
   const attributionRows = await runtime.db.all<CaseAttributionRow>(
     `SELECT * FROM case_attributions
@@ -547,8 +664,18 @@ export async function getCluster(
      ORDER BY created_at DESC, id DESC LIMIT 20`,
     [tenantId, clusterId],
   );
+  const insights = await computeClusterInsights(runtime, tenantId, [row], {
+    ...(options.metricsReader ? { metricsReader: options.metricsReader } : {}),
+    days,
+    now,
+  });
+  const extras = insights.extras.get(clusterId) ?? emptyClusterExtras(row);
   return {
-    ...serializeCluster(row, representatives.get(clusterId) ?? []),
+    ...serializeCluster(
+      row,
+      representatives.get(clusterId) ?? [],
+      clusterExtrasForDto(extras, insights.window),
+    ),
     attributions: attributionRows.map(serializeAttribution),
   };
 }

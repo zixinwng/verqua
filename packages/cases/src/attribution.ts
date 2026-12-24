@@ -160,10 +160,18 @@ export async function attributeCluster(
 
   const now = runtimeNow(runtime);
   const attributionId = randomId("att");
+  const attributionModel = fallback
+    ? "heuristic-rules"
+    : runtime.llmClient?.model ?? null;
+  const attributionProvider = fallback
+    ? "heuristic"
+    : runtime.llmClient?.provider ?? "llm";
   const evidence = {
     case_ids: caseIds,
     queries,
     fallback,
+    attribution_model: attributionModel,
+    attribution_provider: attributionProvider,
     ...(llmError ? { llm_error: llmError } : {}),
     ...(result.evidence_refs.length > 0 ? { evidence_refs: result.evidence_refs } : {}),
   };
@@ -217,6 +225,8 @@ export async function attributeCluster(
       category: result.root_cause_category,
       confidence: result.confidence,
       fallback,
+      attribution_model: attributionModel,
+      attribution_provider: attributionProvider,
     },
     createdAt: now,
   });

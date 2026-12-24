@@ -15,19 +15,39 @@ import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   casesApi,
-  type CaseCluster,
-  type ClusterListPage,
   type MergeSuggestionCard,
   type MergeSuggestionPage,
 } from "../../api/client";
+import { uxCasesApi, type UxCaseCluster, type UxClusterListPage } from "../../api/ux/cases";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
+import { useTimeWindow } from "../../composables/useTimeWindow";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
+import TimeWindowBadge from "../../ui-kit/TimeWindowBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import {
+  clusterStatusLabel,
+  clusterStatusTone,
+  formatPercent,
+  formatPv,
+  formatScore,
+  linkKindLabel,
+  pvSourceLabel,
+  resolvedWindowLabel,
+  rootCauseLabel,
+  severityLabel,
+  severityTone,
+  signalLabel,
+  stageLabel,
+  stageTone,
+  trackLabel,
+} from "../../utils/casesUx";
 import { formatTime } from "../../utils/format";
+import { normalizeTimeWindowDays } from "../../utils/timeWindow";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -53,6 +73,18 @@ const SIGNALS = [
 const ROOT_CAUSES = ["tokenization", "synonym", "recall", "ranking", "data", "frontend", "other"] as const;
 const SORTS = ["affected_pv_desc", "updated_at_desc", "affected_pv_asc"] as const;
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
+const WINDOW_PRESETS = [7, 14, 30, 90] as const;
+
+const {
+  days,
+  presets: windowPresets,
+  setDays,
+  presetLabel,
+  windowLabel,
+} = useTimeWindow({
+  initial: normalizeTimeWindowDays(route.query.days, WINDOW_PRESETS),
+  presets: WINDOW_PRESETS,
+});
 
 const pageSize = 10;
 const filters = reactive({
@@ -65,13 +97,14 @@ const filters = reactive({
   sort: "affected_pv_desc",
 });
 const page = ref(1);
-const selectedRows = ref<CaseCluster[]>([]);
+const selectedRows = ref<UxCaseCluster[]>([]);
 const merging = ref(false);
 const mergeVisible = ref(false);
 const mergeTargetId = ref("");
+const organizing = ref(false);
 const tableRef = ref<{ clearSelection: () => void } | null>(null);
 
-const emptyPage: ClusterListPage = {
+const emptyPage: UxClusterListPage = {
   items: [],
   total: 0,
   limit: pageSize,
@@ -83,11 +116,12 @@ const emptyPage: ClusterListPage = {
     handoff_sent: 0,
     to_verify: 0,
   },
+  pending_unclustered_badcases: 0,
 };
 
 const state = useAsyncData(
   () =>
-    casesApi.listClustersPage({
+    uxCasesApi.listClusters({
       ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
       ...(filters.queue && filters.queue !== "all" ? { queue: filters.queue } : {}),
       ...(filters.status ? { status: filters.status } : {}),
@@ -96,6 +130,7 @@ const state = useAsyncData(
       ...(filters.severity ? { severity: filters.severity } : {}),
       ...(filters.search.trim() ? { search: filters.search.trim() } : {}),
       sort: filters.sort,
+      days: days.value,
       limit: pageSize,
       offset: (page.value - 1) * pageSize,
     }),
@@ -113,10 +148,14 @@ const suggestionsState = useAsyncData(
 );
 const refreshingSuggestions = ref(false);
 
-const rows = computed<CaseCluster[]>(() => state.data.value.items ?? []);
+const rows = computed<UxCaseCluster[]>(() => state.data.value.items ?? []);
 const total = computed(() => state.data.value.total ?? 0);
 const queueCounts = computed(() => state.data.value.queue_counts ?? emptyPage.queue_counts);
 const suggestions = computed(() => suggestionsState.data.value.items ?? []);
+const pendingUnclustered = computed(() => state.data.value.pending_unclustered_badcases ?? 0);
+const activeWindowLabel = computed(() =>
+  resolvedWindowLabel(t, state.data.value.window, days.value),
+);
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -151,14 +190,26 @@ watch(
   },
 );
 
+watch(days, () => {
+  page.value = 1;
+  selectedRows.value = [];
+  tableRef.value?.clearSelection();
+  void state.run();
+});
+
 const selectedIds = computed(() => selectedRows.value.map((row) => row.cluster_id));
 
-function formatPv(value: unknown): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  return new Intl.NumberFormat("en-US").format(Math.round(value));
+function pvSource(row: UxCaseCluster): "live" | "stored" {
+  return row.pv_source === "live" ? "live" : "stored";
 }
 
-function repQueriesSummary(row: CaseCluster): string {
+function displayPv(row: UxCaseCluster): number {
+  return typeof row.pv === "number" && Number.isFinite(row.pv)
+    ? row.pv
+    : Number(row.affected_pv ?? 0);
+}
+
+function repQueriesSummary(row: UxCaseCluster): string {
   const queries = (row.representative_queries ?? [])
     .map((item) => item.query)
     .slice(0, 3)
@@ -167,39 +218,32 @@ function repQueriesSummary(row: CaseCluster): string {
 }
 
 function statusLabel(status: unknown): string {
-  if (typeof status !== "string" || !status) return "—";
-  const key = `cases.clusters.status.${status}`;
-  const translated = t(key);
-  return translated === key ? status : translated;
+  return clusterStatusLabel(t, status);
 }
 
 function statusTone(status: unknown): StatusTone {
-  if (status === "open") return "warning";
-  if (status === "attributed") return "accent";
-  if (status === "fixing") return "info";
-  if (status === "verified") return "success";
-  return "neutral";
+  return clusterStatusTone(status);
 }
 
-function rootCauseLabel(category: unknown): string {
-  if (typeof category !== "string" || !category) return "—";
-  const key = `cases.clusters.rootCause.${category}`;
-  const translated = t(key);
-  return translated === key ? category : translated;
+function rootCause(category: unknown): string {
+  return rootCauseLabel(t, category);
 }
 
-function signalLabel(bucket: unknown): string {
-  if (typeof bucket !== "string" || !bucket) return "—";
-  const key = `cases.clusters.signalBuckets.${bucket}`;
-  const translated = t(key);
-  return translated === key ? bucket : translated;
+function signal(bucket: unknown): string {
+  return signalLabel(t, bucket);
 }
 
-function severityLabel(value: unknown): string {
-  if (typeof value !== "string" || !value) return "—";
-  const key = `cases.governance.severity.${value}`;
-  const translated = t(key);
-  return translated === key ? value : translated;
+function severity(value: unknown): string {
+  return severityLabel(t, value);
+}
+
+function stageText(row: UxCaseCluster): string {
+  if (row.stage?.key) return stageLabel(t, row.stage);
+  return clusterStatusLabel(t, row.status);
+}
+
+function stageLinks(row: UxCaseCluster) {
+  return row.stage?.links ?? [];
 }
 
 function confidenceText(value: unknown): string {
@@ -207,7 +251,7 @@ function confidenceText(value: unknown): string {
   return `${Math.round(value)}%`;
 }
 
-function onSelectionChange(rowsSelected: CaseCluster[]) {
+function onSelectionChange(rowsSelected: UxCaseCluster[]) {
   selectedRows.value = rowsSelected;
 }
 
@@ -237,6 +281,24 @@ function applySearch() {
 function onPageChange(next: number) {
   page.value = next;
   void state.run();
+}
+
+async function organizePending() {
+  organizing.value = true;
+  try {
+    const result = await casesApi.organizeClusters({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      use_ai: true,
+    });
+    ElMessage.success(
+      t("ux.cases.clusters.pendingOrganizeDone", { clusters: result.clusters?.length ?? 0 }),
+    );
+    await Promise.all([state.run(), suggestionsState.run()]);
+  } catch {
+    ElMessage.error(t("ux.cases.clusters.pendingOrganizeFailed"));
+  } finally {
+    organizing.value = false;
+  }
 }
 
 function mergeSuggestionQueries(card: MergeSuggestionCard, side: "a" | "b"): string {
@@ -323,9 +385,7 @@ function openMergeDialog() {
     ElMessage.warning(t("cases.clusters.selectAtLeastTwo"));
     return;
   }
-  const sorted = [...selectedRows.value].sort(
-    (a, b) => Number(b.affected_pv ?? 0) - Number(a.affected_pv ?? 0),
-  );
+  const sorted = [...selectedRows.value].sort((a, b) => displayPv(b) - displayPv(a));
   mergeTargetId.value = sorted[0]?.cluster_id ?? selectedRows.value[0]!.cluster_id;
   mergeVisible.value = true;
 }
@@ -352,7 +412,7 @@ async function confirmMerge() {
   }
 }
 
-function openDetail(row: CaseCluster, _column?: unknown, event?: MouseEvent) {
+function openDetail(row: UxCaseCluster, _column?: unknown, event?: MouseEvent) {
   const target = event?.target as HTMLElement | null;
   if (target?.closest("input,button,a,.el-checkbox")) return;
   if (row?.cluster_id) void router.push(`/cases/clusters/${row.cluster_id}`);
@@ -371,29 +431,67 @@ onMounted(() => {
       :subtitle="t('cases.clusters.subtitle')"
     >
       <template #actions>
-        <ElButton
-          v-if="filters.queue === 'merge_suggestion'"
-          :loading="refreshingSuggestions"
-          data-test="merge-suggestions-refresh"
-          @click="refreshSuggestions"
-        >
-          {{
-            refreshingSuggestions
-              ? t("cases.governance.merge.refreshing")
-              : t("cases.governance.merge.refresh")
-          }}
-        </ElButton>
-        <ElButton
-          type="primary"
-          :loading="merging"
-          :disabled="selectedIds.length < 2"
-          data-test="cluster-merge-selected"
-          @click="openMergeDialog"
-        >
-          {{ merging ? t("cases.clusters.merging") : t("cases.clusters.mergeSelected") }}
-        </ElButton>
+        <div class="clusters-actions sl-inline sl-wrap" style="align-items: center; gap: 8px">
+          <TimeRangeFilter
+            :model-value="days"
+            :presets="windowPresets"
+            :format-preset="presetLabel"
+            :format-window="windowLabel"
+            :aria-label="t('ux.cases.clusters.windowAria')"
+            size="sm"
+            test-id="cases-clusters-window"
+            @update:model-value="setDays"
+          />
+          <ElButton
+            type="primary"
+            :loading="organizing"
+            data-test="clusters-organize-pending"
+            @click="organizePending"
+          >
+            {{
+              organizing
+                ? t("ux.cases.clusters.pendingOrganizing")
+                : t("ux.cases.clusters.pendingOrganize", { count: pendingUnclustered })
+            }}
+          </ElButton>
+          <ElButton
+            v-if="filters.queue === 'merge_suggestion'"
+            :loading="refreshingSuggestions"
+            data-test="merge-suggestions-refresh"
+            @click="refreshSuggestions"
+          >
+            {{
+              refreshingSuggestions
+                ? t("cases.governance.merge.refreshing")
+                : t("cases.governance.merge.refresh")
+            }}
+          </ElButton>
+          <ElButton
+            :loading="merging"
+            :disabled="selectedIds.length < 2"
+            data-test="cluster-merge-selected"
+            @click="openMergeDialog"
+          >
+            {{ merging ? t("cases.clusters.merging") : t("cases.clusters.mergeSelected") }}
+          </ElButton>
+        </div>
       </template>
     </PageHeader>
+
+    <div class="sl-inline sl-wrap clusters-meta" data-test="clusters-window-meta">
+      <TimeWindowBadge
+        :label="activeWindowLabel"
+        test-id="clusters-active-window"
+      />
+      <span class="sl-field__hint">{{ t("ux.cases.clusters.windowMeta", { window: activeWindowLabel }) }}</span>
+      <RouterLink
+        class="sl-link"
+        to="/cases/items"
+        data-test="clusters-pending-items-link"
+      >
+        {{ t("ux.cases.clusters.pendingViewItems") }}
+      </RouterLink>
+    </div>
 
     <ElTabs v-model="filters.queue" data-test="cluster-queue-tabs" @tab-change="onQueueChange">
       <ElTabPane
@@ -452,8 +550,8 @@ onMounted(() => {
           @change="onFilterChange"
         >
           <option value="">{{ t("cases.clusters.allSignals") }}</option>
-          <option v-for="signal in SIGNALS" :key="signal" :value="signal">
-            {{ signalLabel(signal) }}
+          <option v-for="sig in SIGNALS" :key="sig" :value="sig">
+            {{ signal(sig) }}
           </option>
         </select>
       </label>
@@ -467,7 +565,7 @@ onMounted(() => {
         >
           <option value="">{{ t("cases.clusters.allRootCauses") }}</option>
           <option v-for="rc in ROOT_CAUSES" :key="rc" :value="rc">
-            {{ rootCauseLabel(rc) }}
+            {{ rootCause(rc) }}
           </option>
         </select>
       </label>
@@ -480,8 +578,8 @@ onMounted(() => {
           @change="onFilterChange"
         >
           <option value="">{{ t("cases.governance.allSeverities") }}</option>
-          <option v-for="severity in SEVERITIES" :key="severity" :value="severity">
-            {{ severityLabel(severity) }}
+          <option v-for="sev in SEVERITIES" :key="sev" :value="sev">
+            {{ severity(sev) }}
           </option>
         </select>
       </label>
@@ -591,75 +689,180 @@ onMounted(() => {
       </section>
 
       <template v-else>
-        <ElTable
-          ref="tableRef"
-          :data="rows"
-          v-loading="state.loading.value"
-          row-key="cluster_id"
-          :empty-text="t('common.empty')"
-          data-test="cases-clusters-table"
-          style="width: 100%"
-          @selection-change="onSelectionChange"
-          @row-click="openDetail"
-        >
-          <ElTableColumn type="selection" width="48" />
-          <ElTableColumn :label="t('cases.clusters.colId')" min-width="240">
-            <template #default="{ row }">
-              <div class="sl-stack" style="gap: 3px">
+        <div class="cases-table-scroll">
+          <ElTable
+            ref="tableRef"
+            :data="rows"
+            v-loading="state.loading.value"
+            row-key="cluster_id"
+            :empty-text="t('common.empty')"
+            data-test="cases-clusters-table"
+            style="width: 100%"
+            @selection-change="onSelectionChange"
+            @row-click="openDetail"
+          >
+            <ElTableColumn type="selection" width="48" />
+            <ElTableColumn :label="t('ux.cases.clusters.colId')" min-width="230">
+              <template #default="{ row }">
+                <div class="sl-stack" style="gap: 3px">
+                  <RouterLink
+                    class="sl-link"
+                    :to="`/cases/clusters/${row.cluster_id}`"
+                    :data-test="`cluster-detail-link-${row.cluster_id}`"
+                    @click.stop
+                  >
+                    <strong>{{ row.title }}</strong>
+                  </RouterLink>
+                  <span v-if="repQueriesSummary(row as UxCaseCluster)" class="sl-field__hint">
+                    {{ repQueriesSummary(row as UxCaseCluster) }}
+                  </span>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colSignal')" width="104">
+              <template #default="{ row }">{{ signal(row.signal_bucket) }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colRootCause')" width="104">
+              <template #default="{ row }">{{ rootCause(row.root_cause_category) }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colSeverity')" width="96">
+              <template #default="{ row }">
+                <StatusBadge :label="severity(row.severity)" :tone="severityTone(row.severity)" />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn
+              :label="t('ux.cases.clusters.colPv', { window: activeWindowLabel })"
+              min-width="160"
+            >
+              <template #default="{ row }">
+                <div class="sl-stack" style="gap: 2px">
+                  <div class="sl-inline" style="gap: 6px; align-items: center">
+                    <strong>{{ formatPv(displayPv(row as UxCaseCluster)) }}</strong>
+                    <span
+                      class="sl-window-badge"
+                      :class="{ 'sl-window-badge--snapshot': pvSource(row as UxCaseCluster) === 'stored' }"
+                      :data-test="`cluster-pv-source-${row.cluster_id}`"
+                    >
+                      {{ pvSourceLabel(t, pvSource(row as UxCaseCluster)) }}
+                    </span>
+                  </div>
+                  <span v-if="pvSource(row as UxCaseCluster) === 'stored'" class="sl-field__hint">
+                    {{ t("ux.cases.clusters.pvFallbackHint") }}
+                  </span>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colOnline')" min-width="150">
+              <template #default="{ row }">
+                <div
+                  v-if="row.metrics?.known"
+                  class="sl-stack"
+                  style="gap: 2px"
+                  :data-test="`cluster-online-metrics-${row.cluster_id}`"
+                >
+                  <span class="sl-field__hint">
+                    {{ t("ux.cases.clusters.onlineCtr", { value: formatPercent(row.metrics.ctr) }) }}
+                    · {{ t("ux.cases.clusters.onlineCvr", { value: formatPercent(row.metrics.cvr) }) }}
+                  </span>
+                  <span class="sl-field__hint">
+                    {{ t("ux.cases.clusters.onlineZero", { value: formatPercent(row.metrics.zero_result_rate) }) }}
+                  </span>
+                </div>
+                <span
+                  v-else
+                  class="sl-field__hint"
+                  :data-test="`cluster-online-metrics-${row.cluster_id}`"
+                >
+                  {{ t("ux.cases.clusters.onlineUnknown") }}
+                </span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colOffline')" min-width="140">
+              <template #default="{ row }">
+                <div
+                  v-if="row.offline_metrics?.known"
+                  class="sl-stack"
+                  style="gap: 2px"
+                  :data-test="`cluster-offline-metrics-${row.cluster_id}`"
+                >
+                  <span class="sl-field__hint">
+                    {{ t("ux.cases.clusters.offlineNdcg", { value: formatScore(row.offline_metrics.avg_ndcg) }) }}
+                  </span>
+                  <span class="sl-field__hint">
+                    {{ t("ux.cases.clusters.offlineLow", { value: formatPercent(row.offline_metrics.low_score_rate) }) }}
+                  </span>
+                </div>
+                <span
+                  v-else
+                  class="sl-field__hint"
+                  :data-test="`cluster-offline-metrics-${row.cluster_id}`"
+                >
+                  {{ t("ux.cases.clusters.offlineUnknown") }}
+                </span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colCases')" width="96">
+              <template #default="{ row }">{{ row.case_count }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colConfidence')" width="92">
+              <template #default="{ row }">{{ confidenceText(row.confidence) }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colStatus')" width="100">
+              <template #default="{ row }">
+                <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colStage')" min-width="230">
+              <template #default="{ row }">
+                <div class="sl-stack cluster-stage-cell" :data-test="`cluster-stage-${row.cluster_id}`">
+                  <div class="sl-inline sl-wrap" style="gap: 4px; align-items: center">
+                    <StatusBadge
+                      :label="stageText(row as UxCaseCluster)"
+                      :tone="row.stage?.key ? stageTone(row.stage) : 'neutral'"
+                    />
+                    <span v-if="row.stage?.track" class="sl-field__hint">
+                      {{ trackLabel(t, row.stage.track) }}
+                    </span>
+                  </div>
+                  <div v-if="stageLinks(row as UxCaseCluster).length > 0" class="sl-inline sl-wrap" style="gap: 4px">
+                    <RouterLink
+                      v-for="(link, index) in stageLinks(row as UxCaseCluster)"
+                      :key="`${link.kind}-${link.target_id}-${index}`"
+                      class="sl-link cluster-stage-link"
+                      :to="link.to"
+                      :data-test="`cluster-stage-link-${row.cluster_id}-${link.kind}`"
+                      :title="link.label ?? link.target_id"
+                      @click.stop
+                    >
+                      {{ linkKindLabel(t, link.kind) }}
+                    </RouterLink>
+                  </div>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colUpdatedAt')" width="166">
+              <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.clusters.colActions')" width="104">
+              <template #default="{ row }">
                 <RouterLink
-                  class="sl-link"
+                  class="sl-button sl-button--secondary sl-button--sm"
                   :to="`/cases/clusters/${row.cluster_id}`"
-                  :data-test="`cluster-detail-link-${row.cluster_id}`"
+                  :data-test="`cluster-view-${row.cluster_id}`"
                   @click.stop
                 >
-                  <strong>{{ row.title }}</strong>
+                  {{ t("ux.cases.clusters.viewDetail") }}
                 </RouterLink>
-                <span v-if="repQueriesSummary(row as CaseCluster)" class="sl-field__hint">
-                  {{ repQueriesSummary(row as CaseCluster) }}
-                </span>
-              </div>
+              </template>
+            </ElTableColumn>
+            <template #empty>
+              <EmptyState
+                :title="t('cases.clusters.empty')"
+                :description="t('cases.clusters.emptyHint')"
+              />
             </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusters.colSignal')" width="110">
-            <template #default="{ row }">{{ signalLabel(row.signal_bucket) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusters.colRootCause')" width="110">
-            <template #default="{ row }">{{ rootCauseLabel(row.root_cause_category) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusters.colConfidence')" width="96">
-            <template #default="{ row }">{{ confidenceText(row.confidence) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusters.colSize')" prop="case_count" width="96" />
-          <ElTableColumn :label="t('cases.clusters.colAffectedPv')" width="110">
-            <template #default="{ row }">{{ formatPv(row.affected_pv) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusters.colStatus')" width="110">
-            <template #default="{ row }">
-              <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusters.colUpdatedAt')" width="170">
-            <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusters.colActions')" width="120">
-            <template #default="{ row }">
-              <RouterLink
-                class="sl-button sl-button--secondary sl-button--sm"
-                :to="`/cases/clusters/${row.cluster_id}`"
-                :data-test="`cluster-view-${row.cluster_id}`"
-                @click.stop
-              >
-                {{ t("cases.clusters.viewDetail") }}
-              </RouterLink>
-            </template>
-          </ElTableColumn>
-          <template #empty>
-            <EmptyState
-              :title="t('cases.clusters.empty')"
-              :description="t('cases.clusters.emptyHint')"
-            />
-          </template>
-        </ElTable>
+          </ElTable>
+        </div>
 
         <ElPagination
           v-if="rows.length > 0 || page > 1"
@@ -695,7 +898,7 @@ onMounted(() => {
               :key="row.cluster_id"
               :value="row.cluster_id"
             >
-              {{ row.title }} (PV {{ formatPv(row.affected_pv) }})
+              {{ row.title }} (PV {{ formatPv(displayPv(row)) }})
             </option>
           </select>
         </label>
@@ -771,5 +974,26 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
+}
+.clusters-meta {
+  align-items: center;
+  gap: 8px;
+}
+.cases-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+.cases-table-scroll :deep(.el-table) {
+  min-width: 1480px;
+}
+.cluster-stage-cell {
+  gap: 3px;
+}
+.cluster-stage-link {
+  font-size: 12px;
+}
+.sl-wrap {
+  flex-wrap: wrap;
+  gap: 8px;
 }
 </style>

@@ -6,6 +6,7 @@ import { ingestBadcases } from "./ingest.js";
 import {
   isRecord,
   resolveCasesProjectId,
+  runtimeNow,
   serializeCase,
   type CaseDto,
   type CasesActor,
@@ -39,6 +40,17 @@ export interface AutoDiagnosisEvidence {
   matched_rules?: Array<Record<string, unknown>>;
   connector?: { name?: string; type?: string } | null;
   ruleset_version?: string | null;
+  ruleset?: {
+    id?: string | null;
+    slug?: string | null;
+    name?: string | null;
+  } | null;
+  pipeline?: {
+    profile_id?: string | null;
+    slug?: string | null;
+    name?: string | null;
+    version?: string | null;
+  } | null;
   warnings?: unknown[];
   metrics: AutoDiagnosisMetrics;
 }
@@ -62,6 +74,8 @@ export interface AutoDiagnosisAnalysis {
   source: "llm" | "heuristic";
   fallback: boolean;
   llm_error?: string;
+  model?: string | null;
+  provider?: string | null;
 }
 
 export interface AutoDiagnoseResult {
@@ -223,7 +237,13 @@ export async function analyzeAutoDiagnosis(
   if (client) {
     try {
       const result = await analyzeWithLlm(client, evidence);
-      return { ...result, source: "llm", fallback: false };
+      return {
+        ...result,
+        source: "llm",
+        fallback: false,
+        model: client.model,
+        provider: client.provider,
+      };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       return {
@@ -231,6 +251,8 @@ export async function analyzeAutoDiagnosis(
         source: "heuristic",
         fallback: true,
         llm_error: reason,
+        model: "heuristic-rules",
+        provider: "heuristic",
       };
     }
   }
@@ -239,6 +261,8 @@ export async function analyzeAutoDiagnosis(
     source: "heuristic",
     fallback: true,
     llm_error: "llm_not_configured",
+    model: "heuristic-rules",
+    provider: "heuristic",
   };
 }
 
@@ -281,6 +305,9 @@ export async function autoDiagnoseBadcase(
     auto_diagnosed: true,
     analysis_source: analysis.source,
     analysis_fallback: analysis.fallback,
+    analysis_model: analysis.model ?? null,
+    analysis_provider: analysis.provider ?? null,
+    analyzed_at: runtimeNow(runtime),
     ...(analysis.llm_error ? { llm_error: analysis.llm_error } : {}),
     metrics,
     diagnosis_context: {
@@ -290,6 +317,8 @@ export async function autoDiagnoseBadcase(
       matched_rules: evidence.matched_rules ?? [],
       connector: evidence.connector ?? null,
       ruleset_version: evidence.ruleset_version ?? null,
+      ...(evidence.ruleset ? { ruleset: evidence.ruleset } : {}),
+      ...(evidence.pipeline ? { pipeline: evidence.pipeline } : {}),
       result_count: evidence.result_count,
       ...(evidence.warnings !== undefined ? { warnings: evidence.warnings } : {}),
     },
