@@ -78,6 +78,25 @@ export function serializeAlert(row: RawAlertRow): ExperimentAlert {
   };
 }
 
+export async function listProjectAlerts(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId?: string,
+): Promise<ExperimentAlert[]> {
+  const clauses = ["tenant_id = ?"];
+  const params: unknown[] = [tenantId];
+  if (projectId) {
+    clauses.push("project_id = ?");
+    params.push(projectId);
+  }
+  const rows = await db.all<RawAlertRow>(
+    `SELECT ${ALERT_COLUMNS}
+     FROM exp_alerts WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC`,
+    params,
+  );
+  return rows.map(serializeAlert);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

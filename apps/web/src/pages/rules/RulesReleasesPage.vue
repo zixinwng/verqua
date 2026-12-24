@@ -38,7 +38,6 @@ const { t, te } = useI18n();
 const route = useRoute();
 const auth = useAuthStore();
 const projectStore = useProjectStore();
-const route = useRoute();
 
 const policyMode = computed<ApprovalPolicyMode>(
   () => projectStore.activeProject?.approval_policy?.mode ?? "dual_review",

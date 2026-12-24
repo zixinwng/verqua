@@ -9,6 +9,7 @@ import {
 import { TEL_DEFAULT_ENV } from "./db/schema.shared.js";
 import { TelemetryError } from "./errors.js";
 import type { TelQueryMetricsRow, TelemetryRuntime } from "./model.js";
+import { getProjectMetricsSummary } from "./overview.js";
 
 const QUERY_HASH_RE = /^[a-f0-9]{64}$/u;
 
@@ -152,5 +153,6 @@ export async function queryQueryMetrics(
 export function createEmbeddedMetricsReader(runtime: TelemetryRuntime): MetricsReader {
   return {
     getQueryMetrics: (input) => queryQueryMetrics(runtime, input),
+    getProjectMetricsSummary: (input) => getProjectMetricsSummary(runtime, input),
   };
 }

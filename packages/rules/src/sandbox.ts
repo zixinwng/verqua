@@ -22,6 +22,7 @@ import { compileRuleset } from "./rules/compiler.js";
 import { detectConflicts, type ConflictSummary } from "./rules/conflicts.js";
 import { emptyBlocklistEnvelope } from "./rules/blocklist.js";
 import { getActiveBlocklistEnvelope } from "./rulesets.js";
+import { buildSerpDiff, type SerpQueryDiff } from "./serp-diff.js";
 
 function toSandboxItem(item: SearchAdapterItem, index: number): SandboxSearchItem {
   return {
@@ -119,6 +120,7 @@ export interface SandboxPreviewResult {
   conflicts: ConflictSummary;
   result: RuntimeResult;
   before_items: SandboxSearchItem[];
+  serp_diff: SerpQueryDiff;
   applied_rulesets: AppliedRulesetInfo[];
   applied_rule_ids: string[];
   applied_rules: AppliedRuleInfo[];
@@ -252,12 +254,21 @@ export async function previewRuleset(
         : {}),
     };
   });
+  const serpDiff = buildSerpDiff({
+    query: input.query,
+    before_items: beforeItems,
+    result,
+    ruleset,
+    conflicts,
+    now,
+  });
   return {
     ruleset,
     blocklist,
     conflicts,
     result,
     before_items: beforeItems,
+    serp_diff: serpDiff,
     applied_rulesets: input.applied_rulesets ?? [],
     applied_rule_ids: appliedRuleIds,
     applied_rules: appliedRules,

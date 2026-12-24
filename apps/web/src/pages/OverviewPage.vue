@@ -4,227 +4,336 @@ import { ElIcon } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
-  casesApi,
-  evalApi,
-  experimentsApi,
-  platformApi,
-  rulesApi,
-  type AutopilotRun,
-  type ChangeRequest,
-  type EnabledModule,
-  type EvalGateRun,
-  type PipelineVersion,
-  type RuleRelease,
+  overviewApi,
+  type OverviewFunnelStage,
+  type OverviewInboxItem,
+  type OverviewResponse,
+  type ProjectMetricDelta,
 } from "../api/client";
 import { canAccessAdmin } from "../navigation";
 import { useAuthStore } from "../stores/auth";
 import { useProjectStore } from "../stores/project";
-import { useTenantStore } from "../stores/tenant";
 import LlmFallbackBanner from "../components/LlmFallbackBanner.vue";
 import AppSkeleton from "../ui-kit/AppSkeleton.vue";
 import ErrorState from "../ui-kit/ErrorState.vue";
 import MetricTile from "../ui-kit/MetricTile.vue";
 import PageHeader from "../ui-kit/PageHeader.vue";
 import StatusBadge from "../ui-kit/StatusBadge.vue";
+import type { StatusTone } from "../ui-kit/types";
 import { useAsyncData } from "../composables/useAsyncData";
 import { formatTime } from "../utils/format";
-import { formatStatusLabel } from "../utils/labels";
 import { recommendNextAction } from "../utils/nextAction";
 
-interface OverviewData {
-  openCases: number;
-  activeRulesets: number;
-  runningExperiments: number;
-  latestNdcg: string;
-  latestGateStatus: string;
-  latestGateTone: "success" | "danger" | "warning" | "neutral";
-  pendingAttributions: number;
-  pendingSuggestions: number;
-  activeAlerts: number;
-  pendingPipelineReleases: number;
-  pendingRulesetReleases: number;
-  pendingChangeRequests: number;
-  recentRuns: AutopilotRun[];
-}
-
-const EMPTY_OVERVIEW: OverviewData = {
-  openCases: 0,
-  activeRulesets: 0,
-  runningExperiments: 0,
-  latestNdcg: "—",
-  latestGateStatus: "",
-  latestGateTone: "neutral",
-  pendingAttributions: 0,
-  pendingSuggestions: 0,
-  activeAlerts: 0,
-  pendingPipelineReleases: 0,
-  pendingRulesetReleases: 0,
-  pendingChangeRequests: 0,
-  recentRuns: [],
-};
-
-const MODULE_ROUTES: Record<EnabledModule, string> = {
-  eval: "/eval/rounds",
-  cases: "/cases/overview",
-  rules: "/rules/rulesets",
-  experiments: "/experiments/list",
+const EMPTY_OVERVIEW: OverviewResponse = {
+  project_id: null,
+  scope: "project",
+  generated_at: "",
+  window: { from: "", to: "", days: 7, granularity: "day" },
+  modules: { eval: false, cases: false, rules: false, experiments: false },
+  health: {
+    telemetry: {
+      window: { from: "", to: "", days: 7, granularity: "day" },
+      previous_window: { from: "", to: "", days: 7, granularity: "day" },
+      known: false,
+      metrics_known: false,
+      latency_known: false,
+      current: {
+        known: false,
+        pv: null,
+        clicks: null,
+        conversions: null,
+        zero_results: null,
+        ctr: null,
+        cvr: null,
+        zero_result_rate: null,
+        p95_latency_ms: null,
+        latency_known: false,
+        latency_samples: 0,
+        sources: [],
+        updated_at: null,
+      },
+      previous: null,
+      deltas: {
+        pv: { absolute: null, percent: null },
+        ctr: { absolute: null, percent: null },
+        cvr: { absolute: null, percent: null },
+        zero_result_rate: { absolute: null, percent: null },
+        p95_latency_ms: { absolute: null, percent: null },
+      },
+      sources: [],
+      updated_at: null,
+    },
+    offline_eval: {
+      enabled: false,
+      known: false,
+      latest_ndcg: null,
+      baseline_ndcg: null,
+      ndcg_delta: null,
+      gate_run_id: null,
+      gate_status: null,
+      verdict: null,
+      created_at: null,
+      tone: "neutral",
+    },
+  },
+  funnel: { stages: [] },
+  active_experiments: [],
+  inbox: { items: [], total: 0 },
+  degraded_sections: [],
+  llm_available: false,
 };
 
 const { t } = useI18n();
-const tenant = useTenantStore();
 const projectStore = useProjectStore();
 const auth = useAuthStore();
 const overviewScope = ref<"project" | "all">("project");
 
-function latestGate(gates: EvalGateRun[]): EvalGateRun | null {
-  if (gates.length === 0) return null;
-  return [...gates].sort((left, right) => {
-    const leftTime = left.created_at ?? "";
-    const rightTime = right.created_at ?? "";
-    return leftTime < rightTime ? 1 : leftTime > rightTime ? -1 : 0;
-  })[0]!;
+const isAdmin = computed(() => canAccessAdmin(auth.role));
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-const loader = async (): Promise<OverviewData> => {
-  const enabled = tenant.enabledModules;
-  const canEval = enabled.includes("eval");
-  const canCases = enabled.includes("cases");
-  const canRules = enabled.includes("rules");
-  const canExperiments = enabled.includes("experiments");
-  const canViewChangeRequests = canAccessAdmin(auth.role);
+function normalizeOverview(raw: unknown): OverviewResponse {
+  if (!isRecord(raw) || typeof raw.health !== "object" || raw.health === null) {
+    return EMPTY_OVERVIEW;
+  }
+  const record = raw as Partial<OverviewResponse>;
+  const rawTelemetry = isRecord(record.health?.telemetry)
+    ? record.health!.telemetry
+    : null;
+  const rawOffline = isRecord(record.health?.offline_eval)
+    ? record.health!.offline_eval
+    : null;
+  return {
+    project_id: record.project_id ?? null,
+    scope: record.scope === "all" ? "all" : "project",
+    generated_at: record.generated_at ?? "",
+    window: record.window ?? EMPTY_OVERVIEW.window,
+    modules: {
+      eval: Boolean(record.modules?.eval),
+      cases: Boolean(record.modules?.cases),
+      rules: Boolean(record.modules?.rules),
+      experiments: Boolean(record.modules?.experiments),
+    },
+    health: {
+      telemetry: rawTelemetry
+        ? { ...EMPTY_OVERVIEW.health.telemetry, ...rawTelemetry, current: { ...EMPTY_OVERVIEW.health.telemetry.current, ...(rawTelemetry.current ?? {}) }, deltas: { ...EMPTY_OVERVIEW.health.telemetry.deltas, ...(rawTelemetry.deltas ?? {}) } }
+        : EMPTY_OVERVIEW.health.telemetry,
+      offline_eval: rawOffline
+        ? { ...EMPTY_OVERVIEW.health.offline_eval, ...rawOffline }
+        : EMPTY_OVERVIEW.health.offline_eval,
+    },
+    funnel: {
+      stages: Array.isArray(record.funnel?.stages) ? record.funnel.stages : [],
+    },
+    active_experiments: Array.isArray(record.active_experiments)
+      ? record.active_experiments
+      : [],
+    inbox: {
+      items: Array.isArray(record.inbox?.items) ? record.inbox.items : [],
+      total: typeof record.inbox?.total === "number" ? record.inbox.total : 0,
+    },
+    degraded_sections: Array.isArray(record.degraded_sections)
+      ? record.degraded_sections
+      : [],
+    llm_available: Boolean(record.llm_available),
+  };
+}
 
+const loader = async (): Promise<OverviewResponse> => {
   const scopedProjectId =
     overviewScope.value === "project" && projectStore.activeProjectId
       ? projectStore.activeProjectId
       : undefined;
-  const scopeQuery = scopedProjectId ? { project_id: scopedProjectId } : {};
-
-  const [
-    gates,
-    openCaseItems,
-    rulesets,
-    ruleSuggestions,
-    autopilotRuns,
-    experiments,
-    alerts,
-    clusters,
-    pendingPipelineItems,
-    pendingRulesetItems,
-    pendingChangeRequestItems,
-  ] = await Promise.all([
-    canEval ? evalApi.listGates(scopeQuery) : Promise.resolve([] as EvalGateRun[]),
-    canCases ? casesApi.listCases({ status: "open", limit: 500, ...scopeQuery }) : Promise.resolve([]),
-    canRules ? rulesApi.listRulesets(scopeQuery) : Promise.resolve([]),
-    canRules ? rulesApi.listAiSuggestions(scopeQuery) : Promise.resolve([]),
-    canRules ? rulesApi.listAutopilotRuns(scopeQuery) : Promise.resolve([]),
-    canExperiments ? experimentsApi.listExperiments(scopeQuery) : Promise.resolve([]),
-    canExperiments ? experimentsApi.listAlerts(scopeQuery) : Promise.resolve([]),
-    canCases ? casesApi.listClusters(scopeQuery) : Promise.resolve([]),
-    canRules
-      ? rulesApi
-          .listPipelineReleases({ status: "pending_approval", ...scopeQuery })
-          .catch(() => [] as PipelineVersion[])
-      : Promise.resolve([] as PipelineVersion[]),
-    canRules
-      ? rulesApi
-          .listReleases({ status: "pending_approval", ...scopeQuery })
-          .catch(() => [] as RuleRelease[])
-      : Promise.resolve([] as RuleRelease[]),
-    canViewChangeRequests
-      ? platformApi
-          .listChangeRequests({ status: "pending", limit: 100 })
-          .catch(() => [] as ChangeRequest[])
-      : Promise.resolve([] as ChangeRequest[]),
-  ]);
-
-  const gate = latestGate(gates);
-  const candidateNdcg = gate?.metrics?.candidate_ndcg;
-  const baselineNdcg = gate?.metrics?.baseline_ndcg;
-  const ndcg =
-    typeof candidateNdcg === "number"
-      ? candidateNdcg
-      : typeof baselineNdcg === "number"
-        ? baselineNdcg
-        : null;
-  const verdict = gate?.verdict ?? null;
-  const latestGateTone: OverviewData["latestGateTone"] =
-    verdict === "pass"
-      ? "success"
-      : verdict === "fail"
-        ? "danger"
-        : verdict === "inconclusive"
-          ? "warning"
-          : "neutral";
-  const gateStatuses: string[] = [];
-  if (verdict) gateStatuses.push(formatStatusLabel(verdict));
-  if (gate?.status) gateStatuses.push(formatStatusLabel(gate.status));
-  const latestGateStatus = [...new Set(gateStatuses)].join(" / ");
-
-  return {
-    openCases: openCaseItems.length,
-    activeRulesets: rulesets.filter((ruleset) => Boolean(ruleset.active_ruleset_version)).length,
-    runningExperiments: experiments.filter((experiment) => experiment.status === "running").length,
-    latestNdcg: ndcg === null ? "—" : ndcg.toFixed(3),
-    latestGateStatus,
-    latestGateTone,
-    pendingAttributions: clusters.filter((cluster) => cluster.status === "open").length,
-    pendingSuggestions: ruleSuggestions.filter(
-      (suggestion) =>
-        !["accepted", "dismissed", "failed"].includes(String(suggestion.status ?? "ready")),
-    ).length,
-    activeAlerts: alerts.filter((alert) => alert.status === "open").length,
-    pendingPipelineReleases: pendingPipelineItems.filter(
-      (item) => item.status === "pending_approval",
-    ).length,
-    pendingRulesetReleases: pendingRulesetItems.filter(
-      (item) => item.status === "pending_approval",
-    ).length,
-    pendingChangeRequests: pendingChangeRequestItems.filter(
-      (item) => item.status === "pending",
-    ).length,
-    recentRuns: autopilotRuns.slice(0, 5),
-  };
+  const raw = await overviewApi.getOverview({
+    ...(scopedProjectId ? { project_id: scopedProjectId } : {}),
+    scope: overviewScope.value,
+    days: 7,
+  });
+  return normalizeOverview(raw);
 };
 
 const { data, loading, error, run } = useAsyncData(loader, EMPTY_OVERVIEW);
 
-const quickLinks = computed(() => {
-  const links: Array<{ module: EnabledModule; to: string; label: string }> = [
-    { module: "eval", to: "/eval/rounds", label: t("overview.health.quickEval") },
-    { module: "cases", to: "/cases/overview", label: t("overview.health.quickCases") },
-    { module: "rules", to: "/rules/rulesets", label: t("overview.health.quickRules") },
-    { module: "experiments", to: "/experiments/list", label: t("overview.health.quickExperiments") },
-  ];
-  return links.filter((link) => tenant.isModuleEnabled(link.module));
+const telemetry = computed(() => data.value.health.telemetry);
+const currentSnapshot = computed(() => telemetry.value.current);
+const offlineEval = computed(() => data.value.health.offline_eval);
+
+const inboxByKey = computed<Record<string, OverviewInboxItem>>(() => {
+  const map: Record<string, OverviewInboxItem> = {};
+  for (const item of data.value.inbox.items) map[item.key] = item;
+  return map;
 });
 
-const rulesEnabled = computed(() => tenant.isModuleEnabled("rules"));
-const isAdmin = computed(() => canAccessAdmin(auth.role));
-const pendingReleaseChanges = computed(
-  () =>
-    data.value.pendingPipelineReleases +
-    data.value.pendingRulesetReleases +
-    data.value.pendingChangeRequests,
-);
+const pendingApprovalsItem = computed(() => inboxByKey.value.pending_approvals);
 const pendingRuleReleases = computed(
-  () => data.value.pendingPipelineReleases + data.value.pendingRulesetReleases,
-);
-const pendingTotal = computed(
   () =>
-    data.value.pendingAttributions +
-    data.value.pendingSuggestions +
-    data.value.activeAlerts +
-    pendingReleaseChanges.value,
+    (pendingApprovalsItem.value?.breakdown?.ruleset_releases ?? 0) +
+    (pendingApprovalsItem.value?.breakdown?.pipeline_releases ?? 0),
+);
+const pendingChangeRequests = computed(
+  () => pendingApprovalsItem.value?.breakdown?.change_requests ?? 0,
 );
 
-const nextAction = computed(() =>
-  recommendNextAction({
-    alertsCount: data.value.activeAlerts,
-    suggestionsCount: data.value.pendingSuggestions,
-    attributionsCount: data.value.pendingAttributions,
-    recentRunsCount: data.value.recentRuns.length,
-  }),
-);
+const nextAction = computed(() => {
+  const alerts = inboxByKey.value.alerts;
+  const approvals = pendingApprovalsItem.value;
+  const autopilot = inboxByKey.value.autopilot;
+  const attributions = inboxByKey.value.attributions;
+  const arbitration = inboxByKey.value.eval_arbitration;
+  const firstAlertExperimentId =
+    typeof alerts?.context?.first_experiment_id === "string"
+      ? alerts.context.first_experiment_id
+      : undefined;
+  const firstClusterId =
+    typeof attributions?.context?.first_cluster_id === "string"
+      ? attributions.context.first_cluster_id
+      : undefined;
+  return recommendNextAction({
+    alertsCount: alerts?.count ?? 0,
+    pendingApprovalsCount: approvals?.count,
+    pendingRuleReleases: pendingRuleReleases.value,
+    pendingChangeRequests: pendingChangeRequests.value,
+    autopilotPendingCount: autopilot?.count ?? 0,
+    attributionsCount: attributions?.count ?? 0,
+    evalArbitrationCount: arbitration?.count ?? 0,
+    firstAlertExperimentId,
+    firstClusterId,
+  });
+});
+
+function isTelemetryKnown(): boolean {
+  return telemetry.value.known && currentSnapshot.value.pv !== null;
+}
+
+function formatNumber(value: number | null, digits = 0): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+function formatPv(value: number | null): string {
+  return formatNumber(value);
+}
+
+function formatPercent(value: number | null, digits = 2): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return `${(value * 100).toFixed(digits)}%`;
+}
+
+function formatDelta(delta: ProjectMetricDelta | undefined, asPercent = false): string {
+  if (!delta || delta.absolute === null) return "—";
+  const value = asPercent ? delta.absolute * 100 : delta.absolute;
+  const digits = asPercent ? 2 : 0;
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(digits)}${asPercent ? "pp" : ""}`;
+}
+
+function deltaTone(
+  delta: ProjectMetricDelta | undefined,
+  lowerIsBetter = false,
+): StatusTone {
+  if (!delta || delta.absolute === null || delta.absolute === 0) return "neutral";
+  const improved = lowerIsBetter ? delta.absolute < 0 : delta.absolute > 0;
+  return improved ? "success" : "danger";
+}
+
+function deltaPercentText(delta: ProjectMetricDelta | undefined): string {
+  if (!delta || delta.percent === null) return "";
+  const pct = delta.percent * 100;
+  const sign = pct > 0 ? "+" : "";
+  return `${sign}${pct.toFixed(1)}%`;
+}
+
+const sourceText = computed(() => {
+  const sources = telemetry.value.sources;
+  return sources.length > 0 ? sources.join(", ") : "—";
+});
+
+const funnelStages = computed(() => data.value.funnel.stages);
+
+function stageLabel(stage: OverviewFunnelStage): string {
+  return t(`overview.funnel.stages.${stage.key}`);
+}
+
+function stageHint(stage: OverviewFunnelStage): string {
+  if (stage.key === "closed_recent") {
+    return t("overview.funnel.recoveredPv", {
+      pv: formatPv(stage.recovered_pv ?? 0),
+    });
+  }
+  if (stage.key === "attributed_pending" && stage.breakdown) {
+    return t("overview.funnel.tracks", {
+      rule: stage.breakdown.rule_track ?? 0,
+      model: stage.breakdown.model_track ?? 0,
+    });
+  }
+  if (stage.key === "gate_or_approval" && stage.breakdown) {
+    return t("overview.funnel.gateBreakdown", {
+      gate: stage.breakdown.pending_gate ?? 0,
+      approval: stage.breakdown.pending_approval ?? 0,
+    });
+  }
+  return t(`overview.funnel.hints.${stage.key}`);
+}
+
+function liftText(lift: {
+  metric: "ctr" | "cvr";
+  relative_lift: number | null;
+  significant: boolean;
+  direction: string;
+}): string {
+  if (lift.relative_lift === null) return "—";
+  const pct = lift.relative_lift * 100;
+  const sign = pct > 0 ? "+" : "";
+  return `${lift.metric.toUpperCase()} ${sign}${pct.toFixed(1)}%${
+    lift.significant ? ` · ${t("overview.experiments.significant")}` : ""
+  }`;
+}
+
+function guardrailTone(status: string): StatusTone {
+  if (status === "critical") return "danger";
+  if (status === "warning") return "warning";
+  return "success";
+}
+
+function guardrailLabel(status: string): string {
+  return t(`overview.experiments.guardrail.${status}`);
+}
+
+function inboxLabel(item: OverviewInboxItem): string {
+  return t(`overview.inbox.items.${item.key}.label`);
+}
+
+function inboxHint(item: OverviewInboxItem): string {
+  return t(`overview.inbox.items.${item.key}.hint`);
+}
+
+function inboxTestId(item: OverviewInboxItem): string {
+  switch (item.key) {
+    case "pending_approvals":
+      return "inbox-pending-approvals";
+    case "autopilot":
+      return "inbox-autopilot";
+    case "alerts":
+      return "inbox-alerts";
+    case "attributions":
+      return "inbox-attributions";
+    case "eval_arbitration":
+      return "inbox-eval-arbitration";
+    case "eval_manual_review":
+      return "inbox-eval-tasks";
+    default:
+      return `inbox-${item.key}`;
+  }
+}
+
+function inboxToneClass(item: OverviewInboxItem): string {
+  return `queue-row--${item.tone}`;
+}
 
 onMounted(run);
 watch([() => projectStore.activeProjectId, overviewScope], () => {
@@ -268,221 +377,257 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
       @retry="run"
     />
     <template v-else>
-      <div class="overview__metrics">
-        <MetricTile
-          :label="t('overview.health.kpiOpenCases')"
-          :value="data.openCases"
-          :hint="t('overview.health.kpiOpenCasesHint')"
-          tone="warning"
-          data-test="kpi-open-cases"
-        />
-        <MetricTile
-          :label="t('overview.health.kpiActiveRulesets')"
-          :value="data.activeRulesets"
-          :hint="t('overview.health.kpiActiveRulesetsHint')"
-          tone="success"
-          data-test="kpi-active-rulesets"
-        />
-        <MetricTile
-          :label="t('overview.health.kpiRunningExperiments')"
-          :value="data.runningExperiments"
-          :hint="t('overview.health.kpiRunningExperimentsHint')"
-          tone="accent"
-          data-test="kpi-running-experiments"
-        />
-        <MetricTile
-          :label="t('overview.health.kpiEvalNdcg')"
-          :value="data.latestNdcg"
-          :hint="data.latestGateStatus || t('overview.health.kpiNoGate')"
-          :tone="data.latestGateTone"
-          data-test="kpi-eval"
-        />
+      <div v-if="data.degraded_sections.length > 0" class="sl-banner sl-banner--warning" data-test="overview-degraded-banner">
+        {{ t("overview.health.degradedNotice", { sections: data.degraded_sections.join(", ") }) }}
       </div>
 
-      <section class="sl-card overview__next-action" data-test="overview-next-action">
-        <div class="sl-section-head">
+      <section class="sl-card overview__health" data-test="overview-health-strip">
+        <header class="overview__section-head">
           <div>
-            <p class="sl-section-head__sub">{{ t("loop.overviewNextActionLabel") }}</p>
-            <h2 class="sl-section-head__title">{{ nextAction.title }}</h2>
-            <p class="sl-card__description">{{ nextAction.description }}</p>
+            <h2 class="sl-card__title">{{ t("overview.health.healthTitle") }}</h2>
+            <p class="sl-card__description">
+              {{
+                t("overview.health.healthWindow", {
+                  days: data.window.days,
+                  from: data.window.from.slice(0, 10),
+                  to: data.window.to.slice(0, 10),
+                })
+              }}
+            </p>
           </div>
-          <router-link
-            class="sl-button sl-button--primary sl-button--md"
-            :to="nextAction.to"
-            data-test="overview-next-action-cta"
-          >
-            {{ nextAction.ctaLabel }}
-          </router-link>
-        </div>
+          <span class="sl-field__hint" data-test="overview-health-provenance">
+            {{ t("overview.health.provenance", { sources: sourceText, updated: telemetry.updated_at ? formatTime(telemetry.updated_at) : "—" }) }}
+          </span>
+        </header>
+
+        <template v-if="isTelemetryKnown()">
+          <div class="overview__health-grid">
+            <MetricTile
+              :label="t('overview.health.metrics.pv')"
+              :value="formatPv(currentSnapshot.pv)"
+              :hint="`${formatDelta(telemetry.deltas.pv)} (${deltaPercentText(telemetry.deltas.pv) || '—'})`"
+              :tone="deltaTone(telemetry.deltas.pv) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.pv)"
+              data-test="health-pv"
+            />
+            <MetricTile
+              :label="t('overview.health.metrics.ctr')"
+              :value="formatPercent(currentSnapshot.ctr)"
+              :hint="`${formatDelta(telemetry.deltas.ctr, true)} (${deltaPercentText(telemetry.deltas.ctr) || '—'})`"
+              :tone="deltaTone(telemetry.deltas.ctr) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.ctr)"
+              data-test="health-ctr"
+            />
+            <MetricTile
+              :label="t('overview.health.metrics.cvr')"
+              :value="formatPercent(currentSnapshot.cvr)"
+              :hint="`${formatDelta(telemetry.deltas.cvr, true)} (${deltaPercentText(telemetry.deltas.cvr) || '—'})`"
+              :tone="deltaTone(telemetry.deltas.cvr) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.cvr)"
+              data-test="health-cvr"
+            />
+            <MetricTile
+              :label="t('overview.health.metrics.zeroResult')"
+              :value="formatPercent(currentSnapshot.zero_result_rate)"
+              :hint="`${formatDelta(telemetry.deltas.zero_result_rate, true)} (${deltaPercentText(telemetry.deltas.zero_result_rate) || '—'})`"
+              :tone="deltaTone(telemetry.deltas.zero_result_rate, true) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.zero_result_rate, true)"
+              data-test="health-zero-result"
+            />
+            <MetricTile
+              :label="t('overview.health.metrics.p95Latency')"
+              :value="currentSnapshot.latency_known && currentSnapshot.p95_latency_ms !== null ? `${Math.round(currentSnapshot.p95_latency_ms)} ms` : '—'"
+              :hint="
+                currentSnapshot.latency_known
+                  ? `${formatDelta(telemetry.deltas.p95_latency_ms)} ms (${deltaPercentText(telemetry.deltas.p95_latency_ms) || '—'})`
+                  : t('overview.health.metrics.latencyUnavailable')
+              "
+              :tone="telemetry.deltas.p95_latency_ms.absolute === null ? 'neutral' : deltaTone(telemetry.deltas.p95_latency_ms, true)"
+              data-test="health-p95-latency"
+            />
+            <MetricTile
+              :label="t('overview.health.kpiEvalNdcg')"
+              :value="offlineEval.known && offlineEval.latest_ndcg !== null ? offlineEval.latest_ndcg.toFixed(3) : '—'"
+              :hint="
+                offlineEval.known && offlineEval.ndcg_delta !== null
+                  ? `${offlineEval.verdict ?? ''} · Δ ${offlineEval.ndcg_delta >= 0 ? '+' : ''}${offlineEval.ndcg_delta.toFixed(3)}`
+                  : offlineEval.verdict ?? t('overview.health.kpiNoGate')
+              "
+              :tone="offlineEval.tone"
+              data-test="kpi-eval"
+            />
+          </div>
+        </template>
+        <template v-else>
+          <div class="overview__onboarding" data-test="overview-telemetry-onboarding">
+            <div>
+              <h3 class="sl-card__title">{{ t("overview.health.onboarding.title") }}</h3>
+              <p class="sl-card__description">{{ t("overview.health.onboarding.description") }}</p>
+              <ol class="overview__onboarding-steps">
+                <li>{{ t("overview.health.onboarding.stepKey") }}</li>
+                <li>{{ t("overview.health.onboarding.stepSdk") }}</li>
+                <li>{{ t("overview.health.onboarding.stepPull") }}</li>
+              </ol>
+            </div>
+            <div class="overview__onboarding-actions">
+              <router-link
+                v-if="isAdmin"
+                class="sl-button sl-button--primary sl-button--md"
+                to="/admin/telemetry"
+                data-test="telemetry-onboarding-admin-link"
+              >
+                {{ t("overview.health.onboarding.openTelemetry") }}
+              </router-link>
+              <span v-else class="sl-field__hint">{{ t("overview.health.onboarding.contactAdmin") }}</span>
+              <MetricTile
+                :label="t('overview.health.kpiEvalNdcg')"
+                :value="offlineEval.known && offlineEval.latest_ndcg !== null ? offlineEval.latest_ndcg.toFixed(3) : '—'"
+                :hint="offlineEval.verdict ?? t('overview.health.kpiNoGate')"
+                :tone="offlineEval.tone"
+                data-test="kpi-eval"
+              />
+            </div>
+          </div>
+        </template>
       </section>
 
       <div class="overview__grid">
-        <section class="sl-card overview__inbox" data-test="ai-action-inbox">
+        <div class="overview__main">
+          <section class="sl-card overview__next-action" data-test="overview-next-action">
+            <div class="sl-section-head">
+              <div>
+                <p class="sl-section-head__sub">{{ t("loop.overviewNextActionLabel") }}</p>
+                <h2 class="sl-section-head__title">{{ t(nextAction.titleKey, nextAction.params) }}</h2>
+                <p class="sl-card__description">{{ t(nextAction.descriptionKey, nextAction.params) }}</p>
+              </div>
+              <router-link
+                class="sl-button sl-button--primary sl-button--md"
+                :to="nextAction.to"
+                :data-tones="nextAction.tone"
+                data-test="overview-next-action-cta"
+              >
+                {{ t(nextAction.ctaKey, nextAction.params) }}
+              </router-link>
+            </div>
+          </section>
+
+          <section v-if="funnelStages.length > 0" class="sl-card overview__funnel" data-test="overview-loop-funnel">
+            <header class="overview__section-head">
+              <div>
+                <h2 class="sl-card__title">{{ t("overview.funnel.title") }}</h2>
+                <p class="sl-card__description">{{ t("overview.funnel.description") }}</p>
+              </div>
+            </header>
+            <div class="overview__funnel-flow">
+              <router-link
+                v-for="(stage, index) in funnelStages"
+                :key="stage.key"
+                class="funnel-stage"
+                :to="stage.route"
+                :data-test="`funnel-stage-${stage.key}`"
+              >
+                <span class="funnel-stage__index">{{ String(index + 1).padStart(2, "0") }}</span>
+                <span class="funnel-stage__copy">
+                  <strong>{{ stageLabel(stage) }}</strong>
+                  <span>{{ stageHint(stage) }}</span>
+                </span>
+                <span class="funnel-stage__count">{{ stage.count }}</span>
+              </router-link>
+            </div>
+          </section>
+
+          <section class="sl-card overview__experiments" data-test="overview-active-experiments">
+            <header class="overview__section-head">
+              <div>
+                <h2 class="sl-card__title">{{ t("overview.experiments.title") }}</h2>
+                <p class="sl-card__description">{{ t("overview.experiments.description") }}</p>
+              </div>
+            </header>
+            <div v-if="data.active_experiments.length > 0" class="overview__experiment-strip">
+              <router-link
+                v-for="experiment in data.active_experiments"
+                :key="experiment.experiment_id"
+                class="experiment-card"
+                :to="`/experiments/${experiment.experiment_id}`"
+                :data-test="`active-experiment-${experiment.experiment_id}`"
+              >
+                <span class="experiment-card__head">
+                  <strong>{{ experiment.name }}</strong>
+                  <StatusBadge
+                    :label="guardrailLabel(experiment.guardrail_status)"
+                    :tone="guardrailTone(experiment.guardrail_status)"
+                  />
+                </span>
+                <span class="experiment-card__meta">
+                  <span>{{ t("overview.experiments.traffic", { pct: experiment.traffic_pct }) }}</span>
+                  <span>{{ experiment.core_lift ? liftText(experiment.core_lift) : t("overview.experiments.noLift") }}</span>
+                  <span v-if="experiment.guardrail_open_alerts > 0">
+                    {{ t("overview.experiments.alerts", { count: experiment.guardrail_open_alerts }) }}
+                  </span>
+                </span>
+              </router-link>
+            </div>
+            <div v-else class="overview__empty" data-test="overview-active-experiments-empty">
+              <span class="sl-card__description">{{ t("overview.experiments.empty") }}</span>
+              <router-link v-if="data.modules.experiments" class="sl-button sl-button--secondary sl-button--sm" to="/experiments/new">
+                {{ t("overview.experiments.emptyAction") }}
+              </router-link>
+            </div>
+          </section>
+        </div>
+
+        <aside class="sl-card overview__inbox" data-test="ai-action-inbox">
           <header class="overview__section-head">
             <div>
               <h2 class="sl-card__title">{{ t("overview.health.inboxTitle") }}</h2>
               <p class="sl-card__description">{{ t("overview.health.inboxDescription") }}</p>
             </div>
-            <span class="overview__pending" :class="{ 'is-clear': pendingTotal === 0 }">
-              {{ pendingTotal }}
+            <span class="overview__pending" :class="{ 'is-clear': data.inbox.total === 0 }">
+              {{ data.inbox.total }}
             </span>
           </header>
 
           <div class="overview__queue">
-            <router-link
-              class="queue-row"
-              :class="{ 'is-idle': data.pendingAttributions === 0 }"
-              :to="{ path: '/cases/clusters', query: { queue: 'pending_attribution' } }"
-              data-test="inbox-attributions"
-            >
-              <span class="queue-row__main">
-                <span class="queue-row__label">{{ t("overview.health.inboxAttributions") }}</span>
-                <span class="queue-row__hint">{{ t("overview.health.inboxAttributionsHint") }}</span>
-              </span>
-              <span class="queue-row__value">{{ data.pendingAttributions }}</span>
-              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
-            </router-link>
-
-            <router-link
-              class="queue-row"
-              :class="{ 'is-idle': data.pendingSuggestions === 0 }"
-              to="/overview/autopilot"
-              data-test="inbox-suggestions"
-            >
-              <span class="queue-row__main">
-                <span class="queue-row__label">{{ t("overview.health.inboxSuggestions") }}</span>
-                <span class="queue-row__hint">{{ t("overview.health.inboxSuggestionsHint") }}</span>
-              </span>
-              <span class="queue-row__value">{{ data.pendingSuggestions }}</span>
-              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
-            </router-link>
-
-            <router-link
-              class="queue-row"
-              :class="{ 'is-idle': data.activeAlerts === 0 }"
-              to="/experiments/guardrails"
-              data-test="inbox-alerts"
-            >
-              <span class="queue-row__main">
-                <span class="queue-row__label">{{ t("overview.health.inboxAlerts") }}</span>
-                <span class="queue-row__hint">{{ t("overview.health.inboxAlertsHint") }}</span>
-              </span>
-              <span class="queue-row__value">{{ data.activeAlerts }}</span>
-              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
-            </router-link>
-
-            <router-link
-              class="queue-row"
-              :class="{ 'is-idle': data.recentRuns.length === 0 }"
-              to="/overview/autopilot"
-              data-test="inbox-autopilot"
-            >
-              <span class="queue-row__main">
-                <span class="queue-row__label">{{ t("overview.health.inboxAutopilot") }}</span>
-                <span class="queue-row__hint">{{ t("overview.health.inboxAutopilotHint") }}</span>
-              </span>
-              <span class="queue-row__value">{{ data.recentRuns.length }}</span>
-              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
-            </router-link>
-
             <div
-              class="queue-row overview__approval-row"
-              :class="{ 'is-idle': pendingReleaseChanges === 0 }"
-              data-test="inbox-pending-approvals"
+              v-for="item in data.inbox.items"
+              :key="item.key"
+              class="queue-row"
+              :class="[inboxToneClass(item), { 'is-idle': item.count === 0 }]"
+              :data-test="inboxTestId(item)"
             >
-              <span class="queue-row__main">
-                <span class="queue-row__label">{{ t("overview.health.inboxPendingApprovals") }}</span>
-                <span class="queue-row__hint">{{ t("overview.health.inboxPendingApprovalsHint") }}</span>
-                <span class="overview__approval-links">
-                  <router-link
-                    v-if="rulesEnabled"
-                    class="queue-row__link"
-                    to="/rules/releases"
-                    data-test="inbox-approvals-releases-link"
-                  >
-                    {{
-                      t("overview.health.inboxPendingApprovalsReleases", {
-                        count: pendingRuleReleases,
-                      })
-                    }}
-                  </router-link>
-                  <router-link
-                    v-if="isAdmin"
-                    class="queue-row__link"
-                    to="/admin/approvals"
-                    data-test="inbox-approvals-change-requests-link"
-                  >
-                    {{
-                      t("overview.health.inboxPendingApprovalsChangeRequests", {
-                        count: data.pendingChangeRequests,
-                      })
-                    }}
-                  </router-link>
+              <router-link class="queue-row__link-main" :to="item.route">
+                <span class="queue-row__main">
+                  <span class="queue-row__label">{{ inboxLabel(item) }}</span>
+                  <span class="queue-row__hint">{{ inboxHint(item) }}</span>
                 </span>
-              </span>
-              <span class="queue-row__value" data-test="inbox-approvals-total">
-                {{ pendingReleaseChanges }}
-              </span>
-              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
-            </div>
-          </div>
-
-          <div v-if="data.recentRuns.length > 0" class="overview__runs" data-test="inbox-recent-runs">
-            <h3 class="overview__subhead">{{ t("overview.health.inboxRecentRunsTitle") }}</h3>
-            <ul class="overview__run-list">
-              <li v-for="runItem in data.recentRuns" :key="runItem.run_id" class="overview__run">
-                <span class="overview__run-id">{{ runItem.run_id }}</span>
-                <span class="overview__run-meta">
-                  <StatusBadge :label="formatStatusLabel(runItem.status)" :title="runItem.status" tone="info" />
-                  <span class="overview__run-time">{{ formatTime(runItem.created_at) }}</span>
+                <span class="queue-row__value" :data-test="item.key === 'pending_approvals' ? 'inbox-approvals-total' : undefined">
+                  {{ item.count }}
                 </span>
-              </li>
-            </ul>
-          </div>
-          <p v-else class="sl-card__description">{{ t("overview.health.inboxNoRuns") }}</p>
-        </section>
-
-        <div class="overview__side">
-          <section class="sl-card overview__modules">
-            <header class="overview__section-head overview__section-head--compact">
-              <div>
-                <h2 class="sl-card__title">{{ t("overview.health.modulesTitle") }}</h2>
-                <p class="sl-card__description">{{ t("overview.health.modulesDescription") }}</p>
-              </div>
-            </header>
-            <ul class="module-list">
-              <li
-                v-for="(module, index) in tenant.enabledModules"
-                :key="module"
-                :data-test="`enabled-module-${module}`"
-              >
-                <router-link class="module-row" :to="MODULE_ROUTES[module] ?? '/overview'">
-                  <span class="module-row__index">{{ String(index + 1).padStart(2, "0") }}</span>
-                  <span class="module-row__copy">
-                    <strong>{{ t(`modules.${module}.name`) }}</strong>
-                    <span>{{ t(`modules.${module}.description`) }}</span>
-                  </span>
-                  <StatusBadge :label="t('common.enabled')" tone="success" />
-                </router-link>
-              </li>
-            </ul>
-          </section>
-
-          <section v-if="quickLinks.length > 0" class="sl-card overview__quick">
-            <h2 class="sl-card__title">{{ t("overview.health.quickTitle") }}</h2>
-            <div class="overview__quick-grid">
-              <router-link
-                v-for="link in quickLinks"
-                :key="link.to"
-                class="quick-link"
-                :to="link.to"
-              >
-                <span>{{ link.label }}</span>
-                <ElIcon :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
+                <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
               </router-link>
+              <div v-if="item.key === 'pending_approvals' && item.links && item.links.length > 0" class="overview__approval-links">
+                <router-link
+                  v-for="link in item.links"
+                  :key="link.key"
+                  class="queue-row__sub-link"
+                  :to="link.to"
+                  :data-test="
+                    link.key === 'releases'
+                      ? 'inbox-approvals-releases-link'
+                      : link.key === 'change_requests'
+                        ? 'inbox-approvals-change-requests-link'
+                        : undefined
+                  "
+                >
+                  {{
+                    link.key === "releases"
+                      ? t("overview.health.inboxPendingApprovalsReleases", { count: link.count })
+                      : t("overview.health.inboxPendingApprovalsChangeRequests", { count: link.count })
+                  }}
+                </router-link>
+              </div>
             </div>
-          </section>
-        </div>
+            <p v-if="data.inbox.items.length === 0" class="sl-card__description">
+              {{ t("overview.health.inboxEmpty") }}
+            </p>
+          </div>
+        </aside>
       </div>
     </template>
   </div>
@@ -506,47 +651,212 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
   min-width: 118px;
 }
 
-.overview__metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--line);
-  overflow: hidden;
-  box-shadow: var(--shadow-sm);
-}
-
-.overview__metrics :deep(.metric-tile) {
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  background: var(--surface);
-  padding: 20px 22px;
-}
-
-.overview__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: var(--space-5);
-  align-items: start;
-}
-
-.overview__inbox {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
 .overview__section-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+  flex-wrap: wrap;
 }
 
-.overview__section-head--compact {
-  display: block;
+.overview__health {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.overview__health-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--line);
+  overflow: hidden;
+}
+
+.overview__health-grid :deep(.metric-tile) {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--surface);
+  padding: 16px 18px;
+}
+
+.overview__onboarding {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr);
+  gap: 20px;
+  align-items: start;
+  padding: 16px;
+  border: 1px dashed var(--accent-line);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+.overview__onboarding-steps {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.overview__onboarding-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.overview__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.overview__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.overview__next-action {
+  border-left: 3px solid var(--accent);
+}
+
+.overview__funnel,
+.overview__experiments,
+.overview__inbox {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.overview__funnel-flow {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.funnel-stage {
+  flex: 1 1 0;
+  min-width: 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color var(--motion), background var(--motion);
+}
+
+.funnel-stage:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.funnel-stage:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.funnel-stage__index {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent-on-tint);
+}
+
+.funnel-stage__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+}
+
+.funnel-stage__copy strong {
+  font-size: 13px;
+}
+
+.funnel-stage__copy span {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  line-height: 1.4;
+}
+
+.funnel-stage__count {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview__experiment-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.experiment-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color var(--motion), background var(--motion);
+}
+
+.experiment-card:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.experiment-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.experiment-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.experiment-card__head strong {
+  font-size: 13.5px;
+}
+
+.experiment-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.overview__empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
 }
 
 .overview__pending {
@@ -580,22 +890,26 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
 
 .queue-row {
   display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 13px 2px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 2px;
   border-bottom: 1px solid var(--line);
+}
+
+.queue-row__link-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   color: var(--text);
   text-decoration: none;
-  transition: background var(--motion), padding var(--motion);
 }
 
-.queue-row:hover {
-  background: var(--surface-hover);
-  padding-left: 8px;
-  padding-right: 8px;
+.queue-row__link-main:hover .queue-row__arrow,
+.queue-row__link-main:hover .queue-row__label {
+  color: var(--accent-on-tint);
 }
 
-.queue-row:focus-visible {
+.queue-row__link-main:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
   border-radius: var(--radius-xs);
@@ -635,197 +949,37 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
   color: var(--text-faint);
 }
 
+.queue-row--danger .queue-row__value {
+  color: var(--danger-on-tint);
+}
+
 .queue-row__arrow {
   color: var(--text-faint);
   flex: 0 0 auto;
 }
 
-.queue-row:hover .queue-row__arrow {
-  color: var(--accent-on-tint);
-}
-
-.overview__approval-row {
-  flex-wrap: wrap;
-}
-
 .overview__approval-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 10px;
+  padding-left: 2px;
 }
 
-.queue-row__link {
+.queue-row__sub-link {
   font-size: 12px;
   font-weight: 600;
   color: var(--accent-on-tint);
   text-decoration: none;
 }
 
-.queue-row__link:hover {
+.queue-row__sub-link:hover {
   text-decoration: underline;
 }
 
-.queue-row__link:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-  border-radius: var(--radius-xs);
-}
-
-.overview__runs {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-}
-
-.overview__subhead {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--text);
-}
-
-.overview__run-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.overview__run {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.overview__run-id {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text);
-}
-
-.overview__run-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.overview__run-time {
-  font-size: 12px;
-  color: var(--text-faint);
-}
-
-.overview__side {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.overview__modules,
-.overview__quick {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.module-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--line);
-}
-
-.module-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
-  color: var(--text);
-  text-decoration: none;
-  transition: background var(--motion);
-}
-
-.module-row:hover strong {
-  color: var(--accent-on-tint);
-}
-
-.module-row:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.module-row__index {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--accent-on-tint);
-  flex: 0 0 auto;
-}
-
-.module-row__copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.module-row__copy strong {
-  font-family: var(--font-display);
-  font-size: 14px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  transition: color var(--motion);
-}
-
-.module-row__copy span {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-faint);
-}
-
-.overview__quick-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.quick-link {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 550;
-  text-decoration: none;
-  transition: border-color var(--motion), background var(--motion), color var(--motion);
-}
-
-.quick-link:hover {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-  color: var(--accent-on-tint);
-}
-
-.quick-link:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+@media (max-width: 1180px) {
+  .overview__health-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 1020px) {
@@ -833,22 +987,18 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
     grid-template-columns: 1fr;
   }
 
-  .overview__metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .overview__onboarding {
+    grid-template-columns: 1fr;
   }
 }
 
-@media (max-width: 560px) {
-  .overview__metrics {
-    grid-template-columns: 1fr;
+@media (max-width: 640px) {
+  .overview__health-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .overview__quick-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .module-row {
-    flex-wrap: wrap;
+  .overview__funnel-flow {
+    flex-direction: column;
   }
 }
 </style>

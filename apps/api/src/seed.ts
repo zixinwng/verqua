@@ -1244,6 +1244,10 @@ async function insertCasesDemoData(
   );
 
   const telemetryBucket = `${at.slice(0, 10)}T00:00:00.000Z`;
+  const previousTelemetryBucket = new Date(
+    Date.parse(telemetryBucket) - 8 * 24 * 60 * 60 * 1000,
+  ).toISOString();
+  const latencyOccurredAt = `${telemetryBucket.slice(0, 10)}T10:00:00.000Z`;
   for (const item of DEMO_CASES) {
     const pv = Math.max(60, Math.round(item.affectedPv / 4));
     const zeroResults =
@@ -1270,6 +1274,47 @@ async function insertCasesDemoData(
         at,
       ],
     );
+    await tx.run(
+      `INSERT INTO tel_query_metrics_daily (
+         id, tenant_id, project_id, env, query_hash, query, bucket_start, source,
+         pv, zero_result_count, clicks, conversions, updated_at
+       ) VALUES (?, ?, ?, 'production', ?, ?, ?, 'embedded', ?, ?, ?, ?, ?)`,
+      [
+        `tqm_demo_prev_${item.id}`,
+        tenantId,
+        DEMO_PROJECT_ID,
+        queryHash(item.query),
+        item.query,
+        previousTelemetryBucket,
+        Math.max(1, Math.round(pv * 0.88)),
+        Math.max(0, Math.round(zeroResults * 1.1)),
+        Math.max(0, Math.round(clicks * 0.8)),
+        Math.max(0, Math.round(conversions * 0.8)),
+        previousTelemetryBucket,
+      ],
+    );
+    const latencies = [120, 135, 150, 180, 240];
+    for (let index = 0; index < latencies.length; index += 1) {
+      await tx.run(
+        `INSERT INTO tel_events (
+           id, tenant_id, project_id, event_id, event_name, occurred_at, received_at,
+           unit_id, query, query_hash, result_count, latency_ms, props_json, context_json,
+           sample_weight, source
+         ) VALUES (?, ?, ?, ?, 'search', ?, ?, ?, ?, ?, 5, ?, NULL, NULL, 1, 'sdk')`,
+        [
+          `tev_demo_${item.id}_${index}`,
+          tenantId,
+          DEMO_PROJECT_ID,
+          `evt_demo_${item.id}_${index}`,
+          latencyOccurredAt,
+          at,
+          `demo_unit_${index}`,
+          item.query,
+          queryHash(item.query),
+          latencies[index],
+        ],
+      );
+    }
   }
 
   const attributions = [

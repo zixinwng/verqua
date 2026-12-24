@@ -1,9 +1,10 @@
 # Verqua Architecture Baseline
 
-> Status: Wave 6E (2026-12-16). This spec is the living source of truth for
-> the 5-in-1 monorepo boundaries, table namespaces, internal event bus,
-> tenant-level module switches, dual-layer UI architecture and cross-module
-> data-flow contracts. Update it whenever those contracts change.
+> Status: Wave 6E + overview-command-center-and-autopilot-cockpit (2026-12-24).
+> This spec is the living source of truth for the 5-in-1 monorepo boundaries,
+> table namespaces, internal event bus, tenant-level module switches,
+> dual-layer UI architecture and cross-module data-flow contracts. Update it
+> whenever those contracts change.
 
 ## 1. 5-in-1 Product Boundaries
 
@@ -17,11 +18,14 @@ keeping their domain boundaries explicit.
 | `rules` | RulePilot | `packages/rules` | Rule generation, compilation, sandbox replay and versioned delivery. |
 | `experiments` | TrafficLab | `packages/experiments` | Online experiment configuration, assignment, telemetry and traffic analysis. |
 | Data plane | SearchGateway | `packages/runtime`, `packages/adapters`, `packages/demo-search`, `apps/gateway` | Deterministic runtime kernel, search-engine adapters, demo search engine, and zero-intrusion online search takeover gateway (Node 22 + Cloudflare Workers). |
-| Telemetry data plane | Verqua telemetry | `packages/telemetry`, `packages/sdk` | First-party behavior telemetry SDK/ingest, lightweight dual-dialect query-metrics rollups, provenance-aware `MetricsReader`, pluggable embedded/`http_pull` providers and project ingest keys. |
+| Telemetry data plane | Verqua telemetry | `packages/telemetry`, `packages/sdk` | First-party behavior telemetry SDK/ingest (optional `latency_ms`), lightweight dual-dialect query-metrics rollups, provenance-aware `MetricsReader` (including 7-day project health summary with P95 latency and deltas), pluggable embedded/`http_pull` providers and project ingest keys. |
 
 ### Shared & Platform foundation
 
-- `packages/shared` (`@verqua/shared`): cross-module contracts, shared types and schema primitives (including `TelemetryEventV1`, `MetricsReader` and query-metrics DTOs).\n- `packages/platform` (`@verqua/platform`): tenants, auth, projects, tenant module switches, internal event bus, production change-request approval gate (`ChangeRequestService`), dual-dialect database schema (`drizzle/` for SQLite/D1, `drizzle-pg/` for PostgreSQL) and migrations.\n- `packages/telemetry` (`@verqua/telemetry`): platform data-plane telemetry storage/ingest, query metrics rollups, `MetricsReader` provider, pluggable telemetry drivers and read-only `http_pull` source sync (not tenant-module gated).\n- `packages/sdk`, `packages/cli`, `packages/mcp`: public clients and automation surfaces over the Verqua API (`@verqua/sdk` also exposes browser/server-safe `createTelemetryClient` with batching, retries, sampling, queue storage and beacon flush).
+- `packages/shared` (`@verqua/shared`): cross-module contracts, shared types and schema primitives (including `TelemetryEventV1` with optional `latency_ms`, `MetricsReader` + `ProjectMetricsWindowInput`/`ProjectMetricsSummaryResult`/`ProjectMetricsDeltas`, query-metrics DTOs, and `AutopilotTriageBrief`/`AUTOPILOT_TRIAGE_TRACKS`/`AUTOPILOT_TRIAGE_BRIEF_EVENT`).
+- `packages/platform` (`@verqua/platform`): tenants, auth, projects, tenant module switches, internal event bus, production change-request approval gate (`ChangeRequestService`), query-set provisioning helper `ensureClusterQuerySet` (used by Autopilot patrol/run context), dual-dialect database schema (`drizzle/` for SQLite/D1, `drizzle-pg/` for PostgreSQL) and migrations.
+- `packages/telemetry` (`@verqua/telemetry`): platform data-plane telemetry storage/ingest (`tel_events.latency_ms`), query metrics rollups, `MetricsReader` provider (embedded reader implements `getProjectMetricsSummary`), pluggable telemetry drivers and read-only `http_pull` source sync (not tenant-module gated).
+- `packages/sdk`, `packages/cli`, `packages/mcp`: public clients and automation surfaces over the Verqua API (`@verqua/sdk` also exposes browser/server-safe `createTelemetryClient` with batching, retries, sampling, queue storage, optional `latency_ms` forwarding and beacon flush).
 
 ### Cross-boundary rules
 
@@ -299,6 +303,75 @@ keeping their domain boundaries explicit.
   `web-console/telemetry-and-autopilot` and
   `web-console/admin-forms-and-onboarding`.
 
+### Overview command center & Autopilot cockpit (overview-command-center-and-autopilot-cockpit)
+
+- **Overview aggregation (`GET /api/overview` + `/v1/overview`)**: auth + project
+  scope (`project_id?`, `scope=project|all`, `days=1..90`), composes telemetry
+  `getProjectMetricsSummary`, latest eval gate NDCG (`candidate_ndcg ??
+  baseline_ndcg`), Cases `getLoopFunnel`, running experiments with computed core
+  lift/guardrail light, `getEvalPendingCounts` (side-effect-free), rules
+  pending-approval/autopilot inbox counts (`getAutopilotInboxCounts`), open
+  experiment alerts, and admin-only pending `change_requests`. Per-section
+  failures are captured in `degraded_sections` without failing the request;
+  `llm_available` exposes whether Rules has an LLM client. `OverviewPage.vue`
+  consumes only `overviewApi.getOverview`, renders the 65/35 layout, preserves
+  `overview-scope-toggle`/`kpi-eval`/inbox selectors, and keeps disabled-module
+  sections hidden/empty.
+- **Autopilot settings/schema/patrol**: `rule_autopilot_settings` (table) and
+  `rule_autopilot_runs.triage_json` (column) are present across the five schema/
+  migration locations of `packages/rules`; `tel_events.latency_ms` across the five
+  locations of `packages/telemetry`. `GET/PATCH /api/rules/autopilot/settings`
+  returns/saves `{ mode, last_patrol_at, last_patrol_summary, llm_available }`
+  (defaults `suggest`, user project role >= editor). `POST
+  /api/rules/autopilot/patrol` resolves the project default ruleset via injected
+  `AutopilotPorts` (cluster context + `ensureClusterQuerySet`), scans active
+  clusters, deduplicates in-flight decisions (`skipped_existing`), counts
+  unattributed clusters (`skipped_needs_attribution`), classifies `ranking|recall`
+  → model track and `data|frontend` → engineering track (`model_track_recommended`
+  without generating rules), and runs `suggest` (stop `awaiting_adoption`),
+  `semi_auto` (auto-adopt + gate request → `waiting_gate`), or `guarded_auto`
+  (subject to low-risk gate-pass auto-submit to `pending_approval`, never
+  auto-approve/start traffic). Manual `POST /api/rules/autopilot/runs` defaults to
+  human-in-the-loop `awaiting_adoption`, accepts `force_rule` for temporary
+  fallback rules, and keeps resume/cancel.
+- **Visual SERP diff**: `packages/rules/src/serp-diff.ts` builds normalized
+  multi-query diffs (up to 5 representative queries) with ranks, movement
+  (`up|down|new|same|blocked`), score deltas, matched-rule provenance, conflicts,
+  warnings and policy-blocked flag; Rules sandbox preview returns `serp_diff` and
+  Autopilot preview snapshots use schema v2 `queries[]` plus legacy fields (UI
+  derives a single diff from legacy snapshots). Shared
+  `apps/web/src/components/rules/SerpDiffPanel.vue` (root `.diff-panel`) renders
+  query tabs, before/after rows, movement/score badges, matched rules, conflicts
+  and blocked items in Autopilot decision cards/detail drawer and Rules Sandbox.
+- **Decision actions & handoff**: `POST /api/rules/autopilot/runs/:id/{adopt,tune,
+  dismiss,submit-approval,experiment-link,triage}` enforce state transitions,
+  editor project role, project isolation and idempotency. Gate pass sets
+  `gate_passed` + `gate_run_id` (fail stays `gate_failed`); `submit-approval`
+  idempotently ensures the release `pending_approval` request; the run DTO
+  enriches `cluster_context`, `suggestion`, `triage`, `decision_context`
+  (pipeline profile/version from active binding else default/`pl-default-v1`,
+  `query_set_id`, experiment eligibility only for `published_experiment|active`,
+  otherwise `blocked_reason:"approval_required"` + `/rules/releases`). `triage`
+  supports `generate_brief` (optional LLM + deterministic fallback, persists
+  `triage.brief`/`brief_sync`, emits `rules.autopilot.triage_brief_created`,
+  status `model_brief_created`) and `temporary_rule` (deterministic fallback rules
+  with `temporary_mitigation`, status `awaiting_adoption`). `AutopilotPage.vue`
+  shows the patrol/mode bar, decision-package cards stream with centered
+  `ElDialog` actions, visual SERP diff, triage guard warning for model/engineering
+  tracks, brief sync status/cluster link, temporary-rule badge, secondary legacy
+  AI suggestions table, collapsed history with six-stage pipeline tracker and
+  detail drawer (readable cards + raw JSON collapsed), and reuses
+  `LlmFallbackBanner`. `ExperimentsNewPage.vue` applies `ruleset_version` to the
+  treatment variant, loads `query_set_id` via Platform API with raw data
+  collapsed, resolves `cluster_id` via Cases, preserves pipeline profile/version
+  prefill, and calls `POST /rules/autopilot/runs/:id/experiment-link` best-effort
+  after create when `autopilot_run_id` is present. `CasesClusterDetailPage.vue`
+  renders `brief` timeline events with localized summaries and collapsed raw JSON.
+- **i18n**: baseline `zh-CN`/`en-US` catalogs, `LocaleToggle`, `verqua-locale`
+  persistence and `i18n.test.ts` parity/no-CJK checks are preserved; all new
+  Overview/Autopilot/nextAction/SerpDiff/rule-tune/Cases-brief keys exist in both
+  dictionaries.
+
 ### Self-hosted deployment (Docker / Compose)
 
 - Multi-target `Dockerfile`: default/final `gateway` stage (non-root `node`
@@ -404,7 +477,7 @@ QueryJudge's `drizzle/` + `drizzle-pg/` layout and `pnpm build:pg` validation ga
 | --- | --- | --- |
 | `eval_*` | `eval` module | `eval_project_configs`, `eval_queries`, `eval_rounds`, `eval_gate_runs`, `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, `eval_resample_tasks` |
 | `case_*` | `cases` module | `case_clusters`, `case_items`, `case_attributions`, `case_history_events`, `case_action_tickets` |
-| `rule_*` | `rules` module | `rule_sets`, `rule_items`, `rule_releases`, `rule_approvals`, `rule_blocklist_entries`, `rule_autopilot_runs`, `rule_pipeline_profiles`, `rule_pipeline_versions`, `rule_pipeline_ruleset_bindings` |
+| `rule_*` | `rules` module | `rule_sets`, `rule_items`, `rule_releases`, `rule_approvals`, `rule_blocklist_entries`, `rule_autopilot_runs` (plus `triage_json`), `rule_autopilot_settings`, `rule_pipeline_profiles`, `rule_pipeline_versions`, `rule_pipeline_ruleset_bindings` |
 | `exp_*` | `experiments` module | `exp_layers`, `exp_experiments`, `exp_variants`, `exp_events`, `exp_alerts`, `exp_lifecycle_events`, `exp_conclusions` |
 | `tel_*` | `telemetry` data plane | `tel_events`, `tel_ingest_keys`, `tel_query_metrics_hourly`, `tel_query_metrics_daily`, `tel_metrics_sources`, `tel_metrics_sync_runs` |
 | No prefix | Platform | `tenants`, `users`, `memberships`, `api_tokens`, `audit_logs`, `connectors`, `llm_providers`, `outbound_webhooks`, `webhook_deliveries`, `projects`, `change_requests` |
@@ -418,14 +491,14 @@ Conventions:
   validation are enforced by `pnpm build:pg`.
 - Baseline migration is `0001_init`; no historical data backfill is required.
 - **Telemetry and approval gate**:
-  - `tel_ingest_keys` stores write-only project ingest keys (`vtk_<secret>`, SHA-256 hash + prefix, optional `revoked_at`), created/revoked only by human owner/admin sessions and sent via `x-verqua-ingest-key` to `POST /v1/telemetry/events` (`/api` alias). `tel_events` holds append-only raw events with `UNIQUE(tenant_id, project_id, event_id)` for retry idempotency and retention pruning; `tel_query_metrics_hourly`/`tel_query_metrics_daily` hold per `(tenant_id, project_id, env, query_hash, bucket_start, source)` counters (`pv`, `zero_result_count`, `clicks`, `conversions`, `rewrite_count`) with rates (`ctr`, `cvr`, `zero_result_rate`, `rewrite_rate`) derived at read time. `MetricsReader` buckets expose optional `rewrite_count`/`rewrite_rate`; `rewrite_count` increments for `search` events whose `props.rewritten === true` or `props.rewrite_count > 0`, while `known: false` queries still return no buckets and no fabricated rates.
-  - `GET /v1/telemetry/metrics/queries` (project viewer role) and the shared `MetricsReader` contract return per-query buckets with `source` provenance and explicit `known: false` when no rows exist (never zero-filled). Embedded provider is the default; `http_pull` sources store encrypted secrets in `tel_metrics_sources` and pull absolute snapshots into `pull:<source_id>` rollups with `tel_metrics_sync_runs` ledgers. Heavy distributed drivers are interfaces only in v1.
+  - `tel_ingest_keys` stores write-only project ingest keys (`vtk_<secret>`, SHA-256 hash + prefix, optional `revoked_at`), created/revoked only by human owner/admin sessions and sent via `x-verqua-ingest-key` to `POST /v1/telemetry/events` (`/api` alias). `tel_events` holds append-only raw events with `UNIQUE(tenant_id, project_id, event_id)` for retry idempotency and retention pruning, plus nullable `latency_ms` for P95 aggregation; `tel_query_metrics_hourly`/`tel_query_metrics_daily` hold per `(tenant_id, project_id, env, query_hash, bucket_start, source)` counters (`pv`, `zero_result_count`, `clicks`, `conversions`, `rewrite_count`) with rates (`ctr`, `cvr`, `zero_result_rate`, `rewrite_rate`) derived at read time. `MetricsReader` buckets expose optional `rewrite_count`/`rewrite_rate`; `rewrite_count` increments for `search` events whose `props.rewritten === true` or `props.rewrite_count > 0`, while `known: false` queries still return no buckets and no fabricated rates.
+  - `GET /v1/telemetry/metrics/queries` (project viewer role) and the shared `MetricsReader` contract return per-query buckets with `source` provenance and explicit `known: false` when no rows exist (never zero-filled). `MetricsReader.getProjectMetricsSummary?` / `GET /v1/telemetry/metrics/overview?project_id=&days=` return current vs previous UTC-day windows (PV/CTR/CVR/zero-result-rate/P95 latency, period deltas, provenance `sources`/`updated_at`); rollups pick the best source per `query_hash` to avoid double counting, missing metrics stay null with `known:false`/`metrics_known:false`, and P95 over raw `tel_events.latency_ms` reports `latency_known:false` when no samples exist. Embedded provider is the default; `http_pull` sources store encrypted secrets in `tel_metrics_sources` and pull absolute snapshots into `pull:<source_id>` rollups with `tel_metrics_sync_runs` ledgers. Heavy distributed drivers are interfaces only in v1.
   - `change_requests` (platform) and `ChangeRequestService` implement `pending -> approved | rejected | expired` and `approved -> applied | failed` with expiry, idempotency keys, handler validation/idempotent apply and audit logs (`change_request.*`). A single human user with tenant `owner`/`admin` (or matching `project_admin`) may approve/reject; API tokens, system, AI and automation are rejected (no dual control required in v1). Telemetry source activation/config updates/disable and external pull syncs must be submitted as pending change requests (`telemetry.source.activate|update|disable|sync`); direct edits to active sources return `409 change_request_required`; only approved+applied requests invoke side effects. Embedded ingestion/rollups and metrics reads are ungated.
 - **System-level Search Projects (`projects`)**: `projects` is platform-owned (unique `(tenant_id, slug)`, single atomic `is_default` per tenant, `primary_connector_id` / `staging_connector_id` referencing tenant `connectors`, `approval_policy_json` defaulting to `{}` → `dual_review` with admin-only validated updates + `project.approval_policy_updated` audit, `DELETE /connectors/:id` guarded by `409 connector_in_use`). Every business module scopes its aggregates by `project_id`:
   - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings including `qc_config` (exam/golden-mix/circuit-breaker policy) and `judge_config` JSON (`scoring_guidelines`, `llm_prompt`, `locked_prompt` snapshot of a passing calibration run incl. prompt version/hash/model/kappa); `eval_queries` serves as the project query library (`query_type`, `daily_pv`, `category`); `eval_rounds` carries `source_mode`, `connector_id`, optional `query_set_id` / `reuse_gold_labels`, and JSON `config` (`comparison` target/baseline round metadata, `prompt_version`/`prompt_source`, hidden companion baseline flags); `eval_gold_labels` separates curated standard-bank entries (`is_standard = true`, used for LLM calibration, qualification exams, and in-task opaque QC mixing) from round-completed reuse labels (`is_standard = false`); `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, and `eval_resample_tasks` back qualification exams, in-task golden mixing, circuit-breaker suspension, and resample QC. Regression gates (`eval_gate_runs`) support `query_set_id` auto-SERP replay via injected `GateReplayResolver` wired in `apps/api`.
   - `platform` query sets: `query_sets` carries `method` (`manual | random | stratified | pps`) and `spec_json`; `query_set_items` carries `stratum` and `inclusion_prob`; `loadQuerySetQueries(db, tenantId, id, limit?)` exports ordered query strings for rules batch preview/handoff and `approval_policy_json` is normalized/read through `normalizeProjectApprovalPolicy` / `getProjectApprovalPolicy` (platform base helpers imported by rules, preserving module boundaries).
   - `cases`: `case_clusters`, `case_items`, `case_attributions`, `case_history_events`, `case_action_tickets` all carry `project_id NOT NULL`; cross-project cluster merge/split returns `400 cross_project_operation_forbidden`. `case_clusters` also stores `severity` (`low|medium|high|critical`) and `severity_source` (`derived|human`), where recompute derives max member severity but preserves human overrides; `case_action_tickets` stores frozen disposition briefs, assignee, status, external ref, optional QuerySet id and outbound webhook outcome for model optimization / data-engineering tickets.
-  - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery, bypassing pipeline/ruleset bindings. Pipeline profiles use `rule_pipeline_profiles` (`UNIQUE(tenant_id, project_id, slug)`, editable draft, nullable `active_version`, `next_seq`), ordered M:N bindings `rule_pipeline_ruleset_bindings` (`UNIQUE(tenant_id, profile_id, ruleset_id)` referencing `ruleset_id`), and immutable `rule_pipeline_versions` (`UNIQUE(tenant_id, pipeline_version)`, `UNIQUE(tenant_id, profile_id, seq)`, lifecycle status `draft | pending_approval | published_experiment | active | superseded | rolled_back`, plus approval/lifecycle audit columns `approval_requested_by`, `approved_by`, `approval_comment`, `requested_at`, `decided_at`, `published_at`, `rolled_back_at`, `linked_experiment_id`), with versions `pl-<slug>-v<n>` snapshotting `ruleset_bindings` in `definition_json`.
+  - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` (with nullable `triage_json` storing triage track/decision/temporary/brief/brief_sync/approval/experiment timestamps) and `rule_autopilot_settings` (`UNIQUE(tenant_id, project_id)`, persisted `mode: suggest|semi_auto|guarded_auto`, `last_patrol_at`, `last_patrol_summary_json`) carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`; Autopilot statuses additionally include `gate_passed`, `model_track_recommended`, `model_brief_created`, `dismissed`, `experiment_created`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery, bypassing pipeline/ruleset bindings. Pipeline profiles use `rule_pipeline_profiles` (`UNIQUE(tenant_id, project_id, slug)`, editable draft, nullable `active_version`, `next_seq`), ordered M:N bindings `rule_pipeline_ruleset_bindings` (`UNIQUE(tenant_id, profile_id, ruleset_id)` referencing `ruleset_id`), and immutable `rule_pipeline_versions` (`UNIQUE(tenant_id, pipeline_version)`, `UNIQUE(tenant_id, profile_id, seq)`, lifecycle status `draft | pending_approval | published_experiment | active | superseded | rolled_back`, plus approval/lifecycle audit columns `approval_requested_by`, `approved_by`, `approval_comment`, `requested_at`, `decided_at`, `published_at`, `rolled_back_at`, `linked_experiment_id`), with versions `pl-<slug>-v<n>` snapshotting `ruleset_bindings` in `definition_json`.
   - `experiments`: `exp_layers` (`UNIQUE(tenant_id, project_id, name)`), `exp_experiments`, `exp_events`, `exp_alerts`, `exp_lifecycle_events`, `exp_conclusions` carry `project_id NOT NULL`; cross-project `layer_id`, `ruleset_version`, `query_set_id` or `cluster_ids` references return `400 cross_project_operation_forbidden` (missing linked entities return `422 linked_entity_not_found`). `exp_experiments` persists multi-guardrail thresholds (`guardrail_zero_result_max`, `guardrail_p95_latency_max_ms`, `guardrail_ctr_drop_max_rel`, `guardrail_error_rate_max`, `guardrail_auto_pause`), `analysis_params_json`, `query_set_id` and `linked_cluster_ids_json`; `exp_alerts` stores `acknowledged_by/at`, `resolved_by/at`, `resolution_note`; `exp_lifecycle_events` stores ordered lifecycle audit rows (`started`, `paused`, `resumed`, `ramped`, `auto_paused`, `concluded`).
 
 ## 3. Internal Event Bus Contract
@@ -484,6 +557,16 @@ type VerquaEventEnvelope<T = unknown> = {
   `linked_experiment_id` and transitions matched clusters/cases to `verified`
   (rollout) or `attributed` (rollback). Rules activates/rolls back releases from
   the same conclusion event.
+- **Autopilot triage brief → Cases**: `rules.autopilot.triage_brief_created`
+  carries mandatory `projectId` and payload `{ brief: AutopilotTriageBrief,
+  run_id, cluster_id, track }`. Cases subscribes with module `"cases"`, appends
+  at most one `case_history_events` row of kind `brief` per `brief_id`
+  (idempotent across redelivery), and records a readable payload (`type:
+  "autopilot.triage_brief"`, `brief_id`, `run_id`, `track`, `title`, `summary`,
+  `root_cause_category`, `affected_pv`, `recommended_actions`, `source`,
+  `detail`). When the cases module or subscriber is disabled, the bus returns
+  `skipped` and Rules persists `triage.brief_sync.status = "skipped"` without
+  failing the triage action.
 - **Gateway & runtime seams**: `CaseLoopClient` supports configurable
   `apiBasePath` (building `${apiBasePath}/ingest/badcases`) and `caseloop.flush()`
   is scheduled via the gateway background task seam alongside
@@ -543,10 +626,18 @@ cache that could leak across tenants.
 - **Left Sidebar**: secondary pages scoped to the active module with icons and an
   active indicator bar. `/overview/autopilot` is gated by the `rules` module via
   `meta.module = "rules"`.
-- **Overview**: unified four-metric instrument strip (`status=open` badcases,
-  active rulesets, running experiments, latest eval NDCG/gate status), a prioritized
-  “需要你处理” action queue for pending AI attributions, rule suggestions, active
-  guardrail alerts and recent autopilot runs, plus module status and quick links.
+- **Overview**: command center backed solely by `GET /api/overview` & `/v1/overview`
+  (`apps/api/src/overview-command-center.ts`): 7-day telemetry health strip
+  (PV/CTR/CVR/zero-result/P95 latency + deltas + latest offline eval NDCG, or
+  onboarding guide when `known:false`), hero next-action card driven by pure
+  i18n-key `utils/nextAction.ts`, clickable five-stage governance funnel
+  (`pending_governance → attributed_pending (rule/model split) → gate_or_approval →
+  experiments_running → closed_recent (recovered PV)`), running-experiment strip
+  (traffic %, core lift, guardrail status), and role-aware Action Inbox
+  (`pending_approvals` combines pending ruleset/pipeline releases and admin-only
+  change requests; non-admin queries skip change requests; disabled modules omit
+  entries/no dead links). Removed the legacy four-counter/module-status/quick-links
+  cards.
 - **Landing / Login**: `/` presents the query-diagnosis sample panel, five-stage
   loop matrix and Demo one-click entry; `/login` uses a split brand/form layout
   with Demo credentials and shortcut login.

@@ -850,6 +850,7 @@ function fallbackCluster(id: string): CaseCluster {
     title: id,
     status: "open",
     signal_bucket: "zero_result",
+    severity: "medium",
     root_cause_category: null,
     root_cause_summary: null,
     confidence: null,

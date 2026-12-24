@@ -20,6 +20,7 @@ export * from "./merge-store.js";
 export * from "./merge-suggestions.js";
 export * from "./routing.js";
 export * from "./verification.js";
+export * from "./funnel.js";
 export * from "./service.js";
 export * from "./routes.js";
 export const packageName = "@verqua/cases" as const;

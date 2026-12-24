@@ -22,12 +22,14 @@ import {
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
+import SerpQueriesDiffPanel from "../../components/rules/SerpDiffPanel.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import SerpDiffPanel from "../../ui-kit/SerpDiffPanel.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { prettyJson } from "../../utils/format";
 import { formatRulePayload } from "../../utils/ruleFormat";
+import { serpQueriesFromSandboxPreview } from "../../utils/serpDiff";
 
 const { t, te } = useI18n();
 const route = useRoute();
@@ -797,6 +799,13 @@ async function submitHandoff() {
   }
 }
 
+const useSerpQueryPanel = computed(() =>
+  Boolean(previewResult.value?.serp_diff) || !(previewResult.value?.applied_rules?.length),
+);
+
+const serpQueries = computed(() =>
+  serpQueriesFromSandboxPreview(previewResult.value, previewedQuery.value),
+);
 function stageKindLabel(kind: string): string {
   const key = `rules.pipeline.kinds.${kind}`;
   return te(key) ? t(key) : kind;
@@ -1217,7 +1226,13 @@ onMounted(async () => {
                 />
               </div>
 
+              <SerpQueriesDiffPanel
+                v-if="useSerpQueryPanel"
+                :queries="serpQueries"
+                :title="t('rules.sandbox.diffTitle')"
+              />
               <SerpDiffPanel
+                v-else
                 :title="t('rules.sandbox.diffTitle')"
                 :before-label="t('rules.sandbox.beforeLabel')"
                 :after-label="t('rules.sandbox.afterLabel')"

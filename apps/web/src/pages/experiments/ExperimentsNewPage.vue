@@ -9,6 +9,7 @@ import {
   experimentsApi,
   platformApi,
   rulesApi,
+  type CaseCluster,
   type EligibleOptionsResponse,
   type ExperimentAnalysisParams,
   type ExperimentLayer,
@@ -134,6 +135,8 @@ const routeClusterId =
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
 const routeQuerySetId =
   typeof route.query.query_set_id === "string" ? route.query.query_set_id.trim() : "";
+const routeAutopilotRunId =
+  typeof route.query.autopilot_run_id === "string" ? route.query.autopilot_run_id : "";
 const routePipelineProfile =
   typeof route.query.pipeline_profile === "string" ? route.query.pipeline_profile : "";
 const routePipelineVersion =
@@ -149,6 +152,11 @@ const effectiveProjectId = computed(
 let initializing = true;
 let contextBootstrapped = false;
 let skipNextProjectWatch = false;
+
+const clusterContext = ref<CaseCluster | null>(null);
+const loadedQuerySet = ref<QuerySet | null>(null);
+const loadedQuerySetName = ref("");
+const loadedQuerySetCount = ref<number | null>(null);
 
 const initialQuerySet = ref<unknown | null>(null);
 const importedQueryCount = computed(() => {
@@ -259,6 +267,14 @@ const querySets = ref<QuerySet[]>([]);
 const selectedQuerySetId = ref(routeQuerySetId);
 const querySetImporting = ref(false);
 const eligibleOptions = ref<EligibleOptionsResponse>({ pipelines: [], rulesets: [] });
+
+const querySetOptions = computed<QuerySet[]>(() => {
+  if (!loadedQuerySet.value) return querySets.value;
+  if (querySets.value.some((entry) => entry.id === loadedQuerySet.value?.id)) {
+    return querySets.value;
+  }
+  return [loadedQuerySet.value, ...querySets.value];
+});
 
 const eligiblePipelineOptions = computed(() => {
   const options = eligibleOptions.value.pipelines.map((entry) => ({
@@ -608,7 +624,17 @@ async function createExperiment() {
       }),
     };
     if (rulesetVersion.value.trim()) payload.ruleset_version = rulesetVersion.value.trim();
-    await experimentsApi.createExperiment(payload);
+    const created = await experimentsApi.createExperiment(payload);
+    if (routeAutopilotRunId && created?.id) {
+      try {
+        await rulesApi.linkAutopilotExperiment(routeAutopilotRunId, {
+          experiment_id: created.id,
+          ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+        });
+      } catch {
+        // Linking is best-effort; experiment creation has already succeeded.
+      }
+    }
     await router.push("/experiments/list");
   } catch (error) {
     if (error instanceof ApiError && error.code === "bucket_conflict") {
@@ -682,11 +708,18 @@ async function loadRouteQuerySet() {
       createError.value = t("experiments.new.querySetLoadFailed");
       selectedQuerySetId.value = "";
       querySetId.value = "";
+      loadedQuerySet.value = null;
+      loadedQuerySetName.value = "";
+      loadedQuerySetCount.value = null;
       return;
     }
+    loadedQuerySet.value = detail.item;
+    loadedQuerySetName.value = detail.item.name;
+    loadedQuerySetCount.value = detail.items.length;
     applyQuerySetDetail(detail);
   } catch {
     createError.value = t("experiments.new.querySetLoadFailed");
+    loadedQuerySetName.value = routeQuerySetId;
     querySetMeta.value = {
       id: routeQuerySetId,
       name: routeQuerySetId,
@@ -701,8 +734,10 @@ async function loadClusterContext() {
   if (!tenantStore.isModuleEnabled("cases")) return;
   try {
     const cluster = await casesApi.getCluster(routeClusterId);
+    clusterContext.value = cluster;
     clusterTitle.value = cluster.title ?? "";
   } catch {
+    clusterContext.value = null;
     clusterTitle.value = "";
   }
 }
@@ -820,6 +855,11 @@ watch(
     querySetId.value = "";
     querySetMeta.value = null;
     querySetText.value = "";
+    loadedQuerySet.value = null;
+    loadedQuerySetName.value = "";
+    loadedQuerySetCount.value = null;
+    clusterContext.value = null;
+    clusterTitle.value = "";
     void (async () => {
       await layersState.run();
       autoSelectSoleLayer();
@@ -873,7 +913,26 @@ onMounted(async () => {
     <div class="sl-workspace">
       <div class="sl-workspace__main">
     <section v-if="routeClusterId" class="sl-card sl-stack" data-test="experiment-cluster-context">
-      <span class="sl-field__hint">
+      <template v-if="clusterContext">
+        <strong>{{ clusterContext.title }}</strong>
+        <span class="sl-field__hint">
+          {{
+            joinWithSeparator(
+              [
+                clusterContext.affected_pv !== undefined &&
+                clusterContext.case_count !== undefined
+                  ? t("experiments.new.clusterResolved", {
+                      pv: clusterContext.affected_pv,
+                      count: clusterContext.case_count,
+                    })
+                  : "",
+                routeClusterId,
+              ].filter(Boolean),
+            )
+          }}
+        </span>
+      </template>
+      <span v-else class="sl-field__hint">
         {{
           clusterTitle
             ? t("experiments.new.clusterContextWithTitle", {
@@ -886,7 +945,7 @@ onMounted(async () => {
     </section>
 
     <section
-      v-if="initialQuerySet || querySetMeta"
+      v-if="initialQuerySet || querySetMeta || routeQuerySetId"
       class="sl-card sl-stack"
       data-test="experiment-query-set"
     >
@@ -899,12 +958,25 @@ onMounted(async () => {
                 version: querySetMeta.version,
                 count: querySetMeta.itemCount,
               })
-            : t("experiments.new.querySetLoaded", { count: importedQueryCount })
+            : loadedQuerySetName
+              ? t("experiments.new.querySetResolved", {
+                  name: loadedQuerySetName,
+                  count: loadedQuerySetCount ?? queryTags.length,
+                })
+              : t("experiments.new.querySetLoaded", { count: importedQueryCount })
         }}
       </p>
       <div v-if="queryTags.length > 0" class="sl-toolbar">
         <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
       </div>
+      <details
+        v-if="querySetText.trim()"
+        class="sl-card sl-stack experiment-range-advanced"
+        data-test="experiment-query-set-raw"
+      >
+        <summary class="sl-field__label">{{ t("experiments.new.querySetRawData") }}</summary>
+        <pre class="sl-textarea">{{ querySetText }}</pre>
+      </details>
       <details
         v-if="initialQuerySet"
         class="sl-card sl-stack experiment-range-advanced"
@@ -1268,7 +1340,7 @@ onMounted(async () => {
           @change="importQuerySet"
         >
           <option value="">{{ t("experimentsNewExtra.querySetImportPlaceholder") }}</option>
-          <option v-for="set in querySets" :key="set.id" :value="set.id">
+          <option v-for="set in querySetOptions" :key="set.id" :value="set.id">
             {{ joinWithSeparator([set.name, `v${set.version} (${set.kind})`]) }}
           </option>
         </select>

@@ -220,20 +220,11 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
     await mountAt(ctx, "/overview");
     await flushPromises();
 
-    for (const prefix of [
-      "/api/eval/gates?",
-      "/api/cases/cases?",
-      "/api/rules/rulesets?",
-      "/api/rules/ai/suggestions?",
-      "/api/rules/autopilot/runs?",
-      "/api/experiments/experiments?",
-      "/api/experiments/alerts?",
-      "/api/cases/clusters?",
-    ]) {
-      expect(
-        requestedUrls.some((u) => u.startsWith(prefix) && u.includes("project_id=proj_main")),
-        `Expected ${prefix} to include project_id=proj_main; got ${requestedUrls.filter((u) => u.startsWith(prefix.slice(0, -1))).join(", ")}`,
-      ).toBe(true);
-    }
+    expect(
+      requestedUrls.some(
+        (u) => u.startsWith("/api/overview?") && u.includes("project_id=proj_main"),
+      ),
+      `Expected /api/overview to include project_id=proj_main; got ${requestedUrls.filter((u) => u.startsWith("/api/overview")).join(", ")}`,
+    ).toBe(true);
   });
 });

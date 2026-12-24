@@ -224,6 +224,60 @@ async function getQuerySetRow(
   );
 }
 
+export interface EnsureClusterQuerySetInput {
+  tenantId: string;
+  projectId: string;
+  clusterId: string;
+  name: string;
+  queries: Array<{ query: string; daily_pv?: number | null; category?: string | null }>;
+  actorId?: string | null;
+  now?: Date;
+}
+
+/**
+ * Idempotently materializes a project QuerySet for a cluster's representative
+ * queries so Autopilot -> Experiment handoffs can reference `query_set_id`.
+ */
+export async function ensureClusterQuerySet(
+  db: PlatformDatabase,
+  input: EnsureClusterQuerySetInput,
+): Promise<string | null> {
+  const normalized = normalizeQuerySetItems(
+    input.queries.filter((entry) => typeof entry.query === "string" && entry.query.trim()),
+  );
+  if (!normalized || normalized.length === 0) return null;
+  const slug = `autopilot-cluster-${slugify(input.clusterId)}`.slice(0, 120);
+  const existing = await db.get<QuerySetRow>(
+    `SELECT id, tenant_id, project_id, name, slug, kind, version, method, spec_json, description, created_by, created_at, updated_at
+     FROM query_sets WHERE tenant_id = ? AND project_id = ? AND slug = ?`,
+    [input.tenantId, input.projectId, slug],
+  );
+  const now = (input.now ?? new Date()).toISOString();
+  if (existing) {
+    await insertItems(db, input.tenantId, existing.id, normalized, now);
+    return existing.id;
+  }
+  const id = randomId("qset");
+  await db.run(
+    `INSERT INTO query_sets
+      (id, tenant_id, project_id, name, slug, kind, version, method, spec_json, description, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'custom', 1, 'manual', NULL, ?, ?, ?, ?)`,
+    [
+      id,
+      input.tenantId,
+      input.projectId,
+      input.name.slice(0, 200),
+      slug,
+      `Autopilot cluster query set for ${input.clusterId}`,
+      input.actorId ?? null,
+      now,
+      now,
+    ],
+  );
+  await insertItems(db, input.tenantId, id, normalized, now);
+  return id;
+}
+
 export interface CreateSampledQuerySetInput {
   tenantId: string;
   projectId: string;

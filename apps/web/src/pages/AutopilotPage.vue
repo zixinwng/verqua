@@ -9,16 +9,22 @@ import {
 } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import {
   casesApi,
   rulesApi,
   type AutopilotRun,
+  type AutopilotSettingsDto,
   type CaseCluster,
   type RuleSet,
   type RuleSuggestion,
 } from "../api/client";
+import AutopilotDecisionCard from "../components/autopilot/AutopilotDecisionCard.vue";
+import AutopilotRuleTuneDialog, {
+  type TuneRulePayload,
+} from "../components/autopilot/AutopilotRuleTuneDialog.vue";
 import LlmFallbackBanner from "../components/LlmFallbackBanner.vue";
+import SerpDiffPanel from "../components/rules/SerpDiffPanel.vue";
 import { useAsyncData } from "../composables/useAsyncData";
 import { useProjectStore } from "../stores/project";
 import EmptyState from "../ui-kit/EmptyState.vue";
@@ -29,9 +35,20 @@ import type { StatusTone } from "../ui-kit/types";
 import { formatTime, prettyJson } from "../utils/format";
 import { formatStatusLabel } from "../utils/labels";
 import { formatRulePayload } from "../utils/ruleFormat";
+import { serpQueriesFromSnapshot } from "../utils/serpDiff";
+
+const DEFAULT_SETTINGS: AutopilotSettingsDto = {
+  project_id: "",
+  mode: "suggest",
+  last_patrol_at: null,
+  last_patrol_summary: null,
+  llm_available: true,
+  updated_at: null,
+};
 
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
 const projectStore = useProjectStore();
 
 const projectQuery = () =>
@@ -53,6 +70,21 @@ const suggestionsState = useAsyncData(
   () => rulesApi.listAiSuggestions(projectQuery()),
   [] as RuleSuggestion[],
 );
+
+const settings = ref<AutopilotSettingsDto>({ ...DEFAULT_SETTINGS });
+const modeChanging = ref(false);
+const patrolling = ref(false);
+
+async function loadSettings() {
+  try {
+    const result = await rulesApi.getAutopilotSettings(projectQuery());
+    if (result && typeof result.mode === "string") {
+      settings.value = { ...DEFAULT_SETTINGS, ...result };
+    }
+  } catch {
+    // Keep defaults when settings cannot be loaded; banner still reflects LLM state.
+  }
+}
 
 const clusterTitleMap = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {};
@@ -78,6 +110,14 @@ function clusterLabel(clusterId: string | null | undefined): string {
 function rulesetName(rulesetId: string | null | undefined): string {
   if (!rulesetId) return t("overview.autopilot.defaultRuleset");
   return rulesetNameMap.value[rulesetId] ?? rulesetId;
+}
+
+function decisionClusterTitle(run: AutopilotRun): string | undefined {
+  const clusterId =
+    run.cluster_context?.cluster_id ??
+    (typeof run.source.cluster_id === "string" ? run.source.cluster_id : undefined);
+  if (!clusterId) return undefined;
+  return clusterTitleMap.value[clusterId] ?? run.cluster_context?.title ?? clusterId;
 }
 
 function suggestionTargetTitle(row: RuleSuggestion): string {
@@ -120,6 +160,16 @@ function isPendingSuggestion(row: RuleSuggestion): boolean {
   return !TERMINAL_SUGGESTION_STATUSES.has(String(row.status));
 }
 
+const DECISION_STATUSES = new Set([
+  "awaiting_adoption",
+  "gate_passed",
+  "model_track_recommended",
+]);
+
+const decisionRuns = computed(() =>
+  runsState.data.value.filter((run) => DECISION_STATUSES.has(String(run.status))),
+);
+
 const defaultClusterId =
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
 
@@ -143,7 +193,6 @@ const POLLABLE_STATUSES = new Set([
   "generating",
   "validating",
   "previewing",
-  "awaiting_adoption",
   "version_created",
   "waiting_gate",
 ]);
@@ -197,8 +246,12 @@ function statusLabel(status: unknown): string {
 }
 
 function statusTone(status: unknown): StatusTone {
-  if (status === "completed") return "success";
-  if (status === "cancelled") return "neutral";
+  if (status === "completed" || status === "gate_passed" || status === "model_brief_created" || status === "experiment_created") {
+    return status === "completed" || status === "model_brief_created" || status === "experiment_created"
+      ? "success"
+      : "warning";
+  }
+  if (status === "cancelled" || status === "dismissed") return "neutral";
   if (
     status === "generation_failed" ||
     status === "validation_failed" ||
@@ -209,6 +262,7 @@ function statusTone(status: unknown): StatusTone {
     return "danger";
   }
   if (status === "waiting_gate" || status === "awaiting_adoption") return "warning";
+  if (status === "model_track_recommended") return "accent";
   if (status === "version_created") return "accent";
   return "info";
 }
@@ -235,6 +289,59 @@ function stepStatusTone(status: unknown): StatusTone {
   return "info";
 }
 
+interface PipelineStage {
+  key: string;
+  labelKey: string;
+  status: string;
+}
+
+function normalizeStageStatus(status: string | undefined): string {
+  if (
+    status === "succeeded" ||
+    status === "running" ||
+    status === "failed" ||
+    status === "skipped"
+  ) {
+    return status;
+  }
+  return "pending";
+}
+
+function historyStages(run: AutopilotRun): PipelineStage[] {
+  const stepStatus = (name: string) =>
+    normalizeStageStatus(run.steps?.find((step) => step.name === name)?.status);
+  const modelTrack = run.status === "model_track_recommended";
+  const terminalSuccess =
+    run.status === "experiment_created" ||
+    run.status === "completed" ||
+    Boolean(run.experiment_id);
+  let diagnose = "succeeded";
+  if (run.status === "queued") diagnose = "pending";
+  if (run.status === "model_track_recommended") diagnose = "succeeded";
+  let generate = modelTrack ? "skipped" : stepStatus("generating");
+  if (!modelTrack && run.steps?.every((step) => step.status === "pending") && run.status === "awaiting_adoption") {
+    generate = "succeeded";
+  }
+  let sandbox = modelTrack ? "skipped" : stepStatus("previewing");
+  if (!modelTrack && !run.steps?.some((step) => step.name === "previewing") && generate === "succeeded") {
+    sandbox = "succeeded";
+  }
+  const gate = stepStatus("gate");
+  let approval = "pending";
+  if (run.triage?.approval_submitted_at || run.status === "gate_passed") approval = "running";
+  if (terminalSuccess) approval = "succeeded";
+  if (run.status === "dismissed" || run.status === "cancelled") approval = "skipped";
+  const experiment = terminalSuccess ? "succeeded" : "pending";
+  return [
+    { key: "diagnose", labelKey: "overview.autopilot.steps.diagnose", status: diagnose },
+    { key: "generate", labelKey: "overview.autopilot.steps.generate", status: generate },
+    { key: "sandbox", labelKey: "overview.autopilot.steps.sandbox", status: sandbox },
+    { key: "gate", labelKey: "overview.autopilot.steps.gate", status: gate },
+    { key: "approval", labelKey: "overview.autopilot.steps.approval", status: approval },
+    { key: "experiment", labelKey: "overview.autopilot.steps.onlineExperiment", status: experiment },
+  ];
+}
+
 function suggestionStatusLabel(status: unknown): string {
   if (typeof status !== "string" || !status) return "—";
   const key = `overview.autopilot.status.${status}`;
@@ -242,8 +349,45 @@ function suggestionStatusLabel(status: unknown): string {
   return translated === key ? status : translated;
 }
 
+async function changeMode(mode: AutopilotSettingsDto["mode"]) {
+  if (settings.value.mode === mode) return;
+  modeChanging.value = true;
+  try {
+    const updated = await rulesApi.updateAutopilotSettings({
+      ...projectQuery(),
+      mode,
+    });
+    if (updated && typeof updated.mode === "string") settings.value = { ...settings.value, ...updated };
+    ElMessage.success(t("overview.autopilot.modes.updated"));
+  } catch {
+    ElMessage.error(t("overview.autopilot.modes.updateFailed"));
+  } finally {
+    modeChanging.value = false;
+  }
+}
+
+async function scanAll() {
+  patrolling.value = true;
+  try {
+    const result = await rulesApi.patrolAutopilot(projectQuery());
+    const summary = result.summary;
+    ElMessage.success(
+      t("overview.autopilot.patrol.summary", {
+        created: summary.created,
+        skipped: summary.skipped_existing,
+        needs: summary.skipped_needs_attribution,
+      }),
+    );
+    await Promise.all([runsState.run(), loadSettings()]);
+  } catch {
+    ElMessage.error(t("overview.autopilot.patrol.failed"));
+  } finally {
+    patrolling.value = false;
+  }
+}
+
 function openStart() {
-  startForm.rulesetId = rulesetsState.data.value[0]?.id ?? "";
+  startForm.rulesetId = "";
   startForm.clusterId = defaultClusterId;
   startForm.query = "";
   startForm.requestGate = true;
@@ -253,10 +397,6 @@ function openStart() {
 
 async function submitStart() {
   startError.value = "";
-  if (!startForm.rulesetId.trim()) {
-    startError.value = t("overview.autopilot.rulesetRequired");
-    return;
-  }
   const clusterId = startForm.clusterId.trim();
   const query = startForm.query.trim();
   if (!clusterId && !query) {
@@ -267,10 +407,11 @@ async function submitStart() {
   try {
     await rulesApi.startAutopilotRun({
       ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
-      ruleset_id: startForm.rulesetId.trim(),
+      ...(startForm.rulesetId.trim() ? { ruleset_id: startForm.rulesetId.trim() } : {}),
       ...(clusterId ? { source_cluster_id: clusterId } : {}),
       ...(query ? { query } : {}),
       request_gate: startForm.requestGate,
+      mode: "suggest",
     });
     startVisible.value = false;
     ElMessage.success(t("overview.autopilot.startSucceeded"));
@@ -334,6 +475,218 @@ async function cancelRun(row: unknown) {
     busyRunId.value = "";
   }
 }
+
+/* ---------------------------- Decision actions ---------------------------- */
+
+const adoptVisible = ref(false);
+const adoptTarget = ref<AutopilotRun | null>(null);
+const adoptRulesetId = ref("");
+const adoptRequestGate = ref(true);
+const adoptError = ref("");
+const adopting = ref(false);
+
+function openAdopt(run: AutopilotRun) {
+  adoptTarget.value = run;
+  const candidate =
+    run.ruleset_id ??
+    run.suggestion?.ruleset_id ??
+    rulesetsState.data.value[0]?.id ??
+    "";
+  adoptRulesetId.value = candidate;
+  adoptRequestGate.value = true;
+  adoptError.value = "";
+  adoptVisible.value = true;
+}
+
+async function confirmAdopt() {
+  const target = adoptTarget.value;
+  if (!target) return;
+  adopting.value = true;
+  adoptError.value = "";
+  try {
+    await rulesApi.adoptAutopilotRun(target.run_id, {
+      ...(adoptRulesetId.value.trim() ? { ruleset_id: adoptRulesetId.value.trim() } : {}),
+      ...(target.suggestion
+        ? {
+            accepted_indexes: target.suggestion.rules
+              .map((rule) => rule.index)
+              .sort((a, b) => a - b),
+          }
+        : {}),
+      request_gate: adoptRequestGate.value,
+    });
+    ElMessage.success(t("overview.autopilot.decision.adoptSucceeded"));
+    adoptVisible.value = false;
+    await Promise.all([runsState.run(), suggestionsState.run()]);
+  } catch {
+    adoptError.value = t("overview.autopilot.decision.actionFailed");
+  } finally {
+    adopting.value = false;
+  }
+}
+
+const tuneVisible = ref(false);
+const tuneTarget = ref<AutopilotRun | null>(null);
+const tuneSaving = ref(false);
+const tuneError = ref("");
+
+function openTune(run: AutopilotRun) {
+  tuneTarget.value = run;
+  tuneError.value = "";
+  tuneVisible.value = true;
+}
+
+async function saveTune(rules: TuneRulePayload[]) {
+  const target = tuneTarget.value;
+  if (!target) return;
+  tuneSaving.value = true;
+  tuneError.value = "";
+  try {
+    await rulesApi.tuneAutopilotRun(target.run_id, { rules });
+    ElMessage.success(t("overview.autopilot.tune.succeeded"));
+    tuneVisible.value = false;
+    await runsState.run();
+  } catch {
+    tuneError.value = t("overview.autopilot.tune.failed");
+  } finally {
+    tuneSaving.value = false;
+  }
+}
+
+const dismissRunVisible = ref(false);
+const dismissRunTarget = ref<AutopilotRun | null>(null);
+const dismissRunReason = ref("");
+const dismissRunError = ref("");
+const dismissRunSaving = ref(false);
+
+function openDismissRun(run: AutopilotRun) {
+  dismissRunTarget.value = run;
+  dismissRunReason.value = "";
+  dismissRunError.value = "";
+  dismissRunVisible.value = true;
+}
+
+async function confirmDismissRun() {
+  const target = dismissRunTarget.value;
+  if (!target) return;
+  const reason = dismissRunReason.value.trim();
+  if (!reason) {
+    dismissRunError.value = t("overview.autopilot.decision.dismissReasonRequired");
+    return;
+  }
+  dismissRunSaving.value = true;
+  dismissRunError.value = "";
+  try {
+    await rulesApi.dismissAutopilotRun(target.run_id, { reason });
+    ElMessage.success(t("overview.autopilot.decision.dismissSucceeded"));
+    dismissRunVisible.value = false;
+    await runsState.run();
+  } catch {
+    dismissRunError.value = t("overview.autopilot.decision.actionFailed");
+  } finally {
+    dismissRunSaving.value = false;
+  }
+}
+
+const submitApprovalVisible = ref(false);
+const submitApprovalTarget = ref<AutopilotRun | null>(null);
+const submitApprovalSaving = ref(false);
+const submitApprovalError = ref("");
+
+function openSubmitApproval(run: AutopilotRun) {
+  submitApprovalTarget.value = run;
+  submitApprovalError.value = "";
+  submitApprovalVisible.value = true;
+}
+
+async function confirmSubmitApproval() {
+  const target = submitApprovalTarget.value;
+  if (!target) return;
+  submitApprovalSaving.value = true;
+  submitApprovalError.value = "";
+  try {
+    await rulesApi.submitAutopilotApproval(target.run_id);
+    ElMessage.success(t("overview.autopilot.decision.submitApprovalSucceeded"));
+    submitApprovalVisible.value = false;
+    await runsState.run();
+  } catch {
+    submitApprovalError.value = t("overview.autopilot.decision.actionFailed");
+  } finally {
+    submitApprovalSaving.value = false;
+  }
+}
+
+function startExperiment(run: AutopilotRun) {
+  const link = run.decision_context?.experiment.link;
+  if (link) {
+    void router.push(link);
+  }
+}
+
+const triageVisible = ref(false);
+const triageTarget = ref<AutopilotRun | null>(null);
+const triageAction = ref<"generate_brief" | "temporary_rule">("generate_brief");
+const triageSaving = ref(false);
+const triageError = ref("");
+
+function openTriage(run: AutopilotRun, action: "generate_brief" | "temporary_rule") {
+  triageTarget.value = run;
+  triageAction.value = action;
+  triageError.value = "";
+  triageVisible.value = true;
+}
+
+async function confirmTriage() {
+  const target = triageTarget.value;
+  if (!target) return;
+  triageSaving.value = true;
+  triageError.value = "";
+  try {
+    await rulesApi.triageAutopilotRun(target.run_id, { action: triageAction.value });
+    ElMessage.success(
+      triageAction.value === "generate_brief"
+        ? t("overview.autopilot.triage.briefSucceeded")
+        : t("overview.autopilot.triage.temporarySucceeded"),
+    );
+    triageVisible.value = false;
+    await runsState.run();
+  } catch {
+    triageError.value = t("overview.autopilot.triage.failed");
+  } finally {
+    triageSaving.value = false;
+  }
+}
+
+function handleDecisionAction(action: string, run: AutopilotRun) {
+  switch (action) {
+    case "adopt":
+      openAdopt(run);
+      break;
+    case "tune":
+      openTune(run);
+      break;
+    case "dismiss":
+      openDismissRun(run);
+      break;
+    case "submit-approval":
+      openSubmitApproval(run);
+      break;
+    case "experiment":
+      startExperiment(run);
+      break;
+    case "triage-brief":
+      openTriage(run, "generate_brief");
+      break;
+    case "triage-temporary":
+      openTriage(run, "temporary_rule");
+      break;
+    case "detail":
+      void openDetail(run);
+      break;
+  }
+}
+
+/* --------------------------- Suggestion review ---------------------------- */
 
 const acceptVisible = ref(false);
 const acceptTarget = ref<RuleSuggestion | null>(null);
@@ -414,6 +767,8 @@ async function confirmDismiss() {
   }
 }
 
+/* ------------------------------- Run detail ------------------------------- */
+
 const FIELD_LABEL_KEYS: Record<string, string> = {
   cluster_id: "overview.autopilot.fields.clusterId",
   case_id: "overview.autopilot.fields.caseId",
@@ -491,6 +846,7 @@ function flattenStructured(value: unknown, prefix = "", depth = 0): StructuredEn
   const rows: StructuredEntry[] = [];
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     const path = prefix ? `${prefix}.${key}` : key;
+    if (key === "queries" && Array.isArray(entry)) continue;
     const label = displayFieldPath(path);
     if (entry === null || entry === undefined) {
       rows.push({ key: path, label, value: "—" });
@@ -523,6 +879,18 @@ const previewEntries = computed(() =>
   flattenStructured(activeRun.value?.preview_snapshot ?? {}),
 );
 const errorEntries = computed(() => flattenStructured(activeRun.value?.error ?? {}));
+const detailSerpQueries = computed(() =>
+  serpQueriesFromSnapshot(
+    activeRun.value?.preview_snapshot,
+    activeRun.value?.suggestion?.source_query ?? "",
+  ),
+);
+const activeClusterId = computed(() => {
+  const contextId = activeRun.value?.cluster_context?.cluster_id;
+  if (typeof contextId === "string" && contextId) return contextId;
+  const sourceId = activeRun.value?.source.cluster_id;
+  return typeof sourceId === "string" && sourceId ? sourceId : null;
+});
 
 async function loadAll() {
   if (!projectStore.loaded) await projectStore.load();
@@ -531,6 +899,7 @@ async function loadAll() {
     clustersState.run(),
     runsState.run(),
     suggestionsState.run(),
+    loadSettings(),
   ]);
   syncPolling();
 }
@@ -561,6 +930,39 @@ onBeforeUnmount(stopPolling);
     </PageHeader>
     <LlmFallbackBanner />
     <p class="sl-card__description">{{ t("overview.autopilot.runHint") }}</p>
+
+    <section class="sl-card autopilot-patrol-bar" data-test="autopilot-patrol-bar">
+      <div class="autopilot-patrol-bar__modes" role="group" :aria-label="t('overview.autopilot.modes.label')">
+        <button
+          v-for="mode in (['suggest', 'semi_auto', 'guarded_auto'] as const)"
+          :key="mode"
+          type="button"
+          class="mode-option"
+          :class="{ 'is-active': settings.mode === mode }"
+          :disabled="modeChanging"
+          :data-test="`autopilot-mode-${mode}`"
+          :aria-pressed="settings.mode === mode"
+          @click="changeMode(mode)"
+        >
+          <strong>{{ t(`overview.autopilot.modes.${mode}.label`) }}</strong>
+          <span>{{ t(`overview.autopilot.modes.${mode}.hint`) }}</span>
+        </button>
+      </div>
+      <div class="autopilot-patrol-bar__actions">
+        <span class="sl-field__hint" data-test="autopilot-last-patrol">
+          {{ t("overview.autopilot.patrol.lastPatrol", { time: settings.last_patrol_at ? formatTime(settings.last_patrol_at) : t("overview.autopilot.patrol.never") }) }}
+        </span>
+        <ElButton
+          type="primary"
+          :loading="patrolling"
+          data-test="autopilot-scan-all"
+          @click="scanAll"
+        >
+          {{ patrolling ? t("overview.autopilot.patrol.scanning") : t("overview.autopilot.patrol.scanAll") }}
+        </ElButton>
+      </div>
+    </section>
+
     <p v-if="hasActiveRuns" class="sl-field__hint" data-test="autopilot-poll-hint">
       {{ t("overview.autopilot.pollHint") }}
     </p>
@@ -573,97 +975,31 @@ onBeforeUnmount(stopPolling);
       @retry="loadAll"
     />
     <template v-else>
-      <section class="sl-stack">
-        <h2 class="sl-card__title">{{ t("overview.autopilot.runsTitle") }}</h2>
-        <ElTable
-          :data="runsState.data.value"
-          v-loading="runsState.loading.value"
-          row-key="run_id"
-          :empty-text="t('overview.autopilot.emptyRuns')"
-          style="width: 100%"
-          data-test="autopilot-runs-table"
-        >
-          <ElTableColumn :label="t('overview.autopilot.colId')" width="150">
-            <template #default="{ row }">
-              <span style="font-family: var(--font-mono); font-size: 12px">
-                {{ row.run_id }}
-              </span>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colSuggestion')" width="150">
-            <template #default="{ row }">
-              <span style="font-family: var(--font-mono); font-size: 12px">
-                {{ row.suggestion_id ?? "—" }}
-              </span>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colRuleset')" width="160">
-            <template #default="{ row }">
-              {{ rulesetName(row.ruleset_id) }}
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colStatus')" width="130">
-            <template #default="{ row }">
-              <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colCurrentStep')" width="130">
-            <template #default="{ row }">{{ stepNameLabel(row.current_step) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colVersion')" width="150">
-            <template #default="{ row }">
-              <span style="font-family: var(--font-mono); font-size: 12px">
-                {{ row.ruleset_version ?? "—" }}
-              </span>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colStart')" width="180">
-            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colActions')" min-width="280">
-            <template #default="{ row }">
-              <div class="sl-inline" style="flex-wrap: wrap">
-                <ElButton
-                  size="small"
-                  :data-test="`autopilot-detail-${row.run_id}`"
-                  @click="openDetail(row)"
-                >
-                  {{ t("overview.autopilot.viewDetail") }}
-                </ElButton>
-                <ElButton
-                  size="small"
-                  :loading="busyRunId === row.run_id"
-                  :disabled="row.status === 'completed' || row.status === 'cancelled'"
-                  :data-test="`autopilot-resume-${row.run_id}`"
-                  @click="resumeRun(row)"
-                >
-                  {{
-                    busyRunId === row.run_id
-                      ? t("overview.autopilot.resuming")
-                      : t("overview.autopilot.resumeAction")
-                  }}
-                </ElButton>
-                <ElButton
-                  size="small"
-                  type="danger"
-                  :loading="busyRunId === row.run_id"
-                  :disabled="row.status === 'completed' || row.status === 'cancelled'"
-                  :data-test="`autopilot-cancel-${row.run_id}`"
-                  @click="cancelRun(row)"
-                >
-                  {{
-                    busyRunId === row.run_id
-                      ? t("overview.autopilot.cancelling")
-                      : t("overview.autopilot.cancelAction")
-                  }}
-                </ElButton>
-              </div>
-            </template>
-          </ElTableColumn>
-          <template #empty>
-            <EmptyState :title="t('overview.autopilot.emptyRuns')" />
-          </template>
-        </ElTable>
+      <section class="sl-stack" data-test="autopilot-decision-stream">
+        <div>
+          <h2 class="sl-card__title">{{ t("overview.autopilot.decision.title") }}</h2>
+          <p class="sl-card__description">{{ t("overview.autopilot.decision.subtitle") }}</p>
+        </div>
+        <div v-if="decisionRuns.length > 0" class="autopilot-decision-list">
+          <AutopilotDecisionCard
+            v-for="run in decisionRuns"
+            :key="run.run_id"
+            :run="run"
+            :cluster-title="decisionClusterTitle(run)"
+            :ruleset-name="run.ruleset_id ? rulesetName(run.ruleset_id) : undefined"
+            @adopt="handleDecisionAction('adopt', $event)"
+            @tune="handleDecisionAction('tune', $event)"
+            @dismiss="handleDecisionAction('dismiss', $event)"
+            @submit-approval="handleDecisionAction('submit-approval', $event)"
+            @experiment="handleDecisionAction('experiment', $event)"
+            @triage-brief="handleDecisionAction('triage-brief', $event)"
+            @triage-temporary="handleDecisionAction('triage-temporary', $event)"
+            @detail="handleDecisionAction('detail', $event)"
+          />
+        </div>
+        <div v-else class="sl-card autopilot-decision-empty" data-test="autopilot-decision-empty">
+          <EmptyState :title="t('overview.autopilot.decision.empty')" />
+        </div>
       </section>
 
       <section class="sl-stack">
@@ -763,6 +1099,89 @@ onBeforeUnmount(stopPolling);
           </template>
         </ElTable>
       </section>
+
+      <details class="sl-card autopilot-history" data-test="autopilot-history">
+        <summary class="autopilot-history__summary">
+          <strong>{{ t("overview.autopilot.history.title") }}</strong>
+          <span class="sl-field__hint">{{ t("overview.autopilot.history.count", { count: runsState.data.value.length }) }}</span>
+        </summary>
+        <div class="sl-stack" data-test="autopilot-runs-table">
+          <p v-if="runsState.data.value.length === 0" class="sl-card__description">
+            {{ t("overview.autopilot.emptyRuns") }}
+          </p>
+          <article
+            v-for="run in runsState.data.value"
+            :key="run.run_id"
+            class="sl-card autopilot-history__run"
+            :data-test="`autopilot-run-${run.run_id}`"
+          >
+            <div class="autopilot-history__run-head">
+              <div class="sl-stack" style="gap: 4px">
+                <strong>
+                  {{ decisionClusterTitle(run) ?? run.suggestion?.source_query ?? run.run_id }}
+                </strong>
+                <span class="sl-field__hint" style="font-family: var(--font-mono)">
+                  {{ run.run_id }} · {{ t("overview.autopilot.colSuggestion") }} {{ run.suggestion_id ?? "—" }}
+                </span>
+              </div>
+              <div class="sl-inline sl-wrap">
+                <StatusBadge :label="statusLabel(run.status)" :tone="statusTone(run.status)" />
+                <StatusBadge :label="stepNameLabel(run.current_step)" tone="info" />
+                <span class="sl-field__hint">{{ rulesetName(run.ruleset_id) }}</span>
+              </div>
+            </div>
+            <ol class="autopilot-stepper">
+              <li
+                v-for="stage in historyStages(run)"
+                :key="stage.key"
+                class="autopilot-stepper__step"
+                :class="`is-${stage.status}`"
+                :data-test="`autopilot-stage-${stage.key}`"
+              >
+                <span class="autopilot-stepper__dot" aria-hidden="true" />
+                <span class="autopilot-stepper__name">{{ t(stage.labelKey) }}</span>
+                <span class="autopilot-stepper__status">{{ stepStatusLabel(stage.status) }}</span>
+              </li>
+            </ol>
+            <div class="sl-inline sl-wrap">
+              <ElButton
+                size="small"
+                :data-test="`autopilot-detail-${run.run_id}`"
+                @click="openDetail(run)"
+              >
+                {{ t("overview.autopilot.viewDetail") }}
+              </ElButton>
+              <ElButton
+                size="small"
+                :loading="busyRunId === run.run_id"
+                :disabled="run.status === 'completed' || run.status === 'cancelled'"
+                :data-test="`autopilot-resume-${run.run_id}`"
+                @click="resumeRun(run)"
+              >
+                {{
+                  busyRunId === run.run_id
+                    ? t("overview.autopilot.resuming")
+                    : t("overview.autopilot.resumeAction")
+                }}
+              </ElButton>
+              <ElButton
+                size="small"
+                type="danger"
+                :loading="busyRunId === run.run_id"
+                :disabled="run.status === 'completed' || run.status === 'cancelled'"
+                :data-test="`autopilot-cancel-${run.run_id}`"
+                @click="cancelRun(run)"
+              >
+                {{
+                  busyRunId === run.run_id
+                    ? t("overview.autopilot.cancelling")
+                    : t("overview.autopilot.cancelAction")
+                }}
+              </ElButton>
+            </div>
+          </article>
+        </div>
+      </details>
     </template>
 
     <ElDialog
@@ -781,7 +1200,7 @@ onBeforeUnmount(stopPolling);
             class="sl-select"
             data-test="autopilot-form-ruleset"
           >
-            <option value="">{{ t("overview.autopilot.formRulesetPlaceholder") }}</option>
+            <option value="">{{ t("overview.autopilot.defaultRuleset") }}</option>
             <option v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id">
               {{ ruleset.name }} ({{ ruleset.slug }})
             </option>
@@ -834,6 +1253,129 @@ onBeforeUnmount(stopPolling);
           @click="submitStart"
         >
           {{ starting ? t("overview.autopilot.starting") : t("overview.autopilot.startSubmit") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="adoptVisible"
+      :title="t('overview.autopilot.decision.adoptDialogTitle')"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <div class="sl-stack" data-test="autopilot-adopt-dialog">
+        <p class="sl-card__description">{{ t("overview.autopilot.decision.adoptDialogHint") }}</p>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("overview.autopilot.acceptTargetRuleset") }}</span>
+          <select v-model="adoptRulesetId" class="sl-select" data-test="autopilot-adopt-ruleset">
+            <option value="">{{ t("overview.autopilot.defaultRuleset") }}</option>
+            <option v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id">
+              {{ ruleset.name }} ({{ ruleset.slug }})
+            </option>
+          </select>
+        </label>
+        <label class="sl-inline" style="gap: 8px">
+          <input
+            v-model="adoptRequestGate"
+            type="checkbox"
+            data-test="autopilot-adopt-request-gate"
+          />
+          <span>{{ t("overview.autopilot.decision.adoptAutoGate") }}</span>
+        </label>
+        <p v-if="adoptError" class="sl-form-error" role="alert">{{ adoptError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="adoptVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton type="primary" :loading="adopting" data-test="autopilot-adopt-confirm" @click="confirmAdopt">
+          {{ t("overview.autopilot.decision.adoptAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <AutopilotRuleTuneDialog
+      v-model:visible="tuneVisible"
+      :rules="tuneTarget?.suggestion?.rules ?? []"
+      :saving="tuneSaving"
+      :error="tuneError"
+      @save="saveTune"
+    />
+
+    <ElDialog
+      v-model="dismissRunVisible"
+      :title="t('overview.autopilot.decision.dismissDialogTitle')"
+      width="480px"
+      :close-on-click-modal="false"
+    >
+      <div class="sl-stack" data-test="autopilot-dismiss-run-dialog">
+        <p class="sl-card__description">{{ t("overview.autopilot.decision.dismissDialogHint") }}</p>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("overview.autopilot.decision.dismissReason") }}</span>
+          <textarea
+            v-model="dismissRunReason"
+            class="sl-textarea"
+            rows="3"
+            data-test="autopilot-dismiss-reason"
+          />
+        </label>
+        <p v-if="dismissRunError" class="sl-form-error" role="alert" data-test="autopilot-dismiss-run-error">
+          {{ dismissRunError }}
+        </p>
+      </div>
+      <template #footer>
+        <ElButton @click="dismissRunVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton type="danger" :loading="dismissRunSaving" data-test="autopilot-dismiss-run-confirm" @click="confirmDismissRun">
+          {{ t("overview.autopilot.decision.dismissAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="submitApprovalVisible"
+      :title="t('overview.autopilot.decision.submitApprovalTitle')"
+      width="480px"
+      :close-on-click-modal="false"
+    >
+      <div class="sl-stack" data-test="autopilot-submit-approval-dialog">
+        <p class="sl-card__description">{{ t("overview.autopilot.decision.submitApprovalHint") }}</p>
+        <p v-if="submitApprovalError" class="sl-form-error" role="alert">{{ submitApprovalError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="submitApprovalVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="submitApprovalSaving"
+          data-test="autopilot-submit-approval-confirm"
+          @click="confirmSubmitApproval"
+        >
+          {{ t("overview.autopilot.decision.submitApprovalAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="triageVisible"
+      :title="
+        triageAction === 'generate_brief'
+          ? t('overview.autopilot.triage.briefDialogTitle')
+          : t('overview.autopilot.triage.temporaryDialogTitle')
+      "
+      width="500px"
+      :close-on-click-modal="false"
+    >
+      <div class="sl-stack" data-test="autopilot-triage-dialog">
+        <p class="sl-card__description">
+          {{
+            triageAction === "generate_brief"
+              ? t("overview.autopilot.triage.briefDialogHint")
+              : t("overview.autopilot.triage.temporaryDialogHint")
+          }}
+        </p>
+        <p v-if="triageError" class="sl-form-error" role="alert">{{ triageError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="triageVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton type="primary" :loading="triageSaving" data-test="autopilot-triage-confirm" @click="confirmTriage">
+          {{ t("common.confirm") }}
         </ElButton>
       </template>
     </ElDialog>
@@ -922,7 +1464,7 @@ onBeforeUnmount(stopPolling);
     <ElDrawer
       v-model="detailVisible"
       :title="t('overview.autopilot.detailTitle')"
-      size="680px"
+      size="760px"
       data-test="autopilot-detail-drawer"
     >
       <div v-if="activeRun" class="sl-stack autopilot-detail">
@@ -931,6 +1473,73 @@ onBeforeUnmount(stopPolling);
           <StatusBadge :label="statusLabel(activeRun.status)" :tone="statusTone(activeRun.status)" />
           <span class="sl-field__hint">{{ activeRun.run_id }}</span>
         </div>
+
+        <section
+          v-if="activeRun.triage"
+          class="sl-card sl-stack autopilot-detail__section"
+          style="gap: 8px"
+          data-test="autopilot-detail-triage"
+        >
+          <h3 class="sl-card__title">{{ t("overview.autopilot.triage.detailTitle") }}</h3>
+          <div class="sl-inline sl-wrap">
+            <StatusBadge
+              :label="t(`overview.autopilot.triage.trackBadge.${activeRun.triage.track ?? 'rules'}`)"
+              :tone="activeRun.triage.track === 'rules' ? 'accent' : 'warning'"
+            />
+            <StatusBadge
+              v-if="activeRun.triage.decision"
+              :label="t(`overview.autopilot.triage.decisions.${activeRun.triage.decision}`)"
+              tone="info"
+            />
+            <StatusBadge
+              v-if="activeRun.triage.temporary"
+              :label="t('overview.autopilot.triage.temporaryBadge')"
+              tone="warning"
+            />
+          </div>
+          <span v-if="activeRun.triage.decision_note" class="sl-field__hint">
+            {{ t("overview.autopilot.decision.dismissReason") }}: {{ activeRun.triage.decision_note }}
+          </span>
+          <div
+            v-if="activeRun.triage.brief"
+            class="sl-stack"
+            style="gap: 6px"
+            data-test="autopilot-detail-brief"
+          >
+            <strong>{{ activeRun.triage.brief.title }}</strong>
+            <p class="sl-card__description">{{ activeRun.triage.brief.summary }}</p>
+            <div class="sl-inline sl-wrap">
+              <StatusBadge
+                v-if="activeRun.triage.brief_sync"
+                :label="t(`overview.autopilot.triage.sync.${activeRun.triage.brief_sync.status}`)"
+                :tone="activeRun.triage.brief_sync.status === 'synced' ? 'success' : 'neutral'"
+              />
+              <StatusBadge
+                :label="t(`overview.autopilot.triage.source.${activeRun.triage.brief.source}`)"
+                tone="info"
+              />
+            </div>
+            <ul
+              v-if="activeRun.triage.brief.recommended_actions.length > 0"
+              class="autopilot-detail__brief-actions"
+            >
+              <li
+                v-for="(action, index) in activeRun.triage.brief.recommended_actions"
+                :key="index"
+              >
+                {{ action }}
+              </li>
+            </ul>
+            <router-link
+              v-if="activeClusterId"
+              class="sl-button sl-button--secondary sl-button--sm"
+              :to="`/cases/clusters/${activeClusterId}`"
+              :data-test="`autopilot-detail-brief-cluster-link-${activeRun.run_id}`"
+            >
+              {{ t("overview.autopilot.triage.openCluster") }}
+            </router-link>
+          </div>
+        </section>
 
         <section
           class="sl-card sl-stack autopilot-detail__section"
@@ -1037,6 +1646,7 @@ onBeforeUnmount(stopPolling);
           data-test="autopilot-preview"
         >
           <h3 class="sl-card__title">{{ t("overview.autopilot.previewSnapshotTitle") }}</h3>
+          <SerpDiffPanel v-if="detailSerpQueries.length > 0" :queries="detailSerpQueries" />
           <p v-if="previewEntries.length === 0" class="sl-card__description">—</p>
           <div v-else class="autopilot-detail__grid">
             <div v-for="entry in previewEntries" :key="entry.key" class="autopilot-detail__field">
@@ -1063,6 +1673,165 @@ onBeforeUnmount(stopPolling);
 </template>
 
 <style scoped>
+.autopilot-patrol-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.autopilot-patrol-bar__modes {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1 1 420px;
+}
+
+.mode-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  flex: 1 1 160px;
+  transition: border-color var(--motion), background var(--motion);
+}
+
+.mode-option strong {
+  font-size: 13px;
+}
+
+.mode-option span {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  line-height: 1.4;
+}
+
+.mode-option.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.mode-option.is-active strong {
+  color: var(--accent-on-tint);
+}
+
+.mode-option:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.autopilot-patrol-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.autopilot-decision-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.autopilot-decision-empty {
+  padding: var(--space-4);
+}
+
+.autopilot-history__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.autopilot-history__run {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.autopilot-history__run-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.autopilot-stepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.autopilot-stepper__step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.autopilot-stepper__step:not(:last-child)::after {
+  content: "→";
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.autopilot-stepper__step.is-pending::after {
+  opacity: 0.6;
+}
+
+.autopilot-stepper__status {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.autopilot-stepper__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.autopilot-stepper__step.is-succeeded {
+  border-color: var(--success-soft);
+  color: var(--success-on-tint);
+}
+
+.autopilot-stepper__step.is-succeeded .autopilot-stepper__dot {
+  background: var(--success);
+}
+
+.autopilot-stepper__step.is-running {
+  border-color: var(--accent-line);
+  color: var(--accent-on-tint);
+}
+
+.autopilot-stepper__step.is-failed {
+  border-color: var(--danger-soft);
+  color: var(--danger-on-tint);
+}
+
+.autopilot-stepper__step.is-failed .autopilot-stepper__dot {
+  background: var(--danger);
+}
+
 .autopilot-detail__section {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
@@ -1081,6 +1850,16 @@ onBeforeUnmount(stopPolling);
   gap: 2px;
   min-width: 0;
   word-break: break-word;
+}
+
+.autopilot-detail__brief-actions {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
 }
 
 .autopilot-detail__debug {

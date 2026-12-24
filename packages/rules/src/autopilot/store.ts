@@ -37,6 +37,10 @@ export interface AutopilotRunRecord {
   gate_run_id: string | null;
   experiment_id: string | null;
   error: Record<string, unknown> | null;
+  triage: Record<string, unknown> | null;
+  cluster_context: Record<string, unknown> | null;
+  suggestion?: Record<string, unknown> | null;
+  decision_context?: Record<string, unknown> | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -50,6 +54,9 @@ export const TERMINAL_RUN_STATUSES: readonly AutopilotStatus[] = [
   "version_failed",
   "gate_failed",
   "cancelled",
+  "dismissed",
+  "model_brief_created",
+  "experiment_created",
 ];
 
 export function isTerminalRunStatus(status: string): boolean {
@@ -69,7 +76,13 @@ export function initialSteps(): AutopilotStep[] {
   }));
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 export function serializeRun(row: RuleAutopilotRunRow): AutopilotRunRecord {
+  const source = safeJson<Record<string, unknown>>(row.source_ref_json, {});
+  const clusterContext = isRecord(source.cluster_context) ? source.cluster_context : null;
   return {
     run_id: row.id,
     ruleset_id: row.ruleset_id,
@@ -77,7 +90,7 @@ export function serializeRun(row: RuleAutopilotRunRow): AutopilotRunRecord {
     status: row.status as AutopilotStatus,
     current_step: row.current_step,
     steps: safeJson<AutopilotStep[]>(row.steps_json, []),
-    source: safeJson<Record<string, unknown>>(row.source_ref_json, {}),
+    source,
     preview_snapshot: row.preview_snapshot_json
       ? safeJson<Record<string, unknown>>(row.preview_snapshot_json, {})
       : null,
@@ -87,6 +100,10 @@ export function serializeRun(row: RuleAutopilotRunRow): AutopilotRunRecord {
     error: row.error_json
       ? safeJson<Record<string, unknown>>(row.error_json, {})
       : null,
+    triage: row.triage_json
+      ? safeJson<Record<string, unknown>>(row.triage_json, {})
+      : null,
+    cluster_context: clusterContext,
     created_by: row.created_by,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -101,7 +118,11 @@ function updateSteps(
   return steps.map((step) => (step.name === name ? { ...step, ...patch } : step));
 }
 
-export function startStep(steps: AutopilotStep[], name: AutopilotStepName, now: string): AutopilotStep[] {
+export function startStep(
+  steps: AutopilotStep[],
+  name: AutopilotStepName,
+  now: string,
+): AutopilotStep[] {
   return steps.map((step) =>
     step.name === name
       ? {
@@ -144,11 +165,18 @@ export async function createRunRow(
   input: {
     tenantId: string;
     projectId: string;
-    rulesetId: string;
+    rulesetId: string | null;
     suggestionId: string | null;
     sourceRef: Record<string, unknown>;
     idempotencyKey: string;
     createdBy: string;
+    status?: AutopilotStatus;
+    currentStep?: string;
+    steps?: AutopilotStep[];
+    triageJson?: string | null;
+    provider?: string;
+    model?: string;
+    confidenceMax?: number;
   },
 ): Promise<RuleAutopilotRunRow> {
   const now = rulesNowIso(runtime);
@@ -159,9 +187,9 @@ export async function createRunRow(
        source_query, provider, model, confidence_max, status, rules_json, warnings_json,
        accepted_rules_json, accepted_at, current_step, steps_json, source_ref_json,
        preview_snapshot_json, ruleset_version, gate_run_id, experiment_id, error_json,
-       idempotency_key, created_by, created_at, updated_at
-     ) VALUES (?, ?, ?, 'run', ?, ?, ?, ?, ?, 'none', 'none', 0, 'queued', '[]', '[]',
-       NULL, NULL, 'queued', ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?)`,
+       triage_json, idempotency_key, created_by, created_at, updated_at
+     ) VALUES (?, ?, ?, 'run', ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]',
+       NULL, NULL, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?)`,
     [
       id,
       input.tenantId,
@@ -171,8 +199,14 @@ export async function createRunRow(
       typeof input.sourceRef.cluster_id === "string" ? input.sourceRef.cluster_id : null,
       typeof input.sourceRef.case_id === "string" ? input.sourceRef.case_id : null,
       typeof input.sourceRef.query === "string" ? input.sourceRef.query : null,
-      JSON.stringify(initialSteps()),
+      input.provider ?? "none",
+      input.model ?? "none",
+      input.confidenceMax ?? 0,
+      input.status ?? "queued",
+      input.currentStep ?? "queued",
+      JSON.stringify(input.steps ?? initialSteps()),
       JSON.stringify(input.sourceRef),
+      input.triageJson ?? null,
       input.idempotencyKey,
       input.createdBy,
       now,

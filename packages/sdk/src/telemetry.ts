@@ -25,6 +25,7 @@ export interface TelemetryEventInput {
   rank?: number;
   item_id?: string;
   dwell_ms?: number;
+  latency_ms?: number;
   value?: number;
   experiment_id?: string;
   variant_key?: string;
@@ -275,6 +276,7 @@ export class VerquaTelemetryClient {
         ...(input.rank !== undefined ? { rank: input.rank } : {}),
         ...(input.item_id !== undefined ? { item_id: input.item_id } : {}),
         ...(input.dwell_ms !== undefined ? { dwell_ms: input.dwell_ms } : {}),
+        ...(input.latency_ms !== undefined ? { latency_ms: input.latency_ms } : {}),
         ...(input.value !== undefined ? { value: input.value } : {}),
         ...(input.experiment_id !== undefined
           ? { experiment_id: input.experiment_id }

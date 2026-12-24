@@ -60,6 +60,7 @@ describe("sdk general telemetry client", () => {
       unit_id: "unit_1",
       query: "降噪耳机",
       result_count: 8,
+      latency_ms: 180,
     });
     expect(calls).toHaveLength(0);
     await client.track({
@@ -82,6 +83,7 @@ describe("sdk general telemetry client", () => {
       occurred_at: "2026-12-23T12:00:00.000Z",
       unit_id: "unit_1",
       query: "降噪耳机",
+      latency_ms: 180,
     });
     expect(String(body.events[0]!.event_id)).toMatch(/^evt_/u);
     await client.track({

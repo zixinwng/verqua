@@ -79,6 +79,7 @@ export const CASE_EVENT_KINDS = [
   "evidence",
   "snapshot",
   "note",
+  "brief",
 ] as const;
 export type CaseEventKind = (typeof CASE_EVENT_KINDS)[number];
 

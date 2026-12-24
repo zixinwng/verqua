@@ -272,6 +272,17 @@ function formatEventSummary(event: CaseHistoryEvent): string {
   if (event.kind === "recluster") {
     return t("cases.clusterDetail.eventSummaryRecluster");
   }
+  if (event.kind === "brief") {
+    const track = typeof payload.track === "string" ? payload.track : "rules";
+    const category =
+      typeof payload.root_cause_category === "string"
+        ? rootCauseLabel(payload.root_cause_category)
+        : "—";
+    return t("cases.clusterDetail.eventSummaryBrief", {
+      track: t(`cases.clusterDetail.briefTracks.${track}`),
+      category,
+    });
+  }
   if (payloadType) {
     return t("cases.clusterDetail.eventSummaryNote", { type: payloadType });
   }

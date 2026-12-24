@@ -6,8 +6,11 @@ import {
   evalApi,
   experimentsApi,
   getStoredToken,
+  overviewApi,
   platformApi,
+  rulesApi,
   setStoredToken,
+  telemetryApi,
 } from "./client";
 
 afterEach(() => {
@@ -741,5 +744,87 @@ describe("apiRequest", () => {
     expect(calls[7]!.body).toMatchObject({
       comparison_target: { type: "ruleset", ruleset_version: "rp-1" },
     });
+  });
+
+  it("calls overview, telemetry summary and autopilot cockpit routes", async () => {
+    setStoredToken("tok-123");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/rules/autopilot/settings" && (init?.method ?? "GET") === "GET") {
+        return new Response(JSON.stringify({ mode: "suggest" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/api/rules/autopilot/patrol") {
+        return new Response(JSON.stringify({ created: 1, skipped: 0, needs_attribution: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/submit-approval")) {
+        return new Response(JSON.stringify({ run: { run_id: "run_1" }, links: { releases: "/rules/releases" } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await overviewApi.getOverview({ project_id: "proj-1", scope: "project", days: 7 });
+    await telemetryApi.getMetricsOverview({ project_id: "proj-1", days: 7 });
+    await rulesApi.getAutopilotSettings({ project_id: "proj-1" });
+    await rulesApi.updateAutopilotSettings({ project_id: "proj-1", mode: "semi_auto" });
+    await rulesApi.patrolAutopilot({ project_id: "proj-1" });
+    await rulesApi.adoptAutopilotRun("run_1", { request_gate: true });
+    await rulesApi.tuneAutopilotRun("run_1", {
+      rules: [{ index: 0, priority: 7, payload: { weight: 2 } }],
+    });
+    await rulesApi.dismissAutopilotRun("run_1", { reason: "not relevant" });
+    await rulesApi.submitAutopilotApproval("run_1");
+    await rulesApi.triageAutopilotRun("run_1", { action: "generate_brief" });
+    await rulesApi.linkAutopilotExperiment("run_1", {
+      experiment_id: "exp_1",
+      project_id: "proj-1",
+    });
+
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+      "/api/overview?project_id=proj-1&scope=project&days=7",
+      "/api/telemetry/metrics/overview?project_id=proj-1&days=7",
+      "/api/rules/autopilot/settings?project_id=proj-1",
+      "/api/rules/autopilot/settings",
+      "/api/rules/autopilot/patrol",
+      "/api/rules/autopilot/runs/run_1/adopt",
+      "/api/rules/autopilot/runs/run_1/tune",
+      "/api/rules/autopilot/runs/run_1/dismiss",
+      "/api/rules/autopilot/runs/run_1/submit-approval",
+      "/api/rules/autopilot/runs/run_1/triage",
+      "/api/rules/autopilot/runs/run_1/experiment-link",
+    ]);
+    expect(fetchMock.mock.calls.map(([, init]) => (init as RequestInit | undefined)?.method)).toEqual([
+      "GET",
+      "GET",
+      "GET",
+      "PATCH",
+      "POST",
+      "POST",
+      "POST",
+      "POST",
+      "POST",
+      "POST",
+      "POST",
+    ]);
+    const tuneBody = JSON.parse(
+      String((fetchMock.mock.calls[6]?.[1] as RequestInit).body),
+    ) as { rules: Array<{ priority: number }> };
+    expect(tuneBody.rules[0]?.priority).toBe(7);
+    const linkBody = JSON.parse(
+      String((fetchMock.mock.calls[10]?.[1] as RequestInit).body),
+    ) as { experiment_id: string };
+    expect(linkBody.experiment_id).toBe("exp_1");
   });
 });

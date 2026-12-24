@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS "tel_events" (
   "rank" integer,
   "item_id" text,
   "dwell_ms" integer,
+  "latency_ms" real,
   "value" real,
   "experiment_id" text,
   "variant_key" text,
