@@ -149,6 +149,14 @@ export interface LlmProvider {
   created_at: string;
 }
 
+export interface LlmProviderTestResult {
+  ok: boolean;
+  latency_ms: number;
+  model: string;
+  error?: string;
+  status?: number;
+}
+
 export interface OutboundWebhook {
   id: string;
   name: string;

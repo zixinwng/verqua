@@ -9,7 +9,7 @@
  *   DEMO_SEARCH_PORT=7811 VERQUA_PORT=8791 WEB_PORT=5174 pnpm dev:fullstack
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,6 +27,92 @@ function parsePort(raw, fallback, name) {
   }
   return value;
 }
+
+function nonEmpty(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function resolveSqlitePath(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === ":memory:") return null;
+  const value = trimmed.startsWith("file:") ? trimmed.slice("file:".length) : trimmed;
+  if (!value || value === ":memory:") return null;
+  return resolve(root, value);
+}
+
+function resolveDatabaseSelection() {
+  const pgUrl = process.env.VERQUA_PG_URL;
+  if (nonEmpty(pgUrl)) {
+    return { kind: "postgres", display: pgUrl.trim(), sqlitePath: null, injectedEnv: {} };
+  }
+  const sqliteEnv = process.env.VERQUA_SQLITE_PATH;
+  if (nonEmpty(sqliteEnv)) {
+    const sqlitePath = resolveSqlitePath(sqliteEnv);
+    return {
+      kind: "sqlite",
+      display: sqlitePath ?? sqliteEnv.trim(),
+      sqlitePath,
+      injectedEnv: {},
+    };
+  }
+  const databaseUrl = nonEmpty(process.env.VERQUA_DATABASE_URL)
+    ? process.env.VERQUA_DATABASE_URL.trim()
+    : nonEmpty(process.env.DATABASE_URL)
+      ? process.env.DATABASE_URL.trim()
+      : null;
+  if (databaseUrl) {
+    if (
+      databaseUrl.startsWith("postgres://") ||
+      databaseUrl.startsWith("postgresql://")
+    ) {
+      return { kind: "postgres", display: databaseUrl, sqlitePath: null, injectedEnv: {} };
+    }
+    const sqlitePath = resolveSqlitePath(databaseUrl);
+    return {
+      kind: "sqlite",
+      display: sqlitePath ?? databaseUrl,
+      sqlitePath,
+      injectedEnv: {},
+    };
+  }
+  const defaultSqlitePath = resolve(root, ".local/verqua-dev.sqlite");
+  return {
+    kind: "sqlite",
+    display: defaultSqlitePath,
+    sqlitePath: defaultSqlitePath,
+    injectedEnv: { VERQUA_SQLITE_PATH: defaultSqlitePath },
+  };
+}
+
+const database = resolveDatabaseSelection();
+const resetRequested =
+  process.argv.slice(2).includes("--reset") || process.env.VERQUA_RESET_DB === "1";
+
+function prepareDatabase() {
+  if (database.kind === "postgres") {
+    if (resetRequested) {
+      process.stderr.write(
+        "Reset skipped: the configured database is PostgreSQL, not the local SQLite file.\n",
+      );
+    }
+    return;
+  }
+  if (!database.sqlitePath) {
+    if (resetRequested) {
+      process.stderr.write("Reset skipped: the configured SQLite database is in-memory.\n");
+    }
+    return;
+  }
+  if (resetRequested) {
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      rmSync(`${database.sqlitePath}${suffix}`, { force: true });
+    }
+    process.stdout.write(`Reset local SQLite database: ${database.sqlitePath}\n`);
+  }
+  mkdirSync(dirname(database.sqlitePath), { recursive: true });
+}
+
+prepareDatabase();
 
 const host = "127.0.0.1";
 const demoSearchPort = parsePort(process.env.DEMO_SEARCH_PORT, 7801, "DEMO_SEARCH_PORT");
@@ -168,6 +254,7 @@ async function main() {
     cwd: root,
     env: {
       ...process.env,
+      ...database.injectedEnv,
       VERQUA_HOST: process.env.VERQUA_HOST ?? host,
       VERQUA_PORT: String(apiPort),
       PORT: String(apiPort),
@@ -205,6 +292,8 @@ async function main() {
       `  web         : ${webUrl}`,
       `  api         : ${apiUrl}`,
       `  demo-search : ${demoUrl}`,
+      `  database    : ${database.display}${database.kind === "sqlite" ? " (SQLite)" : ""}`,
+      "  reset db    : VERQUA_RESET_DB=1 pnpm dev:fullstack  或  pnpm dev:fullstack --reset",
       "",
       "Demo accounts (tenant: demo, password: verqua123):",
       "  admin       : admin@verqua.dev (owner，可进入系统设置与审批队列)",

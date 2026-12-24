@@ -239,8 +239,21 @@ keeping their domain boundaries explicit.
   examples, env vars and Docker deployment; `pnpm dev:fullstack`
   (`scripts/dev-fullstack.mjs`, env-overridable ports) boots demo-search
   (7801), api (8790) and web Vite (5173), prints URLs/accounts and cleans up
-  children on SIGINT/SIGTERM. Specs: `web-console/telemetry-and-autopilot`
-  and `web-console/admin-forms-and-onboarding`.
+  children on SIGINT/SIGTERM. When no DB env (`VERQUA_SQLITE_PATH`,
+  `VERQUA_DATABASE_URL`, `VERQUA_PG_URL`, `DATABASE_URL`) is explicit it
+  defaults `VERQUA_SQLITE_PATH` to git-ignored `.local/verqua-dev.sqlite`
+  (parent directory created), supports `--reset` / `VERQUA_RESET_DB=1` to
+  remove local SQLite files + sidecars before migrations/seed, and prints the
+  database path plus reset hint. Admin console adds `POST
+  /llm-providers/:id/test` (admin-only minimal `max_tokens: 1` probe with
+  bounded timeout and `{ ok, latency_ms, model, error?, status? }` feedback)
+  with a 「测试连接」 action on `/admin/llm`, plus a non-blocking heuristic
+  fallback banner on overview/autopilot/smart-add when no usable default LLM
+  exists (admin-only link to `/admin/llm`). Tenant and project member removal
+  in `/admin/members` require `ElMessageBox.confirm` dialogs naming the
+  member/email and impact scope. Specs:
+  `web-console/telemetry-and-autopilot` and
+  `web-console/admin-forms-and-onboarding`.
 
 ### Agent ecosystem (MCP / CLI)
 

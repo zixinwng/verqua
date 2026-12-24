@@ -20,6 +20,7 @@ import { canAccessAdmin } from "../navigation";
 import { useAuthStore } from "../stores/auth";
 import { useProjectStore } from "../stores/project";
 import { useTenantStore } from "../stores/tenant";
+import LlmFallbackBanner from "../components/LlmFallbackBanner.vue";
 import AppSkeleton from "../ui-kit/AppSkeleton.vue";
 import ErrorState from "../ui-kit/ErrorState.vue";
 import MetricTile from "../ui-kit/MetricTile.vue";
@@ -255,6 +256,8 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
         </div>
       </template>
     </PageHeader>
+
+    <LlmFallbackBanner />
 
     <AppSkeleton v-if="loading" variant="card" :rows="4" />
     <ErrorState
