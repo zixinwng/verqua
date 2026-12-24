@@ -50,7 +50,15 @@ describe("LLM provider presets", () => {
   it("ships built-in presets for common providers including DeepSeek and Kimi", () => {
     const ids = LLM_PROVIDER_PRESETS.map((preset) => preset.id);
     expect(ids).toEqual(
-      expect.arrayContaining(["openai", "deepseek", "kimi", "qwen", "zhipu", "siliconflow"]),
+      expect.arrayContaining([
+        "openai",
+        "deepseek",
+        "kimi",
+        "opencode",
+        "qwen",
+        "zhipu",
+        "siliconflow",
+      ]),
     );
     expect(LLM_PROVIDER_PRESETS.find((preset) => preset.id === "deepseek")).toMatchObject({
       kind: "openai_compatible",
@@ -61,6 +69,11 @@ describe("LLM provider presets", () => {
       kind: "openai_compatible",
       baseUrl: "https://api.moonshot.cn/v1",
       model: "kimi-k3.1-pro",
+    });
+    expect(LLM_PROVIDER_PRESETS.find((preset) => preset.id === "opencode")).toMatchObject({
+      kind: "openai_compatible",
+      baseUrl: "https://opencode.ai/inference/openai/v1",
+      model: "deepseek-v4.1-flash",
     });
   });
 
@@ -107,6 +120,14 @@ describe("LLM provider presets", () => {
     expect(fieldValue(wrapper, "llm-form-base-url")).toBe("https://api.moonshot.cn/v1");
     expect(fieldValue(wrapper, "llm-form-model")).toBe("kimi-k3.1-pro");
 
+    await selectOption(wrapper, "llm-form-preset", "OpenCode");
+    expect(fieldValue(wrapper, "llm-form-name")).toBe("OpenCode");
+    expect(fieldValue(wrapper, "llm-form-base-url")).toBe(
+      "https://opencode.ai/inference/openai/v1",
+    );
+    expect(fieldValue(wrapper, "llm-form-model")).toBe("deepseek-v4.1-flash");
+
+    await selectOption(wrapper, "llm-form-preset", "Kimi");
     await setField(wrapper, "llm-form-api-key", "sk-kimi-secret");
     await wrapper.find('[data-test="llm-form-submit"]').trigger("click");
     await flushPromises();

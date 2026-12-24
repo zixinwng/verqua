@@ -39,6 +39,14 @@ export const LLM_PROVIDER_PRESETS: readonly LlmProviderPreset[] = [
     model: "kimi-k3.1-pro",
   },
   {
+    id: "opencode",
+    labelKey: "admin.llm.presets.opencode",
+    nameKey: "admin.llm.presets.names.opencode",
+    kind: "openai_compatible",
+    baseUrl: "https://opencode.ai/inference/openai/v1",
+    model: "deepseek-v4.1-flash",
+  },
+  {
     id: "qwen",
     labelKey: "admin.llm.presets.qwen",
     nameKey: "admin.llm.presets.names.qwen",
