@@ -209,6 +209,8 @@ describe("p2 governance web flows", () => {
     await field(wrapper, "experiment-variant-algorithm-params-0").setValue(
       '{"ranking":"bm25","top_n":50}',
     );
+    await wrapper.find('[data-test="experiment-mode-manual"]').trigger("click");
+    await wrapper.find('[data-test="experiment-wizard-step-3"]').trigger("click");
     await wrapper.find('[data-test="experiment-create-button"]').trigger("click");
     await flushPromises();
     expect(createdBody).not.toBeNull();

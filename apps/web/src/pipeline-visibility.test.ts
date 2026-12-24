@@ -598,6 +598,8 @@ describe("pipeline visibility & IA overhaul in the intervention console", () => 
     await field(wrapper, "experiment-variant-tunable-stage-0-0").setValue("rerank");
     await field(wrapper, "experiment-variant-tunable-key-0-0").setValue("top_n");
     await field(wrapper, "experiment-variant-tunable-value-0-0").setValue("30");
+    await wrapper.find('[data-test="experiment-mode-manual"]').trigger("click");
+    await wrapper.find('[data-test="experiment-wizard-step-3"]').trigger("click");
     await wrapper.find('[data-test="experiment-create-button"]').trigger("click");
     await flushPromises();
 
@@ -640,6 +642,8 @@ describe("pipeline visibility & IA overhaul in the intervention console", () => 
     await field(wrapper, "experiment-name").setValue("不完整参数实验");
     await wrapper.find('[data-test="experiment-variant-add-tunable-0"]').trigger("click");
     await field(wrapper, "experiment-variant-tunable-stage-0-0").setValue("rerank");
+    await wrapper.find('[data-test="experiment-mode-manual"]').trigger("click");
+    await wrapper.find('[data-test="experiment-wizard-step-3"]').trigger("click");
     await wrapper.find('[data-test="experiment-create-button"]').trigger("click");
     await flushPromises();
 
