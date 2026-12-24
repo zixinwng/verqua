@@ -126,11 +126,11 @@ function pvSourceLabel(source: unknown): string {
 
 function bubbleStyle(cluster: CasesOverviewTopCluster): Record<string, string> {
   const ratio = Math.min(1, Math.max(0, cluster.pv / maxPv.value));
-  const size = Math.round(76 + 68 * Math.sqrt(ratio));
+  const size = Math.round(96 + 56 * Math.sqrt(ratio));
   return {
     width: `${size}px`,
     height: `${size}px`,
-    fontSize: size < 92 ? "11px" : size < 118 ? "12px" : "13px",
+    fontSize: size < 112 ? "11px" : size < 130 ? "12px" : "13px",
   };
 }
 
@@ -160,19 +160,21 @@ function stageLink(status: string) {
       :subtitle="t('cases.overview.subtitle')"
     >
       <template #actions>
-        <div class="sl-inline" style="align-items: flex-end; flex-wrap: wrap">
+        <div class="sl-inline" style="align-items: center; gap: 8px; flex-wrap: nowrap">
           <label
-            class="sl-field"
+            class="sl-inline"
+            style="align-items: center; gap: 8px; flex-wrap: nowrap"
             :title="
               overview
                 ? `${formatTime(overview.window.from)} ~ ${formatTime(overview.window.to)}`
                 : undefined
             "
           >
-            <span class="sl-field__label">{{ t("cases.overview.windowLabel") }}</span>
+            <span class="sl-field__label" style="white-space: nowrap">{{ t("cases.overview.windowLabel") }}</span>
             <select
               v-model.number="days"
               class="sl-select"
+              style="width: auto; min-width: 104px"
               data-test="overview-window"
             >
               <option v-for="option in WINDOW_DAYS" :key="option" :value="option">
@@ -516,15 +518,17 @@ function stageLink(status: string) {
 }
 .overview-bubble.severity-high,
 .overview-bubble.severity-critical {
-  color: #fff;
+  color: var(--on-danger);
 }
 .overview-bubble__title {
-  max-width: 88%;
+  max-width: 92%;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  line-height: 1.2;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  line-height: 1.25;
 }
 .overview-bubble__pv {
   font-family: var(--font-mono);
@@ -631,27 +635,29 @@ function stageLink(status: string) {
 }
 .overview-progress-bar {
   display: flex;
+  gap: 2px;
   width: 100%;
-  height: 12px;
+  height: 8px;
   border-radius: var(--radius-full);
   background: var(--surface-raised);
   overflow: hidden;
 }
 .overview-progress-segment {
   height: 100%;
+  border-radius: 2px;
   background: var(--stage-color, var(--accent));
 }
 .stage-open {
   --stage-color: var(--warning);
 }
 .stage-attributed {
-  --stage-color: var(--accent);
+  --stage-color: var(--viz-violet);
 }
 .stage-fixing {
-  --stage-color: var(--info);
+  --stage-color: var(--viz-blue);
 }
 .stage-verified {
-  --stage-color: var(--success);
+  --stage-color: var(--viz-green);
 }
 .stage-closed {
   --stage-color: var(--text-faint);

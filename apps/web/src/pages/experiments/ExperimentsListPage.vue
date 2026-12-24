@@ -181,7 +181,7 @@ onMounted(async () => {
         <ElButton data-test="experiment-layers-open" @click="openLayers">
           {{ t("experiments.list.layersAction") }}
         </ElButton>
-        <router-link class="sl-button sl-button--primary sl-button--sm" to="/experiments/new">
+        <router-link class="sl-button sl-button--primary sl-button--md" to="/experiments/new">
           {{ t("nav.sidebar.experiments.new") }}
         </router-link>
       </template>

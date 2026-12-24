@@ -106,8 +106,9 @@ function ratioOf(index: number): string {
 }
 
 .cascade-funnel__track {
-  height: 10px;
-  border-radius: var(--radius-sm);
+  height: 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line);
   background: var(--surface-raised);
   overflow: hidden;
 }

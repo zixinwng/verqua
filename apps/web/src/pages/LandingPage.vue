@@ -256,8 +256,10 @@ function goConsole() {
 .landing {
   min-height: 100dvh;
   background:
-    radial-gradient(900px 520px at 92% -8%, var(--accent-soft), transparent 64%),
-    radial-gradient(680px 420px at 0% 28%, var(--highlight-soft), transparent 58%),
+    radial-gradient(640px 360px at 14% 8%, color-mix(in srgb, var(--mesh-develop-start) 14%, transparent), transparent 70%),
+    radial-gradient(560px 340px at 52% 0%, color-mix(in srgb, var(--mesh-preview-start) 12%, transparent), transparent 70%),
+    radial-gradient(540px 320px at 88% 6%, color-mix(in srgb, var(--mesh-ship-start) 11%, transparent), transparent 70%),
+    radial-gradient(480px 280px at 78% 18%, color-mix(in srgb, var(--mesh-develop-end) 12%, transparent), transparent 72%),
     var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -265,12 +267,14 @@ function goConsole() {
 
 .landing__nav {
   max-width: var(--content-wide);
+  height: 64px;
   margin: 0 auto;
-  padding: 20px var(--page-pad);
+  padding: 0 var(--page-pad);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+  border-bottom: 1px solid var(--line);
 }
 
 .landing__brand {
@@ -309,35 +313,34 @@ function goConsole() {
 .landing__eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   margin: 0;
-  padding: 7px 12px 7px 10px;
+  padding: 5px 12px 5px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
-  font-family: var(--font-display);
-  font-size: 12.5px;
-  font-weight: 600;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
   letter-spacing: 0.01em;
-  color: var(--accent-on-tint);
+  color: var(--text-muted);
 }
 
 .landing__eyebrow-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--signal);
-  box-shadow: 0 0 0 3px var(--signal-soft);
+  background: var(--accent);
 }
 
 .landing__title {
   margin: 0;
   max-width: 13.5ch;
   font-family: var(--font-display);
-  font-size: clamp(40px, 5.6vw, 72px);
-  font-weight: 680;
+  font-size: clamp(40px, 5.4vw, 68px);
+  font-weight: 600;
   line-height: 1.04;
-  letter-spacing: -0.048em;
+  letter-spacing: -0.05em;
   color: var(--text);
   text-wrap: balance;
 }
@@ -355,6 +358,13 @@ function goConsole() {
   flex-wrap: wrap;
   gap: 10px;
   padding-top: 2px;
+}
+
+.landing__actions :deep(.sl-button) {
+  height: 44px;
+  padding: 0 22px;
+  border-radius: var(--radius-pill);
+  font-size: 14.5px;
 }
 
 .landing__error {
@@ -375,29 +385,20 @@ function goConsole() {
 .landing__demo-tag {
   display: inline-flex;
   align-items: center;
-  height: 24px;
-  padding: 0 9px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--accent-line);
   border-radius: var(--radius-xs);
-  background: var(--highlight-soft);
-  color: var(--text);
-  font-family: var(--font-display);
-  font-size: 12px;
-  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 400;
 }
 
-/* ── Hero diagnostic sheet ──────────────────────────────────────────────── */
+/* ── Hero diagnostic panel (Vercel-framed product preview) ─────────────── */
 .landing__hero-panel {
   position: relative;
-}
-
-.landing__hero-panel::before {
-  content: "";
-  position: absolute;
-  inset: 18px -12px -14px 14px;
-  border-radius: var(--radius-xl);
-  background: var(--ink);
-  opacity: 0.92;
-  transform: rotate(1.4deg);
 }
 
 .landing__trace {
@@ -405,12 +406,11 @@ function goConsole() {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 18px;
+  padding: 20px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
   background: var(--surface);
-  box-shadow: var(--shadow-popover);
-  transform: rotate(-0.7deg);
+  box-shadow: var(--shadow-card);
 }
 
 .landing__trace-head {
@@ -448,16 +448,18 @@ function goConsole() {
   flex-direction: column;
   gap: 8px;
   padding: 14px 16px 16px;
-  border-radius: var(--radius-md);
-  background: var(--ink);
-  color: var(--on-ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--text);
 }
 
 .landing__query-label {
+  font-family: var(--font-mono);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.02em;
-  color: color-mix(in srgb, var(--on-ink) 64%, transparent);
+  color: var(--text-muted);
 }
 
 .landing__query-line {
@@ -470,21 +472,23 @@ function goConsole() {
 
 .landing__query-text {
   font-family: var(--font-display);
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
 }
 
 .landing__query-text mark {
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--highlight);
-  color: #10241f;
+  padding: 0 5px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
 }
 
 .landing__query-grade {
+  font-family: var(--font-mono);
   font-size: 11.5px;
-  color: color-mix(in srgb, var(--on-ink) 64%, transparent);
+  color: var(--text-muted);
 }
 
 .landing__results {
@@ -503,23 +507,22 @@ function goConsole() {
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-left-width: 3px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 
 .landing__result--good {
-  border-left-color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 26%, var(--line));
 }
 
 .landing__result--partial {
-  border-left-color: var(--warning-fill);
-  background: color-mix(in srgb, var(--warning-soft) 30%, var(--surface));
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
+  background: color-mix(in srgb, var(--warning-soft) 24%, var(--surface));
 }
 
 .landing__result--bad {
-  border-left-color: var(--danger);
-  background: color-mix(in srgb, var(--danger-soft) 34%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
+  background: color-mix(in srgb, var(--danger-soft) 24%, var(--surface));
 }
 
 .landing__result-rank {
@@ -550,10 +553,11 @@ function goConsole() {
 }
 
 .landing__result-grade {
-  padding: 3px 7px;
-  border-radius: var(--radius-xs);
-  font-size: 11.5px;
-  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  font-size: 11px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -577,17 +581,17 @@ function goConsole() {
   flex-direction: column;
   gap: 5px;
   padding: 12px 14px;
-  border-left: 3px solid var(--signal);
-  border-radius: var(--radius-sm);
-  background: var(--signal-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
 }
 
 .landing__finding-label {
-  font-family: var(--font-display);
+  font-family: var(--font-mono);
   font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--signal);
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  color: var(--accent-on-tint);
 }
 
 .landing__finding p {
@@ -633,12 +637,13 @@ function goConsole() {
   justify-content: center;
   width: 19px;
   height: 19px;
+  border: 1px solid var(--line-strong);
   border-radius: 50%;
-  background: var(--ink);
-  color: var(--highlight);
-  font-family: var(--font-display);
-  font-size: 11px;
-  font-weight: 700;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
   flex: 0 0 auto;
 }
 
@@ -659,10 +664,10 @@ function goConsole() {
 .landing__section-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(26px, 3vw, 36px);
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  line-height: 1.15;
+  font-size: clamp(24px, 2.8vw, 32px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.18;
   color: var(--text);
 }
 
@@ -696,16 +701,16 @@ function goConsole() {
 .landing__feature-index {
   font-family: var(--font-mono);
   font-size: 12px;
-  font-weight: 600;
-  color: var(--signal);
+  font-weight: 400;
+  color: var(--text-faint);
   letter-spacing: 0.02em;
 }
 
 .landing__feature-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 19px;
-  font-weight: 650;
+  font-size: 18px;
+  font-weight: 600;
   letter-spacing: -0.025em;
   color: var(--text);
 }
@@ -726,17 +731,16 @@ function goConsole() {
   color: var(--text-faint);
 }
 
-/* ── CTA band ────────────────────────────────────────────────────────────── */
+/* ── CTA band (Vercel polarity-flipped band) ───────────────────────────── */
 .landing__cta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 32px;
   padding: clamp(28px, 4vw, 44px);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(520px 280px at 88% 12%, color-mix(in srgb, var(--accent) 42%, transparent), transparent 70%),
-    var(--ink);
+  background: var(--ink);
   color: var(--on-ink);
 }
 
@@ -750,9 +754,9 @@ function goConsole() {
 .landing__cta-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(24px, 3vw, 34px);
-  font-weight: 650;
-  letter-spacing: -0.03em;
+  font-size: clamp(24px, 2.8vw, 32px);
+  font-weight: 600;
+  letter-spacing: -0.035em;
   line-height: 1.18;
 }
 
@@ -765,13 +769,17 @@ function goConsole() {
 
 .landing__cta-button {
   flex: 0 0 auto;
-  background: var(--highlight);
-  color: #10241f;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: var(--radius-pill);
+  font-size: 14.5px;
+  background: var(--on-ink);
+  color: var(--ink);
   border-color: transparent;
 }
 
 .landing__cta-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--highlight) 86%, #ffffff);
+  background: color-mix(in srgb, var(--on-ink) 88%, var(--ink));
   border-color: transparent;
 }
 

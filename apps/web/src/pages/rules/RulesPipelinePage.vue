@@ -1053,7 +1053,7 @@ onMounted(loadAll);
 .guardrail-tile__value {
   font-family: var(--font-mono);
   font-size: 18px;
-  color: var(--ink);
+  color: var(--text);
 }
 
 .pipeline-flow-bar {
@@ -1072,8 +1072,8 @@ onMounted(loadAll);
   justify-content: center;
   padding: 4px 6px;
   font-size: 12px;
-  font-weight: 600;
-  color: var(--on-accent);
+  font-weight: 500;
+  color: var(--on-grade);
   white-space: nowrap;
   overflow: hidden;
   border-right: 1px solid var(--surface);
@@ -1084,25 +1084,25 @@ onMounted(loadAll);
 }
 
 .pipeline-flow-bar__segment.is-experiment {
-  background: var(--accent-fill);
+  background: var(--viz-blue);
 }
 
 .pipeline-flow-bar__segment.is-custom {
-  background: var(--signal);
+  background: var(--viz-green);
 }
 
 .pipeline-flow-bar__segment.is-default {
-  background: var(--info);
+  background: var(--viz-amber);
 }
 
 .pipeline-flow-row {
   display: grid;
-  grid-template-columns: minmax(200px, 0.85fr) auto minmax(0, 2.4fr);
+  grid-template-columns: minmax(170px, 0.68fr) auto minmax(0, 2.7fr);
   gap: var(--space-3);
   align-items: center;
   padding: var(--space-3);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 
@@ -1115,8 +1115,8 @@ onMounted(loadAll);
 }
 
 .pipeline-flow-arrow {
-  font-size: 20px;
-  color: var(--accent);
+  font-size: 18px;
+  color: var(--text-faint);
 }
 
 .pipeline-flow-stages {
@@ -1124,20 +1124,22 @@ onMounted(loadAll);
   align-items: stretch;
   gap: 6px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding-bottom: 2px;
 }
 
 .pipeline-flow-stage {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 148px;
-  max-width: 230px;
-  padding: 8px;
+  flex: 1 1 0;
+  min-width: 112px;
+  max-width: 220px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--surface-raised);
   cursor: pointer;
+  transition: border-color var(--motion), background var(--motion);
 }
 
 .pipeline-flow-stage:hover {

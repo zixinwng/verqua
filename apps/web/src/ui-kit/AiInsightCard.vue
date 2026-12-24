@@ -71,7 +71,6 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  border-left: 3px solid var(--accent-line);
 }
 
 .ai-insight-card__head {
@@ -84,11 +83,12 @@ const sourceTone = computed(() => (props.source === "llm" ? "accent" : "info"));
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--accent-line);
   border-radius: var(--radius-sm);
-  background: var(--highlight-soft);
-  color: var(--text);
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
 }
 
 .ai-insight-card__title {

@@ -33,32 +33,47 @@ const isLongText = computed(
 
 <style scoped>
 .metric-tile {
+  --tile-dot: var(--accent);
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  border-top: 2px solid var(--accent);
-  padding: 18px 20px;
+  gap: 6px;
+  padding: 16px 18px;
+}
+
+.metric-tile__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.metric-tile__label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tile-dot);
+  flex: 0 0 auto;
 }
 
 .metric-tile--accent {
-  border-top-color: var(--accent);
+  --tile-dot: var(--accent);
 }
 
 .metric-tile--success {
-  border-top-color: var(--success);
+  --tile-dot: var(--success);
 }
 
 .metric-tile--warning {
-  border-top-color: var(--warning);
+  --tile-dot: var(--warning);
 }
 
 .metric-tile--danger {
-  border-top-color: var(--danger);
+  --tile-dot: var(--danger);
 }
 
 .metric-tile--info,
 .metric-tile--neutral {
-  border-top-color: var(--line-strong);
+  --tile-dot: var(--text-faint);
 }
 
 .metric-tile__value--text {

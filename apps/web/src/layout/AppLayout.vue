@@ -146,6 +146,11 @@ onMounted(() => {
           <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
           <span>{{ t("layout.brand") }}</span>
         </a>
+        <span
+          v-if="projectStore.projects.length > 0"
+          class="sl-header__slash"
+          aria-hidden="true"
+        >/</span>
         <select
           v-if="projectStore.projects.length > 0"
           :value="projectStore.activeProjectId"

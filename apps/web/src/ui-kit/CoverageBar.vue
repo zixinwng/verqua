@@ -72,8 +72,9 @@ const display = computed(() => {
 }
 
 .coverage-bar__track {
-  height: 7px;
+  height: 6px;
   border-radius: var(--radius-full);
+  border: 1px solid var(--line);
   background: var(--surface-raised);
   overflow: hidden;
 }

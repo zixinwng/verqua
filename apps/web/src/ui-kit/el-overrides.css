@@ -1,7 +1,7 @@
 /*
- * Element Plus → Verqua Field Instrument bridge.
+ * Element Plus → Verqua Vercel design system bridge (/DESIGN.md).
  * Every Element Plus surface, control and overlay is mapped onto the
- * Verqua design tokens so both component systems read as one product.
+ * Verqua Vercel / Geist tokens so both component systems read as one product.
  */
 
 :root,
@@ -112,26 +112,30 @@ html.dark,
   --el-disabled-border-color: var(--line);
 
   /* Component-level defaults */
-  --el-component-size: 36px;
-  --el-component-size-small: 30px;
-  --el-component-size-large: 42px;
+  --el-component-size: var(--control-md);
+  --el-component-size-small: var(--control-sm);
+  --el-component-size-large: var(--control-lg);
 }
 
 /* ── Buttons ─────────────────────────────────────────────────────────────── */
 .el-button {
-  --el-button-font-weight: 600;
+  --el-button-font-weight: 500;
   --el-button-bg-color: var(--surface);
   --el-button-text-color: var(--text);
-  --el-button-border-color: var(--line-strong);
+  --el-button-border-color: var(--line);
   --el-button-hover-bg-color: var(--surface-hover);
   --el-button-hover-text-color: var(--text);
-  --el-button-hover-border-color: var(--text-faint);
+  --el-button-hover-border-color: var(--line-strong);
   --el-button-active-bg-color: var(--surface-hover);
   --el-button-active-border-color: var(--line-strong);
   --el-button-outline-color: var(--focus);
+  height: var(--control-md);
+  padding: 0 14px;
   font-family: var(--font-display);
-  letter-spacing: -0.005em;
-  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  letter-spacing: 0;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
   transition: background var(--motion), border-color var(--motion), color var(--motion),
     box-shadow var(--motion);
 }
@@ -162,9 +166,9 @@ html.dark,
 }
 
 .el-button--primary.is-plain {
-  --el-button-bg-color: var(--accent-soft);
-  --el-button-text-color: var(--accent-on-tint);
-  --el-button-border-color: var(--accent-line);
+  --el-button-bg-color: var(--surface-raised);
+  --el-button-text-color: var(--text);
+  --el-button-border-color: var(--line-strong);
   --el-button-hover-bg-color: var(--accent-fill);
   --el-button-hover-text-color: var(--on-accent);
   --el-button-hover-border-color: var(--accent-fill);
@@ -220,41 +224,42 @@ html.dark,
 }
 
 .el-button--small {
-  height: 30px;
-  padding: 0 11px;
+  height: var(--control-sm);
+  padding: 0 10px;
   font-size: 12.5px;
 }
 
 .el-button--large {
-  height: 42px;
+  height: var(--control-lg);
   padding: 0 18px;
   font-size: 14px;
 }
 
 /* ── Inputs & Selects ────────────────────────────────────────────────────── */
 .el-input {
-  --el-input-height: 36px;
+  --el-input-height: var(--control-md);
   --el-input-bg-color: var(--surface);
   --el-input-text-color: var(--text);
-  --el-input-border-color: var(--line-strong);
-  --el-input-hover-border-color: var(--text-faint);
+  --el-input-border-color: var(--line);
+  --el-input-hover-border-color: var(--line-strong);
   --el-input-focus-border-color: var(--accent);
-  --el-input-border-radius: var(--radius-sm);
+  --el-input-border-radius: var(--radius);
   --el-input-placeholder-color: var(--text-faint);
   font-family: var(--font-sans);
 }
 
 .el-input__wrapper,
 .el-select__wrapper {
+  min-height: var(--control-md);
   background-color: var(--surface);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 0 0 1px var(--line-strong) inset;
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--line) inset, var(--shadow-sm);
   transition: box-shadow var(--motion), background var(--motion);
 }
 
 .el-input__wrapper:hover,
 .el-select__wrapper:hover {
-  box-shadow: 0 0 0 1px var(--text-faint) inset;
+  box-shadow: 0 0 0 1px var(--line-strong) inset, var(--shadow-sm);
 }
 
 .el-input__wrapper.is-focus,
@@ -307,54 +312,63 @@ html.dark,
   border-bottom-right-radius: var(--radius-sm);
 }
 
-/* ── Radio Button Group ─────────────────────────────────────────────────── */
+/* ── Radio Button Group (Vercel Segmented Control) ──────────────────────── */
+.el-radio-group:has(.el-radio-button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
 .el-radio-button {
-  --el-radio-button-checked-bg-color: var(--accent-fill);
-  --el-radio-button-checked-text-color: var(--on-accent);
-  --el-radio-button-checked-border-color: var(--accent-fill);
+  --el-radio-button-checked-bg-color: var(--surface);
+  --el-radio-button-checked-text-color: var(--text);
+  --el-radio-button-checked-border-color: var(--line);
 }
 
 .el-radio-button__inner {
-  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 12px;
+  background: transparent;
   color: var(--text-muted);
-  border-color: var(--line-strong);
+  border: 1px solid transparent !important;
+  border-radius: var(--radius-sm) !important;
+  box-shadow: none !important;
   font-family: var(--font-display);
-  font-weight: 550;
-  transition: background var(--motion), border-color var(--motion), color var(--motion);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background var(--motion), border-color var(--motion), color var(--motion),
+    box-shadow var(--motion);
 }
 
 .el-radio-button__inner:hover {
   color: var(--text);
-  background: var(--surface-raised);
+  background: transparent;
 }
 
 .el-radio-button.is-active .el-radio-button__inner,
 .el-radio-button__original-radio:checked + .el-radio-button__inner {
-  background: var(--accent-fill);
-  border-color: var(--accent-fill);
-  color: var(--on-accent);
-  box-shadow: -1px 0 0 0 var(--accent-fill);
-  font-weight: 600;
+  background: var(--surface);
+  border-color: var(--line) !important;
+  color: var(--text);
+  box-shadow: var(--shadow-sm) !important;
+  font-weight: 550;
 }
 
-.el-radio-button:first-child .el-radio-button__inner {
-  border-left-color: var(--line-strong);
-  border-top-left-radius: var(--radius-sm);
-  border-bottom-left-radius: var(--radius-sm);
-}
-
-.el-radio-button:first-child.is-active .el-radio-button__inner {
-  border-left-color: var(--accent-fill);
-}
-
+.el-radio-button:first-child .el-radio-button__inner,
 .el-radio-button:last-child .el-radio-button__inner {
-  border-top-right-radius: var(--radius-sm);
-  border-bottom-right-radius: var(--radius-sm);
+  border-radius: var(--radius-sm) !important;
 }
 
 /* ── Slider ─────────────────────────────────────────────────────────────── */
 .el-slider {
-  --el-slider-main-bg-color: var(--accent-fill);
+  --el-slider-main-bg-color: var(--accent);
   --el-slider-runway-bg-color: var(--line);
   --el-slider-stop-bg-color: var(--surface);
   --el-slider-border-radius: var(--radius-full);
@@ -362,7 +376,7 @@ html.dark,
 
 .el-slider__button {
   background: var(--surface);
-  border: 2px solid var(--accent-fill);
+  border: 2px solid var(--accent);
 }
 
 .el-slider__button:hover,
@@ -397,36 +411,44 @@ html.dark,
   --el-table-text-color: var(--text);
   --el-table-border-color: var(--line);
   --el-table-border: 1px solid var(--line);
-  --el-table-row-hover-bg-color: color-mix(in srgb, var(--accent-soft) 50%, transparent);
+  --el-table-row-hover-bg-color: var(--surface-hover);
   --el-table-current-row-bg-color: var(--accent-soft);
   --el-table-expanded-cell-bg-color: var(--surface);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
   font-family: var(--font-sans);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
 }
 
 .el-table th.el-table__cell {
-  font-family: var(--font-display);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  padding: 9px 0;
+  height: 36px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  padding: 0;
 }
 
 .el-table td.el-table__cell {
-  padding: 10px 0;
+  padding: 11px 0;
+}
+
+.el-table__body tr:last-child td.el-table__cell {
+  border-bottom: none;
 }
 
 .el-table .cell {
   line-height: 1.5;
-  padding: 0 12px;
+  padding: 0 14px;
 }
 
 .el-table--border::after,
 .el-table--border::before,
 .el-table__inner-wrapper::before {
-  background-color: var(--line);
+  display: none;
 }
 
 .el-table__empty-text {
@@ -443,38 +465,41 @@ html.dark,
 
 .el-dialog {
   --el-dialog-bg-color: var(--surface);
-  --el-dialog-border-radius: var(--radius-lg);
+  --el-dialog-border-radius: var(--radius-xl);
   --el-dialog-padding-primary: 24px;
-  --el-dialog-title-font-size: 18px;
+  --el-dialog-title-font-size: 16px;
   --el-dialog-content-font-size: 13.5px;
+  padding: 0;
+  background-color: var(--surface);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-popover);
   overflow: hidden;
 }
 
 .el-dialog__header {
-  padding: 20px 24px 10px;
+  padding: 16px 24px;
   margin-right: 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .el-dialog__title {
   font-family: var(--font-display);
-  font-size: 19px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text);
 }
 
 .el-dialog__headerbtn {
-  top: 14px;
-  right: 14px;
-  width: 34px;
-  height: 34px;
+  top: 12px;
+  right: 16px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--radius-sm);
 }
 
 .el-dialog__headerbtn:hover {
-  background: var(--surface-raised);
+  background: var(--surface-hover);
 }
 
 .el-dialog__headerbtn .el-dialog__close {
@@ -482,19 +507,23 @@ html.dark,
 }
 
 .el-dialog__body {
-  padding: 8px 24px 20px;
+  padding: 20px 24px;
   color: var(--text-muted);
 }
 
 .el-dialog__footer {
-  padding: 12px 24px 20px;
+  padding: 14px 24px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
   border-top: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--surface-raised);
 }
 
 .el-drawer {
   --el-drawer-bg-color: var(--surface);
   --el-drawer-padding-primary: 24px;
+  background-color: var(--surface);
   border-left: 1px solid var(--line);
   box-shadow: var(--shadow-popover);
 }
@@ -508,8 +537,8 @@ html.dark,
 
 .el-drawer__title {
   font-family: var(--font-display);
-  font-size: 19px;
-  font-weight: 650;
+  font-size: 18px;
+  font-weight: 600;
   letter-spacing: -0.025em;
   color: var(--text);
 }
@@ -565,29 +594,29 @@ html.dark,
   --el-message-bg-color: var(--surface);
   --el-message-border-color: var(--line);
   --el-message-text-color: var(--text);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-popover);
-  padding: 11px 16px;
+  padding: 10px 14px;
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;
 }
 
 .el-message--success {
-  border-left: 3px solid var(--success);
+  border-color: color-mix(in srgb, var(--success) 32%, var(--line));
 }
 
 .el-message--warning {
-  border-left: 3px solid var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 32%, var(--line));
 }
 
 .el-message--error {
-  border-left: 3px solid var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--line));
 }
 
 .el-message--info {
-  border-left: 3px solid var(--info);
+  border-color: color-mix(in srgb, var(--info) 32%, var(--line));
 }
 
 .el-popper.is-light,
@@ -595,7 +624,7 @@ html.dark,
 .el-picker__popper {
   background: var(--surface) !important;
   border: 1px solid var(--line) !important;
-  border-radius: var(--radius) !important;
+  border-radius: var(--radius-md) !important;
   box-shadow: var(--shadow-popover) !important;
 }
 
@@ -605,21 +634,23 @@ html.dark,
 }
 
 .el-select-dropdown__item {
+  height: 32px;
+  line-height: 32px;
   color: var(--text);
   font-size: 13px;
-  border-radius: var(--radius-xs);
-  margin: 2px 6px;
-  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  margin: 1px 4px;
+  padding: 0 10px;
 }
 
 .el-select-dropdown__item.is-hovering {
-  background: var(--surface-raised);
+  background: var(--surface-hover);
 }
 
 .el-select-dropdown__item.is-selected {
-  color: var(--accent-on-tint);
-  font-weight: 600;
-  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 550;
+  background: var(--surface-hover);
 }
 
 .el-select-dropdown__wrap {
@@ -628,70 +659,70 @@ html.dark,
 
 .el-dropdown-menu {
   background: var(--surface);
-  padding: 6px;
+  padding: 4px;
 }
 
 .el-dropdown-menu__item {
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   font-size: 13px;
   color: var(--text);
 }
 
 .el-dropdown-menu__item:not(.is-disabled):hover {
-  background: var(--surface-raised);
+  background: var(--surface-hover);
   color: var(--text);
 }
 
 /* ── Tags / Alerts / Tabs / Pagination ───────────────────────────────────── */
 .el-tag {
-  --el-tag-border-radius: var(--radius-xs);
-  border: none;
+  --el-tag-border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
   font-family: var(--font-sans);
-  font-weight: 600;
-  font-size: 12px;
+  font-weight: 500;
+  font-size: 11.5px;
   padding: 0 8px;
-  height: 23px;
-  line-height: 23px;
+  height: 22px;
+  line-height: 20px;
 }
 
 .el-alert {
-  --el-alert-padding: 11px 14px;
-  --el-alert-border-radius-base: var(--radius-sm);
-  border: 1px solid transparent;
-  border-left-width: 3px;
+  --el-alert-padding: 12px 14px;
+  --el-alert-border-radius-base: var(--radius-md);
+  border: 1px solid var(--line);
   align-items: flex-start;
 }
 
 .el-alert--info.is-light {
   background: var(--accent-soft);
-  border-left-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
   color: var(--accent-on-tint);
 }
 
 .el-alert--success.is-light {
   background: var(--success-soft);
-  border-left-color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 28%, var(--line));
   color: var(--success-on-tint);
 }
 
 .el-alert--warning.is-light {
   background: var(--warning-soft);
-  border-left-color: var(--warning-fill);
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
   color: var(--warning-on-tint);
 }
 
 .el-alert--error.is-light {
   background: var(--danger-soft);
-  border-left-color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
   color: var(--danger-on-tint);
 }
 
 .el-alert__title {
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .el-tabs__header {
+  --el-tabs-header-height: 38px;
   margin-bottom: 18px;
 }
 
@@ -702,16 +733,16 @@ html.dark,
 
 .el-tabs__active-bar {
   height: 2px;
-  background: var(--signal);
-  border-radius: 2px;
+  background: var(--text);
+  border-radius: 1px;
 }
 
 .el-tabs__item {
   font-family: var(--font-display);
-  font-size: 14px;
-  font-weight: 550;
+  font-size: 13.5px;
+  font-weight: 500;
   color: var(--text-muted);
-  height: 42px;
+  height: 38px;
 }
 
 .el-tabs__item:hover {
@@ -720,7 +751,7 @@ html.dark,
 
 .el-tabs__item.is-active {
   color: var(--text);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .el-tabs--card > .el-tabs__header .el-tabs__item.is-active {
@@ -748,21 +779,21 @@ html.dark,
 }
 
 .el-pager li.is-active {
-  background: var(--ink) !important;
-  border-color: var(--ink);
-  color: var(--on-ink);
+  background: var(--accent-fill) !important;
+  border-color: var(--accent-fill);
+  color: var(--on-accent);
   font-weight: 600;
 }
 
 /* ── Switch / Checkbox / Steps ───────────────────────────────────────────── */
 .el-switch {
-  --el-switch-on-color: var(--accent-fill);
+  --el-switch-on-color: var(--accent);
   --el-switch-off-color: var(--line-strong);
 }
 
 .el-checkbox {
-  --el-checkbox-checked-bg-color: var(--accent-fill);
-  --el-checkbox-checked-input-border-color: var(--accent-fill);
+  --el-checkbox-checked-bg-color: var(--accent);
+  --el-checkbox-checked-input-border-color: var(--accent);
   --el-checkbox-input-border-color-hover: var(--accent);
   --el-checkbox-text-color: var(--text);
   --el-checkbox-input-border: 1px solid var(--line-strong);

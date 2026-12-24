@@ -86,39 +86,58 @@ const changed = computed(() => props.before !== props.after);
 .diff-panel__side {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  overflow: hidden;
 }
 
 .diff-panel__label {
-  font-size: 11.5px;
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--text-faint);
+  color: var(--text-muted);
+}
+
+.diff-panel__label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex: 0 0 auto;
+}
+
+.diff-panel__side--before .diff-panel__label::before {
+  background: var(--danger);
+}
+
+.diff-panel__side--after .diff-panel__label::before {
+  background: var(--success);
 }
 
 .diff-panel__body {
   margin: 0;
   padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--surface-raised);
+  border: none;
+  background: transparent;
   font-family: var(--font-mono);
   font-size: 12px;
+  line-height: 1.55;
   color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
   overflow: auto;
   max-height: 260px;
-}
-
-.diff-panel__side--before .diff-panel__body {
-  border-left: 3px solid var(--danger);
-}
-
-.diff-panel__side--after .diff-panel__body {
-  border-left: 3px solid var(--success);
 }
 
 @media (max-width: 639px) {

@@ -183,10 +183,10 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
       :subtitle="t('overview.health.subtitle')"
     >
       <template #actions>
-        <div class="sl-toolbar">
+        <div class="sl-toolbar overview__toolbar">
           <select
             v-model="overviewScope"
-            class="sl-select"
+            class="sl-select overview__scope-select"
             data-test="overview-scope-toggle"
           >
             <option value="project">{{ t("projectScope.currentProject") }}</option>
@@ -395,6 +395,17 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
   gap: var(--space-6);
 }
 
+.overview__toolbar {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.overview__scope-select {
+  width: auto;
+  min-width: 118px;
+}
+
 .overview__metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -442,15 +453,16 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 38px;
-  height: 38px;
-  padding: 0 12px;
-  border-radius: var(--radius-sm);
-  background: var(--signal-soft);
-  color: var(--signal);
-  font-family: var(--font-display);
-  font-size: 20px;
-  font-weight: 700;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   flex: 0 0 auto;
 }
@@ -478,7 +490,7 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
 }
 
 .queue-row:hover {
-  background: color-mix(in srgb, var(--accent-soft) 42%, transparent);
+  background: var(--surface-hover);
   padding-left: 8px;
   padding-right: 8px;
 }
@@ -511,10 +523,10 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
 .queue-row__value {
   font-family: var(--font-display);
   font-size: 22px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-  color: var(--signal);
+  color: var(--accent-on-tint);
   min-width: 28px;
   text-align: right;
 }
@@ -628,8 +640,8 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
 .module-row__index {
   font-family: var(--font-mono);
   font-size: 11.5px;
-  font-weight: 600;
-  color: var(--signal);
+  font-weight: 400;
+  color: var(--accent-on-tint);
   flex: 0 0 auto;
 }
 

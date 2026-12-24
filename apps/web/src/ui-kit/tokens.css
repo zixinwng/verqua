@@ -1,90 +1,113 @@
 /*
- * Verqua Design System — "Field Instrument"
+ * Verqua Design System — Vercel-aligned tokens
  *
- * A retrieval-quality instrument: mineral paper surfaces, deep pine ink,
- * verdigris for action and coral/amber for relevance signals. The visual
- * language borrows from search result grading sheets and lab notebooks,
- * not from generic enterprise admin templates.
+ * Grounded in root /DESIGN.md (Vercel / Geist design analysis):
+ *   - Light-first stark monochrome daylight canvas (#fafafa / #ffffff) with
+ *     crisp hairline dividers (#ebebeb) and stacked micro-elevation shadows.
+ *   - Primary CTA fill is pure ink (#171717 on light, #ededed on dark).
+ *     Geist Blue (#0070f3 / #52a8ff) carries links, focus rings, and active
+ *     controls (switches/checkboxes/sliders) so contrast stays crisp in both modes.
+ *   - Display weight capped at 600 with aggressive negative tracking; Geist
+ *     Variable + CJK system fallbacks, Geist Mono Variable for technical labels,
+ *     IDs, table headers, and tabular metrics.
+ *   - Hero-scale mesh gradient tokens (--mesh-*) stay strictly on LandingPage.
+ *   - Dark mode mirrors Vercel's pure black (#000000 / #0a0a0a) console theme.
  */
 
 :root,
 [data-theme="light"] {
-  /* Surfaces & Borders */
-  --bg: #edf1eb;
-  --bg-deep: #e3e9e1;
-  --surface: #fbfcf8;
-  --surface-raised: #e9eee6;
-  --surface-inset: #e2e9e0;
-  --surface-hover: #dde5db;
-  --ink: #0e2a25;
-  --on-ink: #f3f8f3;
-  --overlay: rgba(10, 28, 24, 0.42);
-  --line: #cfd9cf;
-  --line-strong: #9cafa3;
+  /* Surfaces & Borders (exact /DESIGN.md light tokens) */
+  --bg: #fafafa;
+  --bg-deep: #f5f5f5;
+  --surface: #ffffff;
+  --surface-raised: #fafafa;
+  --surface-inset: #f5f5f5;
+  --surface-hover: #f0f0f0;
+  --ink: #171717;
+  --on-ink: #ffffff;
+  --overlay: rgba(0, 0, 0, 0.45);
+  --line: #ebebeb;
+  --line-strong: #d4d4d4;
+  --line-tertiary: #a1a1a1;
 
   /* Typography Colors */
-  --text: #10241f;
-  --text-muted: #486057;
-  --text-faint: #6c8178;
+  --text: #171717;
+  --text-secondary: #4d4d4d;
+  --text-muted: #666666;
+  --text-faint: #888888;
 
-  /* Action Accent (Verdigris) */
-  --accent: #0f7663;
-  --accent-strong: #0a5a4b;
-  --accent-on-tint: #0a5a4b;
-  --accent-fill: #0e6b5a;
-  --accent-fill-hover: #0a5749;
-  --accent-fill-active: #08483d;
-  --on-accent: #f7fbf8;
-  --accent-soft: rgba(15, 118, 99, 0.11);
-  --accent-line: rgba(15, 118, 99, 0.28);
-  --focus: #0f7663;
+  /* Primary Monochrome CTA + Geist Blue Accent */
+  --accent: #0070f3;
+  --accent-strong: #0761d1;
+  --accent-on-tint: #0068d6;
+  --accent-fill: #171717;
+  --accent-fill-hover: #333333;
+  --accent-fill-active: #000000;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(0, 112, 243, 0.08);
+  --accent-line: rgba(0, 112, 243, 0.28);
+  --focus: #0070f3;
 
-  /* Signal Colours (Relevance / Attention) */
-  --signal: #de5c31;
-  --signal-soft: rgba(222, 92, 49, 0.12);
-  --highlight: #f6d86b;
-  --highlight-soft: rgba(246, 216, 107, 0.34);
+  /* Signal & Highlight (restrained Geist Blue) */
+  --signal: #0070f3;
+  --signal-soft: rgba(0, 112, 243, 0.08);
+  --highlight: #0070f3;
+  --highlight-soft: rgba(0, 112, 243, 0.12);
 
-  /* Semantic Status */
-  --success: #2b7a4b;
-  --success-on-tint: #20643d;
-  --success-soft: rgba(43, 122, 75, 0.12);
-  --success-fill: #2b7a4b;
-  --success-fill-hover: #22643d;
-  --warning: #b45f0b;
-  --warning-on-tint: #8f4a07;
-  --warning-soft: rgba(214, 143, 32, 0.16);
-  --warning-fill: #c4730d;
-  --warning-fill-hover: #a25e09;
-  --warning-fill-active: #804a07;
-  --on-warning: #fffaf2;
-  --danger: #c73a4a;
-  --danger-on-tint: #a82b3b;
-  --danger-soft: rgba(199, 58, 74, 0.12);
-  --danger-fill: #be3144;
-  --danger-fill-hover: #a32738;
-  --danger-fill-active: #871f2d;
-  --on-danger: #fff8f8;
-  --info: #4e6b7a;
-  --info-on-tint: #3c5562;
-  --info-soft: rgba(78, 107, 122, 0.12);
+  /* Hero Mesh Gradient Stops (/DESIGN.md — hero scale only) */
+  --mesh-develop-start: #007cf0;
+  --mesh-develop-end: #00dfd8;
+  --mesh-preview-start: #7928ca;
+  --mesh-preview-end: #ff0080;
+  --mesh-ship-start: #ff4d4d;
+  --mesh-ship-end: #f9cb28;
 
-  /* Relevance Grades */
-  --grade-0: #c73a4a;
-  --grade-1: #c4730d;
-  --grade-2: #0e6b5a;
-  --grade-3: #2b7a4b;
+  /* Semantic Status (AA contrast on light surfaces) */
+  --violet: #7928ca;
+  --violet-soft: rgba(121, 40, 202, 0.1);
+  --viz-blue: #0070f3;
+  --viz-green: #16a34a;
+  --viz-amber: #d97706;
+  --viz-violet: #7928ca;
+  --success: #16a34a;
+  --success-on-tint: #15803d;
+  --success-soft: rgba(22, 163, 74, 0.1);
+  --success-fill: #16a34a;
+  --success-fill-hover: #15803d;
+  --warning: #d97706;
+  --warning-on-tint: #ab570a;
+  --warning-soft: rgba(245, 166, 35, 0.16);
+  --warning-fill: #d97706;
+  --warning-fill-hover: #b45309;
+  --warning-fill-active: #92400e;
+  --on-warning: #ffffff;
+  --danger: #e5484d;
+  --danger-on-tint: #c50000;
+  --danger-soft: rgba(238, 0, 0, 0.09);
+  --danger-fill: #e5484d;
+  --danger-fill-hover: #c50000;
+  --danger-fill-active: #a30000;
+  --on-danger: #ffffff;
+  --info: #0070f3;
+  --info-on-tint: #0761d1;
+  --info-soft: rgba(0, 112, 243, 0.1);
+
+  /* Search Relevance Grades (0 = irrelevant -> 3 = exact) */
+  --grade-0: #e5484d;
+  --grade-1: #d97706;
+  --grade-2: #0070f3;
+  --grade-3: #16a34a;
   --on-grade: #ffffff;
 
   /* Typography */
-  --font-sans: "Bricolage Grotesque Variable", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  --font-display: "Bricolage Grotesque Variable", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco,
+  --font-sans: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco,
     Consolas, monospace;
 
-  /* Spacing Scale */
+  /* Spacing Scale (4px base unit) */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -96,103 +119,125 @@
   --space-12: 48px;
   --space-16: 64px;
 
-  /* Radii — deliberately tiered */
-  --radius-xs: 5px;
-  --radius-sm: 8px;
-  --radius: 10px;
-  --radius-md: 14px;
-  --radius-lg: 20px;
-  --radius-xl: 28px;
+  /* Radii (crisp /DESIGN.md scale: 6px base UI, 8-12px cards) */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
   --radius-full: 9999px;
-  --radius-pill: 9999px;
+  --radius-pill: 100px;
 
-  /* Elevation & Motion */
-  --shadow-sm: 0 1px 0 rgba(16, 36, 31, 0.04);
-  --shadow-card: 0 1px 2px rgba(16, 36, 31, 0.05), 0 16px 32px -28px rgba(10, 28, 24, 0.35);
-  --shadow-popover: 0 28px 64px -28px rgba(10, 28, 24, 0.4), 0 2px 8px rgba(10, 28, 24, 0.08);
-  --motion: 160ms cubic-bezier(0.2, 0.75, 0.25, 1);
-  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--focus) 24%, transparent);
+  /* Elevation: Vercel stacked micro-shadows + inset hairline */
+  --shadow-sm: 0 1px 1px rgba(0, 0, 0, 0.02), 0 2px 2px rgba(0, 0, 0, 0.03);
+  --shadow-card: 0 1px 1px rgba(0, 0, 0, 0.02), 0 2px 2px rgba(0, 0, 0, 0.04),
+    0 8px 8px -8px rgba(0, 0, 0, 0.04);
+  --shadow-popover: 0 1px 1px rgba(0, 0, 0, 0.02), 0 8px 16px -4px rgba(0, 0, 0, 0.05),
+    0 24px 32px -8px rgba(0, 0, 0, 0.08);
+  --motion: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--focus) 36%, transparent);
 
   /* Shell & Layout Geometry */
   --content-narrow: 880px;
   --content-default: 1160px;
-  --content-wide: 1320px;
+  --content-wide: 1280px;
   --content-form: 420px;
-  --shell-header: 64px;
+  --shell-header: 56px;
   --shell-header-phone: 52px;
-  --shell-aside: 232px;
+  --shell-aside: 220px;
   --shell-aside-compact: 196px;
-  --nav-item-height: 38px;
-  --page-pad: 28px;
+  --nav-item-height: 32px;
+  --page-pad: 24px;
+  --control-sm: 28px;
+  --control-md: 36px;
+  --control-lg: 42px;
   --tap-min: 36px;
-  --tap-primary: 42px;
+  --tap-primary: 40px;
 }
 
 html.dark,
 [data-theme="dark"] {
-  --bg: #091512;
-  --bg-deep: #0c1c18;
-  --surface: #0f1f1b;
-  --surface-raised: #162c26;
-  --surface-inset: #0c1a17;
-  --surface-hover: #1d3831;
-  --ink: #07110f;
-  --on-ink: #eef5f0;
-  --overlay: rgba(0, 0, 0, 0.62);
-  --line: #24423a;
-  --line-strong: #3b6258;
+  /* Surfaces & Borders (Vercel pure-black engineering dark) */
+  --bg: #000000;
+  --bg-deep: #000000;
+  --surface: #0a0a0a;
+  --surface-raised: #111111;
+  --surface-inset: #070707;
+  --surface-hover: #1a1a1a;
+  --ink: #171717;
+  --on-ink: #ededed;
+  --overlay: rgba(0, 0, 0, 0.78);
+  --line: #262626;
+  --line-strong: #3a3a3a;
+  --line-tertiary: #525252;
 
-  --text: #eef5f0;
-  --text-muted: #a6beb4;
-  --text-faint: #7e9a90;
+  /* Typography Colors */
+  --text: #ededed;
+  --text-secondary: #d4d4d4;
+  --text-muted: #a1a1a1;
+  --text-faint: #737373;
 
-  --accent: #58d3bc;
-  --accent-strong: #7be3cf;
-  --accent-on-tint: #7be3cf;
-  --accent-fill: #12806c;
-  --accent-fill-hover: #0e6b5a;
-  --accent-fill-active: #0a5749;
-  --on-accent: #f4fbf8;
-  --accent-soft: rgba(88, 211, 188, 0.13);
-  --accent-line: rgba(88, 211, 188, 0.32);
-  --focus: #58d3bc;
+  /* Inverted Primary Monochrome CTA + Geist Blue Accent */
+  --accent: #52a8ff;
+  --accent-strong: #79bcff;
+  --accent-on-tint: #52a8ff;
+  --accent-fill: #ededed;
+  --accent-fill-hover: #ffffff;
+  --accent-fill-active: #d4d4d4;
+  --on-accent: #0a0a0a;
+  --accent-soft: rgba(82, 168, 255, 0.14);
+  --accent-line: rgba(82, 168, 255, 0.32);
+  --focus: #52a8ff;
 
-  --signal: #ff8b64;
-  --signal-soft: rgba(255, 139, 100, 0.14);
-  --highlight: #f0cb5e;
-  --highlight-soft: rgba(240, 203, 94, 0.18);
+  /* Signal & Highlight */
+  --signal: #52a8ff;
+  --signal-soft: rgba(82, 168, 255, 0.14);
+  --highlight: #52a8ff;
+  --highlight-soft: rgba(82, 168, 255, 0.16);
 
-  --success: #65d095;
-  --success-on-tint: #78dca5;
-  --success-soft: rgba(101, 208, 149, 0.13);
-  --success-fill: #2f8a58;
-  --success-fill-hover: #3a9c66;
-  --warning: #f2b24c;
-  --warning-on-tint: #f5c06b;
-  --warning-soft: rgba(242, 178, 76, 0.14);
-  --warning-fill: #b87313;
-  --warning-fill-hover: #cf861f;
-  --warning-fill-active: #a25e09;
-  --on-warning: #1a1205;
-  --danger: #ff7d8c;
-  --danger-on-tint: #ff98a4;
-  --danger-soft: rgba(255, 125, 140, 0.14);
-  --danger-fill: #c7384b;
-  --danger-fill-hover: #e04a5d;
-  --danger-fill-active: #a32738;
-  --on-danger: #fff7f8;
-  --info: #93b1c1;
-  --info-on-tint: #b2cbd7;
-  --info-soft: rgba(147, 177, 193, 0.12);
+  /* Semantic Status (calibrated for #000000 / #0a0a0a contrast) */
+  --violet: #a78bfa;
+  --violet-soft: rgba(167, 139, 250, 0.16);
+  --viz-blue: #2563eb;
+  --viz-green: #299764;
+  --viz-amber: #d97706;
+  --viz-violet: #8b5cf6;
+  --success: #46a758;
+  --success-on-tint: #62c073;
+  --success-soft: rgba(70, 167, 88, 0.15);
+  --success-fill: #299764;
+  --success-fill-hover: #30a46c;
+  --warning: #f5a623;
+  --warning-on-tint: #ffb84d;
+  --warning-soft: rgba(245, 166, 35, 0.15);
+  --warning-fill: #d97706;
+  --warning-fill-hover: #ea880f;
+  --warning-fill-active: #b45309;
+  --on-warning: #ffffff;
+  --danger: #ff6166;
+  --danger-on-tint: #ff7a7f;
+  --danger-soft: rgba(255, 97, 102, 0.15);
+  --danger-fill: #e5484d;
+  --danger-fill-hover: #f2555a;
+  --danger-fill-active: #c62a2f;
+  --on-danger: #ffffff;
+  --info: #52a8ff;
+  --info-on-tint: #79bcff;
+  --info-soft: rgba(82, 168, 255, 0.14);
 
-  --grade-0: #ff7d8c;
-  --grade-1: #f2b24c;
-  --grade-2: #58d3bc;
-  --grade-3: #65d095;
+  /* Search Relevance Grades */
+  --grade-0: #ff6166;
+  --grade-1: #f5a623;
+  --grade-2: #52a8ff;
+  --grade-3: #46a758;
+  --on-grade: #ffffff;
 
-  --shadow-sm: 0 1px 0 rgba(0, 0, 0, 0.25);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 36px -28px rgba(0, 0, 0, 0.7);
-  --shadow-popover: 0 30px 70px -24px rgba(0, 0, 0, 0.75), 0 2px 8px rgba(0, 0, 0, 0.4);
+  /* Elevation: zero drop shadow on cards in dark */
+  --shadow-sm: none;
+  --shadow-card: none;
+  --shadow-popover: 0 16px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px #262626;
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--focus) 45%, transparent);
 }
 
 @media (max-width: 959px) {
