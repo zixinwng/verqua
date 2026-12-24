@@ -4,6 +4,8 @@ import { ElIcon } from "element-plus";
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
+import LocaleToggle from "../components/LocaleToggle.vue";
+import { resolveLandingPath } from "../router";
 import AppButton from "../ui-kit/AppButton.vue";
 import { useAuthStore } from "../stores/auth";
 import { useTenantStore } from "../stores/tenant";
@@ -55,7 +57,12 @@ async function enterDemo() {
   try {
     const nextTenant = await auth.login(DEMO_EMAIL, DEMO_PASSWORD, DEMO_TENANT);
     tenant.applyTenant(nextTenant);
-    await router.push("/overview");
+    await router.push(
+      resolveLandingPath({
+        role: auth.role,
+        evalEnabled: nextTenant.enabled_modules.includes("eval"),
+      }),
+    );
   } catch {
     errorText.value = t("landing.demoError");
   } finally {
@@ -80,6 +87,7 @@ function goConsole() {
         <span>{{ t("layout.brand") }}</span>
       </a>
       <nav class="landing__nav-actions" :aria-label="t('landing.navAria')">
+        <LocaleToggle />
         <AppButton
           v-if="auth.hasToken"
           variant="secondary"

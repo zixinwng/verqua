@@ -5,6 +5,8 @@ import {
   getStoredToken,
   platformApi,
   setStoredToken,
+  type ChangePasswordResponse,
+  type ProjectRoleAssignment,
   type SessionUser,
   type Tenant,
 } from "../api/client";
@@ -13,6 +15,7 @@ export const useAuthStore = defineStore("auth", () => {
   const token = ref<string | null>(getStoredToken());
   const user = ref<SessionUser | null>(null);
   const role = ref<string>("");
+  const projectRoles = ref<ProjectRoleAssignment[]>([]);
   const loaded = ref(false);
 
   const hasToken = computed(() => Boolean(token.value));
@@ -21,6 +24,7 @@ export const useAuthStore = defineStore("auth", () => {
     token.value = nextToken;
     user.value = nextUser;
     role.value = nextRole;
+    projectRoles.value = [];
     loaded.value = true;
     setStoredToken(nextToken);
   }
@@ -41,6 +45,7 @@ export const useAuthStore = defineStore("auth", () => {
       const res = await platformApi.me();
       if (res.user) user.value = res.user;
       role.value = res.auth.role ?? role.value;
+      projectRoles.value = res.project_roles ?? [];
       loaded.value = true;
       return true;
     } catch (error) {
@@ -51,13 +56,41 @@ export const useAuthStore = defineStore("auth", () => {
     }
   }
 
+  async function changePassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<ChangePasswordResponse> {
+    const res = await platformApi.changePassword({
+      current_password: currentPassword,
+      new_password: newPassword,
+    });
+    if (res.token) {
+      token.value = res.token;
+      setStoredToken(res.token);
+    }
+    return res;
+  }
+
   function logout() {
     token.value = null;
     user.value = null;
     role.value = "";
+    projectRoles.value = [];
     loaded.value = false;
     setStoredToken(null);
   }
 
-  return { token, user, role, loaded, hasToken, applySession, login, fetchMe, logout };
+  return {
+    token,
+    user,
+    role,
+    projectRoles,
+    loaded,
+    hasToken,
+    applySession,
+    login,
+    fetchMe,
+    changePassword,
+    logout,
+  };
 });

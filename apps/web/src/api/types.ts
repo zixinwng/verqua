@@ -54,10 +54,30 @@ export interface LoginResponse {
   role: UserRole;
 }
 
+export interface ProjectRoleAssignment {
+  project_id: string;
+  project_slug: string;
+  project_name: string;
+  role: ProjectRole;
+}
+
 export interface MeResponse {
   auth: AuthActor;
   user: SessionUser | null;
   tenant: Tenant;
+  project_roles: ProjectRoleAssignment[];
+}
+
+export interface ChangePasswordBody {
+  current_password: string;
+  new_password: string;
+}
+
+export interface ChangePasswordResponse {
+  ok: boolean;
+  token: string;
+  token_type: string;
+  expires_in: number;
 }
 
 export interface ListResponse<T> {

@@ -293,6 +293,40 @@ describe("apiRequest", () => {
     expect(methods).toEqual(["POST", "POST", "GET"]);
   });
 
+  it("calls /auth/change-password and returns the rotated token", async () => {
+    setStoredToken("old-token");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe("/api/platform/auth/change-password");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        current_password: "old-pass1",
+        new_password: "new-pass123",
+      });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          token: "vqsess.rotated",
+          token_type: "bearer",
+          expires_in: 3600,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await platformApi.changePassword({
+      current_password: "old-pass1",
+      new_password: "new-pass123",
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      token: "vqsess.rotated",
+      token_type: "bearer",
+    });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer old-token");
+  });
+
   it("covers the Wave 6A eval AI routes and exact cluster query params", async () => {
     setStoredToken("tok-123");
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

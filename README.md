@@ -62,6 +62,19 @@ VERQUA_RESET_DB=1 pnpm dev:fullstack
 ### 成员移除二次确认
 
 「系统设置 → 成员与权限」（`/admin/members`）中移除租户成员或项目成员时都会弹出 `ElMessageBox.confirm` 二次确认，明确展示被移除成员的名称/邮箱与影响范围（失去当前租户及所有项目访问权限，或失去指定项目内的角色与访问权限）；取消不会调用删除接口。
+## 个人设置、角色落地与中英文切换
+
+- **账号设置与自助改密**：点击顶栏用户名（登录后任意角色的「账号设置」弹窗）可查看姓名、邮箱、当前租户角色与各搜索项目的有效项目级角色，并可修改登录密码。后端 `GET /api/platform/auth/me` 返回 `project_roles`（`owner`/`admin` 隐式为 `project_admin`，显式项目成员角色优先，其余按租户角色映射）；`POST /api/platform/auth/change-password` 校验当前密码及新密码强度（8–128 位且同时包含字母和数字），更新密码哈希、记录审计并返回轮换后的会话 Token。API Token 不能调用改密接口；当前密码错误返回 `400 invalid_current_password`，不会清掉登录态。
+
+```bash
+curl -s http://127.0.0.1:8790/api/platform/auth/change-password \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"current_password":"verqua123","new_password":"NewPass123"}'
+```
+
+- **按角色默认落地**：登录后若没有显式内部 `redirect` 参数，`annotator`（标注员）且租户启用了 `eval` 模块时默认进入 `/eval/tasks`（人工标注工作台）；`owner` / `admin` / `editor` / `viewer` 以及未启用 `eval` 的租户仍默认进入 `/overview`。显式内部跳转（如 `?redirect=/cases/items`）始终优先，外部地址（`https://...`、`//...`）会被忽略。
+- **中英文切换**：控制台顶栏、登录页与首页均提供语言切换按钮（`LocaleToggle`，`data-test="locale-toggle"`），可在简体中文与英文间切换，选择保存到 `localStorage` 的 `verqua-locale` 键并同步 `<html lang>`；默认 `zh-CN`。`apps/web/src/locales/en-US.ts` 覆盖 `zh-CN.ts` 全量键与插值占位符，`apps/web/src/i18n.test.ts` 校验键集合一致、占位符一致且英文包不残留中文。后续若新增界面文案，必须同时补充 `zh-CN.ts` 与 `en-US.ts`。
 
 ## 搜索引擎连接器配置
 
