@@ -9,6 +9,8 @@ import {
 } from "./test/helpers";
 
 afterEach(() => {
+  activeWrapper?.unmount();
+  activeWrapper = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
@@ -719,6 +721,10 @@ describe("eval streamlined workflow UI", () => {
     await clickBody("eval-settings-unlock-confirm");
     expect(unlockCalled).toBe(true);
     expect(wrapper3.find('[data-test="eval-settings-lock-status"]').text()).toContain("尚未锁定");
+    wrapper.unmount();
+    wrapper2.unmount();
+    wrapper3.unmount();
+    activeWrapper = null;
   });
 
   it("closes the gate loop: pass CTAs, failed regression SERP diff and push/sandbox actions", async () => {

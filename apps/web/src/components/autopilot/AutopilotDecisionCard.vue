@@ -14,6 +14,7 @@ const props = defineProps<{
   clusterTitle?: string;
   rulesetName?: string;
   busy?: boolean;
+  highlighted?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -94,6 +95,53 @@ const sandboxLink = computed(() => {
   return query ? `/rules/sandbox?${query}` : "/rules/sandbox";
 });
 
+const primaryLabel = computed(() => {
+  switch (props.run.status) {
+    case "awaiting_adoption":
+      return t("ux.autopilot.decision.primaryAdopt");
+    case "gate_passed":
+      return experimentEligible.value
+        ? t("ux.autopilot.decision.createExperiment")
+        : t("ux.autopilot.decision.primarySubmitApproval");
+    case "model_track_recommended":
+      return t("ux.autopilot.decision.primaryGenerateBrief");
+    default:
+      return "";
+  }
+});
+const primaryTestId = computed(() => {
+  switch (props.run.status) {
+    case "awaiting_adoption":
+      return `autopilot-adopt-${props.run.run_id}`;
+    case "gate_passed":
+      return experimentEligible.value
+        ? `autopilot-create-experiment-${props.run.run_id}`
+        : `autopilot-submit-approval-${props.run.run_id}`;
+    case "model_track_recommended":
+      return `autopilot-triage-brief-${props.run.run_id}`;
+    default:
+      return `autopilot-primary-${props.run.run_id}`;
+  }
+});
+
+function triggerPrimary() {
+  if (props.run.status === "awaiting_adoption") emit("adopt", props.run);
+  else if (props.run.status === "gate_passed") {
+    if (experimentEligible.value) emit("experiment", props.run);
+    else emit("submit-approval", props.run);
+  } else if (props.run.status === "model_track_recommended") emit("triage-brief", props.run);
+}
+
+function closeMenu(event: MouseEvent) {
+  const target = event.currentTarget as HTMLElement | null;
+  target?.closest("details")?.removeAttribute("open");
+}
+
+function menuAction(event: MouseEvent, action: () => void) {
+  action();
+  closeMenu(event);
+}
+
 function statusLabel(status: string): string {
   const key = `overview.autopilot.status.${status}`;
   const translated = t(key);
@@ -136,7 +184,7 @@ function syncTone(status: string | undefined): StatusTone {
 <template>
   <article
     class="sl-card decision-card"
-    :class="`decision-card--${run.status}`"
+    :class="[`decision-card--${run.status}`, { 'is-highlighted': highlighted }]"
     :data-test="`autopilot-decision-${run.run_id}`"
   >
     <header class="decision-card__head">
@@ -167,6 +215,23 @@ function syncTone(status: string | undefined): StatusTone {
         {{ t("overview.autopilot.decision.confidence", { value: Math.round(Number(context.confidence)) }) }}
       </span>
       <span v-if="run.ruleset_id">{{ t("overview.autopilot.decision.ruleset", { name: rulesetName ?? run.ruleset_id }) }}</span>
+    </div>
+
+    <div
+      v-if="run.status === 'gate_passed'"
+      class="decision-card__next-step"
+      :data-test="`autopilot-next-step-${run.run_id}`"
+    >
+      <span class="decision-card__next-step-label">
+        {{ t("ux.autopilot.decision.nextStepLabel") }}
+      </span>
+      <span>
+        {{
+          experimentEligible
+            ? t("ux.autopilot.decision.nextStepExperimentEligible")
+            : t("ux.autopilot.decision.nextStepGatePassed")
+        }}
+      </span>
     </div>
 
     <div
@@ -230,78 +295,93 @@ function syncTone(status: string | undefined): StatusTone {
     </div>
 
     <footer class="decision-card__actions">
-      <template v-if="run.status === 'awaiting_adoption'">
+      <div class="decision-card__action-row">
         <ElButton
           type="primary"
           :loading="busy"
-          :data-test="`autopilot-adopt-${run.run_id}`"
-          @click="emit('adopt', run)"
+          :data-test="primaryTestId"
+          @click="triggerPrimary"
         >
-          {{ t("overview.autopilot.decision.adoptAction") }}
-        </ElButton>
-        <ElButton :disabled="busy" :data-test="`autopilot-tune-${run.run_id}`" @click="emit('tune', run)">
-          {{ t("overview.autopilot.decision.tuneAction") }}
-        </ElButton>
-        <ElButton :disabled="busy" :data-test="`autopilot-dismiss-${run.run_id}`" @click="emit('dismiss', run)">
-          {{ t("overview.autopilot.decision.dismissAction") }}
-        </ElButton>
-      </template>
-
-      <template v-else-if="run.status === 'gate_passed'">
-        <ElButton
-          type="primary"
-          :loading="busy"
-          :data-test="`autopilot-submit-approval-${run.run_id}`"
-          @click="emit('submit-approval', run)"
-        >
-          {{ t("overview.autopilot.decision.submitApprovalAction") }}
-        </ElButton>
-        <ElButton
-          v-if="experimentEligible"
-          :disabled="busy"
-          :data-test="`autopilot-create-experiment-${run.run_id}`"
-          @click="emit('experiment', run)"
-        >
-          {{ t("overview.autopilot.decision.createExperimentAction") }}
-        </ElButton>
-        <router-link
-          v-else
-          class="sl-button sl-button--secondary sl-button--sm"
-          to="/rules/releases"
-          :data-test="`autopilot-view-releases-${run.run_id}`"
-        >
-          {{ t("overview.autopilot.decision.approvalRequired") }}
-        </router-link>
-      </template>
-
-      <template v-else-if="run.status === 'model_track_recommended'">
-        <ElButton
-          type="primary"
-          :loading="busy"
-          :data-test="`autopilot-triage-brief-${run.run_id}`"
-          @click="emit('triage-brief', run)"
-        >
-          {{ t("overview.autopilot.triage.briefAction") }}
+          {{ primaryLabel }}
         </ElButton>
         <ElButton
           :disabled="busy"
-          :data-test="`autopilot-triage-temporary-${run.run_id}`"
-          @click="emit('triage-temporary', run)"
+          :data-test="`autopilot-dismiss-${run.run_id}`"
+          @click="emit('dismiss', run)"
         >
-          {{ t("overview.autopilot.triage.temporaryAction") }}
+          {{ t("ux.autopilot.decision.secondaryReject") }}
         </ElButton>
-      </template>
-
-      <router-link
-        class="sl-button sl-button--secondary sl-button--sm"
-        :to="sandboxLink"
-        :data-test="`autopilot-sandbox-${run.run_id}`"
-      >
-        {{ t("overview.autopilot.decision.openSandbox") }}
-      </router-link>
-      <ElButton text :data-test="`autopilot-decision-detail-${run.run_id}`" @click="emit('detail', run)">
-        {{ t("overview.autopilot.viewDetail") }}
-      </ElButton>
+        <details
+          class="decision-card__more"
+          :data-test="`autopilot-more-menu-${run.run_id}`"
+        >
+          <summary
+            class="sl-button sl-button--secondary sl-button--sm decision-card__more-trigger"
+            :data-test="`autopilot-more-${run.run_id}`"
+            :title="t('ux.autopilot.decision.moreActionsHint')"
+          >
+            {{ t("ux.autopilot.decision.moreActions") }} ▾
+          </summary>
+          <div class="decision-card__more-panel" role="menu">
+            <template v-if="run.status === 'awaiting_adoption'">
+              <button
+                type="button"
+                class="decision-card__more-item"
+                role="menuitem"
+                :data-test="`autopilot-tune-${run.run_id}`"
+                @click="menuAction($event, () => emit('tune', run))"
+              >
+                <strong>{{ t("ux.autopilot.decision.tune") }}</strong>
+                <span>{{ t("ux.autopilot.decision.tuneHint") }}</span>
+              </button>
+            </template>
+            <template v-if="run.status === 'model_track_recommended'">
+              <button
+                type="button"
+                class="decision-card__more-item"
+                role="menuitem"
+                :data-test="`autopilot-triage-temporary-${run.run_id}`"
+                @click="menuAction($event, () => emit('triage-temporary', run))"
+              >
+                <strong>{{ t("ux.autopilot.decision.temporaryRule") }}</strong>
+                <span>{{ t("ux.autopilot.decision.temporaryRuleHint") }}</span>
+              </button>
+            </template>
+            <template v-if="run.status === 'gate_passed' && !experimentEligible">
+              <router-link
+                class="decision-card__more-item"
+                role="menuitem"
+                to="/rules/releases"
+                :data-test="`autopilot-view-releases-${run.run_id}`"
+                @click="closeMenu"
+              >
+                <strong>{{ t("ux.autopilot.decision.approvalRequired") }}</strong>
+                <span>{{ t("ux.autopilot.decision.approvalRequiredHint") }}</span>
+              </router-link>
+            </template>
+            <router-link
+              class="decision-card__more-item"
+              role="menuitem"
+              :to="sandboxLink"
+              :data-test="`autopilot-sandbox-${run.run_id}`"
+              @click="closeMenu"
+            >
+              <strong>{{ t("ux.autopilot.decision.openSandbox") }}</strong>
+              <span>{{ t("ux.autopilot.decision.openSandboxHint") }}</span>
+            </router-link>
+            <button
+              type="button"
+              class="decision-card__more-item"
+              role="menuitem"
+              :data-test="`autopilot-decision-detail-${run.run_id}`"
+              @click="menuAction($event, () => emit('detail', run))"
+            >
+              <strong>{{ t("ux.autopilot.decision.rawLog") }}</strong>
+              <span>{{ t("ux.autopilot.decision.rawLogHint") }}</span>
+            </button>
+          </div>
+        </details>
+      </div>
     </footer>
   </article>
 </template>
@@ -312,6 +392,11 @@ function syncTone(status: string | undefined): StatusTone {
   flex-direction: column;
   gap: 14px;
   border-left: 3px solid var(--accent);
+}
+
+.decision-card.is-highlighted {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-card);
 }
 
 .decision-card--gate_passed {
@@ -371,6 +456,27 @@ function syncTone(status: string | undefined): StatusTone {
   color: var(--text-secondary);
 }
 
+.decision-card__next-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--success-soft);
+  color: var(--success-on-tint);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.decision-card__next-step-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+
 .decision-card__guard {
   align-items: center;
 }
@@ -400,8 +506,95 @@ function syncTone(status: string | undefined): StatusTone {
 
 .decision-card__actions {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.decision-card__action-row {
+  display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  align-items: flex-start;
+}
+
+.decision-card__more {
+  position: relative;
+}
+
+.decision-card__more-trigger {
+  display: inline-flex;
   align-items: center;
+  gap: 4px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.decision-card__more-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.decision-card__more-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.decision-card__more-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 280px;
+  max-width: min(360px, 90vw);
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover, var(--shadow-card));
+}
+
+.decision-card__more-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--motion);
+}
+
+.decision-card__more-item:hover,
+.decision-card__more-item:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.decision-card__more-item strong {
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.decision-card__more-item span {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+@media (max-width: 640px) {
+  .decision-card__more-panel {
+    position: static;
+    margin-top: 6px;
+    min-width: 0;
+  }
 }
 </style>

@@ -301,9 +301,11 @@ describe("Autopilot suggestion review and readable runs", () => {
     expect(runsText).toContain("等待门禁");
     expect(runsText).not.toContain("rs-1");
 
-    const suggestionsTable = wrapper.find('[data-test="autopilot-suggestions-table"]');
-    expect(suggestionsTable.exists()).toBe(true);
-    const suggestionsText = suggestionsTable.text();
+    expect(wrapper.find('[data-test="autopilot-suggestions-table"]').exists()).toBe(false);
+    const pendingPanel = wrapper.find('[data-test="autopilot-panel-pending"]');
+    expect(pendingPanel.find('[data-test="autopilot-suggestion-card-sug-1"]').exists()).toBe(true);
+    expect(pendingPanel.find('[data-test="autopilot-suggestion-card-sug-2"]').exists()).toBe(true);
+    const suggestionsText = pendingPanel.text();
     expect(suggestionsText).toContain("降噪耳机同义词缺失");
     expect(suggestionsText).toContain("降噪耳机");
     expect(suggestionsText).toContain("主搜核心规则集");
@@ -316,6 +318,7 @@ describe("Autopilot suggestion review and readable runs", () => {
     expect(wrapper.find('[data-test="autopilot-suggestion-accept-sug-1"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="autopilot-suggestion-dismiss-sug-1"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="autopilot-suggestion-accept-sug-3"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="autopilot-suggestion-dismiss-sug-3"]').exists()).toBe(false);
 
     await click(wrapper, "autopilot-suggestion-accept-sug-1");
     await flushPromises();
@@ -328,7 +331,8 @@ describe("Autopilot suggestion review and readable runs", () => {
     await click(wrapper, "autopilot-accept-confirm");
     await flushPromises();
     expect(acceptBodies).toEqual([{ ruleset_id: "rs-2", accepted_indexes: [0, 1] }]);
-    expect(suggestionsTable.text()).toContain("已采纳");
+    expect(wrapper.find('[data-test="autopilot-tab-done"]').attributes("aria-selected")).toBe("true");
+    expect(wrapper.find('[data-test="autopilot-done-suggestions"]').text()).toContain("已采纳");
     expect(wrapper.find('[data-test="autopilot-suggestion-accept-sug-1"]').exists()).toBe(false);
 
     await click(wrapper, "autopilot-suggestion-dismiss-sug-2");
@@ -337,7 +341,7 @@ describe("Autopilot suggestion review and readable runs", () => {
     await click(wrapper, "autopilot-dismiss-confirm");
     await flushPromises();
     expect(dismissedIds).toEqual(["sug-2"]);
-    expect(suggestionsTable.text()).toContain("已忽略");
+    expect(wrapper.find('[data-test="autopilot-done-suggestions"]').text()).toContain("已忽略");
 
     await click(wrapper, "autopilot-detail-run-1");
     await flushPromises();
