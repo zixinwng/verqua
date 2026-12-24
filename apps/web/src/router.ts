@@ -136,6 +136,13 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { module: "eval" },
         },
         {
+          path: "cases/governance",
+          name: "cases-governance",
+          component: CasesClustersPage,
+          props: { mode: "governance" },
+          meta: { module: "cases" },
+        },
+        {
           path: "cases/clusters",
           name: "cases-clusters",
           component: CasesClustersPage,

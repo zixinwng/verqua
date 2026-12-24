@@ -157,6 +157,7 @@ describe("core pages render", () => {
     ["/eval/settings", "评测设置", "主搜"],
     ["/cases/clusters", "AI 问题簇", "品牌词召回不足"],
     ["/cases/items", "明细 Badcase", "蓝牙耳机"],
+    ["/cases/governance", "治理问题", "品牌词召回不足"],
     ["/rules/rulesets", "规则集管理", "默认同义词规则集"],
     ["/experiments/list", "实验列表", "同义词实验"],
     ["/admin/tokens", "API Token", "CI Token"],

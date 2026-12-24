@@ -52,7 +52,7 @@ const EMPTY_OVERVIEW: OverviewData = {
 
 const MODULE_ROUTES: Record<EnabledModule, string> = {
   eval: "/eval/rounds",
-  cases: "/cases/clusters",
+  cases: "/cases/items",
   rules: "/rules/rulesets",
   experiments: "/experiments/list",
 };
@@ -149,7 +149,7 @@ const { data, loading, error, run } = useAsyncData(loader, EMPTY_OVERVIEW);
 const quickLinks = computed(() => {
   const links: Array<{ module: EnabledModule; to: string; label: string }> = [
     { module: "eval", to: "/eval/rounds", label: t("overview.health.quickEval") },
-    { module: "cases", to: "/cases/clusters", label: t("overview.health.quickCases") },
+    { module: "cases", to: "/cases/items", label: t("overview.health.quickCases") },
     { module: "rules", to: "/rules/rulesets", label: t("overview.health.quickRules") },
     { module: "experiments", to: "/experiments/list", label: t("overview.health.quickExperiments") },
   ];
@@ -273,7 +273,7 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
             <router-link
               class="queue-row"
               :class="{ 'is-idle': data.pendingAttributions === 0 }"
-              to="/cases/clusters"
+              to="/cases/governance"
               data-test="inbox-attributions"
             >
               <span class="queue-row__main">

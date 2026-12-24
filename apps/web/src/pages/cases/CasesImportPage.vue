@@ -21,12 +21,14 @@ import { useTenantStore } from "../../stores/tenant";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import CasesStageNav from "./CasesStageNav.vue";
 
 const { t } = useI18n();
 const projectStore = useProjectStore();
 const tenantStore = useTenantStore();
 
 const evalEnabled = computed(() => tenantStore.isModuleEnabled("eval"));
+const activeImportSource = ref<"eval" | "file">("file");
 const evalRounds = ref<EvalRound[]>([]);
 const evalRoundsLoading = ref(false);
 const selectedEvalRoundId = ref("");
@@ -177,7 +179,15 @@ watch(
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
+  if (evalEnabled.value) activeImportSource.value = "eval";
   if (projectStore.activeProjectId) void loadEvalRounds();
+});
+
+watch(evalEnabled, (enabled) => {
+  if (enabled && activeImportSource.value === "file" && !evalCandidatesLoaded.value) {
+    // Keep the operator's explicit choice once they have started a file import.
+    if (!content.value.trim()) activeImportSource.value = "eval";
+  }
 });
 
 const format = ref<"csv" | "jsonl">("csv");
@@ -290,9 +300,61 @@ async function confirmImport() {
       :subtitle="t('cases.import.subtitle')"
     />
 
-    <section v-if="evalEnabled" class="sl-card sl-stack" data-test="import-eval-panel">
+    <CasesStageNav stage="discover" />
+
+    <section class="sl-card sl-stack" data-test="import-source-tabs">
+      <div class="sl-stack" style="gap: 8px">
+        <span class="sl-field__label">{{ t("cases.import.sourceLabel") }}</span>
+        <div
+          class="sl-inline"
+          role="tablist"
+          :aria-label="t('cases.import.sourceLabel')"
+          style="flex-wrap: wrap"
+        >
+          <button
+            v-if="evalEnabled"
+            type="button"
+            role="tab"
+            class="sl-button"
+            :class="
+              activeImportSource === 'eval' ? 'sl-button--primary' : 'sl-button--secondary'
+            "
+            :aria-selected="activeImportSource === 'eval'"
+            data-test="import-source-eval"
+            @click="activeImportSource = 'eval'"
+          >
+            {{ t("cases.import.sourceEval") }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="sl-button"
+            :class="
+              activeImportSource === 'file' ? 'sl-button--primary' : 'sl-button--secondary'
+            "
+            :aria-selected="activeImportSource === 'file'"
+            data-test="import-source-file"
+            @click="activeImportSource = 'file'"
+          >
+            {{ t("cases.import.sourceFile") }}
+          </button>
+        </div>
+      </div>
+      <p class="sl-card__description">
+        {{
+          activeImportSource === "eval" && evalEnabled
+            ? t("cases.import.evalHint")
+            : t("cases.import.hint")
+        }}
+      </p>
+    </section>
+
+    <section
+      v-show="evalEnabled && activeImportSource === 'eval'"
+      class="sl-card sl-stack"
+      data-test="import-eval-panel"
+    >
       <h2 class="sl-card__title">{{ t("cases.import.evalTitle") }}</h2>
-      <p class="sl-card__description">{{ t("cases.import.evalHint") }}</p>
       <div class="sl-form-grid">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.import.evalRound") }}</span>
@@ -438,9 +500,9 @@ async function confirmImport() {
       </div>
     </section>
 
-    <section class="sl-card sl-stack">
-      <p class="sl-card__description">{{ t("cases.import.hint") }}</p>
-      <div class="sl-form-grid">
+    <div v-show="activeImportSource === 'file'" class="sl-stack" data-test="import-file-panel">
+      <section class="sl-card sl-stack">
+        <div class="sl-form-grid">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.import.formatLabel") }}</span>
           <select v-model="format" class="sl-select" data-test="import-format">
@@ -606,5 +668,6 @@ async function confirmImport() {
         <span class="sl-field__hint">batch: {{ importResult.batch_id }}</span>
       </div>
     </section>
+    </div>
   </div>
 </template>

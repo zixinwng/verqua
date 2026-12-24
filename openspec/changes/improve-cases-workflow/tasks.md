@@ -16,6 +16,7 @@
 - [x] 3.1 Extend web API client/types with eval import, organize and auto-diagnose calls; update `apps/web/src/api/client.test.ts` and verify client tests.
 - [x] 3.2 Update `CasesItemsPage.vue`: readable snapshot rows/metrics/diagnosis/empty-state + collapsible raw JSON; smart-add dialog using auto-diagnose; add locale keys; add web tests covering smart add and structured detail.
 - [x] 3.3 Update `CasesImportPage.vue`: offline eval panel (rounds/candidates/selection/import result + AI cluster result) with locale keys and tests; verify `pnpm --filter @verqua/web test`, typecheck and build.
+- [x] 3.4 Reorder cases navigation/pages to 发现问题 → 归纳问题 → 治理问题: sidebar order 发现问题/多源导入/归纳问题/治理问题, top-nav enters `/cases/items`, shared `CasesStageNav` guide on discovery/induction/governance, `/cases/governance` reuses cluster list in governance mode (default `pending_attribution`, merge actions hidden); add nav/page tests and verify web suite/typecheck/build.
 
 ## 4. Docs & Gates
 

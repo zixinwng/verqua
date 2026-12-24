@@ -82,9 +82,10 @@ export default {
       },
       cases: {
         heading: "问题治理",
-        clusters: "AI 问题簇",
-        items: "明细 Badcase",
+        items: "发现问题",
         import: "多源导入",
+        clusters: "归纳问题",
+        governance: "治理问题",
       },
       rules: {
         heading: "干预与规则",
@@ -1095,10 +1096,28 @@ export default {
     },
   },
   cases: {
+    stages: {
+      discover: "发现问题",
+      induct: "归纳问题",
+      govern: "治理问题",
+      hint: "问题治理按「发现问题 → 归纳问题 → 治理问题」推进：先收录 Badcase，再归纳成问题簇，最后完成归因、修复移交与验证闭环。",
+      goInduct: "下一步：归纳问题 →",
+      goGovern: "下一步：治理问题 →",
+      backDiscover: "返回发现问题",
+    },
+    governance: {
+      eyebrow: "阶段 3 · 治理问题",
+      title: "治理问题",
+      subtitle: "对问题簇执行根因归因、移交规则/沙箱与生命周期推进。",
+      viewDetail: "进入治理",
+      empty: "暂无待治理问题簇",
+      emptyHint: "可先在「归纳问题」整理问题簇，或切换治理队列筛选条件。",
+      loadFailed: "治理队列加载失败，请稍后重试",
+    },
     clusters: {
-      eyebrow: "问题治理",
+      eyebrow: "阶段 2 · 归纳问题",
       title: "AI 问题簇",
-      subtitle: "按问题簇聚合 Badcase，定位根因并推进治理闭环。",
+      subtitle: "把分散的 Badcase 归纳为一个或多个问题簇，并识别合并建议。",
       queueLabel: "关注队列",
       queues: {
         all: "全部",
@@ -1164,7 +1183,7 @@ export default {
       loadFailed: "问题簇加载失败，请稍后重试",
     },
     clusterDetail: {
-      eyebrow: "问题治理",
+      eyebrow: "阶段 3 · 治理问题",
       title: "问题簇详情",
       back: "返回问题簇列表",
       loadFailed: "问题簇详情加载失败，请稍后重试",
@@ -1248,9 +1267,9 @@ export default {
       },
     },
     items: {
-      eyebrow: "问题治理",
+      eyebrow: "阶段 1 · 发现问题",
       title: "明细 Badcase",
-      subtitle: "查看单条 Badcase 的查询、状态与归因信息。",
+      subtitle: "汇总多源 Badcase 与智能诊断结果，先发现问题并完成收录。",
       colId: "Badcase ID",
       colQuery: "查询词",
       colStatus: "状态",
@@ -1350,9 +1369,12 @@ export default {
       loadFailed: "Badcase 列表加载失败，请稍后重试",
     },
     import: {
-      eyebrow: "问题治理",
+      eyebrow: "阶段 1 · 发现问题",
       title: "多源导入",
       subtitle: "从离线评测低分查询、搜索日志或外部文件批量导入 Badcase，并自动整理问题簇。",
+      sourceLabel: "选择导入方式",
+      sourceEval: "从离线评测导入",
+      sourceFile: "文件导入（CSV / JSONL）",
       evalTitle: "从离线评测导入",
       evalHint: "选择评测轮次与低分查询，导入时自动带上 Top-K 结果快照与影响 PV，并由 AI 整理为问题簇。",
       evalRound: "评测轮次",

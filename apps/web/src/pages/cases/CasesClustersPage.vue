@@ -20,25 +20,38 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatTime } from "../../utils/format";
+import CasesStageNav from "./CasesStageNav.vue";
 
+const props = withDefaults(
+  defineProps<{ mode?: "clusters" | "governance" }>(),
+  { mode: "clusters" },
+);
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
 
-const QUEUES = [
-  "all",
+const INDUCTION_QUEUES = ["all", "merge_suggestion"] as const;
+const GOVERNANCE_QUEUES = [
   "pending_attribution",
-  "merge_suggestion",
   "handoff_sent",
   "to_verify",
 ] as const;
 const STATUSES = ["open", "attributed", "fixing", "verified", "closed"] as const;
 const SORTS = ["affected_pv_desc", "updated_at_desc", "affected_pv_asc"] as const;
 
+const isGovernance = computed(() => props.mode === "governance");
+const queues = computed(() =>
+  isGovernance.value ? GOVERNANCE_QUEUES : INDUCTION_QUEUES,
+);
 const pageSize = 10;
+const initialQueue = (): string => {
+  const fromRoute = typeof route.query.queue === "string" ? route.query.queue : "";
+  if (fromRoute) return fromRoute;
+  return props.mode === "governance" ? "pending_attribution" : "all";
+};
 const filters = reactive({
-  queue: typeof route.query.queue === "string" ? route.query.queue : "all",
+  queue: initialQueue(),
   status: typeof route.query.status === "string" ? route.query.status : "",
   sort: "affected_pv_desc",
 });
@@ -157,16 +170,49 @@ function openDetail(row: CaseCluster, _column?: unknown, event?: MouseEvent) {
 }
 
 onMounted(state.run);
+
+const headerEyebrow = computed(() =>
+  isGovernance.value
+    ? t("cases.governance.eyebrow")
+    : t("cases.clusters.eyebrow"),
+);
+const headerTitle = computed(() =>
+  isGovernance.value ? t("cases.governance.title") : t("cases.clusters.title"),
+);
+const headerSubtitle = computed(() =>
+  isGovernance.value
+    ? t("cases.governance.subtitle")
+    : t("cases.clusters.subtitle"),
+);
+const emptyTitle = computed(() =>
+  isGovernance.value ? t("cases.governance.empty") : t("cases.clusters.empty"),
+);
+const emptyDescription = computed(() =>
+  isGovernance.value
+    ? t("cases.governance.emptyHint")
+    : t("cases.clusters.emptyHint"),
+);
+const loadFailedText = computed(() =>
+  isGovernance.value
+    ? t("cases.governance.loadFailed")
+    : t("cases.clusters.loadFailed"),
+);
+const viewDetailLabel = computed(() =>
+  isGovernance.value ? t("cases.governance.viewDetail") : t("cases.clusters.viewDetail"),
+);
 </script>
 
 <template>
-  <div class="sl-stack" data-test="cases-clusters-page">
+  <div
+    class="sl-stack"
+    :data-test="isGovernance ? 'cases-governance-page' : 'cases-clusters-page'"
+  >
     <PageHeader
-      :eyebrow="t('cases.clusters.eyebrow')"
-      :title="t('cases.clusters.title')"
-      :subtitle="t('cases.clusters.subtitle')"
+      :eyebrow="headerEyebrow"
+      :title="headerTitle"
+      :subtitle="headerSubtitle"
     >
-      <template #actions>
+      <template v-if="!isGovernance" #actions>
         <ElButton
           type="primary"
           :loading="merging"
@@ -179,9 +225,11 @@ onMounted(state.run);
       </template>
     </PageHeader>
 
+    <CasesStageNav :stage="isGovernance ? 'govern' : 'induct'" />
+
     <ElTabs v-model="filters.queue" data-test="cluster-queue-tabs" @tab-change="onQueueChange">
       <ElTabPane
-        v-for="queue in QUEUES"
+        v-for="queue in queues"
         :key="queue"
         :label="t(`cases.clusters.queues.${queue}`)"
         :name="queue"
@@ -225,7 +273,7 @@ onMounted(state.run);
     <ErrorState
       v-if="state.error.value"
       :title="t('common.loadingFailed')"
-      :description="t('cases.clusters.loadFailed')"
+      :description="loadFailedText"
       :retry-label="t('common.retry')"
       @retry="state.run"
     />
@@ -241,7 +289,7 @@ onMounted(state.run);
         @selection-change="onSelectionChange"
         @row-click="openDetail"
       >
-        <ElTableColumn type="selection" width="48" />
+        <ElTableColumn v-if="!isGovernance" type="selection" width="48" />
         <ElTableColumn :label="t('cases.clusters.colId')" width="190">
           <template #default="{ row }">
             <RouterLink
@@ -283,14 +331,14 @@ onMounted(state.run);
               :data-test="`cluster-view-${row.cluster_id}`"
               @click.stop
             >
-              {{ t("cases.clusters.viewDetail") }}
+              {{ viewDetailLabel }}
             </RouterLink>
           </template>
         </ElTableColumn>
         <template #empty>
           <EmptyState
-            :title="t('cases.clusters.empty')"
-            :description="t('cases.clusters.emptyHint')"
+            :title="emptyTitle"
+            :description="emptyDescription"
           />
         </template>
       </ElTable>

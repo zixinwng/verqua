@@ -305,7 +305,20 @@ describe("cases smart add, structured evidence detail and eval import", () => {
 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/cases/import");
+    expect(wrapper.find('[data-test="import-source-tabs"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="import-source-eval"]').attributes("aria-selected")).toBe("true");
+    expect(wrapper.find('[data-test="import-source-file"]').attributes("aria-selected")).toBe("false");
+    await wrapper.find('[data-test="import-source-file"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="import-source-file"]').attributes("aria-selected")).toBe("true");
+    expect(wrapper.find('[data-test="import-eval-panel"]').attributes("style")).toContain("display: none");
+    expect(wrapper.find('[data-test="import-file-panel"]').attributes("style") ?? "").not.toContain("display: none");
+    await wrapper.find('[data-test="import-source-eval"]').trigger("click");
+    await flushPromises();
     expect(wrapper.find('[data-test="import-eval-panel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="import-eval-panel"]').attributes("style") ?? "").not.toContain("display: none");
+    expect(wrapper.find('[data-test="import-file-panel"]').attributes("style")).toContain("display: none");
+    expect(wrapper.find('[data-test="import-source-eval"]').attributes("aria-selected")).toBe("true");
     const roundSelect = wrapper.find('[data-test="import-eval-round"]');
     await roundSelect.setValue("evr-1");
     await flushPromises();
@@ -335,5 +348,46 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     expect(result.text()).toContain("新建簇");
     expect(result.text()).toContain("复用已有簇");
     expect(result.text()).toContain("AI 语义整理");
+  });
+
+  it("presents cases workflow in discover -> induct -> governance order", async () => {
+    const urls: string[] = [];
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectFixture] } };
+      if (url.startsWith("/api/cases/clusters")) {
+        urls.push(url);
+        return { body: { items: [] } };
+      }
+      if (url.startsWith("/api/cases/cases")) return { body: { items: [] } };
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+
+    const itemsWrapper = await mountAt(ctx, "/cases/items");
+    const discoverGuide = itemsWrapper.find('[data-test="workflow-guide"]');
+    expect(discoverGuide.exists()).toBe(true);
+    expect(discoverGuide.text()).toContain("发现问题");
+    expect(discoverGuide.text()).toContain("归纳问题");
+    expect(discoverGuide.text()).toContain("治理问题");
+    expect(itemsWrapper.find('[data-test="cases-next-induct"]').attributes("href")).toBe(
+      "/cases/clusters",
+    );
+
+    await ctx.router.push("/cases/clusters");
+    await flushPromises();
+    const clustersWrapper = await mountAt(ctx, "/cases/clusters");
+    expect(clustersWrapper.find("h1").text()).toBe("AI 问题簇");
+    expect(clustersWrapper.find('[data-test="cases-next-govern"]').attributes("href")).toBe(
+      "/cases/governance",
+    );
+
+    const governanceWrapper = await mountAt(ctx, "/cases/governance");
+    expect(governanceWrapper.find('[data-test="cases-governance-page"]').exists()).toBe(true);
+    expect(governanceWrapper.find("h1").text()).toBe("治理问题");
+    expect(governanceWrapper.find('[data-test="cluster-merge-selected"]').exists()).toBe(false);
+    expect(urls.some((url) => url.includes("queue=pending_attribution"))).toBe(true);
+    expect(governanceWrapper.find('[data-test="cases-back-discover"]').attributes("href")).toBe(
+      "/cases/items",
+    );
   });
 });

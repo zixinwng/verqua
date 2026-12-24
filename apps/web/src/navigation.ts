@@ -26,7 +26,7 @@ export interface SidebarDefinition {
 export const TOP_NAV: readonly TopNavDefinition[] = [
   { id: "overview", to: "/overview", labelKey: "nav.top.overview" },
   { id: "eval", to: "/eval/rounds", labelKey: "nav.top.eval", module: "eval" },
-  { id: "cases", to: "/cases/clusters", labelKey: "nav.top.cases", module: "cases" },
+  { id: "cases", to: "/cases/items", labelKey: "nav.top.cases", module: "cases" },
   { id: "rules", to: "/rules/rulesets", labelKey: "nav.top.rules", module: "rules" },
   {
     id: "experiments",
@@ -116,12 +116,6 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
     headingKey: "nav.sidebar.cases.heading",
     items: [
       {
-        id: "cases-clusters",
-        to: "/cases/clusters",
-        labelKey: "nav.sidebar.cases.clusters",
-        icon: "Aim",
-      },
-      {
         id: "cases-items",
         to: "/cases/items",
         labelKey: "nav.sidebar.cases.items",
@@ -132,6 +126,18 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         to: "/cases/import",
         labelKey: "nav.sidebar.cases.import",
         icon: "Upload",
+      },
+      {
+        id: "cases-clusters",
+        to: "/cases/clusters",
+        labelKey: "nav.sidebar.cases.clusters",
+        icon: "Aim",
+      },
+      {
+        id: "cases-governance",
+        to: "/cases/governance",
+        labelKey: "nav.sidebar.cases.governance",
+        icon: "CircleCheck",
       },
     ],
   },
@@ -314,7 +320,7 @@ const LOOP_GUIDANCE_MAP: Record<
   eval: {
     stageLabelKey: "loop.guidance.evalStage",
     nextLabelKey: "loop.guidance.evalNext",
-    nextTo: "/cases/clusters",
+    nextTo: "/cases/items",
     nextModule: "cases",
   },
   cases: {

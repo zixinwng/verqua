@@ -53,9 +53,10 @@ describe("terminology guard (zh-CN single source)", () => {
       settings: "评测设置",
     });
     expect(zhCN.nav.sidebar.cases).toMatchObject({
-      clusters: "AI 问题簇",
-      items: "明细 Badcase",
+      items: "发现问题",
       import: "多源导入",
+      clusters: "归纳问题",
+      governance: "治理问题",
     });
     expect(zhCN.nav.sidebar.rules).toMatchObject({
       rulesets: "规则集管理",

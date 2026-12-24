@@ -52,3 +52,14 @@ The cases detail drawer SHALL render snapshot items as labeled rows (rank/title/
 #### Scenario: Operator selects eval candidates and imports
 - **WHEN** the operator chooses a round, selects low-score queries and clicks import
 - **THEN** the page posts to `/v1/cases/import/eval` and shows the imported counts and cluster groups
+
+### Requirement: Cases Workflow Stage Ordering
+The cases console SHALL present its workflow in `发现问题 -> 归纳问题 -> 治理问题` order: discovery tools (`/cases/items`, `/cases/import`) first, induction (`/cases/clusters`, merge/semantic organization) second, and governance (`/cases/governance`, attribution/handoff/verification queues linking to cluster detail) third; top nav enters discovery and each page shows the current stage in a shared stage guide.
+
+#### Scenario: Sidebar and stage guide follow the three stages
+- **WHEN** an operator opens the cases module
+- **THEN** the sidebar lists 发现问题, 多源导入, 归纳问题, 治理问题 in order, and the page stage guide highlights 发现问题 with links forward to 归纳问题 and 治理问题
+
+#### Scenario: Governance view focuses on treatment queues
+- **WHEN** the operator opens `/cases/governance`
+- **THEN** the cluster list loads with the `pending_attribution` governance queue by default, hides induction-only merge actions, and links each row into cluster treatment detail

@@ -24,6 +24,7 @@ import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import WorkflowGuide from "../../ui-kit/WorkflowGuide.vue";
 import type { StatusTone, WorkflowStageItem } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
+import CasesStageNav from "./CasesStageNav.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -343,6 +344,8 @@ onMounted(loadAll);
         </div>
       </template>
     </PageHeader>
+
+    <CasesStageNav stage="govern" />
 
     <ErrorState
       v-if="loadError"

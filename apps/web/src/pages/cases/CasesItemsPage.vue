@@ -25,6 +25,7 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
+import CasesStageNav from "./CasesStageNav.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -433,6 +434,8 @@ onMounted(async () => {
         </ElButton>
       </template>
     </PageHeader>
+
+    <CasesStageNav stage="discover" />
 
     <section class="sl-card sl-inline" style="flex-wrap: wrap; align-items: flex-end">
       <label class="sl-field">

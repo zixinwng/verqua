@@ -385,7 +385,12 @@ cache that could leak across tenants.
     selection, import + cluster result); `/cases/items` adds a query-only
     smart-add dialog and renders detail evidence as structured snapshot rows,
     metric provenance and diagnosis context with raw JSON moved to collapsible
-    debug.
+    debug. Cases navigation follows `发现问题 -> 归纳问题 -> 治理问题`:
+    top-nav defaults to `/cases/items`; sidebar order is 发现问题
+    (`/cases/items`), 多源导入 (`/cases/import`), 归纳问题 (`/cases/clusters`),
+    治理问题 (`/cases/governance`); each page shows a shared `CasesStageNav`
+    stage guide, and `/cases/governance` reuses the cluster list in governance
+    mode (default `pending_attribution` queue, merge selection hidden).
   - `/rules/rulesets` creates rulesets (`name`, `slug`), opens a detail
     drawer loading rules, adds all rule types (`synonym`, `rewrite`, `boost`,
     `bury`, `pin`, `block`, `filter` alias for attribute `block`, plus
