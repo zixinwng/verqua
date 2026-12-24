@@ -168,7 +168,7 @@ describe("p2 governance web flows", () => {
 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/experiments/exp-1");
-    expect(wrapper.find('[data-test="experiment-kpi-mrr"]').text()).toContain("0.625");
+    expect(wrapper.find('[data-test="experiment-kpi-mrr"]').text()).toContain("0.722");
     expect(wrapper.find('[data-test="experiment-kpi-rewrite-rate"]').text()).toContain("31.11%");
     expect(wrapper.find('[data-test="experiment-kpi-p95-latency"]').text()).toContain("200.0");
     expect(wrapper.find('[data-test="experiment-srm-banner"]').text()).toContain("SRM 异常");

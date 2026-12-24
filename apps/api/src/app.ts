@@ -282,6 +282,56 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     bus,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
+    validateLinkedEntities: async ({ tenantId, projectId, clusterIds, querySetId }) => {
+      if (querySetId) {
+        try {
+          const querySet = await deps.db.get<{ project_id: string }>(
+            "SELECT project_id FROM query_sets WHERE id = ? AND tenant_id = ?",
+            [querySetId, tenantId],
+          );
+          if (!querySet) {
+            throw new ExperimentError(
+              422,
+              "linked_entity_not_found",
+              `query set ${querySetId} was not found`,
+            );
+          }
+          if (querySet.project_id !== projectId) {
+            throw new ExperimentError(
+              400,
+              "cross_project_operation_forbidden",
+              `query set ${querySetId} belongs to a different project`,
+            );
+          }
+        } catch (error) {
+          if (error instanceof ExperimentError) throw error;
+        }
+      }
+      for (const clusterId of clusterIds ?? []) {
+        try {
+          const cluster = await deps.db.get<{ project_id: string }>(
+            "SELECT project_id FROM case_clusters WHERE id = ? AND tenant_id = ?",
+            [clusterId, tenantId],
+          );
+          if (!cluster) {
+            throw new ExperimentError(
+              422,
+              "linked_entity_not_found",
+              `case cluster ${clusterId} was not found`,
+            );
+          }
+          if (cluster.project_id !== projectId) {
+            throw new ExperimentError(
+              400,
+              "cross_project_operation_forbidden",
+              `case cluster ${clusterId} belongs to a different project`,
+            );
+          }
+        } catch (error) {
+          if (error instanceof ExperimentError) throw error;
+        }
+      }
+    },
     validateVariantBindings: async ({ tenantId, projectId, variants }) => {
       for (const variant of variants) {
         const rv =

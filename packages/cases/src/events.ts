@@ -273,9 +273,10 @@ export async function handleExperimentConcluded(
     for (const cluster of clusters) {
       await runtime.db.run(
         `UPDATE case_clusters
-         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id), updated_at = ?
+         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id),
+             linked_ruleset_version = COALESCE(?, linked_ruleset_version), updated_at = ?
          WHERE id = ? AND tenant_id = ?`,
-        [nextStatus, experimentId || null, now, cluster.id, event.tenantId],
+        [nextStatus, experimentId || null, rulesetVersion || null, now, cluster.id, event.tenantId],
       );
       await insertHistory(runtime, {
         tenantId: event.tenantId,
@@ -291,6 +292,7 @@ export async function handleExperimentConcluded(
           decision,
           experiment_id: experimentId || null,
           ruleset_version: rulesetVersion || null,
+          ...(typeof payload.reason === "string" ? { reason: payload.reason } : {}),
         },
         createdAt: now,
       });
@@ -325,9 +327,10 @@ export async function handleExperimentConcluded(
     for (const row of cases) {
       await runtime.db.run(
         `UPDATE case_items
-         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id), updated_at = ?
+         SET status = ?, linked_experiment_id = COALESCE(?, linked_experiment_id),
+             linked_ruleset_version = COALESCE(?, linked_ruleset_version), updated_at = ?
          WHERE id = ? AND tenant_id = ?`,
-        [nextStatus, experimentId || null, now, row.id, event.tenantId],
+        [nextStatus, experimentId || null, rulesetVersion || null, now, row.id, event.tenantId],
       );
       await insertHistory(runtime, {
         tenantId: event.tenantId,
@@ -343,6 +346,7 @@ export async function handleExperimentConcluded(
           decision,
           experiment_id: experimentId || null,
           ruleset_version: rulesetVersion || null,
+          ...(typeof payload.reason === "string" ? { reason: payload.reason } : {}),
         },
         createdAt: now,
       });

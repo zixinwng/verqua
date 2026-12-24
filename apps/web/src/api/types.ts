@@ -1671,9 +1671,19 @@ export interface ExperimentVariant {
   created_at: string;
 }
 
+export interface ExperimentAnalysisParams {
+  alpha?: number;
+  power?: number;
+  mde_rel?: number;
+  primary_metric_id?: string | null;
+  variance_reduction?: "none" | "cuped";
+  multiple_testing?: "holm" | "bonferroni" | "bh" | "none";
+}
+
 export interface Experiment {
   id: string;
   tenant_id: string;
+  project_id?: string;
   layer_id: string;
   name: string;
   description: string | null;
@@ -1687,6 +1697,13 @@ export interface Experiment {
   query_set: unknown;
   config_version: number;
   guardrail_zero_result_max: number | null;
+  guardrail_p95_latency_max_ms?: number | null;
+  guardrail_ctr_drop_max_rel?: number | null;
+  guardrail_error_rate_max?: number | null;
+  guardrail_auto_pause?: boolean;
+  analysis_params?: ExperimentAnalysisParams | null;
+  query_set_id?: string | null;
+  linked_cluster_ids?: string[];
   decision: string | null;
   created_by: string | null;
   started_at: string | null;
@@ -1699,6 +1716,7 @@ export interface Experiment {
 export interface ExperimentLayer {
   id: string;
   tenant_id: string;
+  project_id?: string;
   name: string;
   description: string | null;
   salt: string;
@@ -1710,6 +1728,7 @@ export interface ExperimentLayer {
 export interface ExperimentAlert {
   id: string;
   tenant_id: string;
+  project_id?: string;
   experiment_id: string;
   alert_type: string;
   severity: string;
@@ -1718,8 +1737,99 @@ export interface ExperimentAlert {
   details: Record<string, unknown>;
   suggested_conclusion: string | null;
   status: string;
+  acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  resolution_note?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ExperimentLifecycleEvent {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  experiment_id: string;
+  event_type: "started" | "paused" | "resumed" | "ramped" | "auto_paused" | "concluded";
+  actor_type: string;
+  actor_id: string | null;
+  reason: string;
+  from_status: string | null;
+  to_status: string | null;
+  range_start: number | null;
+  range_end: number | null;
+  payload: unknown;
+  created_at: string;
+}
+
+export interface LayerOccupancySegment {
+  start: number;
+  end: number;
+  kind: "occupied" | "free";
+  experiment_id?: string;
+  experiment_name?: string;
+  status?: string;
+}
+
+export interface ExperimentLayerOccupancy {
+  layer_id: string;
+  project_id: string;
+  total_buckets: number;
+  experiments: Array<{
+    id: string;
+    name: string;
+    status: string;
+    range_start: number;
+    range_end: number;
+  }>;
+  segments: LayerOccupancySegment[];
+  free_ranges: Array<{ start: number; end: number }>;
+  suggested_range: { start: number; end: number } | null;
+  generated_at: string;
+}
+
+export interface ExperimentLiftPreview {
+  metric: "ctr" | "conversion_rate";
+  variant_key: string;
+  control_variant_key: string;
+  relative_lift: number | null;
+  absolute_lift: number | null;
+  absolute_lift_ci_low?: number | null;
+  absolute_lift_ci_high?: number | null;
+  relative_lift_ci_low?: number | null;
+  relative_lift_ci_high?: number | null;
+  p_value: number | null;
+  significance: ExperimentSignificance;
+  direction: "up" | "down" | "flat" | "control";
+  exposures: number;
+}
+
+export interface ExperimentSummary {
+  experiment_id: string;
+  project_id: string;
+  layer_id: string;
+  status: string;
+  started_at: string | null;
+  concluded_at: string | null;
+  running_days: number | null;
+  bound_policy_versions: {
+    ruleset_versions: string[];
+    pipeline_versions: string[];
+  };
+  primary_metric: "ctr" | "conversion_rate";
+  lift_preview: ExperimentLiftPreview | null;
+  guardrail_health: "not_configured" | "healthy" | "warning" | "critical";
+  guardrail_breaches: string[];
+  open_alert_count: number;
+  highest_open_alert_severity: string | null;
+  thresholds: {
+    zero_result_max: number | null;
+    p95_latency_max_ms: number | null;
+    ctr_drop_max_rel: number | null;
+    error_rate_max: number | null;
+    auto_pause: boolean;
+  };
 }
 
 export interface AssignmentConfigVariant {
@@ -1796,11 +1906,117 @@ export interface ExperimentMetricVariantStat {
   control_rate: number | null;
   absolute_lift: number | null;
   relative_lift: number | null;
+  absolute_lift_ci_low?: number | null;
+  absolute_lift_ci_high?: number | null;
+  relative_lift_ci_low?: number | null;
+  relative_lift_ci_high?: number | null;
   z: number | null;
   p_value: number | null;
   significant: boolean;
   direction: "up" | "down" | "flat" | "control";
   significance?: ExperimentSignificance;
+}
+
+export interface ExperimentSummaryMetrics {
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  ctr: number;
+  conversion_rate: number;
+  first_click_mrr: number;
+  rewrite_rate: number;
+  p95_latency_ms: number | null;
+  error_rate: number;
+}
+
+export interface ExperimentSampleSize {
+  primary_metric: "ctr" | "conversion_rate";
+  alpha: number;
+  power: number;
+  mde_rel: number;
+  source: "planner" | "default";
+  baseline_rate: number | null;
+  required_per_arm: number | null;
+  required_total: number | null;
+  current_per_arm: Record<string, number>;
+  current_total: number;
+  remaining_total: number | null;
+  progress: number | null;
+  min_sample_per_arm: number;
+}
+
+export interface ExperimentTrendSeriesPoint {
+  bucket_start: string;
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  zero_results: number;
+  errors: number;
+  ctr: number;
+  cvr: number;
+  zero_result_rate: number;
+  error_rate: number;
+}
+
+export interface ExperimentTrendSeries {
+  granularity: "day" | "hour";
+  points: ExperimentTrendSeriesPoint[];
+}
+
+export interface ExperimentP95LatencyGuardrail {
+  threshold_ms: number;
+  variants: Array<{
+    variant_key: string;
+    is_control: boolean;
+    samples: number;
+    p95_latency_ms: number | null;
+    breached: boolean;
+  }>;
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export interface ExperimentCtrDropGuardrail {
+  threshold_rel: number;
+  control_variant_key: string | null;
+  control_rate: number | null;
+  variants: Array<{
+    variant_key: string;
+    is_control: boolean;
+    exposures: number;
+    rate: number;
+    relative_drop: number | null;
+    breached: boolean;
+  }>;
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export interface ExperimentErrorRateGuardrail {
+  threshold: number;
+  variants: Array<{
+    variant_key: string;
+    is_control: boolean;
+    exposures: number;
+    errors: number;
+    rate: number;
+    breached: boolean;
+  }>;
+  breaching_variants: string[];
+  breached: boolean;
+}
+
+export interface ExperimentGuardrailsReport {
+  zero_result: ExperimentZeroResultGuardrail | null;
+  p95_latency: ExperimentP95LatencyGuardrail | null;
+  ctr_drop: ExperimentCtrDropGuardrail | null;
+  error_rate: ExperimentErrorRateGuardrail | null;
+  auto_pause_on_critical: boolean;
+  breached: boolean;
+  breaching_variants: string[];
+  breached_types: string[];
 }
 
 export interface ExperimentDailyVariantMetrics {
@@ -1892,9 +2108,13 @@ export interface ExperimentReport {
   ctr: ExperimentMetricReport;
   conversion_rate: ExperimentMetricReport;
   guardrail_zero_result: ExperimentZeroResultGuardrail | null;
+  guardrails?: ExperimentGuardrailsReport;
+  summary?: ExperimentSummaryMetrics;
+  sample_size?: ExperimentSampleSize;
   segment_breakdown?: ExperimentSegmentBreakdownRow[];
   segments?: ExperimentSegmentBreakdownRow[];
   daily_series?: ExperimentDailySeriesPoint[];
+  trend_series?: ExperimentTrendSeries;
   srm?: ExperimentSrmReport;
   alerts: ExperimentAlert[];
   suggested_conclusion: {
@@ -1902,6 +2122,9 @@ export interface ExperimentReport {
     variant_key?: string;
     reason: string;
   };
+  analysis_params?: ExperimentAnalysisParams | null;
+  query_set_id?: string | null;
+  linked_cluster_ids?: string[];
   computed_at: string;
 }
 
@@ -1968,9 +2191,18 @@ export interface ExperimentConclusion {
   created_at: string;
 }
 
+export interface ExperimentConclusionClosure {
+  variant_key: string | null;
+  ruleset_version: string | null;
+  pipeline_version: string | null;
+  cluster_ids: string[];
+  activate_winner: boolean;
+}
+
 export interface ExperimentConclusionResponse {
   conclusion: ExperimentConclusion;
   event_published: boolean;
+  closure?: ExperimentConclusionClosure;
 }
 
 export interface ExperimentTelemetryIngestResult {

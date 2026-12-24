@@ -4,16 +4,22 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import {
+  ApiError,
+  casesApi,
   experimentsApi,
   platformApi,
   rulesApi,
   type EligibleOptionsResponse,
+  type ExperimentAnalysisParams,
   type ExperimentLayer,
+  type ExperimentLayerOccupancy,
   type ExperimentPlanResult,
   type QuerySet,
+  type QuerySetDetailResponse,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
+import { useTenantStore } from "../../stores/tenant";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AppInput from "../../ui-kit/AppInput.vue";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
@@ -116,13 +122,33 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
+const tenantStore = useTenantStore();
 
 const ASSIGNMENT_UNITS = ["user", "session", "query", "request"] as const;
 
+const routeProjectId =
+  typeof route.query.project_id === "string" ? route.query.project_id : "";
 const routeRulesetVersion =
   typeof route.query.ruleset_version === "string" ? route.query.ruleset_version : "";
 const routeClusterId =
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
+const routeQuerySetId =
+  typeof route.query.query_set_id === "string" ? route.query.query_set_id : "";
+const routePipelineProfile =
+  typeof route.query.pipeline_profile === "string" ? route.query.pipeline_profile : "";
+const routePipelineVersion =
+  typeof route.query.pipeline_version === "string" ? route.query.pipeline_version : "";
+const routePipelineSelection =
+  routePipelineProfile && routePipelineVersion
+    ? `${routePipelineProfile}::${routePipelineVersion}`
+    : "";
+const projectOverride = ref(routeProjectId);
+const effectiveProjectId = computed(
+  () => projectOverride.value || projectStore.activeProjectId,
+);
+let initializing = true;
+let contextBootstrapped = false;
+let skipNextProjectWatch = false;
 
 function parseImportedQuerySet(): unknown | null {
   const raw = typeof route.query.query_set === "string" ? route.query.query_set : "";
@@ -151,7 +177,7 @@ const importedQueryCount = computed(() => {
 const layersState = useAsyncData(
   () =>
     experimentsApi.listLayers(
-      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+      effectiveProjectId.value ? { project_id: effectiveProjectId.value } : {},
     ),
   [] as ExperimentLayer[],
 );
@@ -202,7 +228,24 @@ const rangeEndPct = computed({
 });
 
 const guardrailZeroResultMax = ref("");
+const guardrailP95LatencyMaxMs = ref("");
+const guardrailCtrDropPct = ref("");
+const guardrailErrorRatePct = ref("");
+const guardrailAutoPause = ref(false);
+const analysisParams = ref<ExperimentAnalysisParams | null>(null);
 const querySetText = ref(initialQuerySet ? prettyJson(initialQuerySet) : "");
+const querySetId = ref(routeQuerySetId);
+const querySetMeta = ref<{
+  id: string;
+  name: string;
+  version: number;
+  itemCount: number;
+} | null>(null);
+const clusterTitle = ref("");
+const occupancy = ref<ExperimentLayerOccupancy | null>(null);
+const occupancyLoading = ref(false);
+const occupancyError = ref("");
+const autoAllocateError = ref("");
 const variants = ref<VariantDraft[]>([
   {
     variant_key: "control",
@@ -219,22 +262,18 @@ const variants = ref<VariantDraft[]>([
     name: t("experiments.new.defaultTreatmentName"),
     weight: "50",
     is_control: false,
-    ruleset_version: "",
+    ruleset_version: routeRulesetVersion,
     algorithmParams: "",
-    pipelineProfile: "",
+    pipelineProfile: routePipelineSelection,
     pipelineTunables: [],
   },
 ]);
 const creating = ref(false);
 const createError = ref("");
 const querySets = ref<QuerySet[]>([]);
-const selectedQuerySetId = ref("");
+const selectedQuerySetId = ref(routeQuerySetId);
 const querySetImporting = ref(false);
 const eligibleOptions = ref<EligibleOptionsResponse>({ pipelines: [], rulesets: [] });
-const routePipelineProfile =
-  typeof route.query.pipeline_profile === "string" ? route.query.pipeline_profile : "";
-const routePipelineVersion =
-  typeof route.query.pipeline_version === "string" ? route.query.pipeline_version : "";
 
 const eligiblePipelineOptions = computed(() => {
   const options = eligibleOptions.value.pipelines.map((entry) => ({
@@ -283,7 +322,7 @@ const eligibleRulesetOptions = computed(() => {
 async function loadEligibleOptions() {
   try {
     eligibleOptions.value = await rulesApi.getEligibleOptions(
-      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+      effectiveProjectId.value ? { project_id: effectiveProjectId.value } : {},
     );
   } catch {
     eligibleOptions.value = { pipelines: [], rulesets: [] };
@@ -392,16 +431,25 @@ function applyPlan() {
   rangeEnd.value = String(Math.round(share * 100));
   guardrailZeroResultMax.value =
     draft.guardrail_zero_result_max === null ? "" : String(draft.guardrail_zero_result_max);
-  variants.value = draft.variants.map((variant) => ({
+  variants.value = draft.variants.map((variant, index) => ({
     variant_key: variant.key,
     name: variant.name,
     weight: String(variant.share),
     is_control: variant.is_control,
-    ruleset_version: variant.ruleset_version ?? "",
+    ruleset_version:
+      variant.ruleset_version ??
+      (!variant.is_control && routeRulesetVersion ? routeRulesetVersion : ""),
     algorithmParams: "",
-    pipelineProfile: "",
+    pipelineProfile:
+      !variant.is_control && index > 0
+        ? routePipelineSelection
+        : "",
     pipelineTunables: [],
   }));
+  analysisParams.value = {
+    ...draft.analysis,
+    primary_metric_id: draft.primary_metric_id ?? (primaryMetric.value.trim() || null),
+  };
   if (!layerId.value && layersState.data.value.length > 0) {
     layerId.value = layersState.data.value[0]!.id;
   }
@@ -463,10 +511,32 @@ function validateForm(): { ok: true } | { ok: false; message: string } {
   ) {
     return { ok: false, message: t("experiments.new.validation.rangeInvalid") };
   }
+  if (rangeConflict.value) {
+    return {
+      ok: false,
+      message: t("experiments.new.validation.bucketConflict", {
+        name: rangeConflict.value.name,
+      }),
+    };
+  }
   if (guardrailZeroResultMax.value.trim() !== "") {
     const threshold = Number(guardrailZeroResultMax.value);
     if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
       return { ok: false, message: t("experiments.new.validation.guardrailInvalid") };
+    }
+  }
+  if (guardrailP95LatencyMaxMs.value.trim() !== "") {
+    const threshold = Number(guardrailP95LatencyMaxMs.value);
+    if (!Number.isFinite(threshold) || threshold <= 0) {
+      return { ok: false, message: t("experiments.new.validation.p95Invalid") };
+    }
+  }
+  for (const value of [guardrailCtrDropPct.value, guardrailErrorRatePct.value]) {
+    if (value.trim() !== "") {
+      const pct = Number(value);
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+        return { ok: false, message: t("experiments.new.validation.percentInvalid") };
+      }
     }
   }
   if (!parsedQuerySet.value.ok) {
@@ -518,8 +588,11 @@ async function createExperiment() {
   creating.value = true;
   try {
     const guardrailText = guardrailZeroResultMax.value.trim();
+    const p95Text = guardrailP95LatencyMaxMs.value.trim();
+    const ctrDropText = guardrailCtrDropPct.value.trim();
+    const errorRateText = guardrailErrorRatePct.value.trim();
     const payload: Record<string, unknown> = {
-      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      ...(effectiveProjectId.value ? { project_id: effectiveProjectId.value } : {}),
       layer_id: (layerId.value ?? "").trim(),
       name: name.value.trim(),
       ...(description.value.trim() ? { description: description.value.trim() } : {}),
@@ -527,6 +600,15 @@ async function createExperiment() {
       range_start: Number(rangeStart.value),
       range_end: Number(rangeEnd.value),
       guardrail_zero_result_max: guardrailText === "" ? null : Number(guardrailText),
+      guardrail_p95_latency_max_ms: p95Text === "" ? null : Number(p95Text),
+      guardrail_ctr_drop_max_rel:
+        ctrDropText === "" ? null : Number(ctrDropText) / 100,
+      guardrail_error_rate_max:
+        errorRateText === "" ? null : Number(errorRateText) / 100,
+      guardrail_auto_pause: guardrailAutoPause.value,
+      ...(querySetId.value ? { query_set_id: querySetId.value } : {}),
+      ...(routeClusterId ? { cluster_ids: [routeClusterId] } : {}),
+      ...(analysisParams.value ? { analysis_params: analysisParams.value } : {}),
       ...(parsedQuerySet.value.value !== null ? { query_set: parsedQuerySet.value.value } : {}),
       variants: variants.value.map((variant) => {
         const built = buildVariantAlgorithmParams(variant);
@@ -543,8 +625,12 @@ async function createExperiment() {
     if (rulesetVersion.value.trim()) payload.ruleset_version = rulesetVersion.value.trim();
     await experimentsApi.createExperiment(payload);
     await router.push("/experiments/list");
-  } catch {
-    createError.value = t("experiments.new.createFailed");
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "bucket_conflict") {
+      createError.value = t("experiments.new.bucketConflictError");
+    } else {
+      createError.value = t("experiments.new.createFailed");
+    }
   } finally {
     creating.value = false;
   }
@@ -553,33 +639,168 @@ async function createExperiment() {
 async function loadQuerySets() {
   try {
     querySets.value = await platformApi.listQuerySets(
-      projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+      effectiveProjectId.value ? { project_id: effectiveProjectId.value } : {},
     );
   } catch {
     querySets.value = [];
   }
 }
 
+function applyQuerySetDetail(detail: QuerySetDetailResponse) {
+  querySetId.value = detail.item.id;
+  selectedQuerySetId.value = detail.item.id;
+  querySetMeta.value = {
+    id: detail.item.id,
+    name: detail.item.name,
+    version: detail.item.version,
+    itemCount: detail.items.length,
+  };
+  querySetText.value = prettyJson({
+    query_set_id: detail.item.id,
+    name: detail.item.name,
+    version: detail.item.version,
+    queries: detail.items.map((item) => ({
+      query: item.query,
+      ...(item.category ? { category: item.category } : {}),
+      ...(item.daily_pv !== null ? { daily_pv: item.daily_pv } : {}),
+    })),
+  });
+}
+
 async function importQuerySet() {
   const id = selectedQuerySetId.value;
-  if (!id) return;
+  if (!id) {
+    querySetId.value = "";
+    querySetMeta.value = null;
+    querySetText.value = "";
+    return;
+  }
   querySetImporting.value = true;
   try {
     const detail = await platformApi.getQuerySet(id);
-    querySetText.value = prettyJson({
-      query_set_id: detail.item.id,
-      name: detail.item.name,
-      version: detail.item.version,
-      queries: detail.items.map((item) => ({
-        query: item.query,
-        ...(item.category ? { category: item.category } : {}),
-        ...(item.daily_pv !== null ? { daily_pv: item.daily_pv } : {}),
-      })),
-    });
+    applyQuerySetDetail(detail);
   } catch {
+    querySetId.value = id;
     createError.value = t("experiments.new.createFailed");
   } finally {
     querySetImporting.value = false;
+  }
+}
+
+async function loadRouteQuerySet() {
+  if (!routeQuerySetId) return;
+  selectedQuerySetId.value = routeQuerySetId;
+  querySetId.value = routeQuerySetId;
+  try {
+    const detail = await platformApi.getQuerySet(routeQuerySetId);
+    applyQuerySetDetail(detail);
+  } catch {
+    querySetMeta.value = {
+      id: routeQuerySetId,
+      name: routeQuerySetId,
+      version: 0,
+      itemCount: queryTags.value.length,
+    };
+  }
+}
+
+async function loadClusterContext() {
+  if (!routeClusterId) return;
+  if (!tenantStore.isModuleEnabled("cases")) return;
+  try {
+    const cluster = await casesApi.getCluster(routeClusterId);
+    clusterTitle.value = cluster.title ?? "";
+  } catch {
+    clusterTitle.value = "";
+  }
+}
+
+async function loadOccupancy() {
+  const currentLayer = layerId.value;
+  autoAllocateError.value = "";
+  if (!currentLayer) {
+    occupancy.value = null;
+    occupancyError.value = "";
+    return;
+  }
+  occupancyLoading.value = true;
+  occupancyError.value = "";
+  try {
+    const start = Number(rangeStart.value);
+    const end = Number(rangeEnd.value);
+    const width =
+      Number.isInteger(start) && Number.isInteger(end) && end > start
+        ? Math.min(10000, end - start)
+        : 2000;
+    const result = await experimentsApi.getLayerOccupancy(currentLayer, {
+      ...(effectiveProjectId.value ? { project_id: effectiveProjectId.value } : {}),
+      width,
+    });
+    if (currentLayer !== layerId.value) return;
+    if (result && Array.isArray(result.segments) && Array.isArray(result.free_ranges)) {
+      occupancy.value = result;
+    } else {
+      occupancy.value = null;
+    }
+  } catch {
+    occupancy.value = null;
+    occupancyError.value = t("experiments.new.occupancyLoadFailed");
+  } finally {
+    occupancyLoading.value = false;
+  }
+}
+
+function autoAllocateTraffic() {
+  const current = occupancy.value;
+  if (!current) return;
+  const start = Number(rangeStart.value);
+  const end = Number(rangeEnd.value);
+  const desiredWidth =
+    Number.isInteger(start) && Number.isInteger(end) && end > start
+      ? end - start
+      : 2000;
+  const width = Math.min(10000, Math.max(1, desiredWidth));
+  const target =
+    current.free_ranges.find((range) => range.end - range.start >= width) ??
+    (current.suggested_range &&
+    current.suggested_range.end - current.suggested_range.start >= width
+      ? current.suggested_range
+      : null);
+  if (!target) {
+    autoAllocateError.value = t("experiments.new.noFreeRange");
+    return;
+  }
+  autoAllocateError.value = "";
+  rangeStart.value = String(target.start);
+  rangeEnd.value = String(target.start + width);
+}
+
+const rangeConflict = computed(() => {
+  const current = occupancy.value;
+  if (!current || current.layer_id !== layerId.value) return null;
+  const start = Number(rangeStart.value);
+  const end = Number(rangeEnd.value);
+  if (
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start >= end ||
+    !Array.isArray(current.experiments)
+  ) {
+    return null;
+  }
+  return (
+    current.experiments.find(
+      (experiment) => experiment.range_start < end && experiment.range_end > start,
+    ) ?? null
+  );
+});
+
+function autoSelectSoleLayer() {
+  const layers = layersState.data.value;
+  if (!layerId.value && layers.length === 1) {
+    layerId.value = layers[0]!.id;
+  } else if (layerId.value && !layers.some((layer) => layer.id === layerId.value)) {
+    layerId.value = layers.length === 1 ? layers[0]!.id : "";
   }
 }
 
@@ -588,25 +809,64 @@ const selectedLayerName = computed(
   () => layersState.data.value.find((layer) => layer.id === layerId.value)?.name ?? t("loop.experimentSummary.unselected"),
 );
 
+watch(layerId, () => {
+  void loadOccupancy();
+});
+
 watch(
   () => projectStore.activeProjectId,
   () => {
+    if (initializing) return;
+    if (skipNextProjectWatch) {
+      skipNextProjectWatch = false;
+      return;
+    }
+    projectOverride.value = "";
     layerId.value = "";
+    occupancy.value = null;
     selectedQuerySetId.value = "";
-    void layersState.run();
-    void loadQuerySets();
-    void loadEligibleOptions();
+    querySetId.value = "";
+    querySetMeta.value = null;
+    querySetText.value = "";
+    void (async () => {
+      await layersState.run();
+      autoSelectSoleLayer();
+      await Promise.all([loadQuerySets(), loadEligibleOptions()]);
+    })();
   },
 );
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
-  void layersState.run();
-  void loadQuerySets();
-  void loadEligibleOptions();
-  if (routePipelineProfile && routePipelineVersion && variants.value[1]) {
-    variants.value[1].pipelineProfile = `${routePipelineProfile}::${routePipelineVersion}`;
+  if (routeProjectId) {
+    const match = projectStore.projects.find(
+      (project) => project.id === routeProjectId || project.slug === routeProjectId,
+    );
+    projectOverride.value = match ? match.id : routeProjectId;
+    if (match && projectStore.activeProjectId !== match.id) {
+      skipNextProjectWatch = true;
+      projectStore.setActiveProject(match.id);
+    }
   }
+  if (!contextBootstrapped) {
+    contextBootstrapped = true;
+    if (rulesetVersion.value.trim() && variants.value[1] && !variants.value[1]!.ruleset_version) {
+      variants.value[1]!.ruleset_version = rulesetVersion.value.trim();
+    }
+    if (routePipelineSelection && variants.value[1] && !variants.value[1]!.pipelineProfile) {
+      variants.value[1]!.pipelineProfile = routePipelineSelection;
+    }
+  }
+  initializing = false;
+  await Promise.all([
+    layersState.run(),
+    loadQuerySets(),
+    loadEligibleOptions(),
+    loadRouteQuerySet(),
+    loadClusterContext(),
+  ]);
+  autoSelectSoleLayer();
+  if (layerId.value) await loadOccupancy();
 });
 </script>
 
@@ -621,18 +881,46 @@ onMounted(async () => {
     <div class="sl-workspace">
       <div class="sl-workspace__main">
     <section v-if="routeClusterId" class="sl-card sl-stack" data-test="experiment-cluster-context">
-      <span class="sl-field__hint">{{ t("experiments.new.clusterContext", { id: routeClusterId }) }}</span>
+      <span class="sl-field__hint">
+        {{
+          clusterTitle
+            ? t("experiments.new.clusterContextWithTitle", {
+                id: routeClusterId,
+                title: clusterTitle,
+              })
+            : t("experiments.new.clusterContext", { id: routeClusterId })
+        }}
+      </span>
     </section>
 
-    <section v-if="initialQuerySet" class="sl-card sl-stack" data-test="experiment-query-set">
+    <section
+      v-if="initialQuerySet || querySetMeta"
+      class="sl-card sl-stack"
+      data-test="experiment-query-set"
+    >
       <h2 class="sl-card__title">{{ t("experiments.new.querySetTitle") }}</h2>
       <p class="sl-card__description">
-        {{ t("experiments.new.querySetLoaded", { count: importedQueryCount }) }}
+        {{
+          querySetMeta
+            ? t("experiments.new.querySetSelected", {
+                name: querySetMeta.name,
+                version: querySetMeta.version,
+                count: querySetMeta.itemCount,
+              })
+            : t("experiments.new.querySetLoaded", { count: importedQueryCount })
+        }}
       </p>
       <div v-if="queryTags.length > 0" class="sl-toolbar">
         <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
       </div>
-      <pre class="sl-textarea">{{ prettyJson(initialQuerySet) }}</pre>
+      <details
+        v-if="initialQuerySet"
+        class="sl-card sl-stack experiment-range-advanced"
+        data-test="experiment-query-set-preview-advanced"
+      >
+        <summary class="sl-field__label">{{ t("experiments.new.querySetAdvancedSummary") }}</summary>
+        <pre class="sl-textarea">{{ prettyJson(initialQuerySet) }}</pre>
+      </details>
     </section>
 
     <section class="sl-card sl-stack">
@@ -804,7 +1092,112 @@ onMounted(async () => {
           :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
           test-id="experiment-guardrail-zero-result-max"
         />
+        <AppInput
+          v-model="guardrailP95LatencyMaxMs"
+          type="number"
+          :label="t('experiments.new.guardrailP95LatencyMaxLabel')"
+          :placeholder="t('experiments.new.guardrailP95LatencyMaxPlaceholder')"
+          test-id="experiment-guardrail-p95-latency-max"
+        />
+        <AppInput
+          v-model="guardrailCtrDropPct"
+          type="number"
+          :label="t('experiments.new.guardrailCtrDropPctLabel')"
+          :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+          test-id="experiment-guardrail-ctr-drop-pct"
+        />
+        <AppInput
+          v-model="guardrailErrorRatePct"
+          type="number"
+          :label="t('experiments.new.guardrailErrorRatePctLabel')"
+          :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+          test-id="experiment-guardrail-error-rate-pct"
+        />
+        <label class="sl-inline">
+          <input
+            v-model="guardrailAutoPause"
+            type="checkbox"
+            data-test="experiment-guardrail-auto-pause"
+          />
+          <span>{{ t("experiments.new.guardrailAutoPauseLabel") }}</span>
+        </label>
       </div>
+
+      <section v-if="layerId" class="sl-card sl-stack" data-test="experiment-occupancy">
+        <div class="sl-inline" style="justify-content: space-between; align-items: center; flex-wrap: wrap">
+          <div class="sl-stack" style="gap: 4px">
+            <h3 class="sl-card__title">{{ t("experiments.new.occupancyTitle") }}</h3>
+            <span class="sl-field__hint">{{ t("experiments.new.occupancyHint") }}</span>
+          </div>
+          <AppButton
+            variant="secondary"
+            size="sm"
+            test-id="experiment-auto-allocate"
+            :disabled="!occupancy || occupancyLoading"
+            @click="autoAllocateTraffic"
+          >
+            {{ t("experiments.new.autoAllocateAction") }}
+          </AppButton>
+        </div>
+        <span v-if="occupancyLoading" class="sl-field__hint">
+          {{ t("experiments.new.occupancyLoading") }}
+        </span>
+        <span v-else-if="occupancyError" class="sl-field__hint">
+          {{ occupancyError }}
+        </span>
+        <template v-else-if="occupancy">
+          <div class="experiment-occupancy-bar" role="img" :aria-label="t('experiments.new.occupancyTitle')">
+            <span
+              v-for="(segment, index) in occupancy.segments"
+              :key="`${segment.start}-${segment.end}-${index}`"
+              class="experiment-occupancy-bar__segment"
+              :class="`experiment-occupancy-bar__segment--${segment.kind}`"
+              :style="{ width: `${(segment.end - segment.start) / 100}%` }"
+              :title="
+                joinWithSeparator([
+                  `${(segment.end - segment.start) / 100}%`,
+                  `${segment.start}-${segment.end}`,
+                  segment.experiment_name,
+                  segment.status,
+                ])
+              "
+            />
+          </div>
+          <div class="sl-inline" style="flex-wrap: wrap; gap: 12px">
+            <StatusBadge
+              v-for="experiment in occupancy.experiments"
+              :key="experiment.id"
+              :label="
+                joinWithSeparator([
+                  experiment.name,
+                  `${(experiment.range_end - experiment.range_start) / 100}%`,
+                  `${experiment.range_start}-${experiment.range_end}`,
+                  experiment.status === 'paused'
+                    ? t('experiments.list.statuses.paused')
+                    : t('experiments.list.statuses.running'),
+                ])
+              "
+              :tone="experiment.status === 'paused' ? 'warning' : 'info'"
+            />
+          </div>
+          <p
+            v-if="rangeConflict"
+            class="sl-form-error"
+            role="alert"
+            data-test="experiment-occupancy-conflict"
+          >
+            {{
+              t("experiments.new.occupancyConflict", {
+                name: rangeConflict.name,
+                range: `${rangeConflict.range_start}-${rangeConflict.range_end}`,
+              })
+            }}
+          </p>
+          <p v-if="autoAllocateError" class="sl-form-error" role="alert" data-test="experiment-auto-allocate-error">
+            {{ autoAllocateError }}
+          </p>
+        </template>
+      </section>
 
       <div class="sl-form-grid" data-test="experiment-range-percentage">
         <AppInput
@@ -888,16 +1281,22 @@ onMounted(async () => {
           </option>
         </select>
       </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("experiments.new.querySetLabel") }}</span>
-        <textarea
-          v-model="querySetText"
-          class="sl-textarea"
-          :placeholder="t('experiments.new.querySetPlaceholder')"
-          data-test="experiment-query-set"
-        />
-        <span v-if="!parsedQuerySet.ok" class="sl-form-error">{{ t("experiments.new.querySetInvalid") }}</span>
-      </label>
+      <details
+        class="sl-card sl-stack experiment-range-advanced"
+        data-test="experiment-query-set-advanced"
+      >
+        <summary class="sl-field__label">{{ t("experiments.new.querySetAdvancedSummary") }}</summary>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experiments.new.querySetLabel") }}</span>
+          <textarea
+            v-model="querySetText"
+            class="sl-textarea"
+            :placeholder="t('experiments.new.querySetPlaceholder')"
+            data-test="experiment-query-set"
+          />
+          <span v-if="!parsedQuerySet.ok" class="sl-form-error">{{ t("experiments.new.querySetInvalid") }}</span>
+        </label>
+      </details>
       <div v-if="queryTags.length > 0" class="sl-inline" style="flex-wrap: wrap">
         <span class="sl-field__label">{{ t("experiments.new.querySetTags") }}:</span>
         <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
@@ -976,16 +1375,24 @@ onMounted(async () => {
               <span>{{ t("experiments.new.variantControlLabel") }}</span>
             </label>
           </div>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("p2.experimentNew.algorithmParamsLabel") }}</span>
-            <textarea
-              v-model="variant.algorithmParams"
-              class="sl-textarea"
-              rows="2"
-              :placeholder="t('p2.experimentNew.algorithmParamsPlaceholder')"
-              :data-test="`experiment-variant-algorithm-params-${index}`"
-            />
-          </label>
+          <details
+            class="experiment-variant-advanced"
+            :data-test="`experiment-variant-advanced-${index}`"
+          >
+            <summary class="sl-field__label">
+              {{ t("experiments.new.variantAdvancedSummary") }}
+            </summary>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("p2.experimentNew.algorithmParamsLabel") }}</span>
+              <textarea
+                v-model="variant.algorithmParams"
+                class="sl-textarea"
+                rows="2"
+                :placeholder="t('p2.experimentNew.algorithmParamsPlaceholder')"
+                :data-test="`experiment-variant-algorithm-params-${index}`"
+              />
+            </label>
+          </details>
           <div
             class="sl-card sl-stack"
             style="gap: 8px"
@@ -1151,5 +1558,40 @@ onMounted(async () => {
   gap: 8px;
   padding: 12px;
   cursor: pointer;
+}
+
+.experiment-variant-advanced {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.experiment-variant-advanced summary {
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.experiment-occupancy-bar {
+  display: flex;
+  width: 100%;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+}
+
+.experiment-occupancy-bar__segment {
+  display: block;
+  height: 100%;
+}
+
+.experiment-occupancy-bar__segment--occupied {
+  background: var(--warning, #f59e0b);
+}
+
+.experiment-occupancy-bar__segment--free {
+  background: var(--success, #10b981);
 }
 </style>
