@@ -80,6 +80,8 @@ export interface OverviewActiveExperiment {
   guardrail_open_alerts: number;
 }
 
+export type OverviewPriorityCode = "P0" | "P1" | "P2" | "P3";
+
 export interface OverviewInboxItem {
   key:
     | "pending_approvals"
@@ -91,9 +93,25 @@ export interface OverviewInboxItem {
   count: number;
   route: string;
   tone: "danger" | "warning" | "accent" | "neutral";
+  priority_code: OverviewPriorityCode;
+  priority_rank: number;
   breakdown?: Record<string, number>;
   links?: Array<{ key: string; to: string; count: number }>;
   context?: Record<string, unknown>;
+}
+
+export type OverviewGuardrailMetric = "ctr" | "zero_result_rate" | "p95_latency_ms";
+
+export interface OverviewGuardrailAlert {
+  alert_id: string;
+  experiment_id: string;
+  experiment_name: string;
+  alert_type: string;
+  metric: OverviewGuardrailMetric | null;
+  severity: string;
+  variant_key: string | null;
+  status: string;
+  message: string;
 }
 
 export interface OverviewCommandCenterResponse {
@@ -105,12 +123,45 @@ export interface OverviewCommandCenterResponse {
   health: {
     telemetry: ProjectMetricsSummaryResult;
     offline_eval: OverviewHealthOfflineEval;
+    guardrail_alerts: OverviewGuardrailAlert[];
   };
   funnel: { stages: OverviewFunnelStage[] };
   active_experiments: OverviewActiveExperiment[];
   inbox: { items: OverviewInboxItem[]; total: number };
   degraded_sections: string[];
   llm_available: boolean;
+}
+
+export function overviewAlertMetric(alertType: string): OverviewGuardrailMetric | null {
+  switch (alertType) {
+    case "zero_result_guardrail":
+      return "zero_result_rate";
+    case "p95_latency_guardrail":
+      return "p95_latency_ms";
+    case "ctr_drop_guardrail":
+      return "ctr";
+    default:
+      return null;
+  }
+}
+
+function inboxPriority(
+  key: OverviewInboxItem["key"],
+): { priority_code: OverviewPriorityCode; priority_rank: number } {
+  switch (key) {
+    case "alerts":
+      return { priority_code: "P0", priority_rank: 0 };
+    case "pending_approvals":
+      return { priority_code: "P1", priority_rank: 1 };
+    case "autopilot":
+      return { priority_code: "P2", priority_rank: 2 };
+    case "attributions":
+      return { priority_code: "P3", priority_rank: 3 };
+    case "eval_arbitration":
+      return { priority_code: "P3", priority_rank: 4 };
+    case "eval_manual_review":
+      return { priority_code: "P3", priority_rank: 5 };
+  }
 }
 
 function emptyTelemetrySummary(days: number, now: Date): ProjectMetricsSummaryResult {
@@ -352,6 +403,7 @@ export async function buildOverviewCommandCenter(
   // Experiments: active strip + alerts
   let activeExperiments: OverviewActiveExperiment[] = [];
   let alerts: Awaited<ReturnType<typeof listProjectAlerts>> = [];
+  let guardrailAlerts: OverviewGuardrailAlert[] = [];
   let openAlerts = 0;
   let criticalAlerts = 0;
   let firstAlertExperimentId: string | null = null;
@@ -375,8 +427,13 @@ export async function buildOverviewCommandCenter(
         undefined,
         projectId ?? undefined,
       );
+      const experimentNames = new Map(
+        experiments.map((experiment) => [experiment.id, experiment.name]),
+      );
       const running = experiments.filter((experiment) => experiment.status === "running");
       const cards: OverviewActiveExperiment[] = [];
+      const seenGuardrailAlerts = new Set<string>();
+      const collectedGuardrailAlerts: OverviewGuardrailAlert[] = [];
       for (const experiment of running) {
         let report = null;
         try {
@@ -397,6 +454,21 @@ export async function buildOverviewCommandCenter(
             alert.experiment_id === experiment.id && alert.status === "open",
         );
         const mergedOpen = reportAlerts.length > 0 ? reportAlerts : projectOpenForExp;
+        for (const alert of mergedOpen) {
+          if (seenGuardrailAlerts.has(alert.id)) continue;
+          seenGuardrailAlerts.add(alert.id);
+          collectedGuardrailAlerts.push({
+            alert_id: alert.id,
+            experiment_id: experiment.id,
+            experiment_name: experiment.name,
+            alert_type: alert.alert_type,
+            metric: overviewAlertMetric(alert.alert_type),
+            severity: alert.severity,
+            variant_key: alert.variant_key,
+            status: alert.status,
+            message: alert.message,
+          });
+        }
         const breached = Boolean(report?.guardrail_zero_result?.breached);
         const hasCritical = mergedOpen.some(
           (alert) => alert.severity === "critical" || alert.severity === "high",
@@ -442,7 +514,25 @@ export async function buildOverviewCommandCenter(
           guardrail_open_alerts: mergedOpen.length,
         });
       }
+      for (const alert of alerts) {
+        if (alert.status !== "open" || seenGuardrailAlerts.has(alert.id)) continue;
+        const experimentName = experimentNames.get(alert.experiment_id);
+        if (!experimentName) continue;
+        seenGuardrailAlerts.add(alert.id);
+        collectedGuardrailAlerts.push({
+          alert_id: alert.id,
+          experiment_id: alert.experiment_id,
+          experiment_name: experimentName,
+          alert_type: alert.alert_type,
+          metric: overviewAlertMetric(alert.alert_type),
+          severity: alert.severity,
+          variant_key: alert.variant_key,
+          status: alert.status,
+          message: alert.message,
+        });
+      }
       activeExperiments = cards;
+      guardrailAlerts = collectedGuardrailAlerts;
     } catch {
       degraded.push("active_experiments");
     }
@@ -495,6 +585,7 @@ export async function buildOverviewCommandCenter(
           ? "/rules/releases?status=pending_approval"
           : "/admin/approvals",
       tone: "warning",
+      ...inboxPriority("pending_approvals"),
       breakdown: {
         ruleset_releases: pendingRulesetReleases,
         pipeline_releases: pendingPipelineReleases,
@@ -511,6 +602,7 @@ export async function buildOverviewCommandCenter(
         ? `/experiments/${firstAlertExperimentId}`
         : "/experiments/guardrails",
       tone: criticalAlerts > 0 ? "danger" : "neutral",
+      ...inboxPriority("alerts"),
       breakdown: { open_alerts: openAlerts, critical_alerts: criticalAlerts },
       context: {
         first_experiment_id: firstAlertExperimentId,
@@ -526,6 +618,7 @@ export async function buildOverviewCommandCenter(
       count: autopilotTotal,
       route: "/overview/autopilot",
       tone: autopilotTotal > 0 ? "accent" : "neutral",
+      ...inboxPriority("autopilot"),
       breakdown: {
         decision_runs: autopilotCounts.decision_runs,
         awaiting_adoption: autopilotCounts.awaiting_adoption,
@@ -543,6 +636,7 @@ export async function buildOverviewCommandCenter(
         ? `/cases/clusters/${firstPendingClusterId}`
         : "/cases/clusters?queue=pending_attribution",
       tone: pendingGovernance > 0 ? "accent" : "neutral",
+      ...inboxPriority("attributions"),
       context: { first_cluster_id: firstPendingClusterId },
     });
   }
@@ -552,12 +646,14 @@ export async function buildOverviewCommandCenter(
       count: arbitrationPending,
       route: "/eval/arbitration",
       tone: arbitrationPending > 0 ? "accent" : "neutral",
+      ...inboxPriority("eval_arbitration"),
     });
     inboxItems.push({
       key: "eval_manual_review",
       count: manualReviewPending,
       route: "/eval/tasks",
       tone: manualReviewPending > 0 ? "accent" : "neutral",
+      ...inboxPriority("eval_manual_review"),
     });
   }
   const inboxTotal = inboxItems.reduce((sum, item) => sum + item.count, 0);
@@ -620,6 +716,7 @@ export async function buildOverviewCommandCenter(
     health: {
       telemetry,
       offline_eval: offlineEval,
+      guardrail_alerts: guardrailAlerts,
     },
     funnel: { stages: funnelStages },
     active_experiments: activeExperiments,

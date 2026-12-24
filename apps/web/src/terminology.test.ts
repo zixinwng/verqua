@@ -171,8 +171,14 @@ describe("terminology guard (zh-CN single source)", () => {
     }
   });
 
-  it("ships exactly the zh-CN and en-US locale catalogs", () => {
-    const locales = readdirSync(join(SRC_ROOT, "locales")).sort();
-    expect(locales).toEqual(["en-US.ts", "zh-CN.ts"]);
+  it("ships exactly the zh-CN and en-US locale catalogs plus mirrored ux domain catalogs", () => {
+    const localeRoot = join(SRC_ROOT, "locales");
+    expect(readdirSync(localeRoot).sort()).toEqual(["en-US.ts", "ux", "zh-CN.ts"]);
+    const uxFiles = readdirSync(join(localeRoot, "ux")).sort();
+    const domains = [...new Set(uxFiles.map((file) => file.split(".")[0]))].sort();
+    for (const domain of domains) {
+      expect(uxFiles).toContain(`${domain}.zh-CN.ts`);
+      expect(uxFiles).toContain(`${domain}.en-US.ts`);
+    }
   });
 });

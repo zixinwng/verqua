@@ -7,11 +7,13 @@ const props = withDefaults(
     label: string;
     value: string | number;
     hint?: string;
+    hintTitle?: string;
     tone?: StatusTone;
     windowLabel?: string;
   }>(),
   {
     tone: "accent",
+    hintTitle: "",
     windowLabel: "",
   },
 );
@@ -32,7 +34,14 @@ const isLongText = computed(
     <span v-if="props.windowLabel" class="metric-tile__window" data-test="metric-window">
       {{ props.windowLabel }}
     </span>
-    <span v-if="props.hint" class="metric-tile__hint">{{ props.hint }}</span>
+    <span
+      v-if="props.hint"
+      class="metric-tile__hint"
+      :title="props.hintTitle || undefined"
+      data-test="metric-hint"
+      >{{ props.hint }}</span
+    >
+    <slot name="footer" />
   </div>
 </template>
 
