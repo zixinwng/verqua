@@ -90,6 +90,119 @@ function kindLabel(kind: unknown): string {
   return key ? translateOr(key, kind) : kind;
 }
 
+interface FieldDiffRow {
+  field: string;
+  before: string;
+  after: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function displayValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string") return value.trim() === "" ? "—" : value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function fieldDiffRows(value: unknown): FieldDiffRow[] {
+  const row = value as ChangeRequest;
+  const rows: FieldDiffRow[] = [];
+  const diff = asRecord(row.diff);
+  for (const [field, value] of Object.entries(diff)) {
+    const entry = asRecord(value);
+    if ("before" in entry || "after" in entry) {
+      rows.push({
+        field,
+        before: displayValue(entry.before),
+        after: displayValue(entry.after),
+      });
+      continue;
+    }
+    rows.push({ field, before: "—", after: displayValue(value) });
+  }
+  if (rows.length === 0) {
+    for (const [field, value] of Object.entries(asRecord(row.payload))) {
+      rows.push({ field, before: "—", after: displayValue(value) });
+    }
+  }
+  return rows;
+}
+
+function targetResource(value: unknown): string {
+  const row = value as ChangeRequest;
+  const payload = asRecord(row.payload);
+  const diff = asRecord(row.diff);
+  const parts: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === "string" && value.trim() !== "") {
+      const trimmed = value.trim();
+      if (!parts.includes(trimmed)) parts.push(trimmed);
+    } else if (typeof value === "number" && Number.isFinite(value)) {
+      const text = String(value);
+      if (!parts.includes(text)) parts.push(text);
+    }
+  };
+  add(payload.source_name);
+  add(payload.resource_name);
+  add(payload.name);
+  add(payload.title);
+  add(payload.source_id);
+  add(payload.resource_id);
+  add(payload.id);
+  if (parts.length === 0) {
+    add(diff.source_id);
+    add(diff.resource_id);
+    add(diff.name);
+  }
+  add(row.project_id);
+  return parts.length > 0 ? parts.join(" · ") : "—";
+}
+
+function applyStatusLabel(value: unknown): string {
+  const row = value as ChangeRequest;
+  if (row.status === "failed" || row.apply_error) return t("admin.approvals.applyStatusFailed");
+  if (row.status === "applied" || row.apply_result) return t("admin.approvals.applyStatusApplied");
+  if (row.status === "approved") return t("admin.approvals.applyStatusPending");
+  return statusLabel(row.status);
+}
+
+function applyStatusTone(value: unknown): StatusTone {
+  const row = value as ChangeRequest;
+  if (row.status === "failed" || row.apply_error) return "danger";
+  if (row.status === "applied" || row.apply_result) return "success";
+  if (row.status === "approved") return "warning";
+  return "neutral";
+}
+
+function applyResultSummary(value: unknown): string {
+  const row = value as ChangeRequest;
+  const result = row.apply_result;
+  if (result === null || result === undefined) return "";
+  if (typeof result !== "object" || Array.isArray(result)) return displayValue(result);
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(result as Record<string, unknown>)) {
+    if (value !== null && typeof value === "object") continue;
+    if (key === "run_id") {
+      parts.push(`${t("admin.approvals.executionRunId")}: ${displayValue(value)}`);
+    } else if (key === "rows_upserted") {
+      parts.push(`${t("admin.approvals.rowsUpserted")}: ${displayValue(value)}`);
+    } else {
+      parts.push(`${key}: ${displayValue(value)}`);
+    }
+    if (parts.length >= 4) break;
+  }
+  return parts.length > 0 ? parts.join(" · ") : displayValue(result);
+}
+
 function load() {
   void state.run();
 }
@@ -193,48 +306,100 @@ onMounted(() => {
       <ElTableColumn type="expand" :label="t('admin.approvals.colDetail')" width="70">
         <template #default="{ row }">
           <div class="sl-stack sl-card" data-test="approval-detail">
-            <div class="sl-stack">
-              <span class="sl-field__label">{{ t("admin.approvals.detailSummary") }}</span>
+            <div class="sl-stack" data-test="approval-readable-summary">
+              <span class="sl-field__label">{{ t("admin.approvals.readableSummary") }}</span>
               <span>{{ row.summary || t("admin.approvals.notAvailable") }}</span>
+              <div class="sl-form-grid">
+                <span>
+                  <strong>{{ t("admin.approvals.changeKind") }}：</strong>
+                  {{ kindLabel(row.kind) }}
+                </span>
+                <span data-test="approval-target-resource">
+                  <strong>{{ t("admin.approvals.targetResource") }}：</strong>
+                  {{ targetResource(row) }}
+                </span>
+                <span>
+                  <strong>{{ t("admin.approvals.colRisk") }}：</strong>
+                  {{ riskLabel(row.risk_level) }}
+                </span>
+                <span>
+                  <strong>{{ t("admin.approvals.colProposer") }}：</strong>
+                  {{ proposerLabel(row.proposer_type) }}
+                </span>
+              </div>
+              <div class="sl-stack">
+                <span class="sl-field__label">{{ t("admin.approvals.detailDiff") }}</span>
+                <div v-if="fieldDiffRows(row).length > 0" class="sl-stack" data-test="approval-field-diff">
+                  <div
+                    v-for="item in fieldDiffRows(row)"
+                    :key="item.field"
+                    class="sl-inline"
+                    style="align-items: baseline; flex-wrap: wrap"
+                  >
+                    <code class="length-chip" style="font-family: var(--font-mono); font-size: 12px">
+                      {{ item.field }}
+                    </code>
+                    <span>{{ item.before }}</span>
+                    <span aria-hidden="true">→</span>
+                    <strong>{{ item.after }}</strong>
+                  </div>
+                </div>
+                <span v-else class="sl-field__hint">{{ t("admin.approvals.noFieldChanges") }}</span>
+              </div>
+              <div class="sl-form-grid">
+                <span>
+                  <strong>{{ t("admin.approvals.executionStatus") }}：</strong>
+                  <StatusBadge :label="applyStatusLabel(row)" :tone="applyStatusTone(row)" />
+                </span>
+                <span v-if="applyResultSummary(row)" data-test="approval-apply-result-summary">
+                  <strong>{{ t("admin.approvals.executionResult") }}：</strong>
+                  {{ applyResultSummary(row) }}
+                </span>
+                <span v-if="row.apply_error" data-test="approval-apply-error">
+                  <strong>{{ t("admin.approvals.failureReason") }}：</strong>
+                  <span class="sl-form-error">{{ row.apply_error }}</span>
+                </span>
+              </div>
+              <div class="sl-form-grid">
+                <span>
+                  <strong>{{ t("admin.approvals.decisionBy") }}:</strong>
+                  {{ row.decided_by || t("admin.approvals.notAvailable") }}
+                </span>
+                <span>
+                  <strong>{{ t("admin.approvals.decisionAt") }}:</strong>
+                  {{ row.decided_at ? formatTime(row.decided_at) : t("admin.approvals.notAvailable") }}
+                </span>
+                <span>
+                  <strong>{{ t("admin.approvals.appliedBy") }}:</strong>
+                  {{ row.applied_by || t("admin.approvals.notAvailable") }}
+                </span>
+                <span>
+                  <strong>{{ t("admin.approvals.appliedAt") }}:</strong>
+                  {{ row.applied_at ? formatTime(row.applied_at) : t("admin.approvals.notAvailable") }}
+                </span>
+              </div>
+              <div v-if="row.decision_note" class="sl-stack">
+                <span class="sl-field__label">{{ t("admin.approvals.decisionNote") }}</span>
+                <span>{{ row.decision_note }}</span>
+              </div>
             </div>
-            <div class="sl-stack">
-              <span class="sl-field__label">{{ t("admin.approvals.detailDiff") }}</span>
-              <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(row.diff ?? {}) }}</pre>
-            </div>
-            <div class="sl-stack">
-              <span class="sl-field__label">{{ t("admin.approvals.detailPayload") }}</span>
-              <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(row.payload ?? {}) }}</pre>
-            </div>
-            <div class="sl-form-grid">
-              <span>
-                <strong>{{ t("admin.approvals.decisionBy") }}:</strong>
-                {{ row.decided_by || t("admin.approvals.notAvailable") }}
-              </span>
-              <span>
-                <strong>{{ t("admin.approvals.decisionAt") }}:</strong>
-                {{ row.decided_at ? formatTime(row.decided_at) : t("admin.approvals.notAvailable") }}
-              </span>
-              <span>
-                <strong>{{ t("admin.approvals.appliedBy") }}:</strong>
-                {{ row.applied_by || t("admin.approvals.notAvailable") }}
-              </span>
-              <span>
-                <strong>{{ t("admin.approvals.appliedAt") }}:</strong>
-                {{ row.applied_at ? formatTime(row.applied_at) : t("admin.approvals.notAvailable") }}
-              </span>
-            </div>
-            <div v-if="row.decision_note" class="sl-stack">
-              <span class="sl-field__label">{{ t("admin.approvals.decisionNote") }}</span>
-              <span>{{ row.decision_note }}</span>
-            </div>
-            <div v-if="row.apply_result" class="sl-stack">
-              <span class="sl-field__label">{{ t("admin.approvals.applyResult") }}</span>
-              <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(row.apply_result) }}</pre>
-            </div>
-            <div v-if="row.apply_error" class="sl-stack">
-              <span class="sl-field__label">{{ t("admin.approvals.applyError") }}</span>
-              <span class="sl-form-error">{{ row.apply_error }}</span>
-            </div>
+
+            <details class="sl-stack" data-test="approval-debug-json">
+              <summary>{{ t("admin.approvals.debugJson") }}</summary>
+              <span class="sl-field__hint">{{ t("admin.approvals.debugHint") }}</span>
+              <div class="sl-stack">
+                <span class="sl-field__label">{{ t("admin.approvals.detailDiff") }}</span>
+                <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(row.diff ?? {}) }}</pre>
+              </div>
+              <div class="sl-stack">
+                <span class="sl-field__label">{{ t("admin.approvals.detailPayload") }}</span>
+                <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(row.payload ?? {}) }}</pre>
+              </div>
+              <div v-if="row.apply_result" class="sl-stack">
+                <span class="sl-field__label">{{ t("admin.approvals.applyResult") }}</span>
+                <pre class="sl-textarea" style="overflow: auto">{{ prettyJson(row.apply_result) }}</pre>
+              </div>
+            </details>
           </div>
         </template>
       </ElTableColumn>

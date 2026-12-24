@@ -7,11 +7,17 @@ import {
   casesApi,
   evalApi,
   experimentsApi,
+  platformApi,
   rulesApi,
   type AutopilotRun,
+  type ChangeRequest,
   type EnabledModule,
   type EvalGateRun,
+  type PipelineVersion,
+  type RuleRelease,
 } from "../api/client";
+import { canAccessAdmin } from "../navigation";
+import { useAuthStore } from "../stores/auth";
 import { useProjectStore } from "../stores/project";
 import { useTenantStore } from "../stores/tenant";
 import AppSkeleton from "../ui-kit/AppSkeleton.vue";
@@ -34,6 +40,9 @@ interface OverviewData {
   pendingAttributions: number;
   pendingSuggestions: number;
   activeAlerts: number;
+  pendingPipelineReleases: number;
+  pendingRulesetReleases: number;
+  pendingChangeRequests: number;
   recentRuns: AutopilotRun[];
 }
 
@@ -47,6 +56,9 @@ const EMPTY_OVERVIEW: OverviewData = {
   pendingAttributions: 0,
   pendingSuggestions: 0,
   activeAlerts: 0,
+  pendingPipelineReleases: 0,
+  pendingRulesetReleases: 0,
+  pendingChangeRequests: 0,
   recentRuns: [],
 };
 
@@ -60,6 +72,7 @@ const MODULE_ROUTES: Record<EnabledModule, string> = {
 const { t } = useI18n();
 const tenant = useTenantStore();
 const projectStore = useProjectStore();
+const auth = useAuthStore();
 const overviewScope = ref<"project" | "all">("project");
 
 function latestGate(gates: EvalGateRun[]): EvalGateRun | null {
@@ -77,6 +90,7 @@ const loader = async (): Promise<OverviewData> => {
   const canCases = enabled.includes("cases");
   const canRules = enabled.includes("rules");
   const canExperiments = enabled.includes("experiments");
+  const canViewChangeRequests = canAccessAdmin(auth.role);
 
   const scopedProjectId =
     overviewScope.value === "project" && projectStore.activeProjectId
@@ -93,6 +107,9 @@ const loader = async (): Promise<OverviewData> => {
     experiments,
     alerts,
     clusters,
+    pendingPipelineItems,
+    pendingRulesetItems,
+    pendingChangeRequestItems,
   ] = await Promise.all([
     canEval ? evalApi.listGates(scopeQuery) : Promise.resolve([] as EvalGateRun[]),
     canCases ? casesApi.listCases({ status: "open", limit: 500, ...scopeQuery }) : Promise.resolve([]),
@@ -102,6 +119,21 @@ const loader = async (): Promise<OverviewData> => {
     canExperiments ? experimentsApi.listExperiments(scopeQuery) : Promise.resolve([]),
     canExperiments ? experimentsApi.listAlerts(scopeQuery) : Promise.resolve([]),
     canCases ? casesApi.listClusters(scopeQuery) : Promise.resolve([]),
+    canRules
+      ? rulesApi
+          .listPipelineReleases({ status: "pending_approval", ...scopeQuery })
+          .catch(() => [] as PipelineVersion[])
+      : Promise.resolve([] as PipelineVersion[]),
+    canRules
+      ? rulesApi
+          .listReleases({ status: "pending_approval", ...scopeQuery })
+          .catch(() => [] as RuleRelease[])
+      : Promise.resolve([] as RuleRelease[]),
+    canViewChangeRequests
+      ? platformApi
+          .listChangeRequests({ status: "pending", limit: 100 })
+          .catch(() => [] as ChangeRequest[])
+      : Promise.resolve([] as ChangeRequest[]),
   ]);
 
   const gate = latestGate(gates);
@@ -140,6 +172,15 @@ const loader = async (): Promise<OverviewData> => {
         !["accepted", "dismissed", "failed"].includes(String(suggestion.status ?? "ready")),
     ).length,
     activeAlerts: alerts.filter((alert) => alert.status === "open").length,
+    pendingPipelineReleases: pendingPipelineItems.filter(
+      (item) => item.status === "pending_approval",
+    ).length,
+    pendingRulesetReleases: pendingRulesetItems.filter(
+      (item) => item.status === "pending_approval",
+    ).length,
+    pendingChangeRequests: pendingChangeRequestItems.filter(
+      (item) => item.status === "pending",
+    ).length,
     recentRuns: autopilotRuns.slice(0, 5),
   };
 };
@@ -156,8 +197,23 @@ const quickLinks = computed(() => {
   return links.filter((link) => tenant.isModuleEnabled(link.module));
 });
 
+const rulesEnabled = computed(() => tenant.isModuleEnabled("rules"));
+const isAdmin = computed(() => canAccessAdmin(auth.role));
+const pendingReleaseChanges = computed(
+  () =>
+    data.value.pendingPipelineReleases +
+    data.value.pendingRulesetReleases +
+    data.value.pendingChangeRequests,
+);
+const pendingRuleReleases = computed(
+  () => data.value.pendingPipelineReleases + data.value.pendingRulesetReleases,
+);
 const pendingTotal = computed(
-  () => data.value.pendingAttributions + data.value.pendingSuggestions + data.value.activeAlerts,
+  () =>
+    data.value.pendingAttributions +
+    data.value.pendingSuggestions +
+    data.value.activeAlerts +
+    pendingReleaseChanges.value,
 );
 
 const nextAction = computed(() =>
@@ -325,6 +381,47 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
               <span class="queue-row__value">{{ data.recentRuns.length }}</span>
               <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
             </router-link>
+
+            <div
+              class="queue-row overview__approval-row"
+              :class="{ 'is-idle': pendingReleaseChanges === 0 }"
+              data-test="inbox-pending-approvals"
+            >
+              <span class="queue-row__main">
+                <span class="queue-row__label">{{ t("overview.health.inboxPendingApprovals") }}</span>
+                <span class="queue-row__hint">{{ t("overview.health.inboxPendingApprovalsHint") }}</span>
+                <span class="overview__approval-links">
+                  <router-link
+                    v-if="rulesEnabled"
+                    class="queue-row__link"
+                    to="/rules/releases"
+                    data-test="inbox-approvals-releases-link"
+                  >
+                    {{
+                      t("overview.health.inboxPendingApprovalsReleases", {
+                        count: pendingRuleReleases,
+                      })
+                    }}
+                  </router-link>
+                  <router-link
+                    v-if="isAdmin"
+                    class="queue-row__link"
+                    to="/admin/approvals"
+                    data-test="inbox-approvals-change-requests-link"
+                  >
+                    {{
+                      t("overview.health.inboxPendingApprovalsChangeRequests", {
+                        count: data.pendingChangeRequests,
+                      })
+                    }}
+                  </router-link>
+                </span>
+              </span>
+              <span class="queue-row__value" data-test="inbox-approvals-total">
+                {{ pendingReleaseChanges }}
+              </span>
+              <ElIcon class="queue-row__arrow" :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
+            </div>
           </div>
 
           <div v-if="data.recentRuns.length > 0" class="overview__runs" data-test="inbox-recent-runs">
@@ -542,6 +639,34 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
 
 .queue-row:hover .queue-row__arrow {
   color: var(--accent-on-tint);
+}
+
+.overview__approval-row {
+  flex-wrap: wrap;
+}
+
+.overview__approval-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.queue-row__link {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-on-tint);
+  text-decoration: none;
+}
+
+.queue-row__link:hover {
+  text-decoration: underline;
+}
+
+.queue-row__link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-xs);
 }
 
 .overview__runs {
