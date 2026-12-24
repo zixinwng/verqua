@@ -53,6 +53,7 @@ import type {
   ExperimentTelemetryIngestResult,
   ListResponse,
   LlmProvider,
+  LlmProviderTestResult,
   LoginResponse,
   MeResponse,
   OutboundWebhook,
@@ -395,6 +396,12 @@ export const platformApi = {
     return apiRequest<{ id: string; deleted: boolean }>(`/api/platform/llm-providers/${seg(id)}`, {
       method: "DELETE",
     });
+  },
+  testLlmProvider(id: string) {
+    return apiRequest<LlmProviderTestResult>(
+      `/api/platform/llm-providers/${seg(id)}/test`,
+      { method: "POST" },
+    );
   },
 
   async listOutboundWebhooks() {

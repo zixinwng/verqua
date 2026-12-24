@@ -26,10 +26,20 @@ pnpm dev:fullstack
 `pnpm dev:fullstack` 会自动在缺少构建产物时执行 `pnpm build`，随后同时启动：
 
 - **Web 控制台**：<http://127.0.0.1:5173>（Vite 开发服务器，代理 `/api` 与 `/v1` 到 API）
-- **API 服务**：<http://127.0.0.1:8790>（自动迁移 6 个包并幂等 seed `demo` 租户；默认内存 SQLite）
+- **API 服务**：<http://127.0.0.1:8790>（自动迁移 6 个包并幂等 seed `demo` 租户；默认使用仓库内持久化 SQLite `.local/verqua-dev.sqlite`）
 - **Demo 搜索引擎**：<http://127.0.0.1:7801>（内置 `demo-v1` 214 条目录与三类植入 Badcase）
 
-终端会打印访问地址、演示账号与停止提示；按 `Ctrl+C` 会同时停止全部子进程。端口可通过环境变量覆盖：`WEB_PORT=5174`、`VERQUA_PORT=8791`、`DEMO_SEARCH_PORT=7811`。默认内存数据库重启后重新 seed；如需保留数据可设置 `VERQUA_SQLITE_PATH=./data/verqua.sqlite`（目录需存在或使用当前目录文件）。
+终端会打印访问地址、演示账号、当前数据库路径与重置提示；按 `Ctrl+C` 会同时停止全部子进程。端口可通过环境变量覆盖：`WEB_PORT=5174`、`VERQUA_PORT=8791`、`DEMO_SEARCH_PORT=7811`。
+
+未显式设置 `VERQUA_SQLITE_PATH`、`VERQUA_DATABASE_URL` 或 `VERQUA_PG_URL`（以及 `DATABASE_URL`）时，`pnpm dev:fullstack` 默认将 `VERQUA_SQLITE_PATH` 指向 `.local/verqua-dev.sqlite`（父目录自动创建且已加入 `.gitignore`），重启后用户创建的项目、连接器、规则、评测和实验都会保留。如需恢复干净 Demo 状态，启动时加 `--reset` 或设置 `VERQUA_RESET_DB=1`：
+
+```bash
+pnpm dev:fullstack --reset
+# 或
+VERQUA_RESET_DB=1 pnpm dev:fullstack
+```
+
+重置会在启动前清理本地 SQLite 文件（含 `-wal`/`-shm`/`-journal` 伴生文件），随后重新执行迁移与 Demo Seed；若配置的是 PostgreSQL 则不会删除数据库并打印跳过提示。
 
 打开控制台后，可使用登录页「使用 Demo 账号登录」/首页「一键体验 Demo 控制台」快速进入；也可手动输入租户 `demo`、邮箱 `admin@verqua.dev`、密码 `verqua123`。
 
@@ -42,6 +52,16 @@ pnpm dev:fullstack
 
 - **规则集 / 管线发布审批（`/rules/releases`）**：要求审批人与提交人不是同一账号。自我审批会返回 `409 dual_approval_required`。体验方式：在浏览器 A 用 `admin@verqua.dev` 登录，在管线详情或「发布与审批」中提交版本审批；再打开一个无痕窗口/另一浏览器，用 `reviewer@verqua.dev` 登录并批准该版本（或反过来由 reviewer 提交、admin 审批）。
 - **生产变更审批（`/admin/approvals`）**：仅 `owner` / `admin`（或对应项目管理员）可批准、拒绝或执行；AI、自动化、API Token 与系统身份不能审批，单名人工管理员确认即可。批准后可点击「执行」应用变更（执行端幂等）。`reviewer@verqua.dev`（`editor`）无法访问该页面。
+
+### LLM 提供方测试与未配置引导
+
+在「系统设置 → LLM 提供方」（`/admin/llm`）操作列点击「测试连接」会调用 `POST /api/platform/llm-providers/:id/test`（仅 `owner` / `admin`），向已配置的 OpenAI 兼容提供方发送一次 `max_tokens: 1` 的最小模型探活请求（默认 8 秒超时），返回 `{ ok, latency_ms, model, error?, status? }`；成功时提示耗时，失败时明确提示原因（如 `401 密钥无效`、`404 模型不存在`、请求超时、配置不完整或上游错误）。Workers AI 提供方在 HTTP API 宿主中无法直接探活，会提示绑定未配置。
+
+当租户没有可用的默认 LLM 提供方时，总览首页、AI 自动修复驾驶舱及「发现问题 → 智能新增」弹窗会展示非阻塞提示条，说明 AI 归簇/规则建议/智能诊断当前将使用启发式兜底；管理员会看到跳转 `/admin/llm` 的「配置 LLM 提供方」快捷按钮，非管理员仅显示联系管理员提示。
+
+### 成员移除二次确认
+
+「系统设置 → 成员与权限」（`/admin/members`）中移除租户成员或项目成员时都会弹出 `ElMessageBox.confirm` 二次确认，明确展示被移除成员的名称/邮箱与影响范围（失去当前租户及所有项目访问权限，或失去指定项目内的角色与访问权限）；取消不会调用删除接口。
 
 ## 搜索引擎连接器配置
 
@@ -118,8 +138,9 @@ await telemetry.flush(); // 页面隐藏时可调用 telemetry.flushOnHide()
 | :--- | :--- | :--- |
 | `VERQUA_PORT` / `PORT` | `8790` | API 监听端口 |
 | `VERQUA_HOST` | `127.0.0.1` | API 监听地址 |
-| `VERQUA_SQLITE_PATH` | `:memory:` | SQLite 文件路径（例如 `./data/verqua.sqlite`） |
-| `VERQUA_PG_URL` / `VERQUA_DATABASE_URL` / `DATABASE_URL` | — | PostgreSQL 连接串（`postgres://...`）或 SQLite 文件路径；`VERQUA_PG_URL` 优先 |
+| `VERQUA_SQLITE_PATH` | `dev:fullstack` 默认 `.local/verqua-dev.sqlite`；独立启动 API 默认 `:memory:` | SQLite 文件路径（例如 `./data/verqua.sqlite`）；显式设置时覆盖全栈启动默认值 |
+| `VERQUA_RESET_DB` | — | 设为 `1` 时 `pnpm dev:fullstack` 在启动前清理本地 SQLite 文件并重新迁移/seed（等效 `--reset`） |
+| `VERQUA_PG_URL` / `VERQUA_DATABASE_URL` / `DATABASE_URL` | — | PostgreSQL 连接串（`postgres://...`）或 SQLite 文件路径；`VERQUA_PG_URL` 优先；显式设置任一数据库变量时 `dev:fullstack` 不再注入默认 SQLite 路径 |
 | `VERQUA_SESSION_SECRET` | 开发默认值 | 会话签名密钥，生产必须替换为强随机值 |
 | `VERQUA_ENCRYPTION_KEY` | 开发默认值 | 连接器/遥测密钥加密密钥，生产必须替换 |
 | `VERQUA_AUTO_SEED` | 启用 | 设为 `false` 禁用启动时 `demo` 租户 seed |

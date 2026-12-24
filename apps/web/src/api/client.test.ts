@@ -62,6 +62,36 @@ describe("apiRequest", () => {
     expect((error as ApiError).code).toBe("network_error");
   });
 
+  it("tests an LLM provider through the connectivity endpoint", async () => {
+    setStoredToken("tok-123");
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          ok: false,
+          latency_ms: 42,
+          model: "gpt-4o-mini",
+          error: "invalid_api_key",
+          status: 401,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await platformApi.testLlmProvider("llm-1");
+    expect(result).toMatchObject({
+      ok: false,
+      latency_ms: 42,
+      model: "gpt-4o-mini",
+      error: "invalid_api_key",
+      status: 401,
+    });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/platform/llm-providers/llm-1/test");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok-123");
+  });
+
   it("calls the cases eval import, organize and auto-diagnose routes", async () => {
     setStoredToken("tok-123");
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

@@ -16,7 +16,11 @@ import {
   ElTableColumn,
   ElTag,
 } from "element-plus";
-import { platformApi, type LlmProvider } from "../../api/client";
+import {
+  platformApi,
+  type LlmProvider,
+  type LlmProviderTestResult,
+} from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -31,6 +35,7 @@ const state = useAsyncData(() => platformApi.listLlmProviders(), [] as LlmProvid
 const dialogVisible = ref(false);
 const editingId = ref<string | null>(null);
 const saving = ref(false);
+const testingId = ref("");
 const formError = ref("");
 const form = reactive({
   name: "",
@@ -117,6 +122,42 @@ async function save() {
     formError.value = t("admin.llm.saveFailed");
   } finally {
     saving.value = false;
+  }
+}
+
+function testErrorReason(result: LlmProviderTestResult): string {
+  if (result.status === 401 || result.status === 403 || result.error === "invalid_api_key") {
+    return t("admin.llm.testErrorInvalidKey");
+  }
+  if (result.status === 404 || result.error === "model_not_found") {
+    return t("admin.llm.testErrorModelNotFound");
+  }
+  if (result.error === "timeout") return t("admin.llm.testErrorTimeout");
+  if (result.error === "invalid_config") return t("admin.llm.testErrorInvalidConfig");
+  if (result.error === "rate_limited") return t("admin.llm.testErrorRateLimited");
+  if (result.error === "binding_not_configured") {
+    return t("admin.llm.testErrorBindingMissing");
+  }
+  if (result.status) return t("admin.llm.testErrorUpstreamStatus", { status: result.status });
+  if (result.error) return t("admin.llm.testErrorGeneric", { reason: result.error });
+  return t("admin.llm.testErrorUnknown");
+}
+
+async function testProvider(id: string) {
+  testingId.value = id;
+  try {
+    const result = await platformApi.testLlmProvider(id);
+    if (result.ok) {
+      ElMessage.success(t("admin.llm.testOkLatency", { ms: result.latency_ms }));
+    } else {
+      ElMessage.error(
+        t("admin.llm.testFailedReason", { reason: testErrorReason(result) }),
+      );
+    }
+  } catch {
+    ElMessage.error(t("admin.llm.testFailed"));
+  } finally {
+    testingId.value = "";
   }
 }
 
@@ -208,9 +249,21 @@ onMounted(state.run);
       <ElTableColumn :label="t('common.createdAt')" width="180">
         <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
       </ElTableColumn>
-      <ElTableColumn :label="t('common.actions')" width="180">
+      <ElTableColumn :label="t('common.actions')" width="280">
         <template #default="{ row }">
           <div class="sl-inline">
+            <ElButton
+              size="small"
+              :loading="testingId === row.id"
+              :data-test="`llm-test-${row.id}`"
+              @click="testProvider(String(row.id))"
+            >
+              {{
+                testingId === row.id
+                  ? t("common.testing")
+                  : t("admin.llm.testAction")
+              }}
+            </ElButton>
             <ElButton size="small" :data-test="`llm-edit-${row.id}`" @click="openEdit(row)">
               {{ t("admin.llm.editAction") }}
             </ElButton>

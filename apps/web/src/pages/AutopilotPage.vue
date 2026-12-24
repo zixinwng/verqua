@@ -18,6 +18,7 @@ import {
   type RuleSet,
   type RuleSuggestion,
 } from "../api/client";
+import LlmFallbackBanner from "../components/LlmFallbackBanner.vue";
 import { useAsyncData } from "../composables/useAsyncData";
 import { useProjectStore } from "../stores/project";
 import EmptyState from "../ui-kit/EmptyState.vue";
@@ -558,6 +559,7 @@ onBeforeUnmount(stopPolling);
         </ElButton>
       </template>
     </PageHeader>
+    <LlmFallbackBanner />
     <p class="sl-card__description">{{ t("overview.autopilot.runHint") }}</p>
     <p v-if="hasActiveRuns" class="sl-field__hint" data-test="autopilot-poll-hint">
       {{ t("overview.autopilot.pollHint") }}

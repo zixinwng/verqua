@@ -4,6 +4,7 @@ import {
   ElDialog,
   ElDrawer,
   ElMessage,
+  ElMessageBox,
   ElTable,
   ElTableColumn,
 } from "element-plus";
@@ -51,6 +52,9 @@ const assigning = ref(false);
 const projectMembers = ref<ProjectMember[]>([]);
 
 const canManageOwners = computed(() => auth.role === "owner");
+const activeDrawerProject = computed(
+  () => projects.value.find((project) => project.id === drawerProjectId.value) ?? null,
+);
 
 function roleLabel(role: string): string {
   const key = `adminMembers.roles.${role}`;
@@ -123,6 +127,22 @@ async function updateRole(member: TenantMember, value: string) {
 
 async function removeMember(member: TenantMember) {
   try {
+    await ElMessageBox.confirm(
+      t("adminMembers.deleteConfirmMessage", {
+        name: member.name || member.email,
+        email: member.email,
+      }),
+      t("adminMembers.deleteConfirmTitle"),
+      {
+        confirmButtonText: t("common.confirm"),
+        cancelButtonText: t("common.cancel"),
+        type: "warning",
+      },
+    );
+  } catch {
+    return;
+  }
+  try {
     await platformApi.deleteMember(member.user_id);
     ElMessage.success(t("adminMembers.deleteSucceeded"));
     await loadAll();
@@ -173,8 +193,29 @@ async function assignRole() {
 
 async function removeProjectMember(member: ProjectMember) {
   if (!drawerProjectId.value) return;
+  const projectLabel = activeDrawerProject.value
+    ? `${activeDrawerProject.value.name} (${activeDrawerProject.value.slug})`
+    : drawerProjectId.value;
+  try {
+    await ElMessageBox.confirm(
+      t("adminMembers.removeProjectMemberConfirmMessage", {
+        name: member.name || member.email,
+        email: member.email,
+        project: projectLabel,
+      }),
+      t("adminMembers.removeProjectMemberConfirmTitle"),
+      {
+        confirmButtonText: t("common.confirm"),
+        cancelButtonText: t("common.cancel"),
+        type: "warning",
+      },
+    );
+  } catch {
+    return;
+  }
   try {
     await platformApi.removeProjectMember(drawerProjectId.value, member.user_id);
+    ElMessage.success(t("adminMembers.removeProjectMemberSucceeded"));
     await loadProjectMembers();
   } catch {
     ElMessage.error(t("adminMembers.assignFailed"));
@@ -345,7 +386,11 @@ onMounted(loadAll);
             <span>{{ member.name }} · {{ member.email }}</span>
             <div class="sl-inline">
               <StatusBadge :label="roleLabel(member.role)" tone="info" />
-              <ElButton size="small" @click="removeProjectMember(member)">
+              <ElButton
+                size="small"
+                :data-test="`project-member-remove-${member.user_id}`"
+                @click="removeProjectMember(member)"
+              >
                 {{ t("adminMembers.removeProjectMember") }}
               </ElButton>
             </div>

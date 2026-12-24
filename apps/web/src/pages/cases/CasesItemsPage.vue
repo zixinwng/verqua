@@ -17,6 +17,7 @@ import {
   type CaseCluster,
   type CaseItem,
 } from "../../api/client";
+import LlmFallbackBanner from "../../components/LlmFallbackBanner.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -622,6 +623,7 @@ onMounted(async () => {
     >
       <div class="sl-stack">
         <p class="sl-card__description">{{ t("cases.items.smartAddHint") }}</p>
+        <LlmFallbackBanner />
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.items.formQuery") }}</span>
           <ElInput

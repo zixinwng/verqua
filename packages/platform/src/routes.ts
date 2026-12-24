@@ -44,6 +44,7 @@ export interface PlatformRoutesDeps {
   fetchImpl?: typeof fetch;
   sessionTtlSeconds?: number;
   connectorTestTimeoutMs?: number;
+  llmTestTimeoutMs?: number;
   gatewayInternalToken?: string;
   changeRequests?: ChangeRequestService;
 }
@@ -1161,6 +1162,83 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     );
     await audit(c, "llm_provider.updated", "llm_provider", id);
     return c.json({ item: serializeLlmProvider(updated!) });
+  });
+
+  app.post("/llm-providers/:id/test", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const row = await db.get<LlmProviderRow>(
+      "SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at FROM llm_providers WHERE id = ? AND tenant_id = ?",
+      [c.req.param("id"), tenant.id],
+    );
+    if (!row) return c.json({ error: "not_found" }, 404);
+    const model = row.model;
+    if (row.kind === "workers_ai") {
+      return c.json({
+        ok: false,
+        latency_ms: 0,
+        model,
+        error: "binding_not_configured",
+      });
+    }
+    if (row.kind !== "openai_compatible" || !row.base_url || !row.encrypted_api_key) {
+      return c.json({ ok: false, latency_ms: 0, model, error: "invalid_config" });
+    }
+    let apiKey: string;
+    try {
+      apiKey = (await decryptSecret(deps.encryptionKey, row.encrypted_api_key)).trim();
+    } catch {
+      return c.json({ ok: false, latency_ms: 0, model, error: "invalid_config" });
+    }
+    if (!apiKey) {
+      return c.json({ ok: false, latency_ms: 0, model, error: "invalid_config" });
+    }
+    const endpoint = `${row.base_url.replace(/\/+$/u, "")}/chat/completions`;
+    const controller = new AbortController();
+    const timeoutMs = deps.llmTestTimeoutMs ?? 8000;
+    const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+    const startedAt = Date.now();
+    try {
+      const fetchImpl = deps.fetchImpl ?? fetch;
+      const response = await fetchImpl(endpoint, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: "ping" }],
+          max_tokens: 1,
+        }),
+        signal: controller.signal,
+      });
+      const latency_ms = Math.max(0, Date.now() - startedAt);
+      if (response.ok) {
+        return c.json({ ok: true, latency_ms, model, status: response.status });
+      }
+      const status = response.status;
+      const error =
+        status === 401 || status === 403
+          ? "invalid_api_key"
+          : status === 404
+            ? "model_not_found"
+            : status === 429
+              ? "rate_limited"
+              : "upstream_error";
+      return c.json({ ok: false, latency_ms, model, error, status });
+    } catch (error) {
+      const latency_ms = Math.max(0, Date.now() - startedAt);
+      const name = (error as { name?: string } | undefined)?.name;
+      const timedOut = name === "AbortError" || controller.signal.aborted;
+      return c.json({
+        ok: false,
+        latency_ms,
+        model,
+        error: timedOut ? "timeout" : "connection_failed",
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   app.delete("/llm-providers/:id", auth, requireRole("admin"), async (c) => {

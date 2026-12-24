@@ -36,6 +36,33 @@ async function setup() {
     if (url.includes("fail.example")) {
       return new Response("down", { status: 503 });
     }
+    if (url.includes("llm401.example")) {
+      return new Response("unauthorized", { status: 401 });
+    }
+    if (url.includes("llm404.example")) {
+      return new Response("missing model", { status: 404 });
+    }
+    if (url.includes("llm-slow.example")) {
+      return await new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        const abort = () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        };
+        if (signal?.aborted) {
+          abort();
+          return;
+        }
+        signal?.addEventListener("abort", abort, { once: true });
+      });
+    }
+    if (url.includes("llm-network.example")) {
+      throw new TypeError("fetch failed");
+    }
+    if (url.includes("llm-ok.example")) {
+      return new Response(JSON.stringify({ choices: [] }), { status: 200 });
+    }
     return new Response("ok", { status: 200 });
   };
   const app = createPlatformRoutes({
@@ -43,6 +70,7 @@ async function setup() {
     sessionSecret: TEST_SESSION_SECRET,
     encryptionKey: TEST_ENCRYPTION_KEY,
     fetchImpl,
+    llmTestTimeoutMs: 25,
   });
   return { db, app, fetchCalls };
 }
@@ -451,6 +479,196 @@ describe("platform HTTP routes", () => {
       deleteAuth(ownerToken),
     );
     expect(removed.status).toBe(200);
+  });
+
+  it("tests LLM provider connectivity with a minimal probe and maps failures", async () => {
+    async function createProvider(body: Record<string, unknown>) {
+      const response = await ctx.app.request(
+        "/llm-providers",
+        postJson(body, ownerToken),
+      );
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { item: { id: string } }).item;
+    }
+
+    const okProvider = await createProvider({
+      name: "Probe OK",
+      kind: "openai_compatible",
+      base_url: "https://llm-ok.example/v1/",
+      model: "gpt-probe",
+      api_key: "sk-probe-secret",
+    });
+
+    const callsBefore = ctx.fetchCalls.length;
+    const unauth = await ctx.app.request(`/llm-providers/${okProvider.id}/test`, {
+      method: "POST",
+    });
+    expect(unauth.status).toBe(401);
+    const viewerToken = await login(ctx.app, "viewer@example.com", "owner-pass");
+    const forbidden = await ctx.app.request(`/llm-providers/${okProvider.id}/test`, {
+      method: "POST",
+      headers: autorized(viewerToken),
+    });
+    expect(forbidden.status).toBe(403);
+    expect(ctx.fetchCalls).toHaveLength(callsBefore);
+
+    const missing = await ctx.app.request("/llm-providers/llm_missing/test", {
+      method: "POST",
+      headers: autorized(ownerToken),
+    });
+    expect(missing.status).toBe(404);
+
+    const ok = await ctx.app.request(`/llm-providers/${okProvider.id}/test`, {
+      method: "POST",
+      headers: autorized(ownerToken),
+    });
+    expect(ok.status).toBe(200);
+    const okBody = (await ok.json()) as {
+      ok: boolean;
+      latency_ms: number;
+      model: string;
+      status: number;
+    };
+    expect(okBody).toMatchObject({
+      ok: true,
+      model: "gpt-probe",
+      status: 200,
+    });
+    expect(typeof okBody.latency_ms).toBe("number");
+    expect(okBody.latency_ms).toBeGreaterThanOrEqual(0);
+    expect(JSON.stringify(okBody)).not.toContain("sk-probe-secret");
+    const probeCall = ctx.fetchCalls[ctx.fetchCalls.length - 1]!;
+    expect(probeCall.url).toBe("https://llm-ok.example/v1/chat/completions");
+    expect(probeCall.init?.method).toBe("POST");
+    expect((probeCall.init?.headers as Record<string, string>).authorization).toBe(
+      "Bearer sk-probe-secret",
+    );
+    const probeBody = JSON.parse(String(probeCall.init?.body)) as {
+      model: string;
+      max_tokens: number;
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(probeBody.model).toBe("gpt-probe");
+    expect(probeBody.max_tokens).toBe(1);
+    expect(probeBody.messages).toHaveLength(1);
+
+    const incomplete = await createProvider({
+      name: "Probe Missing Key",
+      kind: "openai_compatible",
+      base_url: "https://llm-ok.example/v1",
+      model: "gpt-probe",
+    });
+    const incompleteResponse = await ctx.app.request(
+      `/llm-providers/${incomplete.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(incompleteResponse.status).toBe(200);
+    expect(await incompleteResponse.json()).toMatchObject({
+      ok: false,
+      latency_ms: 0,
+      model: "gpt-probe",
+      error: "invalid_config",
+    });
+
+    const unauthorizedProvider = await createProvider({
+      name: "Probe 401",
+      kind: "openai_compatible",
+      base_url: "https://llm401.example/v1",
+      model: "gpt-probe",
+      api_key: "sk-bad",
+    });
+    const unauthorizedResponse = await ctx.app.request(
+      `/llm-providers/${unauthorizedProvider.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(unauthorizedResponse.status).toBe(200);
+    expect(await unauthorizedResponse.json()).toMatchObject({
+      ok: false,
+      model: "gpt-probe",
+      error: "invalid_api_key",
+      status: 401,
+    });
+
+    const missingModelProvider = await createProvider({
+      name: "Probe 404",
+      kind: "openai_compatible",
+      base_url: "https://llm404.example/v1",
+      model: "missing-model",
+      api_key: "sk-good",
+    });
+    const missingModelResponse = await ctx.app.request(
+      `/llm-providers/${missingModelProvider.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(missingModelResponse.status).toBe(200);
+    expect(await missingModelResponse.json()).toMatchObject({
+      ok: false,
+      model: "missing-model",
+      error: "model_not_found",
+      status: 404,
+    });
+
+    const slowProvider = await createProvider({
+      name: "Probe Timeout",
+      kind: "openai_compatible",
+      base_url: "https://llm-slow.example/v1",
+      model: "slow-model",
+      api_key: "sk-good",
+    });
+    const timeoutResponse = await ctx.app.request(
+      `/llm-providers/${slowProvider.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(timeoutResponse.status).toBe(200);
+    const timeoutBody = (await timeoutResponse.json()) as {
+      ok: boolean;
+      model: string;
+      error: string;
+      status?: number;
+    };
+    expect(timeoutBody).toMatchObject({
+      ok: false,
+      model: "slow-model",
+      error: "timeout",
+    });
+    expect(timeoutBody.status).toBeUndefined();
+
+    const networkProvider = await createProvider({
+      name: "Probe Network",
+      kind: "openai_compatible",
+      base_url: "https://llm-network.example/v1",
+      model: "network-model",
+      api_key: "sk-good",
+    });
+    const networkResponse = await ctx.app.request(
+      `/llm-providers/${networkProvider.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(networkResponse.status).toBe(200);
+    expect(await networkResponse.json()).toMatchObject({
+      ok: false,
+      model: "network-model",
+      error: "connection_failed",
+    });
+
+    const workersProvider = await createProvider({
+      name: "Workers Probe",
+      kind: "workers_ai",
+      model: "@cf/meta/llama-3.1-8b-instruct",
+    });
+    const workersCallsBefore = ctx.fetchCalls.length;
+    const workersResponse = await ctx.app.request(
+      `/llm-providers/${workersProvider.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(workersResponse.status).toBe(200);
+    expect(await workersResponse.json()).toMatchObject({
+      ok: false,
+      latency_ms: 0,
+      model: "@cf/meta/llama-3.1-8b-instruct",
+      error: "binding_not_configured",
+    });
+    expect(ctx.fetchCalls).toHaveLength(workersCallsBefore);
   });
 
   it("manages outbound webhooks with secret masking", async () => {
