@@ -7,6 +7,7 @@ import {
   DomainEventBus,
   createPlatformRoutes,
   createProjectAdapterResolver,
+  loadQuerySetQueries,
   type EncryptionKeyInput,
   type LlmClient,
   type PlatformDatabase,
@@ -174,6 +175,33 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     eventBus: bus,
     service: rulesService,
+    sandboxBatchResolver: {
+      resolveCluster: async ({ tenantId, clusterId, limit }) => {
+        try {
+          const cluster = await casesService.getCluster(tenantId, clusterId);
+          return {
+            projectId: cluster.project_id,
+            title: cluster.title,
+            queries: cluster.representative_queries
+              .slice(0, limit)
+              .map((entry) => ({ query: entry.query })),
+          };
+        } catch {
+          return null;
+        }
+      },
+      resolveQuerySet: async ({ tenantId, querySetId, limit }) => {
+        const loaded = await loadQuerySetQueries(deps.db, tenantId, querySetId, limit);
+        if (!loaded) return null;
+        return {
+          projectId: loaded.querySet.project_id,
+          name: loaded.querySet.name,
+          slug: loaded.querySet.slug,
+          version: loaded.querySet.version,
+          queries: loaded.queries.map((query) => ({ query })),
+        };
+      },
+    },
     pipelineOverview: (tenantId, projectId) =>
       buildPipelineOverview({
         db: deps.db,

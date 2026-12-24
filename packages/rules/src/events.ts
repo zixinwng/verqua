@@ -73,8 +73,17 @@ export async function handleClusterHandoff(
 export async function handleEvalGateCompleted(
   runtime: RulesRuntime,
   event: VerquaEventEnvelope<unknown>,
-): Promise<void> {
-  if (!isRecord(event.payload)) return;
+): Promise<{
+  release: ReturnType<typeof applyGateCompleted> extends Promise<infer T>
+    ? T extends { release: infer R }
+      ? R
+      : never
+    : never;
+  verdict: string | null;
+  auto_admitted?: boolean;
+  event_id?: string;
+}> {
+  if (!isRecord(event.payload)) return { release: null, verdict: null };
   const result = await applyGateCompleted(runtime, event);
   const version =
     result.release?.ruleset_version ??
@@ -95,6 +104,7 @@ export async function handleEvalGateCompleted(
       gateRunId,
     );
   }
+  return result;
 }
 
 export async function handleExperimentConcludedEvent(

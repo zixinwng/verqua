@@ -6,6 +6,7 @@ import {
   CoverageBar,
   DiffPanel,
   MetricTile,
+  SerpDiffPanel,
   WorkflowGuide,
 } from "./ui-kit";
 
@@ -52,6 +53,106 @@ describe("search-domain ui-kit components", () => {
     expect(wrapper.text()).toContain("a");
     expect(wrapper.text()).toContain("b");
     expect(wrapper.text()).toContain("Changed");
+  });
+
+  it("renders structured SerpDiffPanel with movement badges, score deltas and rule provenance", () => {
+    const wrapper = mount(SerpDiffPanel, {
+      props: {
+        title: "SERP diff",
+        effectiveQuery: "降噪耳机",
+        beforeLabel: "规则前",
+        afterLabel: "规则后",
+        labels: {
+          changed: "已变化",
+          unchanged: "无变化",
+          before: "规则前",
+          after: "规则后",
+          effectiveQuery: "生效查询",
+          expandedQueries: "扩展查询",
+          matchedRules: "命中规则",
+          warnings: "告警",
+          blockedItems: "屏蔽",
+          score: "得分",
+          rank: "排名",
+          empty: "空",
+          movements: {
+            up: "上升",
+            down: "下降",
+            new: "新增",
+            blocked: "屏蔽",
+            dropped: "移出",
+            same: "不变",
+          },
+        },
+        items: [
+          {
+            item_id: "b",
+            title: "新第一",
+            before_rank: 2,
+            after_rank: 1,
+            rank_delta: 1,
+            before_score: 0.5,
+            after_score: 0.9,
+            score_delta: 0.4,
+            movement: "up",
+          },
+          {
+            item_id: "a",
+            title: "旧第一",
+            before_rank: 1,
+            after_rank: 2,
+            rank_delta: -1,
+            before_score: 1,
+            after_score: 1,
+            score_delta: 0,
+            movement: "down",
+          },
+          {
+            item_id: "c",
+            title: "被屏蔽",
+            before_rank: 3,
+            after_rank: null,
+            rank_delta: null,
+            before_score: 0.2,
+            after_score: null,
+            score_delta: null,
+            movement: "blocked",
+          },
+          {
+            item_id: "d",
+            title: "新商品",
+            before_rank: null,
+            after_rank: 3,
+            rank_delta: null,
+            before_score: null,
+            after_score: 0.4,
+            score_delta: null,
+            movement: "new",
+          },
+        ],
+        rules: [
+          {
+            rule_id: "rul-1",
+            type_label: "查询改写",
+            summary: "包含 耳机",
+            ruleset_label: "main · rp-main-v1",
+          },
+        ],
+        warnings: [{ code: "pin_missing", label: "置顶商品不存在" }],
+        blockedItemIds: ["c"],
+      },
+    });
+    expect(wrapper.classes()).toContain("diff-panel");
+    expect(wrapper.text()).toContain("SERP diff");
+    expect(wrapper.text()).toContain("降噪耳机");
+    expect(wrapper.text()).toContain("↑ +1");
+    expect(wrapper.text()).toContain("↓ -1");
+    expect(wrapper.text()).toContain("新增");
+    expect(wrapper.text()).toContain("屏蔽");
+    expect(wrapper.text()).toContain("Δ +0.4");
+    expect(wrapper.find('[data-test="serp-rule-rul-1"]').text()).toContain("查询改写");
+    expect(wrapper.find('[data-test="serp-rule-rul-1"]').text()).toContain("rp-main-v1");
+    expect(wrapper.find('[data-test="serp-diff-warnings"]').text()).toContain("置顶商品不存在");
   });
 
   it("renders AiInsightCard summary, patterns and actions with source badge", () => {

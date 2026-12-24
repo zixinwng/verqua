@@ -91,7 +91,10 @@ export class RulesService {
       ),
       bus.on(
         "eval.gate.completed",
-        (event) => handleEvalGateCompleted(this.runtime, event).catch(() => undefined),
+        (event) =>
+          handleEvalGateCompleted(this.runtime, event)
+            .then(() => undefined)
+            .catch(() => undefined),
         "rules",
       ),
       bus.on(
@@ -167,8 +170,14 @@ export class RulesService {
     return requestGate(this.runtime, tenantId, version, actorId, options);
   }
 
-  approveRelease(tenantId: string, version: string, approverId: string, comment?: string) {
-    return approveRelease(this.runtime, tenantId, version, approverId, comment);
+  approveRelease(
+    tenantId: string,
+    version: string,
+    approverId: string,
+    comment?: string,
+    options: Parameters<typeof approveRelease>[5] = {},
+  ) {
+    return approveRelease(this.runtime, tenantId, version, approverId, comment, options);
   }
 
   rejectRelease(tenantId: string, version: string, approverId: string, comment?: string) {

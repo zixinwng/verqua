@@ -107,6 +107,16 @@ export interface ConnectorRow {
   updated_at: string;
 }
 
+export const APPROVAL_POLICY_MODES = [
+  "dual_review",
+  "self_review",
+  "gate_auto_admit",
+] as const;
+export type ApprovalPolicyMode = (typeof APPROVAL_POLICY_MODES)[number];
+export interface ProjectApprovalPolicy {
+  mode: ApprovalPolicyMode;
+}
+
 export interface ProjectRow {
   id: string;
   tenant_id: string;
@@ -116,6 +126,7 @@ export interface ProjectRow {
   primary_connector_id: string | null;
   staging_connector_id: string | null;
   field_mapping_json: string;
+  approval_policy_json: string;
   status: ProjectStatus;
   is_default: number | boolean;
   created_at: string;
@@ -131,6 +142,7 @@ export interface Project {
   primary_connector_id: string | null;
   staging_connector_id: string | null;
   field_mapping: Record<string, unknown>;
+  approval_policy: ProjectApprovalPolicy;
   status: ProjectStatus;
   is_default: boolean;
   created_at: string;

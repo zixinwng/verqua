@@ -75,7 +75,10 @@ import type {
   RuleRelease,
   RuleSet,
   RuleSuggestion,
+  SandboxBatchPreviewResult,
   SandboxPreviewResult,
+  SandboxReleaseBody,
+  SandboxReleaseResult,
   Tenant,
   UserRole,
   EvalGoldLabel,
@@ -1483,6 +1486,32 @@ export const rulesApi = {
     top_k?: number;
   }) {
     return apiRequest<SandboxPreviewResult>("/api/rules/sandbox/preview", {
+      method: "POST",
+      body,
+    });
+  },
+  batchPreviewSandbox(body: {
+    project_id?: string;
+    env?: "primary" | "staging";
+    connector_id?: string;
+    top_k?: number;
+    limit?: number;
+    pipeline_profile_id?: string;
+    pipeline_mode?: "draft" | "active";
+    pipeline_version?: string;
+    ruleset_id?: string;
+    ruleset_ids?: string[];
+    rules?: RuleInputBody[];
+    cluster_id?: string;
+    query_set_id?: string;
+  }) {
+    return apiRequest<SandboxBatchPreviewResult>("/api/rules/sandbox/batch-preview", {
+      method: "POST",
+      body,
+    });
+  },
+  sandboxRelease(body: SandboxReleaseBody) {
+    return apiRequest<SandboxReleaseResult>("/api/rules/sandbox/release", {
       method: "POST",
       body,
     });

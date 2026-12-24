@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS "projects" (
   "primary_connector_id" text REFERENCES "connectors"("id"),
   "staging_connector_id" text REFERENCES "connectors"("id"),
   "field_mapping_json" text NOT NULL DEFAULT '{}',
+  "approval_policy_json" text NOT NULL DEFAULT '{}',
   "status" text NOT NULL DEFAULT 'active',
   "is_default" boolean NOT NULL DEFAULT false,
   "created_at" text NOT NULL,
