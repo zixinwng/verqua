@@ -1,3 +1,11 @@
+import uxOverviewEn from "./ux/overview.en-US";
+import uxWorkbenchEn from "./ux/workbench.en-US";
+import uxAutopilotEn from "./ux/autopilot.en-US";
+import uxEvalEn from "./ux/eval.en-US";
+import uxCasesEn from "./ux/cases.en-US";
+import uxRulesEn from "./ux/rules.en-US";
+import uxExperimentsEn from "./ux/experiments.en-US";
+
 export default {
   common: {
     appName: "Verqua",
@@ -4748,5 +4756,14 @@ export default {
       verificationWindow: "Verification window",
       snapshotBadge: "Imported snapshot",
     },
+  },
+  ux: {
+    overview: uxOverviewEn,
+    workbench: uxWorkbenchEn,
+    autopilot: uxAutopilotEn,
+    eval: uxEvalEn,
+    cases: uxCasesEn,
+    rules: uxRulesEn,
+    experiments: uxExperimentsEn,
   },
 } as const;
