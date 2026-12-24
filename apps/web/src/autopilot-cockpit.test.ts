@@ -645,7 +645,7 @@ describe("Autopilot cockpit", () => {
     expect(dismissBodies).toEqual([{ reason: "与当前阶段目标无关" }]);
   });
 
-  it("submits gate-passed approval, opens experiment prefill when eligible, and shows preview diff in drawer", async () => {
+  it("submits gate-passed approval, opens experiment prefill when eligible, and shows preview diff in wide centered dialog", async () => {
     const runs = [
       runFixture({
         run_id: "run-gate-blocked",
@@ -690,11 +690,19 @@ describe("Autopilot cockpit", () => {
 
     await click(wrapper, "autopilot-decision-detail-run-gate-blocked");
     await flushPromises();
+    const detailBody = rootWrapper(wrapper, "autopilot-detail-body");
+    const detailDialog = detailBody.element.closest(".el-dialog");
+    expect(detailDialog).not.toBeNull();
+    expect(detailBody.element.closest(".el-drawer")).toBeNull();
+    expect(detailBody.findAll(".autopilot-detail__section.sl-card").length).toBe(0);
+    expect(resolveElement(wrapper, "autopilot-detail-dialog")).not.toBeNull();
     const preview = rootWrapper(wrapper, "autopilot-preview");
     expect(preview.find(".serp-diff-panel").exists()).toBe(true);
+    expect(preview.find(".serp-diff-panel.autopilot-detail__serp").exists()).toBe(true);
     expect(preview.text()).toContain("历史商品");
     expect(preview.text()).toContain("↑1");
     const rawDebug = rootWrapper(wrapper, "autopilot-detail-raw-debug");
+    expect(rawDebug.classes()).toContain("sl-advanced-json");
     expect(rawDebug.element.tagName).toBe("DETAILS");
     expect(rawDebug.attributes("open")).toBeUndefined();
 

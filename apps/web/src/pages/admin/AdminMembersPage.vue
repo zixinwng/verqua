@@ -2,7 +2,6 @@
 import {
   ElButton,
   ElDialog,
-  ElDrawer,
   ElMessage,
   ElMessageBox,
   ElTable,
@@ -44,17 +43,28 @@ const form = reactive({
   password: "",
 });
 
-const drawerVisible = ref(false);
+const projectDialogVisible = ref(false);
 const activeMember = ref<TenantMember | null>(null);
-const drawerProjectId = ref("");
-const drawerRole = ref<ProjectRole>("editor");
+const projectId = ref("");
+const projectRole = ref<ProjectRole>("editor");
 const assigning = ref(false);
 const projectMembers = ref<ProjectMember[]>([]);
 
 const canManageOwners = computed(() => auth.role === "owner");
-const activeDrawerProject = computed(
-  () => projects.value.find((project) => project.id === drawerProjectId.value) ?? null,
+const activeMemberLabel = computed(() => activeMember.value?.name || activeMember.value?.email || "");
+const projectDialogTitle = computed(() =>
+  activeMemberLabel.value
+    ? `${t("uxStandards.admin.memberProjectTitle")} · ${activeMemberLabel.value}`
+    : t("uxStandards.admin.memberProjectTitle"),
 );
+const activeProject = computed(
+  () => projects.value.find((project) => project.id === projectId.value) ?? null,
+);
+const visibleProjectMembers = computed(() => {
+  const userId = activeMember.value?.user_id;
+  if (!userId) return [];
+  return projectMembers.value.filter((member) => member.user_id === userId);
+});
 
 function roleLabel(role: string): string {
   const key = `adminMembers.roles.${role}`;
@@ -152,12 +162,12 @@ async function removeMember(member: TenantMember) {
 }
 
 async function loadProjectMembers() {
-  if (!drawerProjectId.value) {
+  if (!projectId.value) {
     projectMembers.value = [];
     return;
   }
   try {
-    projectMembers.value = await platformApi.listProjectMembers(drawerProjectId.value);
+    projectMembers.value = await platformApi.listProjectMembers(projectId.value);
   } catch {
     projectMembers.value = [];
   }
@@ -165,22 +175,21 @@ async function loadProjectMembers() {
 
 async function openProjects(member: TenantMember) {
   activeMember.value = member;
-  drawerVisible.value = true;
-  drawerRole.value = "editor";
-  if (!drawerProjectId.value) {
-    drawerProjectId.value = projects.value[0]?.id ?? "";
-  }
+  projectDialogVisible.value = true;
+  projectRole.value = "editor";
+  projectId.value = projects.value[0]?.id ?? "";
+  projectMembers.value = [];
   await loadProjectMembers();
 }
 
 async function assignRole() {
   const member = activeMember.value;
-  if (!member || !drawerProjectId.value) return;
+  if (!member || !projectId.value) return;
   assigning.value = true;
   try {
-    await platformApi.upsertProjectMember(drawerProjectId.value, {
+    await platformApi.upsertProjectMember(projectId.value, {
       user_id: member.user_id,
-      role: drawerRole.value,
+      role: projectRole.value,
     });
     ElMessage.success(t("adminMembers.assignSucceeded"));
     await loadProjectMembers();
@@ -192,10 +201,10 @@ async function assignRole() {
 }
 
 async function removeProjectMember(member: ProjectMember) {
-  if (!drawerProjectId.value) return;
-  const projectLabel = activeDrawerProject.value
-    ? `${activeDrawerProject.value.name} (${activeDrawerProject.value.slug})`
-    : drawerProjectId.value;
+  if (!projectId.value) return;
+  const projectLabel = activeProject.value
+    ? `${activeProject.value.name} (${activeProject.value.slug})`
+    : projectId.value;
   try {
     await ElMessageBox.confirm(
       t("adminMembers.removeProjectMemberConfirmMessage", {
@@ -214,7 +223,7 @@ async function removeProjectMember(member: ProjectMember) {
     return;
   }
   try {
-    await platformApi.removeProjectMember(drawerProjectId.value, member.user_id);
+    await platformApi.removeProjectMember(projectId.value, member.user_id);
     ElMessage.success(t("adminMembers.removeProjectMemberSucceeded"));
     await loadProjectMembers();
   } catch {
@@ -333,17 +342,15 @@ onMounted(loadAll);
       </div>
     </ElDialog>
 
-    <ElDrawer
-      v-model="drawerVisible"
-      :title="`${t('adminMembers.projectDrawerTitle')} · ${activeMember?.name ?? ''}`"
-      size="480px"
-      data-test="member-project-drawer"
-    >
-      <div class="sl-stack">
+    <ElDialog v-model="projectDialogVisible" :title="projectDialogTitle" width="560px">
+      <div class="sl-stack" data-test="member-project-dialog">
+        <p class="sl-field__hint">
+          {{ t("uxStandards.admin.memberProjectHint", { name: activeMemberLabel }) }}
+        </p>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.projectLabel") }}</span>
           <select
-            v-model="drawerProjectId"
+            v-model="projectId"
             class="sl-select"
             data-test="project-member-project"
             @change="loadProjectMembers"
@@ -355,7 +362,7 @@ onMounted(loadAll);
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.projectRoleLabel") }}</span>
-          <select v-model="drawerRole" class="sl-select" data-test="project-member-role">
+          <select v-model="projectRole" class="sl-select" data-test="project-member-role">
             <option v-for="role in PROJECT_ROLES" :key="role" :value="role">
               {{ roleLabel(role) }}
             </option>
@@ -373,12 +380,12 @@ onMounted(loadAll);
         </div>
 
         <div class="sl-stack" data-test="project-member-list">
-          <h3 class="sl-card__title">{{ t("adminMembers.projectMembersTitle") }}</h3>
-          <span v-if="projectMembers.length === 0" class="sl-field__hint">
-            {{ t("adminMembers.noProjectMembers") }}
+          <h3 class="sl-form-section__title">{{ t("adminMembers.projectMembersTitle") }}</h3>
+          <span v-if="visibleProjectMembers.length === 0" class="sl-field__hint">
+            {{ t("uxStandards.admin.memberProjectEmpty") }}
           </span>
           <div
-            v-for="member in projectMembers"
+            v-for="member in visibleProjectMembers"
             :key="member.id"
             class="sl-inline"
             style="justify-content: space-between"
@@ -397,6 +404,6 @@ onMounted(loadAll);
           </div>
         </div>
       </div>
-    </ElDrawer>
+    </ElDialog>
   </div>
 </template>

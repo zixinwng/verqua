@@ -361,7 +361,7 @@ keeping their domain boundaries explicit.
   `ElDialog` actions, visual SERP diff, triage guard warning for model/engineering
   tracks, brief sync status/cluster link, temporary-rule badge, secondary legacy
   AI suggestions table, collapsed history with six-stage pipeline tracker and
-  detail drawer (readable cards + raw JSON collapsed), and reuses
+  wide centered run detail dialog (readable sections + raw JSON collapsed), and reuses
   `LlmFallbackBanner`. `ExperimentsNewPage.vue` applies `ruleset_version` to the
   treatment variant, loads `query_set_id` via Platform API with raw data
   collapsed, resolves `cluster_id` via Cases, preserves pipeline profile/version
@@ -614,6 +614,27 @@ cache that could leak across tenants.
   search-domain components (`MetricTile`, `CoverageBar`, `CascadeFunnel`, `DiffPanel`,
   `AiInsightCard`, plus baseline buttons/inputs/tables/status components). Pure UI
   props/slots/emits with no business store or API coupling.
+- **Global UX standards foundation**: `ui-kit` exports `TimeRangeFilter` +
+  `TimeWindowBadge` (`windowLabel` on `MetricTile`), semantic-width/sticky
+  `DataTable` (`semantic` presets, `DATA_TABLE_COLUMN_WIDTHS`, ellipsis tooltip and
+  >=8-column auto horizontal scroll/pinned first+last), `FormSection`,
+  `AdvancedJsonDisclosure` (default-collapsed native details) and
+  `PercentRangeControl` (integrated dual-handle percent/bucket control). Shared
+  utilities `utils/timeWindow.ts` and `composables/useTimeWindow.ts` provide UTC
+  inclusive day windows/previous-window math and localized labels (7/14/30/90/180
+  presets; pages only enable presets supported by their API). Container policy:
+  centered `ElDialog` for create/edit/confirm/wizard tasks, independent pages for
+  heavy detail workspaces, and `ElDrawer` allowlisted to the read-only
+  `AdminAuditPage.vue` (source guard in `global-ux-standards.test.ts`). `.sl-card
+  .sl-card` and `.sl-surface-muted .sl-card` are flattened to borderless muted
+  surfaces; `.sl-form-section` provides semantic grouping. Foundation adopters:
+  Overview health `/api/overview` `days` selector; Cases overview and cluster
+  verification window selectors; `/experiments/layers` independent layer page with
+  centered create dialog; `/eval/gates/:id` independent gate detail page; centered
+  dialogs for Eval judgment drilldown, Autopilot run detail (wide, full-width
+  `SerpDiffPanel`), and member project-role assignment; sectioned create-gate,
+  rule-editor, project-dialog and new-experiment forms with integrated range/raw
+  JSON disclosures. Spec: `web-console/global-ux-standards`.
 - **Layer 2 — Element Plus**: `element-plus` with `@element-plus/icons-vue` for
   rich form/feedback primitives. `main.ts` registers Element Plus and imports
   `element-plus/dist/index.css`, `element-plus/theme-chalk/dark/css-vars.css`
@@ -646,7 +667,7 @@ cache that could leak across tenants.
   `src/api/client.ts` exposes the full Platform / Eval / Cases / Rules /
   Experiments endpoint surface.
 - **Admin full CRUD (Wave 6B)**: `pages/admin/*.vue` provides Element Plus
-  tables/dialogs/drawers for connectors, LLM providers, API tokens (one-time
+  tables/centered dialogs plus the allowlisted read-only audit drawer for connectors, LLM providers, API tokens (one-time
   plaintext token dialog), outbound webhooks, filtered/paginated audit logs,
   tenant settings/module switches and the production change approval queue
   (`/admin/approvals`, owner/admin only; pending/resolved filters, diff/payload
@@ -701,7 +722,7 @@ cache that could leak across tenants.
   `/experiments/new?query_set_id=<id>` (no JSON in URL; Experiments new page
   resolves `query_set_id` via platform API); metrics comparison against a
   baseline round (auto-selecting linked comparison baseline) with JSON/CSV
-  export, SERP side-by-side diff modal and judgment drilldown drawer with manual
+  export, SERP side-by-side diff modal and centered judgment drilldown dialog with manual
   judgment submission. The eval HTTP read model exposes judgments and comparison
   metadata inside `GET /rounds/:id` and via `GET /rounds/:id/judgments`.
   Judge prompt config (`scoring_guidelines`, `llm_prompt`, derived `prompt_version`)
@@ -714,7 +735,8 @@ cache that could leak across tenants.
   prompt metadata remain gate-compatible but cannot be locked. `/eval/gates`
   lists real verdicts/status/source_ref/metrics, creates gate runs (`POST
   /projects/:id/gates`, persisting optional `source_ref.query_set_id`) and polls
-  gate detail drawers (`GET /gates/:gate_run_id`); pass verdicts show release
+  gate detail page `/eval/gates/:id` (`GET /gates/:gate_run_id`, independent page with
+  polling cleanup); pass verdicts show release
   approval (`/rules/releases?tab=rulesets&version=...`) and prefilled experiment
   actions, fail verdicts make regressed queries open a baseline/candidate SERP
   diff dialog (or explicit unavailable state), push selected/all regressed
@@ -798,7 +820,8 @@ cache that could leak across tenants.
     via `GET /rules/eligible-options` (plus system preset `default`).
   - `/overview/autopilot` starts runs (`ruleset_id`, `source_cluster_id` or
     `query`, `request_gate`), shows run/suggestion bindings (`run_id`,
-    `suggestion_id`), a step timeline detail drawer, resume/cancel actions
+    `suggestion_id`), a wide centered run detail dialog with timeline/SERP diff/raw
+  debug disclosure, resume/cancel actions
     and auto-polling while runs are active. Backend: `rules` accepts `filter`
     as `block`, and Autopilot propagates `source_cluster_id` into
     `rules.ruleset.published` / `rules.ruleset.rolled_back` payloads so
@@ -806,11 +829,15 @@ cache that could leak across tenants.
     supports the four attention queues.
 
 - **Experiments AI closed-loop UI (Wave 6E)**:
-  - `/experiments/list` adds an experiment-layer drawer (`GET /layers`,
-    `POST /layers` with `name`/`description`/`salt`), layer filter select and
-    an experiments table with status badge, layer name, traffic range
-    (`range_start`-`range_end`), decision badge, draft-only start action
-    (`POST /experiments/:id/start`) and links to `/experiments/:id`.
+  - `/experiments/layers` is the independent experiment-layer management page
+    (centered create dialog calling `GET /layers`/`POST /layers` with
+    `name`/`description`/`salt`, salt and per-layer occupancy summary); `/experiments/list`
+    keeps layer filter select and adds an experiments table with semantic widths,
+    status badge, layer name, traffic range (`range_start`-`range_end`), decision
+    badge, draft-only start action (`POST /experiments/:id/start`) and links to
+    `/experiments/:id`. `/experiments/new` groups fields into semantic `FormSection`s,
+    uses one `PercentRangeControl` and default-collapsed `AdvancedJsonDisclosure`s
+    for raw bucket/query/variant JSON.
   - `/experiments/new` accepts `ruleset_version`, `query_set` and
     `cluster_id` route query params. The AI planner takes a goal, optional
     `ruleset_version` and `primary_metric_id`, calls `POST /ai/plan`, renders

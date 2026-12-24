@@ -84,7 +84,32 @@ describe("admin RBAC pages", () => {
         };
       }
       if (url === "/api/platform/projects/proj_demo_main/members") {
-        return { body: { items: [] } };
+        return {
+          body: {
+            items: [
+              {
+                id: "pmem_existing",
+                project_id: "proj_demo_main",
+                user_id: "usr_other",
+                email: "other@example.com",
+                name: "Other",
+                role: "editor",
+                created_at: "2026-12-16T00:00:00.000Z",
+                updated_at: "2026-12-16T00:00:00.000Z",
+              },
+              {
+                id: "pmem_owner",
+                project_id: "proj_demo_main",
+                user_id: "usr_owner",
+                email: "owner@example.com",
+                name: "Owner",
+                role: "project_admin",
+                created_at: "2026-12-16T00:00:00.000Z",
+                updated_at: "2026-12-16T00:00:00.000Z",
+              },
+            ],
+          },
+        };
       }
       return defaultMockHandler(url);
     });
@@ -117,6 +142,22 @@ describe("admin RBAC pages", () => {
 
     await wrapper.find('[data-test="member-projects-usr_other"]').trigger("click");
     await flushPromises();
+    expect(wrapper.find('[data-test="member-project-drawer"]').exists()).toBe(false);
+    const projectDialog = wrapper.find('[data-test="member-project-dialog"]');
+    expect(projectDialog.exists()).toBe(true);
+    const dialogElement = projectDialog.element.closest(".el-dialog") as HTMLElement | null;
+    expect(dialogElement?.querySelector(".el-dialog__title")?.textContent ?? "").toContain(
+      "项目角色分配",
+    );
+    expect(dialogElement?.querySelector(".el-dialog__title")?.textContent ?? "").toContain(
+      "Other",
+    );
+    expect(projectDialog.text()).toContain("Other");
+    const memberList = wrapper.find('[data-test="project-member-list"]');
+    expect(memberList.text()).toContain("other@example.com");
+    expect(memberList.text()).not.toContain("owner@example.com");
+    expect(memberList.find('[data-test="project-member-remove-usr_other"]').exists()).toBe(true);
+    expect(memberList.find('[data-test="project-member-remove-usr_owner"]').exists()).toBe(false);
     await field(wrapper, "project-member-project").setValue("proj_demo_main");
     await field(wrapper, "project-member-role").setValue("annotator");
     const assign = wrapper.find('[data-test="project-member-assign"]');

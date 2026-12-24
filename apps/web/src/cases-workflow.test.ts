@@ -543,9 +543,28 @@ describe("cases smart add, structured evidence detail and eval import", () => {
       "/cases/clusters/clu_big",
     );
 
-    await wrapper.find('[data-test="overview-window"]').setValue(30);
+    const overviewFilter = wrapper.find('[data-test="overview-window"]');
+    expect(overviewFilter.exists()).toBe(true);
+    expect(overviewFilter.find('[data-test="time-range-option-7"]').exists()).toBe(true);
+    expect(overviewFilter.find('[data-test="time-range-option-14"]').exists()).toBe(true);
+    expect(overviewFilter.find('[data-test="time-range-option-30"]').exists()).toBe(true);
+    expect(overviewFilter.find('[data-test="time-range-option-90"]').exists()).toBe(true);
+    expect(overviewFilter.find('[data-test="time-range-option-180"]').exists()).toBe(false);
+    expect(overviewFilter.find('[data-test="time-range-window"]').text()).toContain("近 7 天");
+    expect(requests.some((url) => url.includes("days=7"))).toBe(true);
+    expect(
+      wrapper.find('[data-test="overview-kpi-pv"] [data-test="metric-window"]').text(),
+    ).toContain("近 7 天");
+
+    await overviewFilter.find('[data-test="time-range-option-30"]').trigger("click");
     await flushPromises();
     expect(requests.some((url) => url.includes("days=30"))).toBe(true);
+    expect(
+      wrapper.find('[data-test="overview-window"] [data-test="time-range-window"]').text(),
+    ).toContain("近 30 天");
+    expect(
+      wrapper.find('[data-test="overview-kpi-pv"] [data-test="metric-window"]').text(),
+    ).toContain("近 30 天");
   });
 
   it("shows empty overview with discovery and import actions", async () => {

@@ -190,6 +190,30 @@ describe("Experiments new page UX", () => {
     const wrapper = await mountAt(ctx, "/experiments/new");
     await flushPromises();
 
+    for (const section of [
+      "experiment-section-basic",
+      "experiment-section-traffic",
+      "experiment-section-variants",
+      "experiment-section-guardrails",
+    ]) {
+      expect(wrapper.find(`[data-test="${section}"]`).exists()).toBe(true);
+    }
+    expect(wrapper.findAll(".sl-card .sl-card")).toHaveLength(0);
+    const variantRow = wrapper.find('[data-test="experiment-variant-row-0"]');
+    expect(variantRow.classes()).toContain("sl-surface-muted");
+    expect(variantRow.find(".sl-card").exists()).toBe(false);
+    expect(wrapper.find('[data-test="experiment-variant-pipeline-0"]').classes()).not.toContain(
+      "sl-card",
+    );
+
+    const rangeControl = wrapper.find('[data-test="experiment-range-percentage"]');
+    expect(rangeControl.classes()).toContain("percent-range-control");
+    expect(rangeControl.find('[data-test="experiment-range-start-pct"]').exists()).toBe(true);
+    expect(rangeControl.find('[data-test="experiment-range-end-pct"]').exists()).toBe(true);
+    expect(rangeControl.find('[data-test="experiment-range-start-slider"]').exists()).toBe(true);
+    expect(rangeControl.find('[data-test="experiment-range-end-slider"]').exists()).toBe(true);
+    expect(rangeControl.find('[data-test="experiment-range-conversion"]').exists()).toBe(true);
+
     expect(inputValue(wrapper, "experiment-range-start-pct")).toBe("0");
     expect(inputValue(wrapper, "experiment-range-end-pct")).toBe("100");
     expect(inputValue(wrapper, "experiment-range-start-slider")).toBe("0");
@@ -199,6 +223,22 @@ describe("Experiments new page UX", () => {
     expect(advanced.exists()).toBe(true);
     expect(advanced.element.tagName).toBe("DETAILS");
     expect(advanced.attributes("open")).toBeUndefined();
+
+    const querySetAdvanced = wrapper.find('[data-test="experiment-query-set-advanced"]');
+    expect(querySetAdvanced.element.tagName).toBe("DETAILS");
+    expect(querySetAdvanced.classes()).toContain("sl-advanced-json");
+    expect(querySetAdvanced.attributes("open")).toBeUndefined();
+    expect(querySetAdvanced.find('[data-test="experiment-query-set"]').exists()).toBe(true);
+
+    const variantAdvanced = wrapper.find('[data-test="experiment-variant-advanced-0"]');
+    expect(variantAdvanced.element.tagName).toBe("DETAILS");
+    expect(variantAdvanced.classes()).toContain("sl-advanced-json");
+    expect(variantAdvanced.attributes("open")).toBeUndefined();
+    expect(
+      variantAdvanced
+        .find('[data-test="experiment-variant-algorithm-params-0"]')
+        .exists(),
+    ).toBe(true);
 
     await setField(wrapper, "experiment-range-end-pct", "25");
     expect(inputValue(wrapper, "experiment-range-end")).toBe("2500");

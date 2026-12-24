@@ -699,6 +699,12 @@ describe("eval streamlined workflow UI", () => {
     expect(wrapper3.find('[data-test="eval-settings-calibration-context"]').text()).toContain("cal-pass");
     expect(wrapper3.find('[data-test="eval-settings-prompt-section"]').classes()).toContain("is-highlight");
     expect(wrapper3.find('[data-test="eval-settings-lock-status"]').exists()).toBe(true);
+    expect(wrapper3.find('[data-test="eval-settings-lock-status"]').classes()).toContain(
+      "sl-surface-muted",
+    );
+    expect(wrapper3.find('[data-test="eval-settings-lock-status"]').classes()).not.toContain(
+      "sl-card",
+    );
     await setBodyField("eval-settings-guidelines", "新的评分规范");
     await setBodyField("eval-settings-llm-prompt", "新的 Prompt");
     await wrapper3.find('[data-test="eval-settings-submit"]').trigger("click");
@@ -834,6 +840,8 @@ describe("eval streamlined workflow UI", () => {
 
     await wrapper.find('[data-test="gate-detail-gate-pass"]').trigger("click");
     await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/eval/gates/gate-pass");
+    expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="gate-pass-actions"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="gate-to-approval-link"]').attributes("href")).toBe(
       "/rules/releases?tab=rulesets&version=rp-main-v2",
@@ -844,8 +852,15 @@ describe("eval streamlined workflow UI", () => {
     expect(expHref).toContain("query_set_id=qs_ctx");
     expect(expHref).toContain("cluster_id=clu_9");
 
+    await wrapper.find('[data-test="gate-detail-back"]').trigger("click");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/eval/gates");
+    expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(false);
+
     await wrapper.find('[data-test="gate-detail-gate-fail"]').trigger("click");
     await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/eval/gates/gate-fail");
+    expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="gate-pass-actions"]').exists()).toBe(false);
     const sandboxHref = wrapper.find('[data-test="gate-sandbox-link-q1"]').attributes("href") ?? "";
     expect(sandboxHref).toContain("/rules/sandbox");
@@ -863,6 +878,102 @@ describe("eval streamlined workflow UI", () => {
     expect(wrapper.find('[data-test="gate-push-cluster-clu_gate_1"]').attributes("href")).toBe(
       "/cases/clusters/clu_gate_1",
     );
+  });
+
+  it("loads gate detail directly, shows error/not-found states and stops polling on completion and unmount", async () => {
+    let getGateCalls = 0;
+    let gateStatus = "running";
+    const runningGate = {
+      id: "gate-run",
+      gate_run_id: "gate-run",
+      tenant_id: "tenant-1",
+      project_id: "proj-1",
+      idempotency_key: "gate-run",
+      request_fingerprint: "fp-run",
+      mode: "fast_llm",
+      status: "running",
+      verdict: null,
+      source_ref: {
+        system: "rulepilot",
+        ruleset_id: "rs_main",
+        ruleset_version: "rp-main-v2",
+      },
+      baseline_round_id: null,
+      candidate_round_id: null,
+      thresholds: {},
+      metrics: null,
+      failed_checks: [],
+      regressed_queries: [],
+      callback_url: null,
+      error_code: null,
+      created_at: "2026-12-15T10:00:00.000Z",
+      updated_at: "2026-12-15T10:01:00.000Z",
+      completed_at: null,
+    };
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectItem] } };
+      if (url === "/api/eval/gates/gate-run") {
+        getGateCalls += 1;
+        return { body: { ...runningGate, status: gateStatus } };
+      }
+      if (url === "/api/eval/gates/gate-missing") {
+        return { status: 404, body: { error: "not_found" } };
+      }
+      if (url === "/api/eval/gates/gate-error") {
+        return { status: 500, body: { error: "boom" } };
+      }
+      return defaultMockHandler(url);
+    });
+
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const ctx = createTestApp();
+      const wrapper = await mountAt(ctx, "/eval/gates/gate-run");
+      await flushPromises();
+      expect(ctx.router.currentRoute.value.path).toBe("/eval/gates/gate-run");
+      expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="gate-polling-hint"]').exists()).toBe(true);
+      expect(getGateCalls).toBe(1);
+      vi.advanceTimersByTime(3000);
+      await flushPromises();
+      expect(getGateCalls).toBe(2);
+      gateStatus = "completed";
+      vi.advanceTimersByTime(3000);
+      await flushPromises();
+      expect(getGateCalls).toBe(3);
+      expect(wrapper.find('[data-test="gate-polling-hint"]').exists()).toBe(false);
+      vi.advanceTimersByTime(9000);
+      await flushPromises();
+      expect(getGateCalls).toBe(3);
+      wrapper.unmount();
+
+      getGateCalls = 0;
+      gateStatus = "running";
+      const secondCtx = createTestApp();
+      const runningWrapper = await mountAt(secondCtx, "/eval/gates/gate-run");
+      await flushPromises();
+      expect(getGateCalls).toBe(1);
+      vi.advanceTimersByTime(3000);
+      await flushPromises();
+      expect(getGateCalls).toBe(2);
+      runningWrapper.unmount();
+      vi.advanceTimersByTime(9000);
+      await flushPromises();
+      expect(getGateCalls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const missingCtx = createTestApp();
+    const missingWrapper = await mountAt(missingCtx, "/eval/gates/gate-missing");
+    expect(missingWrapper.find('[data-test="gate-detail-not-found"]').exists()).toBe(true);
+    expect(missingWrapper.text()).toContain("未找到该门禁运行");
+    missingWrapper.unmount();
+
+    const errorCtx = createTestApp();
+    const errorWrapper = await mountAt(errorCtx, "/eval/gates/gate-error");
+    expect(errorWrapper.find('[data-test="gate-detail-error"]').exists()).toBe(true);
+    expect(errorWrapper.text()).toContain("加载门禁详情失败");
   });
 
   it("groups the Eval sidebar, shows live workbench badge and preserves workbench routes", async () => {

@@ -21,10 +21,13 @@ import {
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
+import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AppInput from "../../ui-kit/AppInput.vue";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
+import FormSection from "../../ui-kit/FormSection.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import PercentRangeControl from "../../ui-kit/PercentRangeControl.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { prettyJson } from "../../utils/format";
 import { joinWithSeparator } from "../../utils/separator";
@@ -207,18 +210,27 @@ function bucketToPercentage(value: string | number): string {
 }
 
 const rangeStartPct = computed({
-  get: () => bucketToPercentage(rangeStart.value),
-  set: (value: string) => {
+  get: () => Number(bucketToPercentage(rangeStart.value)),
+  set: (value: number) => {
     rangeStart.value = String(percentageToBucket(value));
   },
 });
 
 const rangeEndPct = computed({
-  get: () => bucketToPercentage(rangeEnd.value),
-  set: (value: string) => {
+  get: () => Number(bucketToPercentage(rangeEnd.value)),
+  set: (value: number) => {
     rangeEnd.value = String(percentageToBucket(value));
   },
 });
+
+const rangeConversionSummary = computed(() =>
+  t("experiments.new.rangeConversionHint", {
+    startPct: rangeStartPct.value,
+    endPct: rangeEndPct.value,
+    start: rangeStart.value,
+    end: rangeEnd.value,
+  }),
+);
 
 const guardrailZeroResultMax = ref("");
 const guardrailP95LatencyMaxMs = ref("");
@@ -969,22 +981,20 @@ onMounted(async () => {
       <div v-if="queryTags.length > 0" class="sl-toolbar">
         <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
       </div>
-      <details
+      <AdvancedJsonDisclosure
         v-if="querySetText.trim()"
-        class="sl-card sl-stack experiment-range-advanced"
-        data-test="experiment-query-set-raw"
+        test-id="experiment-query-set-raw"
+        :title="t('experiments.new.querySetRawData')"
       >
-        <summary class="sl-field__label">{{ t("experiments.new.querySetRawData") }}</summary>
         <pre class="sl-textarea">{{ querySetText }}</pre>
-      </details>
-      <details
+      </AdvancedJsonDisclosure>
+      <AdvancedJsonDisclosure
         v-if="initialQuerySet"
-        class="sl-card sl-stack experiment-range-advanced"
-        data-test="experiment-query-set-preview-advanced"
+        test-id="experiment-query-set-preview-advanced"
+        :title="t('experiments.new.querySetAdvancedSummary')"
       >
-        <summary class="sl-field__label">{{ t("experiments.new.querySetAdvancedSummary") }}</summary>
         <pre class="sl-textarea">{{ prettyJson(initialQuerySet) }}</pre>
-      </details>
+      </AdvancedJsonDisclosure>
     </section>
 
     <section class="sl-card sl-stack">
@@ -1072,7 +1082,7 @@ onMounted(async () => {
 
           <div class="sl-field">
             <span class="sl-field__label">{{ t("experiments.new.planVariants") }}</span>
-            <div class="sl-inline" style="flex-wrap: wrap">
+            <div class="sl-inline experiment-wrap-row">
               <StatusBadge
                 v-for="variant in plan.variants"
                 :key="variant.key"
@@ -1091,7 +1101,7 @@ onMounted(async () => {
 
           <div class="sl-field">
             <span class="sl-field__label">{{ t("experiments.new.planAnalysis") }}</span>
-            <div class="sl-inline" style="flex-wrap: wrap">
+            <div class="sl-inline experiment-wrap-row">
               <span>{{ t("experiments.new.planAlpha") }}: {{ plan.analysis.alpha }}</span>
               <span>{{ t("experiments.new.planPower") }}: {{ plan.analysis.power }}</span>
               <span>{{ t("experiments.new.planMde") }}: {{ plan.analysis.mde_rel }}</span>
@@ -1112,263 +1122,193 @@ onMounted(async () => {
       </div>
     </section>
 
-    <section class="sl-card sl-stack">
-      <h2 class="sl-card__title">{{ t("experiments.new.createAction") }}</h2>
-      <div class="sl-form-grid">
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("experiments.new.layerLabel") }}</span>
-          <select v-model="layerId" class="sl-select" data-test="experiment-layer">
-            <option value="">{{ t("experiments.new.layerPlaceholder") }}</option>
-            <option v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id">
-              {{ layer.name }}
-            </option>
-          </select>
-          <span v-if="layersState.loaded.value && layersState.data.value.length === 0" class="sl-field__hint">
-            {{ t("experiments.new.layerEmptyHint") }}
-          </span>
-        </label>
-        <AppInput
-          v-model="name"
-          :label="t('experiments.new.nameLabel')"
-          :placeholder="t('experiments.new.namePlaceholder')"
-          test-id="experiment-name"
-        />
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("experiments.new.descriptionLabel") }}</span>
-          <textarea
-            v-model="description"
-            class="sl-textarea"
-            :placeholder="t('experiments.new.descriptionPlaceholder')"
-            data-test="experiment-description"
-          />
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("experiments.new.assignmentUnitLabel") }}</span>
-          <select v-model="assignmentUnit" class="sl-select" data-test="experiment-assignment-unit">
-            <option v-for="unit in ASSIGNMENT_UNITS" :key="unit" :value="unit">
-              {{ unitLabel(unit) }} ({{ unit }})
-            </option>
-          </select>
-        </label>
-        <AppInput
-          v-model="guardrailZeroResultMax"
-          :label="t('experiments.new.guardrailZeroResultMaxLabel')"
-          :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
-          test-id="experiment-guardrail-zero-result-max"
-        />
-        <AppInput
-          v-model="guardrailP95LatencyMaxMs"
-          type="number"
-          :label="t('experiments.new.guardrailP95LatencyMaxLabel')"
-          :placeholder="t('experiments.new.guardrailP95LatencyMaxPlaceholder')"
-          test-id="experiment-guardrail-p95-latency-max"
-        />
-        <AppInput
-          v-model="guardrailCtrDropPct"
-          type="number"
-          :label="t('experiments.new.guardrailCtrDropPctLabel')"
-          :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
-          test-id="experiment-guardrail-ctr-drop-pct"
-        />
-        <AppInput
-          v-model="guardrailErrorRatePct"
-          type="number"
-          :label="t('experiments.new.guardrailErrorRatePctLabel')"
-          :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
-          test-id="experiment-guardrail-error-rate-pct"
-        />
-        <label class="sl-inline">
-          <input
-            v-model="guardrailAutoPause"
-            type="checkbox"
-            data-test="experiment-guardrail-auto-pause"
-          />
-          <span>{{ t("experiments.new.guardrailAutoPauseLabel") }}</span>
-        </label>
-      </div>
-
-      <section v-if="layerId" class="sl-card sl-stack" data-test="experiment-occupancy">
-        <div class="sl-inline" style="justify-content: space-between; align-items: center; flex-wrap: wrap">
-          <div class="sl-stack" style="gap: 4px">
-            <h3 class="sl-card__title">{{ t("experiments.new.occupancyTitle") }}</h3>
-            <span class="sl-field__hint">{{ t("experiments.new.occupancyHint") }}</span>
-          </div>
-          <AppButton
-            variant="secondary"
-            size="sm"
-            test-id="experiment-auto-allocate"
-            :disabled="!occupancy || occupancyLoading"
-            @click="autoAllocateTraffic"
-          >
-            {{ t("experiments.new.autoAllocateAction") }}
-          </AppButton>
-        </div>
-        <span v-if="occupancyLoading" class="sl-field__hint">
-          {{ t("experiments.new.occupancyLoading") }}
-        </span>
-        <span v-else-if="occupancyError" class="sl-field__hint">
-          {{ occupancyError }}
-        </span>
-        <template v-else-if="occupancy">
-          <div class="experiment-occupancy-bar" role="img" :aria-label="t('experiments.new.occupancyTitle')">
-            <span
-              v-for="(segment, index) in occupancy.segments"
-              :key="`${segment.start}-${segment.end}-${index}`"
-              class="experiment-occupancy-bar__segment"
-              :class="`experiment-occupancy-bar__segment--${segment.kind}`"
-              :style="{ width: `${(segment.end - segment.start) / 100}%` }"
-              :title="
-                joinWithSeparator([
-                  `${(segment.end - segment.start) / 100}%`,
-                  `${segment.start}-${segment.end}`,
-                  segment.experiment_name,
-                  segment.status,
-                ])
-              "
-            />
-          </div>
-          <div class="sl-inline" style="flex-wrap: wrap; gap: 12px">
-            <StatusBadge
-              v-for="experiment in occupancy.experiments"
-              :key="experiment.id"
-              :label="
-                joinWithSeparator([
-                  experiment.name,
-                  `${(experiment.range_end - experiment.range_start) / 100}%`,
-                  `${experiment.range_start}-${experiment.range_end}`,
-                  experiment.status === 'paused'
-                    ? t('experiments.list.statuses.paused')
-                    : t('experiments.list.statuses.running'),
-                ])
-              "
-              :tone="experiment.status === 'paused' ? 'warning' : 'info'"
-            />
-          </div>
-          <p
-            v-if="rangeConflict"
-            class="sl-form-error"
-            role="alert"
-            data-test="experiment-occupancy-conflict"
-          >
-            {{
-              t("experiments.new.occupancyConflict", {
-                name: rangeConflict.name,
-                range: `${rangeConflict.range_start}-${rangeConflict.range_end}`,
-              })
-            }}
-          </p>
-          <p v-if="autoAllocateError" class="sl-form-error" role="alert" data-test="experiment-auto-allocate-error">
-            {{ autoAllocateError }}
-          </p>
-        </template>
-      </section>
-
-      <div class="sl-form-grid" data-test="experiment-range-percentage">
-        <AppInput
-          v-model="rangeStartPct"
-          type="number"
-          :label="t('experiments.new.rangeStartPctLabel')"
-          test-id="experiment-range-start-pct"
-        />
-        <AppInput
-          v-model="rangeEndPct"
-          type="number"
-          :label="t('experiments.new.rangeEndPctLabel')"
-          test-id="experiment-range-end-pct"
-        />
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("experiments.new.rangeStartSliderLabel") }}</span>
-          <input
-            v-model="rangeStartPct"
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            class="experiment-range-slider"
-            data-test="experiment-range-start-slider"
-          />
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("experiments.new.rangeEndSliderLabel") }}</span>
-          <input
-            v-model="rangeEndPct"
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            class="experiment-range-slider"
-            data-test="experiment-range-end-slider"
-          />
-        </label>
-      </div>
-      <p class="sl-field__hint" data-test="experiment-range-conversion">
-        {{
-          t("experiments.new.rangeConversionHint", {
-            startPct: rangeStartPct,
-            endPct: rangeEndPct,
-            start: rangeStart,
-            end: rangeEnd,
-          })
-        }}
-      </p>
-      <details class="sl-card sl-stack experiment-range-advanced" data-test="experiment-range-advanced">
-        <summary class="sl-field__label">{{ t("experiments.new.rangeAdvancedSummary") }}</summary>
-        <span class="sl-field__hint">{{ t("experiments.new.rangeAdvancedHint") }}</span>
-        <div class="sl-form-grid">
-          <AppInput
-            v-model="rangeStart"
-            type="number"
-            :label="t('experiments.new.rangeStartLabel')"
-            test-id="experiment-range-start"
-          />
-          <AppInput
-            v-model="rangeEnd"
-            type="number"
-            :label="t('experiments.new.rangeEndLabel')"
-            test-id="experiment-range-end"
-          />
-        </div>
-      </details>
-
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("experimentsNewExtra.querySetImportLabel") }}</span>
-        <select
-          v-model="selectedQuerySetId"
-          class="sl-select"
-          :disabled="querySetImporting"
-          data-test="experiment-query-set-import"
-          @change="importQuerySet"
-        >
-          <option value="">{{ t("experimentsNewExtra.querySetImportPlaceholder") }}</option>
-          <option v-for="set in querySetOptions" :key="set.id" :value="set.id">
-            {{ joinWithSeparator([set.name, `v${set.version} (${set.kind})`]) }}
-          </option>
-        </select>
-      </label>
-      <details
-        class="sl-card sl-stack experiment-range-advanced"
-        data-test="experiment-query-set-advanced"
+    <section class="sl-card sl-stack" data-test="experiment-form-card">
+      <FormSection
+        :title="t('uxStandards.experiments.sections.basicTitle')"
+        :description="t('uxStandards.experiments.sections.basicDesc')"
+        step="1"
+        test-id="experiment-section-basic"
       >
-        <summary class="sl-field__label">{{ t("experiments.new.querySetAdvancedSummary") }}</summary>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("experiments.new.querySetLabel") }}</span>
-          <textarea
-            v-model="querySetText"
-            class="sl-textarea"
-            :placeholder="t('experiments.new.querySetPlaceholder')"
-            data-test="experiment-query-set"
+        <div class="sl-form-grid sl-form-grid--two">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.new.layerLabel") }}</span>
+            <select v-model="layerId" class="sl-select" data-test="experiment-layer">
+              <option value="">{{ t("experiments.new.layerPlaceholder") }}</option>
+              <option v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id">
+                {{ layer.name }}
+              </option>
+            </select>
+            <span
+              v-if="layersState.loaded.value && layersState.data.value.length === 0"
+              class="sl-field__hint"
+            >
+              {{ t("experiments.new.layerEmptyHint") }}
+            </span>
+          </label>
+          <AppInput
+            v-model="name"
+            :label="t('experiments.new.nameLabel')"
+            :placeholder="t('experiments.new.namePlaceholder')"
+            test-id="experiment-name"
           />
-          <span v-if="!parsedQuerySet.ok" class="sl-form-error">{{ t("experiments.new.querySetInvalid") }}</span>
-        </label>
-      </details>
-      <div v-if="queryTags.length > 0" class="sl-inline" style="flex-wrap: wrap">
-        <span class="sl-field__label">{{ t("experiments.new.querySetTags") }}:</span>
-        <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
-      </div>
+          <label class="sl-field sl-form-field--full">
+            <span class="sl-field__label">{{ t("experiments.new.descriptionLabel") }}</span>
+            <textarea
+              v-model="description"
+              class="sl-textarea"
+              :placeholder="t('experiments.new.descriptionPlaceholder')"
+              data-test="experiment-description"
+            />
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.new.assignmentUnitLabel") }}</span>
+            <select v-model="assignmentUnit" class="sl-select" data-test="experiment-assignment-unit">
+              <option v-for="unit in ASSIGNMENT_UNITS" :key="unit" :value="unit">
+                {{ unitLabel(unit) }} ({{ unit }})
+              </option>
+            </select>
+          </label>
+        </div>
+      </FormSection>
 
-      <div class="sl-card sl-stack">
-        <div class="sl-inline" style="justify-content: space-between; align-items: center">
-          <h3 class="sl-card__title">{{ t("experiments.new.variantsTitle") }}</h3>
+      <FormSection
+        :title="t('uxStandards.experiments.sections.trafficTitle')"
+        :description="t('uxStandards.experiments.sections.trafficDesc')"
+        step="2"
+        test-id="experiment-section-traffic"
+      >
+        <section
+          v-if="layerId"
+          class="sl-surface-muted sl-stack"
+          data-test="experiment-occupancy"
+        >
+          <div class="sl-inline experiment-section-head-row">
+            <div class="sl-stack experiment-occupancy-heading">
+              <h3 class="experiment-subsection-title">{{ t("experiments.new.occupancyTitle") }}</h3>
+              <span class="sl-field__hint">{{ t("experiments.new.occupancyHint") }}</span>
+            </div>
+            <AppButton
+              variant="secondary"
+              size="sm"
+              test-id="experiment-auto-allocate"
+              :disabled="!occupancy || occupancyLoading"
+              @click="autoAllocateTraffic"
+            >
+              {{ t("experiments.new.autoAllocateAction") }}
+            </AppButton>
+          </div>
+          <span v-if="occupancyLoading" class="sl-field__hint">
+            {{ t("experiments.new.occupancyLoading") }}
+          </span>
+          <span v-else-if="occupancyError" class="sl-field__hint">
+            {{ occupancyError }}
+          </span>
+          <template v-else-if="occupancy">
+            <div
+              class="experiment-occupancy-bar"
+              role="img"
+              :aria-label="t('experiments.new.occupancyTitle')"
+            >
+              <span
+                v-for="(segment, index) in occupancy.segments"
+                :key="`${segment.start}-${segment.end}-${index}`"
+                class="experiment-occupancy-bar__segment"
+                :class="`experiment-occupancy-bar__segment--${segment.kind}`"
+                :style="{ width: `${(segment.end - segment.start) / 100}%` }"
+                :title="
+                  joinWithSeparator([
+                    `${(segment.end - segment.start) / 100}%`,
+                    `${segment.start}-${segment.end}`,
+                    segment.experiment_name,
+                    segment.status,
+                  ])
+                "
+              />
+            </div>
+            <div class="sl-inline experiment-occupancy-badges">
+              <StatusBadge
+                v-for="experiment in occupancy.experiments"
+                :key="experiment.id"
+                :label="
+                  joinWithSeparator([
+                    experiment.name,
+                    `${(experiment.range_end - experiment.range_start) / 100}%`,
+                    `${experiment.range_start}-${experiment.range_end}`,
+                    experiment.status === 'paused'
+                      ? t('experiments.list.statuses.paused')
+                      : t('experiments.list.statuses.running'),
+                  ])
+                "
+                :tone="experiment.status === 'paused' ? 'warning' : 'info'"
+              />
+            </div>
+            <p
+              v-if="rangeConflict"
+              class="sl-form-error"
+              role="alert"
+              data-test="experiment-occupancy-conflict"
+            >
+              {{
+                t("experiments.new.occupancyConflict", {
+                  name: rangeConflict.name,
+                  range: `${rangeConflict.range_start}-${rangeConflict.range_end}`,
+                })
+              }}
+            </p>
+            <p
+              v-if="autoAllocateError"
+              class="sl-form-error"
+              role="alert"
+              data-test="experiment-auto-allocate-error"
+            >
+              {{ autoAllocateError }}
+            </p>
+          </template>
+        </section>
+
+        <PercentRangeControl
+          v-model:start-pct="rangeStartPct"
+          v-model:end-pct="rangeEndPct"
+          test-id="experiment-range-percentage"
+          start-input-test-id="experiment-range-start-pct"
+          end-input-test-id="experiment-range-end-pct"
+          start-slider-test-id="experiment-range-start-slider"
+          end-slider-test-id="experiment-range-end-slider"
+          summary-test-id="experiment-range-conversion"
+          :start-label="t('experiments.new.rangeStartPctLabel')"
+          :end-label="t('experiments.new.rangeEndPctLabel')"
+          :summary="rangeConversionSummary"
+        />
+
+        <AdvancedJsonDisclosure
+          test-id="experiment-range-advanced"
+          :title="t('experiments.new.rangeAdvancedSummary')"
+        >
+          <span class="sl-field__hint">{{ t("experiments.new.rangeAdvancedHint") }}</span>
+          <div class="sl-form-grid">
+            <AppInput
+              v-model="rangeStart"
+              type="number"
+              :label="t('experiments.new.rangeStartLabel')"
+              test-id="experiment-range-start"
+            />
+            <AppInput
+              v-model="rangeEnd"
+              type="number"
+              :label="t('experiments.new.rangeEndLabel')"
+              test-id="experiment-range-end"
+            />
+          </div>
+        </AdvancedJsonDisclosure>
+      </FormSection>
+
+      <FormSection
+        :title="t('uxStandards.experiments.sections.variantsTitle')"
+        :description="t('uxStandards.experiments.sections.variantsDesc')"
+        step="3"
+        test-id="experiment-section-variants"
+      >
+        <template #actions>
           <AppButton
             variant="secondary"
             size="sm"
@@ -1377,179 +1317,257 @@ onMounted(async () => {
           >
             {{ t("experiments.new.addVariantAction") }}
           </AppButton>
-        </div>
-        <p class="sl-card__description">{{ t("experiments.new.variantsHint") }}</p>
-        <div
-          v-for="(variant, index) in variants"
-          :key="index"
-          class="sl-card sl-stack"
-          :data-test="`experiment-variant-row-${index}`"
-        >
-          <div class="sl-form-grid">
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("experiments.new.variantKeyLabel") }}</span>
-              <input
-                v-model="variant.variant_key"
-                class="sl-input"
-                :data-test="`experiment-variant-key-${index}`"
-              />
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("experiments.new.variantNameLabel") }}</span>
-              <input
-                v-model="variant.name"
-                class="sl-input"
-                :data-test="`experiment-variant-name-${index}`"
-              />
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("experiments.new.variantWeightLabel") }}</span>
-              <input
-                v-model="variant.weight"
-                class="sl-input"
-                type="number"
-                :data-test="`experiment-variant-weight-${index}`"
-              />
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("experiments.new.variantRulesetLabel") }}</span>
-              <select
-                v-model="variant.ruleset_version"
-                class="sl-select"
-                :data-test="`experiment-variant-ruleset-${index}`"
-              >
-                <option value="">{{ t("rules.ia.expFollowBoundRuleset") }}</option>
-                <option
-                  v-for="opt in eligibleRulesetOptions"
-                  :key="opt.value"
-                  :value="opt.value"
-                >
-                  {{ opt.label }}
-                </option>
-              </select>
-            </label>
-            <label class="sl-inline">
-              <input
-                type="radio"
-                name="experiment-control-variant"
-                :checked="variant.is_control"
-                :data-test="`experiment-variant-control-${index}`"
-                @change="setControl(index)"
-              />
-              <span>{{ t("experiments.new.variantControlLabel") }}</span>
-            </label>
-          </div>
-          <details
-            class="experiment-variant-advanced"
-            :data-test="`experiment-variant-advanced-${index}`"
-          >
-            <summary class="sl-field__label">
-              {{ t("experiments.new.variantAdvancedSummary") }}
-            </summary>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("p2.experimentNew.algorithmParamsLabel") }}</span>
-              <textarea
-                v-model="variant.algorithmParams"
-                class="sl-textarea"
-                rows="2"
-                :placeholder="t('p2.experimentNew.algorithmParamsPlaceholder')"
-                :data-test="`experiment-variant-algorithm-params-${index}`"
-              />
-            </label>
-          </details>
+        </template>
+        <div class="sl-stack">
           <div
-            class="sl-card sl-stack"
-            style="gap: 8px"
-            :data-test="`experiment-variant-pipeline-${index}`"
+            v-for="(variant, index) in variants"
+            :key="index"
+            class="sl-surface-muted sl-stack"
+            :data-test="`experiment-variant-row-${index}`"
           >
-            <div class="sl-inline" style="justify-content: space-between; align-items: center">
-              <span class="sl-field__label">{{ t("experiments.new.pipelineBindingTitle") }}</span>
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`experiment-variant-add-tunable-${index}`"
-                @click="addTunableRow(variant)"
-              >
-                {{ t("experiments.new.addTunableAction") }}
-              </AppButton>
-            </div>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("experiments.new.pipelineProfileLabel") }}</span>
-              <select
-                v-model="variant.pipelineProfile"
-                class="sl-select"
-                :data-test="`experiment-variant-pipeline-profile-${index}`"
-              >
-                <option value="">{{ t("rules.ia.expDefaultPipelineOption") }}</option>
-                <option
-                  v-for="opt in eligiblePipelineOptions"
-                  :key="opt.value"
-                  :value="opt.value"
+            <div class="sl-form-grid">
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("experiments.new.variantKeyLabel") }}</span>
+                <input
+                  v-model="variant.variant_key"
+                  class="sl-input"
+                  :data-test="`experiment-variant-key-${index}`"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("experiments.new.variantNameLabel") }}</span>
+                <input
+                  v-model="variant.name"
+                  class="sl-input"
+                  :data-test="`experiment-variant-name-${index}`"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("experiments.new.variantWeightLabel") }}</span>
+                <input
+                  v-model="variant.weight"
+                  class="sl-input"
+                  type="number"
+                  :data-test="`experiment-variant-weight-${index}`"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("experiments.new.variantRulesetLabel") }}</span>
+                <select
+                  v-model="variant.ruleset_version"
+                  class="sl-select"
+                  :data-test="`experiment-variant-ruleset-${index}`"
                 >
-                  {{ opt.label }}
-                </option>
-              </select>
-              <span class="sl-field__hint">{{ t("rules.ia.expEligibleHint") }}</span>
-            </label>
-            <p v-if="variant.pipelineTunables.length === 0" class="sl-field__hint">
-              {{ t("experiments.new.pipelineTunablesEmpty") }}
-            </p>
-            <div
-              v-for="(row, rowIndex) in variant.pipelineTunables"
-              :key="rowIndex"
-              class="sl-form-grid"
-              style="grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end"
-              :data-test="`experiment-variant-tunable-row-${index}-${rowIndex}`"
+                  <option value="">{{ t("rules.ia.expFollowBoundRuleset") }}</option>
+                  <option
+                    v-for="opt in eligibleRulesetOptions"
+                    :key="opt.value"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </option>
+                </select>
+              </label>
+              <label class="sl-inline">
+                <input
+                  type="radio"
+                  name="experiment-control-variant"
+                  :checked="variant.is_control"
+                  :data-test="`experiment-variant-control-${index}`"
+                  @change="setControl(index)"
+                />
+                <span>{{ t("experiments.new.variantControlLabel") }}</span>
+              </label>
+            </div>
+            <AdvancedJsonDisclosure
+              :test-id="`experiment-variant-advanced-${index}`"
+              :title="t('experiments.new.variantAdvancedSummary')"
             >
               <label class="sl-field">
-                <span class="sl-field__label">{{ t("experiments.new.tunableStageLabel") }}</span>
-                <input
-                  v-model="row.stageId"
-                  class="sl-input"
-                  :placeholder="t('experiments.new.tunableStagePlaceholder')"
-                  :data-test="`experiment-variant-tunable-stage-${index}-${rowIndex}`"
+                <span class="sl-field__label">{{ t("p2.experimentNew.algorithmParamsLabel") }}</span>
+                <textarea
+                  v-model="variant.algorithmParams"
+                  class="sl-textarea"
+                  rows="2"
+                  :placeholder="t('p2.experimentNew.algorithmParamsPlaceholder')"
+                  :data-test="`experiment-variant-algorithm-params-${index}`"
                 />
               </label>
+            </AdvancedJsonDisclosure>
+            <div
+              class="sl-stack experiment-variant-pipeline"
+              :data-test="`experiment-variant-pipeline-${index}`"
+            >
+              <div class="sl-inline experiment-section-head-row">
+                <span class="sl-field__label">{{ t("experiments.new.pipelineBindingTitle") }}</span>
+                <AppButton
+                  variant="secondary"
+                  size="sm"
+                  :test-id="`experiment-variant-add-tunable-${index}`"
+                  @click="addTunableRow(variant)"
+                >
+                  {{ t("experiments.new.addTunableAction") }}
+                </AppButton>
+              </div>
               <label class="sl-field">
-                <span class="sl-field__label">{{ t("experiments.new.tunableKeyLabel") }}</span>
-                <input
-                  v-model="row.key"
-                  class="sl-input"
-                  :placeholder="t('experiments.new.tunableKeyPlaceholder')"
-                  :data-test="`experiment-variant-tunable-key-${index}-${rowIndex}`"
-                />
+                <span class="sl-field__label">{{ t("experiments.new.pipelineProfileLabel") }}</span>
+                <select
+                  v-model="variant.pipelineProfile"
+                  class="sl-select"
+                  :data-test="`experiment-variant-pipeline-profile-${index}`"
+                >
+                  <option value="">{{ t("rules.ia.expDefaultPipelineOption") }}</option>
+                  <option
+                    v-for="opt in eligiblePipelineOptions"
+                    :key="opt.value"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </option>
+                </select>
+                <span class="sl-field__hint">{{ t("rules.ia.expEligibleHint") }}</span>
               </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("experiments.new.tunableValueLabel") }}</span>
-                <input
-                  v-model="row.value"
-                  class="sl-input"
-                  :placeholder="t('experiments.new.tunableValuePlaceholder')"
-                  :data-test="`experiment-variant-tunable-value-${index}-${rowIndex}`"
-                />
-              </label>
+              <p v-if="variant.pipelineTunables.length === 0" class="sl-field__hint">
+                {{ t("experiments.new.pipelineTunablesEmpty") }}
+              </p>
+              <div
+                v-for="(row, rowIndex) in variant.pipelineTunables"
+                :key="rowIndex"
+                class="experiment-variant-tunable-row"
+                :data-test="`experiment-variant-tunable-row-${index}-${rowIndex}`"
+              >
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.new.tunableStageLabel") }}</span>
+                  <input
+                    v-model="row.stageId"
+                    class="sl-input"
+                    :placeholder="t('experiments.new.tunableStagePlaceholder')"
+                    :data-test="`experiment-variant-tunable-stage-${index}-${rowIndex}`"
+                  />
+                </label>
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.new.tunableKeyLabel") }}</span>
+                  <input
+                    v-model="row.key"
+                    class="sl-input"
+                    :placeholder="t('experiments.new.tunableKeyPlaceholder')"
+                    :data-test="`experiment-variant-tunable-key-${index}-${rowIndex}`"
+                  />
+                </label>
+                <label class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.new.tunableValueLabel") }}</span>
+                  <input
+                    v-model="row.value"
+                    class="sl-input"
+                    :placeholder="t('experiments.new.tunableValuePlaceholder')"
+                    :data-test="`experiment-variant-tunable-value-${index}-${rowIndex}`"
+                  />
+                </label>
+                <AppButton
+                  variant="danger"
+                  size="sm"
+                  :test-id="`experiment-variant-remove-tunable-${index}-${rowIndex}`"
+                  @click="removeTunableRow(variant, rowIndex)"
+                >
+                  {{ t("experiments.new.removeTunableAction") }}
+                </AppButton>
+              </div>
+            </div>
+            <div class="sl-inline">
               <AppButton
                 variant="danger"
                 size="sm"
-                :test-id="`experiment-variant-remove-tunable-${index}-${rowIndex}`"
-                @click="removeTunableRow(variant, rowIndex)"
+                :test-id="`experiment-variant-remove-${index}`"
+                @click="removeVariant(index)"
               >
-                {{ t("experiments.new.removeTunableAction") }}
+                {{ t("experiments.new.removeVariantAction") }}
               </AppButton>
             </div>
           </div>
-          <div class="sl-inline">
-            <AppButton
-              variant="danger"
-              size="sm"
-              :test-id="`experiment-variant-remove-${index}`"
-              @click="removeVariant(index)"
-            >
-              {{ t("experiments.new.removeVariantAction") }}
-            </AppButton>
-          </div>
         </div>
-      </div>
+      </FormSection>
+
+      <FormSection
+        :title="t('uxStandards.experiments.sections.guardrailsTitle')"
+        :description="t('uxStandards.experiments.sections.guardrailsDesc')"
+        step="4"
+        test-id="experiment-section-guardrails"
+      >
+        <div class="sl-form-grid sl-form-grid--two">
+          <AppInput
+            v-model="guardrailZeroResultMax"
+            :label="t('experiments.new.guardrailZeroResultMaxLabel')"
+            :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
+            test-id="experiment-guardrail-zero-result-max"
+          />
+          <AppInput
+            v-model="guardrailP95LatencyMaxMs"
+            type="number"
+            :label="t('experiments.new.guardrailP95LatencyMaxLabel')"
+            :placeholder="t('experiments.new.guardrailP95LatencyMaxPlaceholder')"
+            test-id="experiment-guardrail-p95-latency-max"
+          />
+          <AppInput
+            v-model="guardrailCtrDropPct"
+            type="number"
+            :label="t('experiments.new.guardrailCtrDropPctLabel')"
+            :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+            test-id="experiment-guardrail-ctr-drop-pct"
+          />
+          <AppInput
+            v-model="guardrailErrorRatePct"
+            type="number"
+            :label="t('experiments.new.guardrailErrorRatePctLabel')"
+            :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+            test-id="experiment-guardrail-error-rate-pct"
+          />
+          <label class="sl-inline sl-form-field--full">
+            <input
+              v-model="guardrailAutoPause"
+              type="checkbox"
+              data-test="experiment-guardrail-auto-pause"
+            />
+            <span>{{ t("experiments.new.guardrailAutoPauseLabel") }}</span>
+          </label>
+        </div>
+
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("experimentsNewExtra.querySetImportLabel") }}</span>
+          <select
+            v-model="selectedQuerySetId"
+            class="sl-select"
+            :disabled="querySetImporting"
+            data-test="experiment-query-set-import"
+            @change="importQuerySet"
+          >
+            <option value="">{{ t("experimentsNewExtra.querySetImportPlaceholder") }}</option>
+            <option v-for="set in querySetOptions" :key="set.id" :value="set.id">
+              {{ joinWithSeparator([set.name, `v${set.version} (${set.kind})`]) }}
+            </option>
+          </select>
+        </label>
+        <AdvancedJsonDisclosure
+          test-id="experiment-query-set-advanced"
+          :title="t('experiments.new.querySetAdvancedSummary')"
+        >
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.new.querySetLabel") }}</span>
+            <textarea
+              v-model="querySetText"
+              class="sl-textarea"
+              :placeholder="t('experiments.new.querySetPlaceholder')"
+              data-test="experiment-query-set"
+            />
+            <span v-if="!parsedQuerySet.ok" class="sl-form-error">
+              {{ t("experiments.new.querySetInvalid") }}
+            </span>
+          </label>
+        </AdvancedJsonDisclosure>
+        <div v-if="queryTags.length > 0" class="sl-inline experiment-query-tags">
+          <span class="sl-field__label">{{ t("experiments.new.querySetTags") }}:</span>
+          <StatusBadge v-for="tag in queryTags" :key="tag" :label="tag" tone="info" />
+        </div>
+      </FormSection>
 
       <p v-if="createError" class="sl-form-error" role="alert" data-test="experiment-create-error">
         {{ createError }}
@@ -1614,26 +1632,44 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.experiment-range-slider {
-  width: 100%;
+.experiment-section-head-row {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
-.experiment-range-advanced {
+.experiment-subsection-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.experiment-occupancy-heading {
+  gap: 4px;
+}
+
+.experiment-wrap-row {
+  flex-wrap: wrap;
+}
+
+.experiment-occupancy-badges,
+.experiment-query-tags {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.experiment-variant-pipeline {
   gap: 8px;
-  padding: 12px;
-  cursor: pointer;
 }
 
-.experiment-variant-advanced {
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.experiment-variant-advanced summary {
-  color: var(--text-secondary);
-  font-size: 13px;
-  cursor: pointer;
+.experiment-variant-tunable-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--space-3);
 }
 
 .experiment-occupancy-bar {

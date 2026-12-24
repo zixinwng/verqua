@@ -26,7 +26,9 @@ import {
   type RuleSet,
 } from "../../api/client";
 import { useProjectStore } from "../../stores/project";
+import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
+import FormSection from "../../ui-kit/FormSection.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { BreadcrumbItem } from "../../ui-kit/types";
@@ -902,7 +904,43 @@ function rowClassName({ row }: { row: RuleItem }): string {
       data-test="rule-add-dialog"
     >
       <div class="sl-stack">
-        <div class="sl-form-grid">
+        <FormSection
+          :title="t('uxStandards.rules.sections.triggerTitle')"
+          :description="t('uxStandards.rules.sections.triggerDesc')"
+          step="1"
+          test-id="rule-form-section-trigger"
+        >
+          <div class="sl-form-grid sl-form-grid--two">
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.formMatchMode") }}</span>
+              <select
+                v-model="ruleForm.matchMode"
+                class="sl-select"
+                data-test="rule-form-match-mode"
+              >
+                <option value="exact">{{ matchModeLabel("exact") }}</option>
+                <option value="contains">{{ matchModeLabel("contains") }}</option>
+                <option value="regex">{{ matchModeLabel("regex") }}</option>
+                <option value="any">{{ matchModeLabel("any") }}</option>
+              </select>
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.formPattern") }}</span>
+              <ElInput
+                v-model="ruleForm.pattern"
+                :placeholder="t('rules.rulesets.formPatternPlaceholder')"
+                data-test="rule-form-pattern"
+              />
+            </label>
+          </div>
+        </FormSection>
+
+        <FormSection
+          :title="t('uxStandards.rules.sections.actionTitle')"
+          :description="t('uxStandards.rules.sections.actionDesc')"
+          step="2"
+          test-id="rule-form-section-action"
+        >
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.rulesets.formRuleType") }}</span>
             <select
@@ -916,111 +954,15 @@ function rowClassName({ row }: { row: RuleItem }): string {
               </option>
             </select>
           </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formMatchMode") }}</span>
-            <select
-              v-model="ruleForm.matchMode"
-              class="sl-select"
-              data-test="rule-form-match-mode"
-            >
-              <option value="exact">{{ matchModeLabel("exact") }}</option>
-              <option value="contains">{{ matchModeLabel("contains") }}</option>
-              <option value="regex">{{ matchModeLabel("regex") }}</option>
-              <option value="any">{{ matchModeLabel("any") }}</option>
-            </select>
-          </label>
-        </div>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("rules.rulesets.formPattern") }}</span>
-          <ElInput
-            v-model="ruleForm.pattern"
-            :placeholder="t('rules.rulesets.formPatternPlaceholder')"
-            data-test="rule-form-pattern"
-          />
-        </label>
-        <div class="sl-form-grid">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formPriority") }}</span>
-            <ElInput v-model="ruleForm.priority" data-test="rule-form-priority" />
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formSourceCluster") }}</span>
-            <ElSelect
-              v-model="ruleForm.sourceClusterId"
-              filterable
-              clearable
-              :loading="clustersLoading"
-              :placeholder="t('rules.rulesets.sourceClusterSearchPlaceholder')"
-              style="width: 100%"
-              data-test="rule-form-source-cluster"
-            >
-              <ElOption
-                v-for="option in sourceClusterOptions"
-                :key="option.value"
-                :label="option.label"
-                :value="option.value"
-              />
-            </ElSelect>
-          </label>
-        </div>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("p2.rules.groupNameLabel") }}</span>
-          <ElInput v-model="ruleForm.groupName" data-test="rule-form-group-name" />
-        </label>
-        <div class="sl-stack" data-test="rule-conditions-editor">
-          <div class="sl-inline sl-between">
-            <span class="sl-field__label">{{ t("rules.rulesets.conditionsLabel") }}</span>
-            <ElButton size="small" data-test="rule-condition-add" @click="addConditionRow">
-              {{ t("rules.rulesets.conditionAdd") }}
-            </ElButton>
-          </div>
-          <div
-            v-for="(row, index) in ruleForm.conditionRows"
-            :key="`cond-${index}`"
-            class="sl-form-grid"
-          >
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.conditionKeyLabel") }}</span>
-              <select
-                v-model="row.key"
-                class="sl-select"
-                :data-test="`rule-condition-row-${index}-field`"
-              >
-                <option v-for="key in RULE_CONDITION_KEYS" :key="key" :value="key">
-                  {{ conditionKeyLabel(key) }}
-                </option>
-              </select>
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.rulesets.conditionValueLabel") }}</span>
-              <div class="sl-inline">
-                <ElInput
-                  v-model="row.values"
-                  :placeholder="t('rules.rulesets.conditionValuePlaceholder')"
-                  :data-test="`rule-condition-row-${index}-value`"
-                />
-                <ElButton
-                  size="small"
-                  link
-                  type="danger"
-                  :data-test="`rule-condition-remove-${index}`"
-                  @click="removeConditionRow(index)"
-                >
-                  {{ t("rules.rulesets.conditionRemove") }}
-                </ElButton>
-              </div>
-            </label>
-          </div>
-        </div>
 
-        <template v-if="ruleForm.type === 'rewrite'">
+          <template v-if="ruleForm.type === 'rewrite'">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.rulesets.fieldTargetQuery") }}</span>
             <ElInput v-model="ruleForm.targetQuery" data-test="rule-payload-target-query" />
           </label>
         </template>
         <template v-else-if="ruleForm.type === 'synonym'">
-          <div class="sl-form-grid">
+          <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.fieldDirection") }}</span>
               <select v-model="ruleForm.direction" class="sl-select" data-test="rule-payload-direction">
@@ -1035,7 +977,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
           </div>
         </template>
         <template v-else-if="ruleForm.type === 'fallback'">
-          <div class="sl-form-grid">
+          <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.fieldMinResults") }}</span>
               <ElInput v-model="ruleForm.minResults" data-test="rule-payload-min-results" />
@@ -1068,7 +1010,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
             <div
               v-for="(row, index) in ruleForm.pinRows"
               :key="`pin-${index}`"
-              class="sl-form-grid"
+              class="sl-form-grid sl-form-grid--two"
             >
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.pinItemLabel") }}</span>
@@ -1102,7 +1044,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
           </div>
         </template>
         <template v-else>
-          <div class="sl-form-grid">
+          <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.fieldScope") }}</span>
               <select v-model="ruleForm.scope" class="sl-select" data-test="rule-payload-scope">
@@ -1120,7 +1062,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
             <span class="sl-field__label">{{ t("rules.rulesets.fieldAttrKey") }}</span>
             <ElInput v-model="ruleForm.attrKey" data-test="rule-payload-attr-key" />
           </label>
-          <div v-if="ruleForm.type === 'boost' || ruleForm.type === 'bury'" class="sl-form-grid">
+          <div v-if="ruleForm.type === 'boost' || ruleForm.type === 'bury'" class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.fieldMode") }}</span>
               <select v-model="ruleForm.mode" class="sl-select" data-test="rule-payload-mode">
@@ -1141,62 +1083,145 @@ function rowClassName({ row }: { row: RuleItem }): string {
           </div>
         </template>
 
-        <div class="sl-form-grid">
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formStartsAt") }}</span>
-            <div data-test="rule-form-starts-at">
-              <ElDatePicker
-                v-model="ruleForm.startsAt"
-                type="datetime"
-                value-format="YYYY-MM-DDTHH:mm:ssZ"
-                :placeholder="t('rules.rulesets.dateTimePlaceholder')"
-                style="width: 100%"
-              />
-            </div>
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.formExpiresAt") }}</span>
-            <div data-test="rule-form-expires-at">
-              <ElDatePicker
-                v-model="ruleForm.expiresAt"
-                type="datetime"
-                value-format="YYYY-MM-DDTHH:mm:ssZ"
-                :placeholder="t('rules.rulesets.dateTimePlaceholder')"
-                style="width: 100%"
-              />
-            </div>
-          </label>
-        </div>
+        </FormSection>
 
-        <label class="sl-inline" style="gap: 8px">
-          <ElSwitch v-model="ruleForm.enabled" data-test="rule-form-enabled" />
-          <span class="sl-field__label">{{ t("rules.rulesets.formEnabled") }}</span>
-        </label>
-
-        <details class="sl-stack" data-test="rule-advanced-fallback">
-          <summary class="sl-field__label">{{ t("rules.rulesets.advancedFallbackTitle") }}</summary>
-          <p class="sl-field__hint">{{ t("rules.rulesets.advancedFallbackHint") }}</p>
+        <FormSection
+          :title="t('uxStandards.rules.sections.advancedTitle')"
+          :description="t('uxStandards.rules.sections.advancedDesc')"
+          step="3"
+          test-id="rule-form-section-advanced"
+        >
+          <div class="sl-form-grid sl-form-grid--two">
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.formPriority") }}</span>
+              <ElInput v-model="ruleForm.priority" data-test="rule-form-priority" />
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.formSourceCluster") }}</span>
+              <ElSelect
+                v-model="ruleForm.sourceClusterId"
+                filterable
+                clearable
+                :loading="clustersLoading"
+                :placeholder="t('rules.rulesets.sourceClusterSearchPlaceholder')"
+                style="width: 100%"
+                data-test="rule-form-source-cluster"
+              >
+                <ElOption
+                  v-for="option in sourceClusterOptions"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </ElSelect>
+            </label>
+          </div>
           <label class="sl-field">
-            <span class="sl-field__label">{{ t("p2.rules.conditionsLabel") }}</span>
-            <ElInput
-              v-model="ruleForm.conditionsRaw"
-              type="textarea"
-              :rows="2"
-              placeholder='{"device":["mobile"]}'
-              data-test="rule-form-conditions"
-            />
+            <span class="sl-field__label">{{ t("p2.rules.groupNameLabel") }}</span>
+            <ElInput v-model="ruleForm.groupName" data-test="rule-form-group-name" />
           </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("rules.rulesets.fieldPins") }}</span>
-            <textarea
-              v-model="ruleForm.pinsRaw"
-              class="sl-textarea"
-              rows="2"
-              :placeholder="t('rules.rulesets.fieldPinsPlaceholder')"
-              data-test="rule-payload-pins"
-            />
+          <div class="sl-stack" data-test="rule-conditions-editor">
+            <div class="sl-inline sl-between">
+              <span class="sl-field__label">{{ t("rules.rulesets.conditionsLabel") }}</span>
+              <ElButton size="small" data-test="rule-condition-add" @click="addConditionRow">
+                {{ t("rules.rulesets.conditionAdd") }}
+              </ElButton>
+            </div>
+            <div
+              v-for="(row, index) in ruleForm.conditionRows"
+              :key="`cond-${index}`"
+              class="sl-form-grid sl-form-grid--two"
+            >
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.conditionKeyLabel") }}</span>
+                <select
+                  v-model="row.key"
+                  class="sl-select"
+                  :data-test="`rule-condition-row-${index}-field`"
+                >
+                  <option v-for="key in RULE_CONDITION_KEYS" :key="key" :value="key">
+                    {{ conditionKeyLabel(key) }}
+                  </option>
+                </select>
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.conditionValueLabel") }}</span>
+                <div class="sl-inline">
+                  <ElInput
+                    v-model="row.values"
+                    :placeholder="t('rules.rulesets.conditionValuePlaceholder')"
+                    :data-test="`rule-condition-row-${index}-value`"
+                  />
+                  <ElButton
+                    size="small"
+                    link
+                    type="danger"
+                    :data-test="`rule-condition-remove-${index}`"
+                    @click="removeConditionRow(index)"
+                  >
+                    {{ t("rules.rulesets.conditionRemove") }}
+                  </ElButton>
+                </div>
+              </label>
+            </div>
+          </div>
+          <div class="sl-form-grid sl-form-grid--two">
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.formStartsAt") }}</span>
+              <div data-test="rule-form-starts-at">
+                <ElDatePicker
+                  v-model="ruleForm.startsAt"
+                  type="datetime"
+                  value-format="YYYY-MM-DDTHH:mm:ssZ"
+                  :placeholder="t('rules.rulesets.dateTimePlaceholder')"
+                  style="width: 100%"
+                />
+              </div>
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.formExpiresAt") }}</span>
+              <div data-test="rule-form-expires-at">
+                <ElDatePicker
+                  v-model="ruleForm.expiresAt"
+                  type="datetime"
+                  value-format="YYYY-MM-DDTHH:mm:ssZ"
+                  :placeholder="t('rules.rulesets.dateTimePlaceholder')"
+                  style="width: 100%"
+                />
+              </div>
+            </label>
+          </div>
+          <label class="sl-inline" style="gap: 8px">
+            <ElSwitch v-model="ruleForm.enabled" data-test="rule-form-enabled" />
+            <span class="sl-field__label">{{ t("rules.rulesets.formEnabled") }}</span>
           </label>
-        </details>
+          <AdvancedJsonDisclosure
+            :title="t('rules.rulesets.advancedFallbackTitle')"
+            test-id="rule-advanced-fallback"
+          >
+            <p class="sl-field__hint">{{ t("rules.rulesets.advancedFallbackHint") }}</p>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("p2.rules.conditionsLabel") }}</span>
+              <ElInput
+                v-model="ruleForm.conditionsRaw"
+                type="textarea"
+                :rows="2"
+                placeholder='{"device":["mobile"]}'
+                data-test="rule-form-conditions"
+              />
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("rules.rulesets.fieldPins") }}</span>
+              <textarea
+                v-model="ruleForm.pinsRaw"
+                class="sl-textarea"
+                rows="2"
+                :placeholder="t('rules.rulesets.fieldPinsPlaceholder')"
+                data-test="rule-payload-pins"
+              />
+            </label>
+          </AdvancedJsonDisclosure>
+        </FormSection>
 
         <p v-if="ruleError" class="sl-form-error" role="alert" data-test="rule-form-error">
           {{ ruleError }}
@@ -1259,7 +1284,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
           <StatusBadge :label="t('rules.ia.diagShadowed', { count: diagnostics.summary?.shadowed_count ?? diagnostics.shadowed_rules?.length ?? 0 })" tone="danger" />
           <StatusBadge :label="t('rules.ia.diagDisabled', { count: diagnostics.summary?.disabled_count ?? diagnostics.disabled_rules?.length ?? 0 })" tone="neutral" />
         </div>
-        <div v-for="entry in diagnostics.expired_rules ?? []" :key="`exp-${entry.rule_id}`" class="sl-card sl-inline sl-between">
+        <div v-for="entry in diagnostics.expired_rules ?? []" :key="`exp-${entry.rule_id}`" class="sl-surface-muted sl-inline sl-between">
           <div>
             <strong>{{ entry.rule_id }}</strong> · <StatusBadge :label="t('rules.ia.diagExpiredBadge')" tone="warning" />
             <p class="sl-field__hint">{{ matchModeLabel(entry.match_mode) }} {{ entry.match_pattern || "*" }} · {{ entry.reason || entry.expires_at }}</p>
@@ -1268,7 +1293,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
             {{ t("rules.rulesets.locateRule") }}
           </ElButton>
         </div>
-        <div v-for="entry in diagnostics.shadowed_rules ?? []" :key="`shd-${entry.rule_id}`" class="sl-card sl-inline sl-between">
+        <div v-for="entry in diagnostics.shadowed_rules ?? []" :key="`shd-${entry.rule_id}`" class="sl-surface-muted sl-inline sl-between">
           <div>
             <strong>{{ entry.rule_id }}</strong> · <StatusBadge :label="t('rules.ia.diagShadowedBadge')" tone="danger" />
             <p class="sl-field__hint">{{ matchModeLabel(entry.match_mode) }} {{ entry.match_pattern || "*" }} · {{ entry.shadowed_by }}</p>
@@ -1277,7 +1302,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
             {{ t("rules.rulesets.locateRule") }}
           </ElButton>
         </div>
-        <div v-for="entry in diagnostics.disabled_rules ?? []" :key="`dis-${entry.rule_id}`" class="sl-card sl-inline sl-between">
+        <div v-for="entry in diagnostics.disabled_rules ?? []" :key="`dis-${entry.rule_id}`" class="sl-surface-muted sl-inline sl-between">
           <div>
             <strong>{{ entry.rule_id }}</strong> · <StatusBadge :label="t('rules.ia.diagDisabledBadge')" tone="neutral" />
             <p class="sl-field__hint">{{ matchModeLabel(entry.match_mode) }} {{ entry.match_pattern || "*" }}</p>

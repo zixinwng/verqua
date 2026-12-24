@@ -734,3 +734,33 @@ The brand uses STACKED shadows — multiple small offsets layered to fake natura
 - Don't promote the geometric sans to weight 700. The brand's display ceiling is 600.
 - Don't pair the marketing 100-px pill CTA shape with the 6-px nav radius on the same screen — pick a scale and stay there.
 - Don't set body paragraphs in the mono face. The mono is for code + technical labels only.
+
+---
+
+## Verqua Global UX Standards (Foundation)
+
+These standards are enforced by `apps/web/src/ui-kit` primitives, locale parity tests and `apps/web/src/global-ux-standards.test.ts`. Module page changes MUST reuse them instead of re-implementing local variants.
+
+### 1. Time windows and metric attribution
+- Every window-based metric card, table column and detail panel MUST display its statistical window (`TimeWindowBadge`, `MetricTile` `windowLabel`, or the window text rendered by `TimeRangeFilter`).
+- Use `TimeRangeFilter` (with `useTimeWindow` / `utils/timeWindow.ts`) for switching windows. Supported presets are 7 / 14 / 30 / 90 / 180 days; only offer presets accepted by the backing API (Overview, Cases overview and cluster verification currently cap `days` at 90).
+- Snapshot/import/run-scoped counts are not live windowed metrics: label them explicitly (`common.metricWindow.snapshot*` / `TimeWindowBadge tone="snapshot"`); never present them with a live 7-day label.
+- UTC day windows are inclusive in labels: `from` = today − (days − 1) UTC days, `to` = today UTC; previous window is the equal-length UTC period immediately before `from`.
+
+### 2. DataTable semantic column widths
+- Extend `DataTableColumn` with `semantic` presets instead of leaving widths to browser auto-layout.
+- `DataTable` applies width/min-width/max-width to header and body cells, `nowrap` by default, single-line ellipsis + native title tooltip for `name`/`query`/`ellipsis` columns, and wraps wide tables (`>= 8` columns) in a smooth horizontal scroll container with first column sticky-left and last column sticky-right (explicit `sticky` overrides).
+- Semantic width presets (`DATA_TABLE_COLUMN_WIDTHS`): `name` 260px / min 240px; `query` 240px / min 240px; `status` 112px; `metric` 136px; `time` 172px; `actions` 148px; `tag` 180px; `number` 96px. Explicit `width`, `minWidth`, `maxWidth` always override the preset.
+- Status, metric, time and action columns MUST stay single-line and fixed-width; primary name/query columns MUST keep at least 240px and show full content in a tooltip.
+
+### 3. Container selection and drawer allowlist
+- Centered `ElDialog` for every create/edit/confirm/wizard task; full independent route for heavy detail workspaces (multiple KPIs, threshold tables, multi-column query tables, visual SERP diffs, autopilot run detail); right-side `ElDrawer` only for lightweight read-only context peek.
+- `ElDrawer` is allowlisted to `pages/admin/AdminAuditPage.vue` only (source guard in `global-ux-standards.test.ts`). Never put a resource list + creation form, wide multi-column table or two-column SERP diff inside a drawer, and never open a second-level dialog from a drawer.
+- Dialog width tokens: `--dialog-sm` 480px, `--dialog-md` 560px, `--dialog-lg` 680px, `--dialog-xl` 820px, `--dialog-2xl` 960px; read-only peek drawer uses `--drawer-peek` 520px.
+
+### 4. Form hierarchy, non-nested surfaces and integrated controls
+- Forms with more than five fields are split into 2–4 `FormSection` blocks (title + short description + optional step), primary fields first, low-frequency engineering fields last.
+- At most one outer border: no nested `.sl-card` frames; dialog bodies use zero outer card frames; repeated groups/sub-blocks use `.sl-surface-muted` or flat dividers. `.sl-card .sl-card` is flattened globally to a borderless muted surface.
+- Slider + numeric inputs for the same range are one `PercentRangeControl` compound widget: dual-handle slider, inline start/end percentage inputs and a live conversion summary. Raw bucket inputs only live in a default-collapsed advanced disclosure.
+- Raw JSON / developer representations paired with structured controls live in `AdvancedJsonDisclosure` (native `<details>`, collapsed by default, low-emphasis summary); structured controls remain the primary editing path.
+- Form layout helpers: `.sl-form-grid--compact`, `.sl-form-grid--two`, `.sl-form-grid--three`, `.sl-form-field--full`; avoid new inline layout styles on pages.

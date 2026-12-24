@@ -13,17 +13,25 @@ export { default as SerpDiffPanel } from "./SerpDiffPanel.vue";
 export { default as EmptyState } from "./EmptyState.vue";
 export { default as ErrorState } from "./ErrorState.vue";
 export { default as FilterBar } from "./FilterBar.vue";
+export { default as FormSection } from "./FormSection.vue";
+export { default as AdvancedJsonDisclosure } from "./AdvancedJsonDisclosure.vue";
 export { default as MetricTile } from "./MetricTile.vue";
 export { default as PageHeader } from "./PageHeader.vue";
+export { default as PercentRangeControl } from "./PercentRangeControl.vue";
 export { default as StatusBadge } from "./StatusBadge.vue";
+export { default as TimeRangeFilter } from "./TimeRangeFilter.vue";
+export { default as TimeWindowBadge } from "./TimeWindowBadge.vue";
 export { default as WorkflowGuide } from "./WorkflowGuide.vue";
 
 export { COMMON_UI_COPY, DEMO_NOTICE_COPY } from "./copy";
+export { DATA_TABLE_COLUMN_WIDTHS } from "./types";
 export type {
   BreadcrumbItem,
   CascadeStage,
   DataTableColumn,
+  DataTableColumnSemantic,
   DataTableRow,
+  DataTableSemanticWidth,
   DemoNoticeCopy,
   NavItem,
   NavSection,

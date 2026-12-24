@@ -19,9 +19,12 @@ import ErrorState from "../ui-kit/ErrorState.vue";
 import MetricTile from "../ui-kit/MetricTile.vue";
 import PageHeader from "../ui-kit/PageHeader.vue";
 import StatusBadge from "../ui-kit/StatusBadge.vue";
+import TimeRangeFilter from "../ui-kit/TimeRangeFilter.vue";
 import type { StatusTone } from "../ui-kit/types";
 import { useAsyncData } from "../composables/useAsyncData";
+import { useTimeWindow } from "../composables/useTimeWindow";
 import { formatTime } from "../utils/format";
+import { inclusiveUtcWindowDates } from "../utils/timeWindow";
 import { recommendNextAction } from "../utils/nextAction";
 
 const EMPTY_OVERVIEW: OverviewResponse = {
@@ -87,6 +90,18 @@ const { t } = useI18n();
 const projectStore = useProjectStore();
 const auth = useAuthStore();
 const overviewScope = ref<"project" | "all">("project");
+const OVERVIEW_WINDOW_PRESETS = [7, 14, 30, 90] as const;
+const {
+  days: overviewDays,
+  presets: overviewWindowPresets,
+  setDays: setOverviewDays,
+  presetLabel: overviewPresetLabel,
+  windowLabel: overviewWindowLabel,
+  snapshotLabel,
+} = useTimeWindow({
+  initial: 7,
+  presets: OVERVIEW_WINDOW_PRESETS,
+});
 
 const isAdmin = computed(() => canAccessAdmin(auth.role));
 
@@ -149,7 +164,7 @@ const loader = async (): Promise<OverviewResponse> => {
   const raw = await overviewApi.getOverview({
     ...(scopedProjectId ? { project_id: scopedProjectId } : {}),
     scope: overviewScope.value,
-    days: 7,
+    days: overviewDays.value,
   });
   return normalizeOverview(raw);
 };
@@ -159,6 +174,22 @@ const { data, loading, error, run } = useAsyncData(loader, EMPTY_OVERVIEW);
 const telemetry = computed(() => data.value.health.telemetry);
 const currentSnapshot = computed(() => telemetry.value.current);
 const offlineEval = computed(() => data.value.health.offline_eval);
+
+const healthWindowDates = computed(() => inclusiveUtcWindowDates(data.value.window));
+
+const healthWindowLabel = computed(() => {
+  const window = data.value.window;
+  const dates = healthWindowDates.value;
+  if (window && window.days === overviewDays.value && dates) {
+    return overviewWindowLabel(dates.from, dates.to, window.days);
+  }
+  return overviewWindowLabel();
+});
+
+const evalSnapshotLabel = computed(() => {
+  const createdAt = offlineEval.value.created_at;
+  return snapshotLabel(createdAt ? createdAt.slice(0, 10) : undefined);
+});
 
 const inboxByKey = computed<Record<string, OverviewInboxItem>>(() => {
   const map: Record<string, OverviewInboxItem> = {};
@@ -336,7 +367,7 @@ function inboxToneClass(item: OverviewInboxItem): string {
 }
 
 onMounted(run);
-watch([() => projectStore.activeProjectId, overviewScope], () => {
+watch([() => projectStore.activeProjectId, overviewScope, overviewDays], () => {
   void run();
 });
 </script>
@@ -389,15 +420,26 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
               {{
                 t("overview.health.healthWindow", {
                   days: data.window.days,
-                  from: data.window.from.slice(0, 10),
-                  to: data.window.to.slice(0, 10),
+                  from: healthWindowDates?.from ?? data.window.from.slice(0, 10),
+                  to: healthWindowDates?.to ?? data.window.to.slice(0, 10),
                 })
               }}
             </p>
           </div>
-          <span class="sl-field__hint" data-test="overview-health-provenance">
-            {{ t("overview.health.provenance", { sources: sourceText, updated: telemetry.updated_at ? formatTime(telemetry.updated_at) : "—" }) }}
-          </span>
+          <div class="overview__health-tools">
+            <span class="sl-field__hint" data-test="overview-health-provenance">
+              {{ t("overview.health.provenance", { sources: sourceText, updated: telemetry.updated_at ? formatTime(telemetry.updated_at) : "—" }) }}
+            </span>
+            <TimeRangeFilter
+              :model-value="overviewDays"
+              :presets="overviewWindowPresets"
+              :format-preset="overviewPresetLabel"
+              :format-window="overviewWindowLabel"
+              :aria-label="t('common.timeRange.ariaLabel')"
+              test-id="overview-time-range"
+              @update:model-value="setOverviewDays"
+            />
+          </div>
         </header>
 
         <template v-if="isTelemetryKnown()">
@@ -407,6 +449,7 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
               :value="formatPv(currentSnapshot.pv)"
               :hint="`${formatDelta(telemetry.deltas.pv)} (${deltaPercentText(telemetry.deltas.pv) || '—'})`"
               :tone="deltaTone(telemetry.deltas.pv) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.pv)"
+              :window-label="healthWindowLabel"
               data-test="health-pv"
             />
             <MetricTile
@@ -414,6 +457,7 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
               :value="formatPercent(currentSnapshot.ctr)"
               :hint="`${formatDelta(telemetry.deltas.ctr, true)} (${deltaPercentText(telemetry.deltas.ctr) || '—'})`"
               :tone="deltaTone(telemetry.deltas.ctr) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.ctr)"
+              :window-label="healthWindowLabel"
               data-test="health-ctr"
             />
             <MetricTile
@@ -421,6 +465,7 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
               :value="formatPercent(currentSnapshot.cvr)"
               :hint="`${formatDelta(telemetry.deltas.cvr, true)} (${deltaPercentText(telemetry.deltas.cvr) || '—'})`"
               :tone="deltaTone(telemetry.deltas.cvr) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.cvr)"
+              :window-label="healthWindowLabel"
               data-test="health-cvr"
             />
             <MetricTile
@@ -428,6 +473,7 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
               :value="formatPercent(currentSnapshot.zero_result_rate)"
               :hint="`${formatDelta(telemetry.deltas.zero_result_rate, true)} (${deltaPercentText(telemetry.deltas.zero_result_rate) || '—'})`"
               :tone="deltaTone(telemetry.deltas.zero_result_rate, true) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.zero_result_rate, true)"
+              :window-label="healthWindowLabel"
               data-test="health-zero-result"
             />
             <MetricTile
@@ -439,6 +485,7 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
                   : t('overview.health.metrics.latencyUnavailable')
               "
               :tone="telemetry.deltas.p95_latency_ms.absolute === null ? 'neutral' : deltaTone(telemetry.deltas.p95_latency_ms, true)"
+              :window-label="healthWindowLabel"
               data-test="health-p95-latency"
             />
             <MetricTile
@@ -450,6 +497,7 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
                   : offlineEval.verdict ?? t('overview.health.kpiNoGate')
               "
               :tone="offlineEval.tone"
+              :window-label="evalSnapshotLabel"
               data-test="kpi-eval"
             />
           </div>
@@ -480,6 +528,7 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
                 :value="offlineEval.known && offlineEval.latest_ndcg !== null ? offlineEval.latest_ndcg.toFixed(3) : '—'"
                 :hint="offlineEval.verdict ?? t('overview.health.kpiNoGate')"
                 :tone="offlineEval.tone"
+                :window-label="evalSnapshotLabel"
                 data-test="kpi-eval"
               />
             </div>
@@ -657,6 +706,13 @@ watch([() => projectStore.activeProjectId, overviewScope], () => {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+}
+
+.overview__health-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
 }
 
 .overview__health {

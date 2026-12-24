@@ -477,7 +477,7 @@ onMounted(async () => {
           <span class="sl-field__hint">{{ t("eval.settingsExt.llmPromptHint") }}</span>
         </div>
 
-        <div class="sl-card sl-stack" data-test="eval-settings-lock-status">
+        <div class="sl-surface-muted sl-stack" data-test="eval-settings-lock-status">
           <template v-if="lockedPrompt">
             <strong>{{ t("eval.settingsExt.lockedTitle") }}</strong>
             <span class="sl-field__hint">

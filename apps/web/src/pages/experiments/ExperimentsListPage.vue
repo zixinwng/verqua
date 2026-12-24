@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ElButton, ElDrawer, ElMessage } from "element-plus";
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import {
@@ -62,10 +62,6 @@ watch(
   },
 );
 
-const layerDrawerVisible = ref(false);
-const layerCreating = ref(false);
-const layerError = ref("");
-const layerForm = reactive({ name: "", description: "", salt: "" });
 const startingId = ref("");
 
 const layerNames = computed(() => {
@@ -75,17 +71,65 @@ const layerNames = computed(() => {
 });
 
 const columns = computed<DataTableColumn[]>(() => [
-  { key: "name", label: t("experiments.list.colName") },
-  { key: "status", label: t("experiments.list.colStatus") },
-  { key: "layer_name", label: t("experiments.list.colLayer") },
-  { key: "traffic", label: t("experiments.list.colTraffic"), mono: true },
-  { key: "policy_versions", label: t("experiments.list.colPolicyVersions") },
-  { key: "running_days", label: t("experiments.list.colRunningDays") },
-  { key: "lift_preview", label: t("experiments.list.colLiftPreview") },
-  { key: "guardrail_health", label: t("experiments.list.colGuardrailHealth") },
-  { key: "decision", label: t("experiments.list.colDecision") },
-  { key: "created_at", label: t("experiments.list.colCreatedAt") },
-  { key: "actions", label: t("experiments.list.colActions"), align: "right" },
+  { key: "name", label: t("experiments.list.colName"), semantic: "name", width: "260px" },
+  { key: "status", label: t("experiments.list.colStatus"), semantic: "status", width: "112px" },
+  {
+    key: "layer_name",
+    label: t("experiments.list.colLayer"),
+    semantic: "tag",
+    width: "168px",
+    ellipsis: true,
+  },
+  {
+    key: "traffic",
+    label: t("experiments.list.colTraffic"),
+    semantic: "metric",
+    width: "152px",
+    mono: true,
+  },
+  {
+    key: "policy_versions",
+    label: t("experiments.list.colPolicyVersions"),
+    semantic: "tag",
+    width: "220px",
+  },
+  {
+    key: "running_days",
+    label: t("experiments.list.colRunningDays"),
+    semantic: "number",
+    width: "112px",
+  },
+  {
+    key: "lift_preview",
+    label: t("experiments.list.colLiftPreview"),
+    semantic: "metric",
+    width: "220px",
+  },
+  {
+    key: "guardrail_health",
+    label: t("experiments.list.colGuardrailHealth"),
+    semantic: "status",
+    width: "120px",
+  },
+  {
+    key: "decision",
+    label: t("experiments.list.colDecision"),
+    semantic: "status",
+    width: "120px",
+  },
+  {
+    key: "created_at",
+    label: t("experiments.list.colCreatedAt"),
+    semantic: "time",
+    width: "172px",
+  },
+  {
+    key: "actions",
+    label: t("experiments.list.colActions"),
+    semantic: "actions",
+    width: "180px",
+    align: "right",
+  },
 ]);
 
 function formatTrafficRange(start: number, end: number): string {
@@ -233,44 +277,6 @@ async function startExperiment(id: string) {
   }
 }
 
-async function openLayers() {
-  layerDrawerVisible.value = true;
-  if (!layersState.loaded.value) await layersState.run();
-}
-
-async function createLayer() {
-  layerError.value = "";
-  const name = layerForm.name.trim();
-  const description = layerForm.description.trim();
-  const salt = layerForm.salt.trim();
-  if (!name) {
-    layerError.value = t("experiments.list.layerNameRequired");
-    return;
-  }
-  if (salt && !/^[0-9a-f]{16}$/u.test(salt)) {
-    layerError.value = t("experiments.list.layerSaltInvalid");
-    return;
-  }
-  layerCreating.value = true;
-  try {
-    const created = await experimentsApi.createLayer({
-      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
-      name,
-      ...(description ? { description } : {}),
-      ...(salt ? { salt } : {}),
-    });
-    layersState.data.value = [...layersState.data.value, created];
-    layerForm.name = "";
-    layerForm.description = "";
-    layerForm.salt = "";
-    ElMessage.success(t("experiments.list.layerCreated"));
-  } catch {
-    layerError.value = t("experiments.list.layerCreateFailed");
-  } finally {
-    layerCreating.value = false;
-  }
-}
-
 onMounted(async () => {
   await Promise.all([layersState.run(), state.run(), summariesState.run()]);
 });
@@ -284,16 +290,20 @@ onMounted(async () => {
       :subtitle="t('experiments.list.subtitle')"
     >
       <template #actions>
-        <ElButton data-test="experiment-layers-open" @click="openLayers">
+        <RouterLink
+          class="sl-button sl-button--secondary sl-button--md"
+          to="/experiments/layers"
+          data-test="experiment-layers-open"
+        >
           {{ t("experiments.list.layersAction") }}
-        </ElButton>
+        </RouterLink>
         <router-link class="sl-button sl-button--primary sl-button--md" to="/experiments/new">
           {{ t("nav.sidebar.experiments.new") }}
         </router-link>
       </template>
     </PageHeader>
 
-    <section class="sl-card sl-inline" style="flex-wrap: wrap; align-items: flex-end">
+    <section class="sl-card sl-inline experiments-layer-filter">
       <label class="sl-field">
         <span class="sl-field__label">{{ t("experiments.list.layerFilterLabel") }}</span>
         <select v-model="selectedLayer" class="sl-select" data-test="experiments-layer-filter">
@@ -325,6 +335,7 @@ onMounted(async () => {
       <template #cell-name="{ row }">
         <RouterLink
           :to="`/experiments/${row.id}`"
+          :title="String(row.name)"
           :data-test="`experiment-detail-link-${row.id}`"
         >
           {{ row.name }}
@@ -334,7 +345,7 @@ onMounted(async () => {
         <StatusBadge :label="statusLabel(value)" :tone="statusTone(value)" />
       </template>
       <template #cell-policy_versions="{ value }">
-        <div v-if="Array.isArray(value) && value.length > 0" class="sl-inline" style="flex-wrap: wrap">
+        <div v-if="Array.isArray(value) && value.length > 0" class="sl-inline experiments-policy-badges">
           <StatusBadge
             v-for="version in value"
             :key="String(version)"
@@ -373,7 +384,7 @@ onMounted(async () => {
       </template>
       <template #cell-created_at="{ value }">{{ formatTime(value) }}</template>
       <template #cell-actions="{ row }">
-        <div class="sl-inline" style="justify-content: flex-end">
+        <div class="sl-inline experiments-actions">
           <AppButton
             v-if="row.status === 'draft'"
             variant="primary"
@@ -399,80 +410,20 @@ onMounted(async () => {
       </template>
     </DataTable>
 
-    <ElDrawer
-      v-model="layerDrawerVisible"
-      :title="t('experiments.list.layersTitle')"
-      size="460px"
-    >
-      <div class="sl-stack" data-test="experiment-layers-panel">
-        <p class="sl-card__description">{{ t("experiments.list.layersDescription") }}</p>
-
-        <div class="sl-stack">
-          <div
-            v-for="layer in layersState.data.value"
-            :key="layer.id"
-            class="sl-card sl-stack"
-            :data-test="`experiment-layer-row-${layer.id}`"
-          >
-            <strong>{{ layer.name }}</strong>
-            <span v-if="layer.description" class="sl-field__hint">{{ layer.description }}</span>
-            <span class="sl-field__hint">
-              {{ t("experiments.list.layerSaltValue") }}:
-              <code>{{ layer.salt }}</code>
-            </span>
-          </div>
-          <p v-if="!layersState.loading.value && layersState.data.value.length === 0">
-            {{ t("experiments.list.layersEmpty") }}
-          </p>
-        </div>
-
-        <section class="sl-card sl-stack">
-          <h2 class="sl-card__title">{{ t("experiments.list.layerCreateAction") }}</h2>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.list.layerName") }}</span>
-            <input
-              v-model="layerForm.name"
-              class="sl-input"
-              :placeholder="t('experiments.list.layerNamePlaceholder')"
-              data-test="experiment-layer-name"
-            />
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.list.layerDescription") }}</span>
-            <textarea
-              v-model="layerForm.description"
-              class="sl-textarea"
-              :placeholder="t('experiments.list.layerDescriptionPlaceholder')"
-              data-test="experiment-layer-description"
-            />
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.list.layerSalt") }}</span>
-            <input
-              v-model="layerForm.salt"
-              class="sl-input"
-              :placeholder="t('experiments.list.layerSaltPlaceholder')"
-              data-test="experiment-layer-salt"
-            />
-            <span class="sl-field__hint">{{ t("experiments.list.layerSaltHint") }}</span>
-          </label>
-          <p v-if="layerError" class="sl-form-error" role="alert" data-test="experiment-layer-error">
-            {{ layerError }}
-          </p>
-          <ElButton
-            type="primary"
-            :loading="layerCreating"
-            data-test="experiment-layer-submit"
-            @click="createLayer"
-          >
-            {{
-              layerCreating
-                ? t("experiments.list.layerCreating")
-                : t("experiments.list.layerCreateAction")
-            }}
-          </ElButton>
-        </section>
-      </div>
-    </ElDrawer>
   </div>
 </template>
+
+<style scoped>
+.experiments-layer-filter {
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.experiments-policy-badges {
+  flex-wrap: wrap;
+}
+
+.experiments-actions {
+  justify-content: flex-end;
+}
+</style>

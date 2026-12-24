@@ -207,6 +207,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         icon: "TrendCharts",
       },
       {
+        id: "experiments-layers",
+        to: "/experiments/layers",
+        labelKey: "nav.sidebar.experiments.layers",
+        icon: "Collection",
+      },
+      {
         id: "experiments-new",
         to: "/experiments/new",
         labelKey: "nav.sidebar.experiments.new",

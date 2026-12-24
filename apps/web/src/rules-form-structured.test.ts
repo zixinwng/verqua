@@ -123,6 +123,33 @@ describe("RulesRulesetDetailPage de-JSON-ified rule form", () => {
 
     await click(wrapper, "ruleset-add-rule");
     await flushPromises();
+    const dialogRoot = wrapper.find('[data-test="rule-add-dialog"]');
+    const dialogElement = dialogRoot.exists()
+      ? dialogRoot.element
+      : document.body.querySelector('[data-test="rule-add-dialog"]');
+    expect(dialogElement).not.toBeNull();
+    const triggerSection = dialogElement?.querySelector('[data-test="rule-form-section-trigger"]');
+    const actionSection = dialogElement?.querySelector('[data-test="rule-form-section-action"]');
+    const advancedSection = dialogElement?.querySelector('[data-test="rule-form-section-advanced"]');
+    expect(triggerSection).not.toBeNull();
+    expect(actionSection).not.toBeNull();
+    expect(advancedSection).not.toBeNull();
+    expect(triggerSection?.querySelector('[data-test="rule-form-match-mode"]')).not.toBeNull();
+    expect(triggerSection?.querySelector('[data-test="rule-form-pattern"]')).not.toBeNull();
+    expect(actionSection?.querySelector('[data-test="rule-form-type"]')).not.toBeNull();
+    expect(actionSection?.querySelector('[data-test="rule-payload-terms"]')).not.toBeNull();
+    expect(advancedSection?.querySelector('[data-test="rule-form-priority"]')).not.toBeNull();
+    expect(advancedSection?.querySelector('[data-test="rule-conditions-editor"]')).not.toBeNull();
+    expect(advancedSection?.querySelector('[data-test="rule-form-starts-at"]')).not.toBeNull();
+    expect(advancedSection?.querySelector('[data-test="rule-form-enabled"]')).not.toBeNull();
+    const fallback = advancedSection?.querySelector('[data-test="rule-advanced-fallback"]');
+    expect(fallback?.tagName).toBe("DETAILS");
+    expect(fallback?.classList.contains("sl-advanced-json")).toBe(true);
+    expect(fallback?.hasAttribute("open")).toBe(false);
+    expect(fallback?.querySelector('[data-test="rule-form-conditions"]')).not.toBeNull();
+    expect(fallback?.querySelector('[data-test="rule-payload-pins"]')).not.toBeNull();
+    expect(actionSection?.querySelector('[data-test="rule-advanced-fallback"]')).toBeNull();
+    expect(dialogElement?.querySelectorAll(".sl-card").length).toBe(0);
     await field(wrapper, "rule-form-type").setValue("synonym");
     await field(wrapper, "rule-form-pattern").setValue("耳机");
     await field(wrapper, "rule-payload-terms").setValue("耳机,耳麦");

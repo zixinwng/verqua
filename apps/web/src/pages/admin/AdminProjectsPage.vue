@@ -18,6 +18,7 @@ import { useProjectStore } from "../../stores/project";
 import AppSkeleton from "../../ui-kit/AppSkeleton.vue";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
+import FormSection from "../../ui-kit/FormSection.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatStatusLabel } from "../../utils/labels";
@@ -247,68 +248,95 @@ onMounted(loadAll);
       width="560px"
     >
       <div class="sl-stack" data-test="admin-project-dialog">
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.projects.formName") }}</span>
-          <input v-model="form.name" class="sl-input" data-test="admin-project-name" />
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.projects.formSlug") }}</span>
-          <input
-            v-model="form.slug"
-            class="sl-input"
-            :disabled="Boolean(editingId)"
-            data-test="admin-project-slug"
-          />
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.projects.formDescription") }}</span>
-          <input v-model="form.description" class="sl-input" data-test="admin-project-description" />
-        </label>
-        <div class="sl-form-grid">
+        <FormSection
+          :title="t('uxStandards.admin.projectSections.basicTitle')"
+          :description="t('uxStandards.admin.projectSections.basicDesc')"
+          test-id="admin-project-section-basic"
+        >
+          <div class="sl-form-grid sl-form-grid--two">
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("admin.projects.formName") }}</span>
+              <input v-model="form.name" class="sl-input" data-test="admin-project-name" />
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("admin.projects.formSlug") }}</span>
+              <input
+                v-model="form.slug"
+                class="sl-input"
+                :disabled="Boolean(editingId)"
+                data-test="admin-project-slug"
+              />
+            </label>
+            <label class="sl-field sl-form-field--full">
+              <span class="sl-field__label">{{ t("admin.projects.formDescription") }}</span>
+              <input
+                v-model="form.description"
+                class="sl-input"
+                data-test="admin-project-description"
+              />
+            </label>
+          </div>
+        </FormSection>
+
+        <FormSection
+          :title="t('uxStandards.admin.projectSections.connectorsTitle')"
+          :description="t('uxStandards.admin.projectSections.connectorsDesc')"
+          test-id="admin-project-section-connectors"
+        >
+          <div class="sl-form-grid sl-form-grid--two">
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("admin.projects.formPrimaryConnector") }}</span>
+              <select
+                v-model="form.primary_connector_id"
+                class="sl-select"
+                data-test="admin-project-primary-connector"
+              >
+                <option value="">{{ t("admin.projects.connectorNone") }}</option>
+                <option v-for="c in connectors" :key="c.id" :value="c.id">
+                  {{ c.name }} ({{ c.type }})
+                </option>
+              </select>
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__label">{{ t("admin.projects.formStagingConnector") }}</span>
+              <select
+                v-model="form.staging_connector_id"
+                class="sl-select"
+                data-test="admin-project-staging-connector"
+              >
+                <option value="">{{ t("admin.projects.connectorNone") }}</option>
+                <option v-for="c in connectors" :key="c.id" :value="c.id">
+                  {{ c.name }} ({{ c.type }})
+                </option>
+              </select>
+            </label>
+            <label class="sl-inline sl-form-field--full">
+              <input v-model="form.is_default" type="checkbox" data-test="admin-project-default" />
+              <span>{{ t("admin.projects.formDefault") }}</span>
+            </label>
+          </div>
+        </FormSection>
+
+        <FormSection
+          :title="t('uxStandards.admin.projectSections.policyTitle')"
+          :description="t('uxStandards.admin.projectSections.policyDesc')"
+          test-id="admin-project-section-policy"
+        >
           <label class="sl-field">
-            <span class="sl-field__label">{{ t("admin.projects.formPrimaryConnector") }}</span>
+            <span class="sl-field__label">{{ t("admin.projects.formApprovalPolicy") }}</span>
             <select
-              v-model="form.primary_connector_id"
+              v-model="form.approval_policy"
               class="sl-select"
-              data-test="admin-project-primary-connector"
+              data-test="admin-project-approval-policy"
             >
-              <option value="">{{ t("admin.projects.connectorNone") }}</option>
-              <option v-for="c in connectors" :key="c.id" :value="c.id">
-                {{ c.name }} ({{ c.type }})
+              <option v-for="mode in POLICY_MODES" :key="mode" :value="mode">
+                {{ policyLabel(mode) }}
               </option>
             </select>
+            <span class="sl-field__hint">{{ policyDescription(form.approval_policy) }}</span>
           </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("admin.projects.formStagingConnector") }}</span>
-            <select
-              v-model="form.staging_connector_id"
-              class="sl-select"
-              data-test="admin-project-staging-connector"
-            >
-              <option value="">{{ t("admin.projects.connectorNone") }}</option>
-              <option v-for="c in connectors" :key="c.id" :value="c.id">
-                {{ c.name }} ({{ c.type }})
-              </option>
-            </select>
-          </label>
-        </div>
-        <label class="sl-inline">
-          <input v-model="form.is_default" type="checkbox" data-test="admin-project-default" />
-          <span>{{ t("admin.projects.formDefault") }}</span>
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.projects.formApprovalPolicy") }}</span>
-          <select
-            v-model="form.approval_policy"
-            class="sl-select"
-            data-test="admin-project-approval-policy"
-          >
-            <option v-for="mode in POLICY_MODES" :key="mode" :value="mode">
-              {{ policyLabel(mode) }}
-            </option>
-          </select>
-          <span class="sl-field__hint">{{ policyDescription(form.approval_policy) }}</span>
-        </label>
+        </FormSection>
+
         <p v-if="formError" class="sl-form-error" role="alert">{{ formError }}</p>
         <div class="sl-toolbar">
           <ElButton
