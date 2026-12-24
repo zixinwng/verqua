@@ -71,7 +71,7 @@ curl -s http://127.0.0.1:8790/api/platform/connectors \
 
 ## 埋点接入（`@verqua/sdk`）
 
-遥测数据面为每个搜索项目提供只写的项目级 ingest key（`vtk_...`）。当前可通过管理 API 创建密钥（明文只在创建响应中返回一次）：
+遥测数据面为每个搜索项目提供只写的项目级 ingest key（`vtk_...`）。可在控制台「系统设置 → 遥测与埋点」（`/admin/telemetry`）创建/吊销密钥、管理 HTTP Pull 拉数源与探查查询指标，也可通过管理 API 创建密钥（明文只在创建响应中返回一次）：
 
 ```bash
 curl -s http://127.0.0.1:8790/api/telemetry/ingest-keys \

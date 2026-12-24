@@ -200,6 +200,48 @@ keeping their domain boundaries explicit.
   `/rules/sandbox` (AI rule suggestion moved to a secondary tab preserving
   `?cluster_id=`), and centered `ElDialog` modals for all creation/action forms.
 
+### Web console UX: telemetry admin, autopilot review, admin forms & onboarding
+
+- `/admin/telemetry` (admin-only route + sidebar「遥测与埋点」) exposes three
+  project-scoped tabs over `telemetryApi`: ingest keys (`GET/POST/DELETE
+  /api/telemetry/ingest-keys`, one-time plaintext `vtk_` key dialog with copy
+  and `@verqua/sdk` `createTelemetryClient` snippet), HTTP pull sources
+  (`GET/POST/PATCH/DELETE /api/telemetry/sources`, draft edit/delete direct;
+  activate/update/disable/sync call `POST /api/telemetry/sources/:id/
+  {activate,update,disable,sync}` which create `change_requests` and show an
+  `/admin/approvals` link; `GET .../sync-runs` lists watermark/status/result),
+  and a query metrics explorer over `GET /api/telemetry/metrics/queries`
+  showing PV/CTR/CVR/zero-result-rate with `source`/`known`/`updated_at`
+  provenance (`known: false` renders explicit no-data, never zero-filled).
+- Autopilot review (`/overview/autopilot`): suggestion rows resolve target
+  cluster titles/queries, ruleset names, rule types and readable payload
+  summaries; pending suggestions offer accept (centered `ElDialog` choosing
+  and confirming the target ruleset, `POST /api/rules/ai/suggestions/:id/
+  accept`) and dismiss (confirm dialog, `/dismiss`). Run rows map ruleset ids
+  to names and show localized current step/status; the detail drawer renders
+  `source`/`preview_snapshot`/`error` as structured cards with raw JSON under
+  a default-collapsed debug section.
+- Experiments new page: traffic range uses percentage inputs/sliders (0–100%)
+  bidirectionally converted to `range_start`/`range_end` (0–10000), while raw
+  bucket inputs live in a collapsible advanced section; inline ` · `
+  separators are generated via `utils/separator.ts` to prevent mojibake.
+- Admin connectors form renders structured inputs per type (`demo`,
+  `elasticsearch`, `opensearch`, `rest_json`) with create-mode default
+  templates on type switch and preserves an advanced JSON mode for arbitrary
+  config/secrets; `/admin/approvals` expands into a readable summary (kind,
+  target resource, field before→after, execution status/result) with raw
+  `diff`/`payload`/`apply_result` in a collapsed debug area. Overview inbox
+  adds「待审批发布与变更」aggregating pending pipeline/ruleset releases and,
+  for admins only, pending `change_requests` (non-admins never call the
+  change-request API), with links to `/rules/releases` and `/admin/approvals`.
+- Onboarding: root `README.md` documents positioning, five-step loop, quick
+  start, demo accounts + dual-approval switching, connector/telemetry
+  examples, env vars and Docker deployment; `pnpm dev:fullstack`
+  (`scripts/dev-fullstack.mjs`, env-overridable ports) boots demo-search
+  (7801), api (8790) and web Vite (5173), prints URLs/accounts and cleans up
+  children on SIGINT/SIGTERM. Specs: `web-console/telemetry-and-autopilot`
+  and `web-console/admin-forms-and-onboarding`.
+
 ### Agent ecosystem (MCP / CLI)
 
 - `packages/mcp` exposes the closed-loop tool surface over stdio JSON-RPC
