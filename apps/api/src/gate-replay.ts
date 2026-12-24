@@ -25,7 +25,7 @@ function mapItemToGateItem(
   };
 }
 
-function compiledPayloadToRuleSources(payload: unknown): RuleSource[] {
+export function compiledPayloadToRuleSources(payload: unknown): RuleSource[] {
   if (!payload || typeof payload !== "object") return [];
   const rules = (payload as { rules?: unknown }).rules;
   if (!Array.isArray(rules)) return [];

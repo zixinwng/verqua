@@ -43,6 +43,7 @@ const routePipelineMode =
 const routePipelineVersion =
   typeof route.query.pipeline_version === "string" ? route.query.pipeline_version : "";
 const routeRulesetId = typeof route.query.ruleset_id === "string" ? route.query.ruleset_id : "";
+const routeQuery = typeof route.query.query === "string" ? route.query.query : "";
 
 const activeTab = ref<"replay" | "ai">(routeClusterId ? "ai" : "replay");
 const sandboxEnv = ref<"primary" | "staging">("primary");
@@ -91,7 +92,7 @@ const selectedPipelineKey = ref(
 const rulesetMode = ref<"bound" | "override" | "json">(routeRulesetId ? "override" : "bound");
 const overrideRulesetIds = ref<string[]>(routeRulesetId ? [routeRulesetId] : []);
 const rulesJsonText = ref("");
-const liveQuery = ref("");
+const liveQuery = ref(routeQuery);
 const topK = ref("10");
 const previewing = ref(false);
 const previewError = ref("");

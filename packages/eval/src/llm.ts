@@ -10,6 +10,12 @@ import {
 } from "@verqua/platform";
 import { findLowScoreQueries, type LowScoreQuery, type LowScoreResult } from "./low-score.js";
 import { getProject } from "./projects.js";
+import {
+  buildDefaultJudgePrompt,
+  effectiveJudgePromptForConfig,
+  resolveJudgePrompt,
+  type ResolvedJudgePrompt,
+} from "./judge-prompt.js";
 import { getRoundRow, submitJudgment, type EvalItemRow, type EvalJudgment } from "./rounds.js";
 import {
   filterLlmSymptomTags,
@@ -61,6 +67,7 @@ export interface CascadeAnnotationResult extends LlmAnnotationResult {
 export interface CascadeOptions {
   confidenceThreshold?: number;
   symptomTagsConfig?: SymptomTagsConfig;
+  systemPrompt?: string;
 }
 
 export interface CalibrationSample {
@@ -92,12 +99,7 @@ export interface RecordCalibrationRunInput {
 }
 
 function buildSystemPrompt(levels: number): string {
-  return [
-    "You are an offline search relevance judge.",
-    `Assign an integer relevance grade from 0 to ${levels - 1}.`,
-    "Return strict JSON with fields: grade, reason, confidence (0..1), symptom_tags (string array).",
-    "Low grades (0 or 1) must include a concrete reason.",
-  ].join(" ");
+  return buildDefaultJudgePrompt(levels);
 }
 
 export async function annotateItem(
@@ -165,6 +167,7 @@ export async function cascadeAnnotateItem(
     ...(options.symptomTagsConfig
       ? { symptomTagsConfig: options.symptomTagsConfig }
       : {}),
+    ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
   });
   const confident =
     first.confidence !== null && first.confidence >= threshold;
@@ -176,6 +179,7 @@ export async function cascadeAnnotateItem(
     ...(options.symptomTagsConfig
       ? { symptomTagsConfig: options.symptomTagsConfig }
       : {}),
+    ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
   });
   return {
     // Conservative tie-break: use the secondary judge's grade when the
@@ -334,6 +338,7 @@ export async function runCalibration(
   const tenantId = input.tenantId ?? (await tenantForProject(db, input.projectId));
   const project = await getProject(db, tenantId, input.projectId);
   if (!project) throw new Error("eval project not found");
+  const prompt = effectiveJudgePromptForConfig(project);
   const startedAt = new Date().toISOString();
   const id = randomId("evc");
   await db.run(
@@ -363,6 +368,7 @@ export async function runCalibration(
       query: sample.query,
       item: sample.item,
       levels: project.grading_levels,
+      systemPrompt: prompt.systemPrompt,
       ...(input.symptomTagsConfig ?? project.symptom_tags_config
         ? {
             symptomTagsConfig:
@@ -379,11 +385,19 @@ export async function runCalibration(
   const kappa = computeWeightedKappa(pairs, project.grading_levels);
   const ece = computeEce(eceItems);
   const completedAt = new Date().toISOString();
+  const metadata = {
+    prompt_version: prompt.promptVersion,
+    prompt_sha256: prompt.promptSha256,
+    system_prompt_sha256: prompt.systemPromptSha256,
+    system_prompt: prompt.systemPrompt,
+    scoring_guidelines: prompt.scoringGuidelines,
+    llm_prompt: prompt.llmPrompt,
+  };
   await db.run(
     `UPDATE eval_calibration_runs
-     SET status = ?, kappa = ?, ece = ?, sample_count = ?, completed_at = ?
+     SET status = ?, kappa = ?, ece = ?, sample_count = ?, metadata = ?, completed_at = ?
      WHERE id = ?`,
-    ["done", kappa, ece, input.samples.length, completedAt, id],
+    ["done", kappa, ece, input.samples.length, JSON.stringify(metadata), completedAt, id],
   );
   const row = await db.get<EvalCalibrationRunRow>(
     `SELECT id, tenant_id, project_id, model, llm_config_id, status, kappa, ece, sample_count, metadata, created_at, completed_at
@@ -398,15 +412,34 @@ export async function findCalibratedLlm(
   db: PlatformDatabase,
   projectId: string,
   kappaThreshold = 0.6,
+  promptVersion?: string,
 ): Promise<EvalCalibrationRunRow | null> {
-  const row = await db.get<EvalCalibrationRunRow>(
+  const rows = await db.all<EvalCalibrationRunRow>(
     `SELECT id, tenant_id, project_id, model, llm_config_id, status, kappa, ece, sample_count, metadata, created_at, completed_at
      FROM eval_calibration_runs
      WHERE project_id = ? AND status = ? AND kappa IS NOT NULL AND kappa >= ?
-     ORDER BY created_at DESC, id DESC LIMIT 1`,
+     ORDER BY created_at DESC, id DESC LIMIT 20`,
     [projectId, "done", kappaThreshold],
   );
-  return row ? serializeCalibrationRun(row) : null;
+  if (rows.length === 0) return null;
+  if (!promptVersion) return serializeCalibrationRun(rows[0]!);
+  let legacyFallback: EvalCalibrationRunRow | null = null;
+  for (const row of rows) {
+    let metadata: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(row.metadata) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        metadata = parsed as Record<string, unknown>;
+      }
+    } catch {
+      metadata = {};
+    }
+    if (metadata.prompt_version === promptVersion) return serializeCalibrationRun(row);
+    if (metadata.prompt_version === undefined && legacyFallback === null) {
+      legacyFallback = row;
+    }
+  }
+  return legacyFallback ? serializeCalibrationRun(legacyFallback) : null;
 }
 
 export interface PreannotateRoundInput {
@@ -422,6 +455,9 @@ export interface PreannotateRoundInput {
 export interface PreannotateRoundResult {
   annotated: number;
   judgments: EvalJudgment[];
+  prompt_version?: string;
+  prompt_source?: "locked" | "config";
+  prompt_sha256?: string;
 }
 
 export async function preannotateRound(
@@ -432,6 +468,9 @@ export async function preannotateRound(
   if (!round) return { annotated: 0, judgments: [] };
   const project = await getProject(db, input.tenantId, round.project_id);
   if (!project) return { annotated: 0, judgments: [] };
+  const prompt: ResolvedJudgePrompt = await resolveJudgePrompt(db, project, {
+    preferLocked: true,
+  });
   const items = await db.all<EvalItemRow & { query_text: string }>(
     `SELECT i.id, i.tenant_id, i.round_id, i.query_id, i.item_id, i.title, i.category, i.image_url, i.price, i.attrs, i.rank, i.fingerprint, i.created_at, q.text AS query_text
      FROM eval_items i INNER JOIN eval_queries q ON q.id = i.query_id
@@ -463,6 +502,7 @@ export async function preannotateRound(
       {
         confidenceThreshold: input.confidenceThreshold ?? 0.8,
         symptomTagsConfig: parseSymptomTagsConfig(project.symptom_tags_config),
+        systemPrompt: prompt.systemPrompt,
       },
     );
     const judgment = await submitJudgment(db, {
@@ -485,7 +525,29 @@ export async function preannotateRound(
       ["rating", input.roundId, input.tenantId],
     );
   }
-  return { annotated: judgments.length, judgments };
+  try {
+    const parsedConfig = JSON.parse(round.config || "{}") as unknown;
+    if (parsedConfig && typeof parsedConfig === "object" && !Array.isArray(parsedConfig)) {
+      const nextConfig = {
+        ...(parsedConfig as Record<string, unknown>),
+        prompt_version: prompt.promptVersion,
+        prompt_source: prompt.source,
+      };
+      await db.run(
+        `UPDATE eval_rounds SET config = ? WHERE id = ? AND tenant_id = ?`,
+        [JSON.stringify(nextConfig), input.roundId, input.tenantId],
+      );
+    }
+  } catch {
+    // ignore malformed legacy config
+  }
+  return {
+    annotated: judgments.length,
+    judgments,
+    prompt_version: prompt.promptVersion,
+    prompt_source: prompt.source,
+    prompt_sha256: prompt.promptSha256,
+  };
 }
 
 export function createDeterministicEvalLlmClient(): LlmClient {

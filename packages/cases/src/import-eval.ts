@@ -37,6 +37,7 @@ function mapEvalCandidate(
   raw: unknown,
   roundId: string,
   index: number,
+  gateRunId?: string,
 ): Record<string, unknown> {
   if (!isRecord(raw)) {
     throw new CasesError(422, "invalid_params", `queries[${index}] must be an object`);
@@ -80,6 +81,7 @@ function mapEvalCandidate(
   const metadata: Record<string, unknown> = {
     eval_import: true,
     round_id: roundId,
+    ...(gateRunId ? { gate_run_id: gateRunId } : {}),
     ...(typeof raw.avg_score === "number" && Number.isFinite(raw.avg_score)
       ? { avg_score: raw.avg_score }
       : {}),
@@ -134,7 +136,13 @@ export async function importCasesFromEval(
       ? rawInput.project_id.trim()
       : undefined;
   const projectId = await resolveCasesProjectId(runtime.db, tenantId, projectKey);
-  const items = rawQueries.map((entry, index) => mapEvalCandidate(entry, roundId, index));
+  const gateRunId =
+    typeof rawInput.gate_run_id === "string" && rawInput.gate_run_id.trim() !== ""
+      ? rawInput.gate_run_id.trim()
+      : undefined;
+  const items = rawQueries.map((entry, index) =>
+    mapEvalCandidate(entry, roundId, index, gateRunId),
+  );
   const batchId = `eval_round_${roundId}`;
   const ingest = await ingestBadcases(
     runtime,

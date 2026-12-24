@@ -35,6 +35,7 @@ import { formatTime, prettyJson } from "../../utils/format";
 import { formatRulePayload } from "../../utils/ruleFormat";
 
 const { t, te } = useI18n();
+const route = useRoute();
 const auth = useAuthStore();
 const projectStore = useProjectStore();
 const route = useRoute();
@@ -54,9 +55,12 @@ const policyHint = computed(() => {
   return t("rules.releases.policyDualReviewHint");
 });
 
-const activeTab = ref<"pipelines" | "rulesets">("pipelines");
+const routeVersion = typeof route.query.version === "string" ? route.query.version : "";
+const activeTab = ref<"pipelines" | "rulesets">(
+  route.query.tab === "rulesets" || routeVersion !== "" ? "rulesets" : "pipelines",
+);
 const statusFilter = ref("");
-const searchKeyword = ref("");
+const searchKeyword = ref(routeVersion);
 
 const RELEASE_STATUSES = [
   "draft",

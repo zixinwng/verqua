@@ -422,7 +422,7 @@ Conventions:
   - `GET /v1/telemetry/metrics/queries` (project viewer role) and the shared `MetricsReader` contract return per-query buckets with `source` provenance and explicit `known: false` when no rows exist (never zero-filled). Embedded provider is the default; `http_pull` sources store encrypted secrets in `tel_metrics_sources` and pull absolute snapshots into `pull:<source_id>` rollups with `tel_metrics_sync_runs` ledgers. Heavy distributed drivers are interfaces only in v1.
   - `change_requests` (platform) and `ChangeRequestService` implement `pending -> approved | rejected | expired` and `approved -> applied | failed` with expiry, idempotency keys, handler validation/idempotent apply and audit logs (`change_request.*`). A single human user with tenant `owner`/`admin` (or matching `project_admin`) may approve/reject; API tokens, system, AI and automation are rejected (no dual control required in v1). Telemetry source activation/config updates/disable and external pull syncs must be submitted as pending change requests (`telemetry.source.activate|update|disable|sync`); direct edits to active sources return `409 change_request_required`; only approved+applied requests invoke side effects. Embedded ingestion/rollups and metrics reads are ungated.
 - **System-level Search Projects (`projects`)**: `projects` is platform-owned (unique `(tenant_id, slug)`, single atomic `is_default` per tenant, `primary_connector_id` / `staging_connector_id` referencing tenant `connectors`, `approval_policy_json` defaulting to `{}` → `dual_review` with admin-only validated updates + `project.approval_policy_updated` audit, `DELETE /connectors/:id` guarded by `409 connector_in_use`). Every business module scopes its aggregates by `project_id`:
-  - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings including `qc_config` (exam/golden-mix/circuit-breaker policy); `eval_queries` serves as the project query library (`query_type`, `daily_pv`, `category`); `eval_rounds` carries `source_mode`, `connector_id`, and optional `query_set_id` / `reuse_gold_labels`; `eval_gold_labels` separates curated standard-bank entries (`is_standard = true`, used for LLM calibration, qualification exams, and in-task opaque QC mixing) from round-completed reuse labels (`is_standard = false`); `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, and `eval_resample_tasks` back qualification exams, in-task golden mixing, circuit-breaker suspension, and resample QC. Regression gates (`eval_gate_runs`) support `query_set_id` auto-SERP replay via injected `GateReplayResolver` wired in `apps/api`.
+  - `eval`: `eval_project_configs` (`UNIQUE(tenant_id, project_id)`) lazily stores per-project grading/QC/symptom settings including `qc_config` (exam/golden-mix/circuit-breaker policy) and `judge_config` JSON (`scoring_guidelines`, `llm_prompt`, `locked_prompt` snapshot of a passing calibration run incl. prompt version/hash/model/kappa); `eval_queries` serves as the project query library (`query_type`, `daily_pv`, `category`); `eval_rounds` carries `source_mode`, `connector_id`, optional `query_set_id` / `reuse_gold_labels`, and JSON `config` (`comparison` target/baseline round metadata, `prompt_version`/`prompt_source`, hidden companion baseline flags); `eval_gold_labels` separates curated standard-bank entries (`is_standard = true`, used for LLM calibration, qualification exams, and in-task opaque QC mixing) from round-completed reuse labels (`is_standard = false`); `eval_rater_qualifications`, `eval_exam_attempts`, `eval_golden_assignments`, `eval_golden_results`, and `eval_resample_tasks` back qualification exams, in-task golden mixing, circuit-breaker suspension, and resample QC. Regression gates (`eval_gate_runs`) support `query_set_id` auto-SERP replay via injected `GateReplayResolver` wired in `apps/api`.
   - `platform` query sets: `query_sets` carries `method` (`manual | random | stratified | pps`) and `spec_json`; `query_set_items` carries `stratum` and `inclusion_prob`; `loadQuerySetQueries(db, tenantId, id, limit?)` exports ordered query strings for rules batch preview/handoff and `approval_policy_json` is normalized/read through `normalizeProjectApprovalPolicy` / `getProjectApprovalPolicy` (platform base helpers imported by rules, preserving module boundaries).
   - `cases`: `case_clusters`, `case_items`, `case_attributions`, `case_history_events`, `case_action_tickets` all carry `project_id NOT NULL`; cross-project cluster merge/split returns `400 cross_project_operation_forbidden`. `case_clusters` also stores `severity` (`low|medium|high|critical`) and `severity_source` (`derived|human`), where recompute derives max member severity but preserves human overrides; `case_action_tickets` stores frozen disposition briefs, assignee, status, external ref, optional QuerySet id and outbound webhook outcome for model optimization / data-engineering tickets.
   - `rules`: `rule_sets` (`UNIQUE(tenant_id, project_id, slug)`), `rule_releases`, `rule_approvals`, `rule_autopilot_runs` carry `project_id NOT NULL`; release versions follow `rp-<project_slug>-<ruleset_slug>-v<n>`. `rule_blocklist_entries` uses a two-tier model (`project_id IS NULL` = org-wide compliance blocklist, `owner`/`admin` write-only; `project_id = <id>` = project business blocklist), deterministically merged per project on compilation and delivery, bypassing pipeline/ruleset bindings. Pipeline profiles use `rule_pipeline_profiles` (`UNIQUE(tenant_id, project_id, slug)`, editable draft, nullable `active_version`, `next_seq`), ordered M:N bindings `rule_pipeline_ruleset_bindings` (`UNIQUE(tenant_id, profile_id, ruleset_id)` referencing `ruleset_id`), and immutable `rule_pipeline_versions` (`UNIQUE(tenant_id, pipeline_version)`, `UNIQUE(tenant_id, profile_id, seq)`, lifecycle status `draft | pending_approval | published_experiment | active | superseded | rolled_back`, plus approval/lifecycle audit columns `approval_requested_by`, `approved_by`, `approval_comment`, `requested_at`, `decided_at`, `published_at`, `rolled_back_at`, `linked_experiment_id`), with versions `pl-<slug>-v<n>` snapshotting `ruleset_bindings` in `definition_json`.
@@ -572,19 +572,58 @@ cache that could leak across tenants.
   guardrail alert). Each module checks for its own marker rows before inserting
   so repeated startups never duplicate data.
 - **Eval closed-loop UI (Wave 6C, updated for global project scope)**: The legacy `/eval/projects` list/CRUD page and backend `GET/POST /eval/projects`, `GET/PATCH /eval/projects/:id` endpoints have been removed. Search projects are managed exclusively in `/admin/projects` and selected via the global top-bar project switcher (`useProjectStore`). Top-level Eval navigation defaults to `/eval/rounds`; `/eval/settings` (last in the Eval sidebar) edits only the active project's grading/QC/fingerprint/symptom configuration via `GET/PATCH /eval/projects/:id/config`. `/eval/rounds` (`GET /eval/rounds?project_id=...`), `/eval/query-sets`, `/eval/calibration`, and `/eval/gates` (`GET /eval/gates?project_id=...`) all scope strictly to `activeProjectId` with no per-page project filters or selectors. `RoundCreateWizard` (`components/eval/RoundCreateWizard.vue`) creates rounds under `activeProjectId` (`POST /projects/:id/rounds`) and optionally triggers pre-annotation.
-  `/eval/rounds/:id` (`meta.module = "eval"`) provides Overview KPIs +
-  `CoverageBar` + cascade `CascadeFunnel`; AI insights (`POST
-  /rounds/:id/ai-insights`) + low-score triage (`GET /rounds/:id/low-score-queries`)
-  with push-to-cases and experiment `query_set` export; metrics comparison
-  (`NDCG@k`/`Precision@k`/`MRR@k`) against a baseline round with JSON/CSV
+  Eval streamlined workflow (bilingual zh-CN/en-US console): `/eval/query-sets`
+  and `RoundCreateWizard` Step 1 expose a Telemetry dialog backed by
+  `POST /projects/:id/query-sets/telemetry/preview` and `POST
+  /projects/:id/query-sets/telemetry` (shared `MetricsReader` window/preset
+  top-PV/zero-result/low-CTR filters, optional Cases cluster scope via injected
+  resolver, source/known/updated_at provenance without zero-fill, persisted as
+  platform Query Set `method: "telemetry"` with spec metadata). `RoundCreateWizard`
+  is 3 steps (queries, mode/comparison, review-and-submit) with enriched mode
+  cards and an optional connector comparison target (published/active ruleset
+  version or pipeline profile/version validated by `apps/api` replay resolver
+  using `rulesService.preview`; candidate round items are target-preview results
+  and a hidden companion baseline round is linked through round `config.comparison`,
+  pre-annotated together, omitted from list endpoints but retrievable by id).
+  `/eval/rounds/:id` (`meta.module = "eval"`) provides a linear state stepper
+  (`draft → llm_preannotating → human_review → completed`), one state-driven
+  primary action plus a More-actions menu keeping secondary `data-test`
+  selectors, Overview KPIs + `CoverageBar` + cascade `CascadeFunnel`, AI insights
+  (`POST /rounds/:id/ai-insights`) + low-score triage (`GET
+  /rounds/:id/low-score-queries`), save-as-Query-Set (`POST
+  /rounds/:id/query-sets`, `method: "low_score"`, spec source round metadata),
+  push-to-cases by `query_ids` with cluster links, and experiment handoff via
+  `/experiments/new?query_set_id=<id>` (no JSON in URL; Experiments new page
+  resolves `query_set_id` via platform API); metrics comparison against a
+  baseline round (auto-selecting linked comparison baseline) with JSON/CSV
   export, SERP side-by-side diff modal and judgment drilldown drawer with manual
-  judgment submission. The eval HTTP read model exposes judgments inside
-  `GET /rounds/:id` and via `GET /rounds/:id/judgments`. `/eval/gates` lists
-  real verdicts/status/source_ref/metrics, creates gate runs
-  (`POST /projects/:id/gates`) and polls gate detail drawers (`GET
-  /gates/:gate_run_id`) while work is in flight. Experiments new page consumes
-  the exported `query_set` query parameter and forwards it to experiment
-  creation.
+  judgment submission. The eval HTTP read model exposes judgments and comparison
+  metadata inside `GET /rounds/:id` and via `GET /rounds/:id/judgments`.
+  Judge prompt config (`scoring_guidelines`, `llm_prompt`, derived `prompt_version`)
+  is edited in `/eval/settings`; calibration runs store prompt version/hash/snapshot
+  metadata and failed runs link to settings with context; `POST
+  /projects/:id/calibrations/:runId/lock` locks a passing current-prompt run
+  (422 failed, 409 stale prompt) and `DELETE /projects/:id/calibrations/lock`
+  unlocks; pre-annotation and `fast_llm` gate grading use the locked snapshot
+  (falling back to current config when unlocked), legacy calibration runs without
+  prompt metadata remain gate-compatible but cannot be locked. `/eval/gates`
+  lists real verdicts/status/source_ref/metrics, creates gate runs (`POST
+  /projects/:id/gates`, persisting optional `source_ref.query_set_id`) and polls
+  gate detail drawers (`GET /gates/:gate_run_id`); pass verdicts show release
+  approval (`/rules/releases?tab=rulesets&version=...`) and prefilled experiment
+  actions, fail verdicts make regressed queries open a baseline/candidate SERP
+  diff dialog (or explicit unavailable state), push selected/all regressed
+  queries to Cases via `POST /gates/:gate_run_id/push-to-cases` (apps/api seam to
+  `casesService.importFromEval`, `metadata.gate_run_id`; synthetic gate rounds
+  never auto-publish `eval.round.completed`) and deep-link to
+  `/rules/sandbox?ruleset_id=...&query=...`. Eval sidebar is grouped into
+  执行 (Rounds + merged 标注与仲裁 entry with live workbench summary badge from
+  `GET /projects/:id/workbench/summary`), 门禁 (Gates) and a collapsible/default-
+  collapsed 基础配置 group (Query Sets, Calibration, Settings); merged entry
+  aliases `/eval/arbitration` and `/eval/exam` while existing routes/deep links
+  remain valid, and tasks/arbitration pages render workbench tabs preserving
+  `round_id`. All new console strings live in both `zh-CN.ts` and `en-US.ts` with
+  matching placeholders.
 
 - **Cases + Rules + Autopilot closed-loop UI (Wave 6D)**:
   - `/cases/clusters` adds attention queue tabs

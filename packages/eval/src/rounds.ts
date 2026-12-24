@@ -101,6 +101,7 @@ export interface EvalRoundDetail {
   judgments: EvalJudgment[];
   failed_queries?: Array<{ query: string; error: string }>;
   connector?: { id: string; name: string; type: string };
+  comparison?: EvalRoundComparison | null;
 }
 
 export interface RoundInputItem {
@@ -120,6 +121,48 @@ export interface RoundInputQuery {
   items?: RoundInputItem[];
 }
 
+export type EvalComparisonTarget =
+  | {
+      type: "ruleset";
+      ruleset_id?: string;
+      ruleset_version: string;
+    }
+  | {
+      type: "pipeline";
+      profile: string;
+      version: string;
+      profile_id?: string;
+    };
+
+export interface EvalComparisonReplayInput {
+  tenantId: string;
+  projectId: string;
+  env: "primary" | "staging";
+  topK: number;
+  target: EvalComparisonTarget;
+  queries: Array<{ query: string }>;
+}
+
+export interface EvalComparisonReplayItem {
+  query: string;
+  items: RoundInputItem[];
+  error?: string;
+}
+
+export type EvalComparisonReplay = (
+  input: EvalComparisonReplayInput,
+) => Promise<EvalComparisonReplayItem[]>;
+
+export interface EvalRoundComparison {
+  target: EvalComparisonTarget;
+  baseline_round_id: string;
+  env: "primary" | "staging";
+  top_k: number;
+  role?: "candidate" | "baseline";
+  candidate_round_id?: string;
+  failed_queries?: Array<{ query: string; error: string }>;
+}
+
 export interface CreateRoundInput {
   name: string;
   mode?: string;
@@ -129,6 +172,7 @@ export interface CreateRoundInput {
   reuse_gold_labels?: boolean;
   env?: "primary" | "staging";
   top_k?: number;
+  comparison_target?: EvalComparisonTarget | null;
   config?: Record<string, unknown>;
   status?: EvalRoundStatus;
   queries: Array<RoundInputQuery | string>;
@@ -232,6 +276,14 @@ export async function getRound(
       ? queries.filter((query) => queryIds.has(query.id))
       : queries;
   const judgments = await listRoundJudgments(db, tenantId, roundId);
+  const parsedComparison = parseComparisonConfig(round.config);
+  const comparison =
+    parsedComparison &&
+    parsedComparison.target &&
+    typeof parsedComparison.target === "object" &&
+    !Array.isArray(parsedComparison.target)
+      ? (parsedComparison as unknown as EvalRoundComparison)
+      : null;
   return {
     round,
     queries: visibleQueries.map((query) => ({
@@ -239,6 +291,7 @@ export async function getRound(
       items: itemsByQuery.get(query.id) ?? [],
     })),
     judgments,
+    ...(comparison ? { comparison } : {}),
   };
 }
 
@@ -405,13 +458,91 @@ async function runWithConcurrency<T, R>(
   return results;
 }
 
+function parseComparisonConfig(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const comparison = (parsed as Record<string, unknown>).comparison;
+      if (comparison && typeof comparison === "object" && !Array.isArray(comparison)) {
+        return comparison as Record<string, unknown>;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function normalizeComparisonTarget(raw: unknown): EvalComparisonTarget | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new EvalError(400, "invalid_request", "comparison_target must be an object");
+  }
+  const record = raw as Record<string, unknown>;
+  if (record.type === "ruleset") {
+    if (
+      typeof record.ruleset_version !== "string" ||
+      record.ruleset_version.trim() === ""
+    ) {
+      throw new EvalError(
+        400,
+        "invalid_request",
+        "comparison_target.ruleset_version is required",
+      );
+    }
+    return {
+      type: "ruleset",
+      ruleset_version: record.ruleset_version.trim(),
+      ...(typeof record.ruleset_id === "string" && record.ruleset_id.trim() !== ""
+        ? { ruleset_id: record.ruleset_id.trim() }
+        : {}),
+    };
+  }
+  if (record.type === "pipeline") {
+    if (
+      typeof record.profile !== "string" ||
+      record.profile.trim() === "" ||
+      typeof record.version !== "string" ||
+      record.version.trim() === ""
+    ) {
+      throw new EvalError(
+        400,
+        "invalid_request",
+        "comparison_target.pipeline requires profile and version",
+      );
+    }
+    return {
+      type: "pipeline",
+      profile: record.profile.trim(),
+      version: record.version.trim(),
+      ...(typeof record.profile_id === "string" && record.profile_id.trim() !== ""
+        ? { profile_id: record.profile_id.trim() }
+        : {}),
+    };
+  }
+  throw new EvalError(
+    400,
+    "invalid_request",
+    "comparison_target.type must be ruleset or pipeline",
+  );
+}
+
 export async function createRound(
   db: PlatformDatabase,
   tenantId: string,
   projectId: string,
   input: CreateRoundInput,
-  deps: { adapterResolver?: ProjectAdapterResolver } = {},
-): Promise<EvalRoundDetail & { reuse_summary?: { reused: number; fresh: number } }> {
+  deps: {
+    adapterResolver?: ProjectAdapterResolver;
+    comparisonReplay?: EvalComparisonReplay;
+  } = {},
+): Promise<
+  EvalRoundDetail & {
+    reuse_summary?: { reused: number; fresh: number };
+    comparison?: { target: EvalComparisonTarget; baseline_round_id: string; env: "primary" | "staging"; top_k: number };
+  }
+> {
   const projectRow = await getProject(db, tenantId, projectId);
   if (!projectRow) throw new EvalError(404, "not_found");
   if (typeof input.name !== "string" || input.name.trim() === "") {
@@ -421,6 +552,14 @@ export async function createRound(
     throw new EvalError(400, "invalid_request", "queries must be an array");
   }
   const sourceMode = input.source_mode === "connector" ? "connector" : "manual";
+  const comparisonTarget = normalizeComparisonTarget(input.comparison_target);
+  if (comparisonTarget && sourceMode !== "connector") {
+    throw new EvalError(
+      400,
+      "invalid_request",
+      "comparison_target requires connector source mode",
+    );
+  }
   let querySetId: string | null = null;
   let querySetName: string | null = null;
   let rawQueries: Array<RoundInputQuery | string> = input.queries;
@@ -515,7 +654,50 @@ export async function createRound(
     });
   }
 
+  const topK = Math.min(Math.max(Number.isInteger(input.top_k) ? input.top_k! : 10, 1), 50);
+  const comparisonEnv = input.env ?? "primary";
+  const baselineItemsByQuery = normalizedQueries.map((queryInput) => ({
+    query: queryInput.query.trim(),
+    items: (queryInput.items ?? []).map((item) => ({ ...item })),
+  }));
+  const comparisonFailedQueries: Array<{ query: string; error: string }> = [];
+  if (comparisonTarget) {
+    if (!deps.comparisonReplay) {
+      throw new EvalError(422, "comparison_unavailable");
+    }
+    const replayed = await deps.comparisonReplay({
+      tenantId,
+      projectId: projectRow.id,
+      env: comparisonEnv,
+      topK,
+      target: comparisonTarget,
+      queries: normalizedQueries.map((q) => ({ query: q.query.trim() })),
+    });
+    const byQuery = new Map(replayed.map((entry) => [entry.query.trim(), entry]));
+    for (let index = 0; index < normalizedQueries.length; index += 1) {
+      const queryInput = normalizedQueries[index]!;
+      const queryText = queryInput.query.trim();
+      const hit = byQuery.get(queryText);
+      const baseline = baselineItemsByQuery[index]!.items;
+      if (hit && !hit.error) {
+        queryInput.items = hit.items;
+      } else {
+        const message = hit?.error ?? "comparison_replay_failed";
+        comparisonFailedQueries.push({ query: queryText, error: message });
+        queryInput.items = baseline;
+      }
+    }
+  }
+
   const now = new Date().toISOString();
+  const comparisonCandidate = comparisonTarget
+    ? {
+        target: comparisonTarget,
+        baseline_round_id: "",
+        env: comparisonEnv,
+        top_k: topK,
+      }
+    : null;
   const round: EvalRoundRow = {
     id: randomId("evr"),
     tenant_id: tenantId,
@@ -529,6 +711,56 @@ export async function createRound(
     created_at: now,
     completed_at: null,
   };
+  const baselineRoundId = comparisonTarget ? randomId("evr") : null;
+  if (comparisonTarget && comparisonCandidate) {
+    comparisonCandidate.baseline_round_id = baselineRoundId!;
+  }
+  const baselineRound: EvalRoundRow | null =
+    comparisonTarget && baselineRoundId
+      ? {
+          id: baselineRoundId,
+          tenant_id: tenantId,
+          project_id: projectRow.id,
+          name: `${input.name.trim()} · baseline`,
+          status: input.status ?? "draft",
+          mode: input.mode ?? "human",
+          source_mode: sourceMode,
+          connector_id: resolvedConnector?.id ?? null,
+          config: JSON.stringify({
+            ...(input.config ?? {}),
+            comparison: {
+              role: "baseline",
+              target: comparisonTarget,
+              candidate_round_id: round.id,
+              env: comparisonEnv,
+              top_k: topK,
+            },
+            hidden_from_list: true,
+          }),
+          created_at: now,
+          completed_at: null,
+        }
+      : null;
+  if (baselineRound) {
+    await db.run(
+      `INSERT INTO eval_rounds
+        (id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        baselineRound.id,
+        baselineRound.tenant_id,
+        baselineRound.project_id,
+        baselineRound.name,
+        baselineRound.status,
+        baselineRound.mode,
+        baselineRound.source_mode,
+        baselineRound.connector_id,
+        baselineRound.config,
+        baselineRound.created_at,
+        baselineRound.completed_at,
+      ],
+    );
+  }
   await db.run(
     `INSERT INTO eval_rounds
       (id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at)
@@ -572,6 +804,20 @@ export async function createRound(
       items: queryInput.items ?? [],
       now,
     });
+    if (baselineRound) {
+      const baselineEntry = baselineItemsByQuery.find(
+        (entry) => entry.query === queryInput.query.trim(),
+      );
+      await insertRoundItems(db, {
+        tenantId,
+        projectId: projectRow.id,
+        roundId: baselineRound.id,
+        queryId: queryRow.id,
+        project,
+        items: baselineEntry?.items ?? [],
+        now,
+      });
+    }
     if (reuseGold) {
       for (const item of items) {
         const gold = await db.get<{
@@ -603,11 +849,23 @@ export async function createRound(
     }
     queries.push({ ...queryRow, items });
   }
+  const queryIds = queries.map((query) => query.id);
   const storedConfig: Record<string, unknown> = {
     ...(input.config ?? {}),
     ...(querySetId ? { query_set_id: querySetId, query_set_name: querySetName } : {}),
     ...(reuseGold ? { reuse_summary: { reused: reusedCount, fresh: freshCount } } : {}),
-    query_ids: queries.map((query) => query.id),
+    ...(comparisonCandidate
+      ? {
+          comparison: {
+            role: "candidate",
+            ...comparisonCandidate,
+            ...(comparisonFailedQueries.length > 0
+              ? { failed_queries: comparisonFailedQueries }
+              : {}),
+          },
+        }
+      : {}),
+    query_ids: queryIds,
   };
   round.config = JSON.stringify(storedConfig);
   await db.run(`UPDATE eval_rounds SET config = ? WHERE id = ? AND tenant_id = ?`, [
@@ -615,6 +873,24 @@ export async function createRound(
     round.id,
     tenantId,
   ]);
+  if (baselineRound) {
+    let baselineConfig: Record<string, unknown> = {};
+    try {
+      const parsedBaseline = JSON.parse(baselineRound.config) as unknown;
+      if (parsedBaseline && typeof parsedBaseline === "object" && !Array.isArray(parsedBaseline)) {
+        baselineConfig = parsedBaseline as Record<string, unknown>;
+      }
+    } catch {
+      baselineConfig = {};
+    }
+    baselineConfig.query_ids = queryIds;
+    baselineRound.config = JSON.stringify(baselineConfig);
+    await db.run(`UPDATE eval_rounds SET config = ? WHERE id = ? AND tenant_id = ?`, [
+      baselineRound.config,
+      baselineRound.id,
+      tenantId,
+    ]);
+  }
   return {
     round,
     queries,
@@ -622,6 +898,16 @@ export async function createRound(
     ...(reuseGold ? { reuse_summary: { reused: reusedCount, fresh: freshCount } } : {}),
     ...(sourceMode === "connector" ? { failed_queries: failedQueries } : {}),
     ...(resolvedConnector ? { connector: resolvedConnector } : {}),
+    ...(comparisonCandidate
+      ? {
+          comparison: {
+            target: comparisonTarget!,
+            baseline_round_id: comparisonCandidate.baseline_round_id,
+            env: comparisonEnv,
+            top_k: topK,
+          },
+        }
+      : {}),
   };
 }
 

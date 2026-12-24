@@ -10,6 +10,7 @@ import {
   type EvalRound,
 } from "../../api/client";
 import GradingWorkbenchCard from "../../components/eval/GradingWorkbenchCard.vue";
+import EvalWorkbenchTabs from "../../components/eval/EvalWorkbenchTabs.vue";
 import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
@@ -112,6 +113,8 @@ onMounted(async () => {
 
 <template>
   <div class="sl-stack" data-test="eval-tasks-page">
+    <EvalWorkbenchTabs active="tasks" />
+
     <PageHeader :title="t('eval.tasks.title')" :subtitle="t('eval.tasks.subtitle')">
       <template #meta>
         <div class="sl-inline" style="flex-wrap: wrap">

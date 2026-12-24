@@ -133,7 +133,7 @@ const routeRulesetVersion =
 const routeClusterId =
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
 const routeQuerySetId =
-  typeof route.query.query_set_id === "string" ? route.query.query_set_id : "";
+  typeof route.query.query_set_id === "string" ? route.query.query_set_id.trim() : "";
 const routePipelineProfile =
   typeof route.query.pipeline_profile === "string" ? route.query.pipeline_profile : "";
 const routePipelineVersion =
@@ -150,24 +150,9 @@ let initializing = true;
 let contextBootstrapped = false;
 let skipNextProjectWatch = false;
 
-function parseImportedQuerySet(): unknown | null {
-  const raw = typeof route.query.query_set === "string" ? route.query.query_set : "";
-  if (!raw.trim()) return null;
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    const queries = raw
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-      .map((query) => ({ query }));
-    return queries.length > 0 ? { queries } : null;
-  }
-}
-
-const initialQuerySet = parseImportedQuerySet();
+const initialQuerySet = ref<unknown | null>(null);
 const importedQueryCount = computed(() => {
-  const value = initialQuerySet;
+  const value = initialQuerySet.value;
   if (!value || typeof value !== "object") return 0;
   if (Array.isArray(value)) return value.length;
   const queries = (value as { queries?: unknown }).queries;
@@ -233,7 +218,7 @@ const guardrailCtrDropPct = ref("");
 const guardrailErrorRatePct = ref("");
 const guardrailAutoPause = ref(false);
 const analysisParams = ref<ExperimentAnalysisParams | null>(null);
-const querySetText = ref(initialQuerySet ? prettyJson(initialQuerySet) : "");
+const querySetText = ref("");
 const querySetId = ref(routeQuerySetId);
 const querySetMeta = ref<{
   id: string;
@@ -693,8 +678,15 @@ async function loadRouteQuerySet() {
   querySetId.value = routeQuerySetId;
   try {
     const detail = await platformApi.getQuerySet(routeQuerySetId);
+    if (effectiveProjectId.value && detail.item.project_id !== effectiveProjectId.value) {
+      createError.value = t("experiments.new.querySetLoadFailed");
+      selectedQuerySetId.value = "";
+      querySetId.value = "";
+      return;
+    }
     applyQuerySetDetail(detail);
   } catch {
+    createError.value = t("experiments.new.querySetLoadFailed");
     querySetMeta.value = {
       id: routeQuerySetId,
       name: routeQuerySetId,

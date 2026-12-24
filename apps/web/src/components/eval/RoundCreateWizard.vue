@@ -22,10 +22,13 @@ import {
   casesApi,
   evalApi,
   platformApi,
+  rulesApi,
+  type EligibleOptionsResponse,
   type LlmProvider,
   type QuerySet,
   type QuerySetDetailResponse,
 } from "../../api/client";
+import TelemetryQuerySetDialog from "./TelemetryQuerySetDialog.vue";
 import { useProjectStore } from "../../stores/project";
 import { parseQueryBatch } from "../../utils/evalMetrics";
 
@@ -55,7 +58,7 @@ const router = useRouter();
 const projectStore = useProjectStore();
 
 const MODES = ["llm_cascade", "llm_panel", "llm_human", "human"] as const;
-const STEP_KEYS = ["stepBasic", "stepMode", "stepReview", "stepSubmit"] as const;
+const STEP_KEYS = ["stepBasic", "stepMode", "stepReview"] as const;
 
 const visible = computed({
   get: () => props.modelValue,
@@ -82,6 +85,12 @@ const selectedQuerySetId = ref("");
 const selectedQuerySetDetail = ref<QuerySetDetailResponse | null>(null);
 const querySetLoading = ref(false);
 const importFileInput = ref<HTMLInputElement | null>(null);
+const telemetryVisible = ref(false);
+const clusterTitle = ref("");
+const eligibleOptions = ref<EligibleOptionsResponse>({ pipelines: [], rulesets: [] });
+const comparisonType = ref<"none" | "ruleset" | "pipeline">("none");
+const comparisonRulesetVersion = ref("");
+const comparisonPipelineKey = ref("");
 
 const parseResult = computed<{ queries: ReturnType<typeof parseQueryBatch>; error: boolean }>(() => {
   try {
@@ -95,6 +104,39 @@ const selectedProject = computed(() => projectStore.activeProject);
 const selectedProvider = computed(
   () => providers.value.find((provider) => provider.id === llmProviderId.value) ?? null,
 );
+
+const comparisonRulesetOptions = computed(() =>
+  eligibleOptions.value.rulesets.map((entry) => ({
+    value: entry.ruleset_version,
+    label: `${entry.ruleset_name} · ${entry.ruleset_version}`,
+  })),
+);
+
+const comparisonPipelineOptions = computed(() =>
+  eligibleOptions.value.pipelines.map((entry) => ({
+    value: `${entry.slug}::${entry.version}`,
+    label: entry.is_system_preset
+      ? `${entry.name} · ${entry.version}`
+      : `${entry.name} · ${entry.slug}@${entry.version}`,
+  })),
+);
+
+const comparisonSummary = computed(() => {
+  if (sourceMode.value !== "connector" || comparisonType.value === "none") return "";
+  if (comparisonType.value === "ruleset") {
+    return comparisonRulesetVersion.value
+      ? t("eval.roundWizard.comparisonSummaryRuleset", {
+          version: comparisonRulesetVersion.value,
+        })
+      : "";
+  }
+  if (!comparisonPipelineKey.value) return "";
+  const [profile, version] = comparisonPipelineKey.value.split("::");
+  return t("eval.roundWizard.comparisonSummaryPipeline", {
+    profile: profile ?? "",
+    version: version ?? "",
+  });
+});
 
 const effectiveQueryCount = computed(() => {
   if (queryInputTab.value === "query_set" && selectedQuerySetDetail.value) {
@@ -125,6 +167,20 @@ async function loadProviders() {
     providers.value = await platformApi.listLlmProviders();
   } catch {
     providers.value = [];
+  }
+}
+
+async function loadEligibleOptions() {
+  if (!projectId.value) {
+    eligibleOptions.value = { pipelines: [], rulesets: [] };
+    return;
+  }
+  try {
+    eligibleOptions.value = await rulesApi.getEligibleOptions({
+      project_id: projectId.value,
+    });
+  } catch {
+    eligibleOptions.value = { pipelines: [], rulesets: [] };
   }
 }
 
@@ -173,8 +229,9 @@ async function loadClusterQueries() {
       rawQueries.value = queries.join("\n");
       queryInputTab.value = "manual";
     }
-    if (!name.value.trim() && cluster.title) {
-      name.value = cluster.title;
+    if (cluster.title) {
+      clusterTitle.value = cluster.title;
+      if (!name.value.trim()) name.value = cluster.title;
     }
   } catch {
     // Optional prefill
@@ -216,6 +273,10 @@ function resetForm() {
   topK.value = 10;
   selectedQuerySetId.value = "";
   selectedQuerySetDetail.value = null;
+  comparisonType.value = "none";
+  comparisonRulesetVersion.value = "";
+  comparisonPipelineKey.value = "";
+  clusterTitle.value = "";
   queryInputTab.value = props.prefillQueries.length > 0 || props.clusterId ? "manual" : "query_set";
   querySets.value = [];
   error.value = "";
@@ -238,14 +299,33 @@ watch(
       }
       void loadProviders();
       void loadQuerySets();
+      void loadEligibleOptions();
     }
   },
   { immediate: true },
 );
 
 watch(projectId, () => {
-  if (props.modelValue) void loadQuerySets();
+  if (props.modelValue) {
+    void loadQuerySets();
+    void loadEligibleOptions();
+  }
 });
+
+watch(sourceMode, (mode) => {
+  if (mode !== "connector") {
+    comparisonType.value = "none";
+    comparisonRulesetVersion.value = "";
+    comparisonPipelineKey.value = "";
+  }
+});
+
+async function onTelemetryCreated(payload: { item: QuerySet }) {
+  await loadQuerySets();
+  selectedQuerySetId.value = payload.item.id;
+  queryInputTab.value = "query_set";
+  await applyQuerySet();
+}
 
 function validateStepOne(): boolean {
   if (!projectId.value) {
@@ -300,12 +380,44 @@ async function submit() {
     const config: Record<string, unknown> = {};
     if (llmProviderId.value) config.llm_config_id = llmProviderId.value;
     const useQuerySet = queryInputTab.value === "query_set" && Boolean(selectedQuerySetId.value);
+    let comparisonTarget:
+      | { type: "ruleset"; ruleset_id?: string; ruleset_version: string }
+      | { type: "pipeline"; profile: string; version: string; profile_id?: string }
+      | undefined;
+    if (sourceMode.value === "connector" && comparisonType.value === "ruleset" && comparisonRulesetVersion.value) {
+      const matched = eligibleOptions.value.rulesets.find(
+        (entry) => entry.ruleset_version === comparisonRulesetVersion.value,
+      );
+      comparisonTarget = {
+        type: "ruleset",
+        ...(matched?.ruleset_id ? { ruleset_id: matched.ruleset_id } : {}),
+        ruleset_version: comparisonRulesetVersion.value,
+      };
+    } else if (
+      sourceMode.value === "connector" &&
+      comparisonType.value === "pipeline" &&
+      comparisonPipelineKey.value
+    ) {
+      const [profile, version] = comparisonPipelineKey.value.split("::");
+      const matched = eligibleOptions.value.pipelines.find(
+        (entry) => `${entry.slug}::${entry.version}` === comparisonPipelineKey.value,
+      );
+      if (profile && version) {
+        comparisonTarget = {
+          type: "pipeline",
+          profile,
+          version,
+          ...(matched?.profile_id ? { profile_id: matched.profile_id } : {}),
+        };
+      }
+    }
     const detail = await evalApi.createRound(projectId.value, {
       name: name.value.trim(),
       mode: mode.value,
       source_mode: sourceMode.value,
       reuse_gold_labels: reuseGoldLabels.value,
       ...(sourceMode.value === "connector" ? { env: env.value, top_k: topK.value } : {}),
+      ...(comparisonTarget ? { comparison_target: comparisonTarget } : {}),
       ...(useQuerySet ? { query_set_id: selectedQuerySetId.value } : {}),
       config,
       queries: useQuerySet
@@ -349,7 +461,7 @@ async function submit() {
   <ElDialog
     v-model="visible"
     :title="t('eval.roundWizard.title')"
-    width="760px"
+    width="840px"
     :close-on-click-modal="false"
     data-test="round-wizard-dialog"
   >
@@ -390,6 +502,19 @@ async function submit() {
             :placeholder="t('eval.roundWizard.namePlaceholder')"
             data-test="wizard-name"
           />
+        </div>
+
+        <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
+          <span class="sl-field__label">{{ t("eval.roundWizard.queriesSectionLabel") }}</span>
+          <ElButton
+            size="small"
+            type="primary"
+            plain
+            data-test="wizard-telemetry-query-set"
+            @click="telemetryVisible = true"
+          >
+            {{ t("eval.querySetsExt.createFromTelemetry") }}
+          </ElButton>
         </div>
 
         <ElTabs v-model="queryInputTab">
@@ -482,8 +607,21 @@ async function submit() {
             :data-test="`wizard-mode-${item}`"
             @click="mode = item"
           >
-            <div class="rw-mode-title">{{ modeLabel(item) }}</div>
-            <div class="rw-mode-code">{{ item }}</div>
+            <div class="rw-mode-title" :data-test="`wizard-mode-title-${item}`">{{ modeLabel(item) }}</div>
+            <div class="rw-mode-scenario" :data-test="`wizard-mode-scenario-${item}`">
+              {{ t(`eval.roundWizard.modeInfo.${item}.scenario`) }}
+            </div>
+            <div class="rw-mode-chips">
+              <span class="rw-mode-chip" :data-test="`wizard-mode-participation-${item}`">
+                {{ t(`eval.roundWizard.modeInfo.${item}.participation`) }}
+              </span>
+              <span class="rw-mode-chip" :data-test="`wizard-mode-cost-${item}`">
+                {{ t(`eval.roundWizard.modeInfo.${item}.cost`) }}
+              </span>
+              <span class="rw-mode-chip" :data-test="`wizard-mode-time-${item}`">
+                {{ t(`eval.roundWizard.modeInfo.${item}.time`) }}
+              </span>
+            </div>
           </button>
         </div>
 
@@ -505,6 +643,62 @@ async function submit() {
           </ElSelect>
         </div>
 
+        <section
+          v-if="sourceMode === 'connector'"
+          class="sl-card sl-stack"
+          data-test="wizard-comparison-section"
+        >
+          <div>
+            <h3 class="sl-card__title">{{ t("eval.roundWizard.comparisonTitle") }}</h3>
+            <p class="sl-card__description">{{ t("eval.roundWizard.comparisonHint") }}</p>
+          </div>
+          <ElRadioGroup v-model="comparisonType" data-test="wizard-comparison-type">
+            <ElRadioButton value="none">{{ t("eval.roundWizard.comparisonNone") }}</ElRadioButton>
+            <ElRadioButton value="ruleset">{{ t("eval.roundWizard.comparisonRuleset") }}</ElRadioButton>
+            <ElRadioButton value="pipeline">{{ t("eval.roundWizard.comparisonPipeline") }}</ElRadioButton>
+          </ElRadioGroup>
+          <div v-if="comparisonType === 'ruleset'" class="sl-field">
+            <span class="sl-field__label">{{ t("eval.roundWizard.comparisonRulesetLabel") }}</span>
+            <ElSelect
+              v-model="comparisonRulesetVersion"
+              filterable
+              :placeholder="t('eval.roundWizard.comparisonRulesetPlaceholder')"
+              style="width: 100%"
+              data-test="wizard-comparison-ruleset"
+            >
+              <ElOption
+                v-for="opt in comparisonRulesetOptions"
+                :key="opt.value"
+                :value="opt.value"
+                :label="opt.label"
+              />
+            </ElSelect>
+            <span v-if="comparisonRulesetOptions.length === 0" class="sl-field__hint">
+              {{ t("eval.roundWizard.comparisonNoOptions") }}
+            </span>
+          </div>
+          <div v-if="comparisonType === 'pipeline'" class="sl-field">
+            <span class="sl-field__label">{{ t("eval.roundWizard.comparisonPipelineLabel") }}</span>
+            <ElSelect
+              v-model="comparisonPipelineKey"
+              filterable
+              :placeholder="t('eval.roundWizard.comparisonPipelinePlaceholder')"
+              style="width: 100%"
+              data-test="wizard-comparison-pipeline"
+            >
+              <ElOption
+                v-for="opt in comparisonPipelineOptions"
+                :key="opt.value"
+                :value="opt.value"
+                :label="opt.label"
+              />
+            </ElSelect>
+            <span v-if="comparisonPipelineOptions.length === 0" class="sl-field__hint">
+              {{ t("eval.roundWizard.comparisonNoOptions") }}
+            </span>
+          </div>
+        </section>
+
         <div class="rw-switch-row">
           <div>
             <div class="rw-switch-label">{{ t("eval.roundsExt.reuseGoldLabel") }}</div>
@@ -514,18 +708,21 @@ async function submit() {
         </div>
       </template>
 
-      <template v-else-if="step === 2">
+      <template v-else>
         <section class="sl-card sl-stack" data-test="wizard-review">
           <h3 class="sl-card__title">{{ t("eval.roundWizard.reviewTitle") }}</h3>
           <div class="sl-stack">
             <span>{{ t("eval.roundWizard.projectLabel") }}: {{ selectedProject?.name ?? "—" }}</span>
             <span>{{ t("eval.roundWizard.nameLabel") }}: {{ name }}</span>
             <span>{{ t("eval.roundWizard.queryCountLabel") }}: {{ effectiveQueryCount }}</span>
-            <span>{{ t("eval.roundWizard.modeLabel") }}: {{ modeLabel(mode) }} ({{ mode }})</span>
+            <span>{{ t("eval.roundWizard.modeLabel") }}: {{ modeLabel(mode) }}</span>
             <span>
               {{ t("eval.roundWizard.providerLabel") }}: {{
                 selectedProvider ? `${selectedProvider.name} · ${selectedProvider.model}` : "—"
               }}
+            </span>
+            <span v-if="comparisonSummary" data-test="wizard-review-comparison">
+              {{ t("eval.roundWizard.comparisonReviewLabel") }}: {{ comparisonSummary }}
             </span>
           </div>
           <div class="rw-chip-list">
@@ -534,9 +731,7 @@ async function submit() {
             </ElTag>
           </div>
         </section>
-      </template>
 
-      <template v-else>
         <p class="sl-card__description">{{ t("eval.roundWizard.submitHint") }}</p>
         <div class="rw-switch-row">
           <span>{{ t("eval.roundWizard.preannotate") }}</span>
@@ -554,7 +749,7 @@ async function submit() {
       <ElButton v-if="step > 0" data-test="wizard-prev" @click="prev">
         {{ t("eval.roundWizard.prev") }}
       </ElButton>
-      <ElButton v-if="step < 3" type="primary" data-test="wizard-next" @click="next">
+      <ElButton v-if="step < 2" type="primary" data-test="wizard-next" @click="next">
         {{ t("eval.roundWizard.next") }}
       </ElButton>
       <ElButton
@@ -568,6 +763,14 @@ async function submit() {
       </ElButton>
     </template>
   </ElDialog>
+
+  <TelemetryQuerySetDialog
+    v-model="telemetryVisible"
+    :project-id="projectId"
+    :cluster-id="clusterId"
+    :cluster-title="clusterTitle"
+    @created="onTelemetryCreated"
+  />
 </template>
 
 <style scoped>
@@ -637,11 +840,25 @@ async function submit() {
   font-weight: 600;
   color: var(--text);
 }
-.rw-mode-code {
-  font-size: 12px;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
-  margin-top: 2px;
+.rw-mode-scenario {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 4px;
+  line-height: 1.45;
+}
+.rw-mode-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.rw-mode-chip {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  padding: 2px 8px;
+  background: var(--surface-raised);
 }
 .rw-switch-row {
   display: flex;

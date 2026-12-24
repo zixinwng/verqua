@@ -18,10 +18,12 @@ import {
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { RouterLink } from "vue-router";
 import {
   evalApi,
   platformApi,
   type EvalCalibrationRun,
+  type EvalProject,
   type EvalGoldLabel,
   type EvalGoldLabelScope,
   type EvalRound,
@@ -52,6 +54,11 @@ const kappaThreshold = ref(0.6);
 const onlyMismatch = ref(false);
 const loading = ref(false);
 const loadError = ref("");
+const projectConfig = ref<EvalProject | null>(null);
+const lockDialogVisible = ref(false);
+const lockTarget = ref<EvalCalibrationRun | null>(null);
+const locking = ref(false);
+const lockError = ref("");
 
 const dialogVisible = ref(false);
 const addTab = ref<"form" | "round" | "upload">("form");
@@ -74,6 +81,43 @@ const structuredForm = reactive({
 });
 
 const latestRun = computed(() => calibrations.value[0] ?? null);
+const lockedPrompt = computed(() => projectConfig.value?.locked_prompt ?? null);
+
+function isLockedRun(run: EvalCalibrationRun | null): boolean {
+  return Boolean(run && lockedPrompt.value?.calibration_run_id === run.id);
+}
+
+function canLockRun(run: EvalCalibrationRun | null): boolean {
+  return Boolean(
+    run &&
+      run.passed &&
+      run.prompt_version &&
+      run.prompt_matches_current !== false &&
+      !isLockedRun(run),
+  );
+}
+
+function openLockDialog(run: EvalCalibrationRun) {
+  lockTarget.value = run;
+  lockError.value = "";
+  lockDialogVisible.value = true;
+}
+
+async function confirmLockPrompt() {
+  const run = lockTarget.value;
+  if (!run || !projectId.value) return;
+  locking.value = true;
+  lockError.value = "";
+  try {
+    projectConfig.value = await evalApi.lockCalibrationPrompt(projectId.value, run.id);
+    lockDialogVisible.value = false;
+    ElMessage.success(t("calibrationPage.lockSucceeded"));
+  } catch {
+    lockError.value = t("calibrationPage.lockFailed");
+  } finally {
+    locking.value = false;
+  }
+}
 const gradeRange = computed(() => {
   const run = latestRun.value;
   const levels =
@@ -115,6 +159,7 @@ async function loadProjectData() {
     ]);
     labels.value = labelList;
     calibrations.value = runList;
+    projectConfig.value = config;
     gradingLevels.value = config?.grading_levels ?? 4;
     if (config?.qc_config?.kappa_threshold !== undefined) {
       kappaThreshold.value = config.qc_config.kappa_threshold;
@@ -453,13 +498,68 @@ watch(projectId, () => {
       <div v-if="latestRun" class="sl-stack" data-test="calibration-result">
         <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
           <h3 class="sl-card__title">{{ t("calibrationPage.latestTitle") }}</h3>
-          <div class="sl-inline">
+          <div class="sl-inline" style="flex-wrap: wrap">
             <StatusBadge
               :label="latestRun.passed ? t('calibrationPage.passed') : t('calibrationPage.failed')"
               :tone="latestRun.passed ? 'success' : 'danger'"
             />
             <span class="sl-field__hint">{{ latestRun.model }} · {{ formatTime(latestRun.created_at) }}</span>
+            <ElTag size="small" type="info" data-test="calibration-prompt-version">
+              {{ t("calibrationPage.promptVersionLabel") }}: {{ latestRun.prompt_version ?? "—" }}
+            </ElTag>
           </div>
+        </div>
+
+        <div
+          v-if="latestRun && !latestRun.passed"
+          class="sl-banner sl-banner--warning sl-inline"
+          style="flex-wrap: wrap"
+          data-test="calibration-failed-actions"
+        >
+          <span>{{ t("calibrationPage.failedPromptHint") }}</span>
+          <RouterLink
+            class="sl-button sl-button--secondary sl-button--sm"
+            data-test="calibration-adjust-prompt"
+            :to="{
+              path: '/eval/settings',
+              query: {
+                from: 'calibration',
+                calibration_run_id: latestRun.id,
+                focus: 'prompt',
+              },
+            }"
+          >
+            {{ t("calibrationPage.adjustPromptAction") }}
+          </RouterLink>
+        </div>
+
+        <div
+          v-if="latestRun?.passed"
+          class="sl-inline"
+          style="flex-wrap: wrap"
+          data-test="calibration-pass-actions"
+        >
+          <ElTag v-if="isLockedRun(latestRun)" size="small" type="success" data-test="calibration-locked-tag">
+            {{ t("calibrationPage.lockedTag", { version: latestRun.prompt_version ?? "—" }) }}
+          </ElTag>
+          <ElButton
+            v-else
+            size="small"
+            type="primary"
+            plain
+            :disabled="!canLockRun(latestRun)"
+            data-test="calibration-lock-prompt"
+            @click="openLockDialog(latestRun)"
+          >
+            {{ t("calibrationPage.lockPromptAction") }}
+          </ElButton>
+          <span
+            v-if="!latestRun.prompt_version || latestRun.prompt_matches_current === false"
+            class="sl-field__hint"
+            data-test="calibration-lock-stale-hint"
+          >
+            {{ t("calibrationPage.lockStaleHint") }}
+          </span>
         </div>
         <div class="sl-grid cal-kpi-grid">
           <MetricTile
@@ -534,6 +634,26 @@ watch(projectId, () => {
         </div>
       </div>
     </section>
+
+    <div
+      v-if="lockedPrompt"
+      class="sl-banner sl-banner--success sl-inline"
+      style="flex-wrap: wrap"
+      data-test="calibration-lock-status"
+    >
+      <span>
+        {{
+          t("calibrationPage.lockStatusText", {
+            version: lockedPrompt.prompt_version,
+            model: lockedPrompt.model,
+            kappa: formatMetric(lockedPrompt.kappa),
+          })
+        }}
+      </span>
+      <RouterLink to="/eval/settings?focus=prompt">
+        {{ t("calibrationPage.managePromptLink") }}
+      </RouterLink>
+    </div>
 
     <section class="sl-card sl-stack" data-test="calibration-history">
       <h3 class="sl-card__title">{{ t("calibrationPage.historyTitle") }}</h3>
@@ -685,6 +805,35 @@ watch(projectId, () => {
           <ElButton @click="dialogVisible = false">{{ t("common.cancel") }}</ElButton>
         </div>
       </div>
+    </ElDialog>
+
+    <ElDialog
+      v-model="lockDialogVisible"
+      :title="t('calibrationPage.lockDialogTitle')"
+      width="520px"
+      :close-on-click-modal="false"
+      data-test="calibration-lock-dialog"
+    >
+      <div v-if="lockTarget" class="sl-stack">
+        <p class="sl-card__description">{{ t("calibrationPage.lockDialogDesc") }}</p>
+        <div class="sl-stack">
+          <span>{{ t("calibrationPage.promptVersionLabel") }}: {{ lockTarget.prompt_version ?? "—" }}</span>
+          <span>{{ t("eval.standardBank.colModel") }}: {{ lockTarget.model }}</span>
+          <span>{{ t("calibrationPage.kpiKappa") }}: {{ formatMetric(lockTarget.kappa) }}</span>
+        </div>
+        <p v-if="lockError" class="sl-form-error" role="alert">{{ lockError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="lockDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="locking"
+          data-test="calibration-lock-confirm"
+          @click="confirmLockPrompt"
+        >
+          {{ t("calibrationPage.lockConfirmAction") }}
+        </ElButton>
+      </template>
     </ElDialog>
   </div>
 </template>

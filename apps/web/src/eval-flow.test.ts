@@ -289,7 +289,7 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     );
   });
 
-  it("creates a round through the 4-step wizard and triggers pre-annotation", async () => {
+  it("creates a round through the 3-step wizard and triggers pre-annotation", async () => {
     let createdBody: Record<string, unknown> | null = null;
     let preannotateBody: Record<string, unknown> | null = null;
     const createdRound = {
@@ -411,7 +411,7 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
 
     await wrapper.find('[data-test="round-create"]').trigger("click");
     await flushPromises();
-    expect(wrapper.findAll(".el-step").length).toBe(4);
+    expect(wrapper.findAll(".el-step").length).toBe(3);
     expect(wrapper.find('[data-test="wizard-connector-options"]').exists()).toBe(true);
 
     const manualTab = wrapper.find("#tab-manual");
@@ -437,9 +437,8 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("2");
-    expect(globalText(wrapper)).toContain("llm_cascade");
-    await wrapper.find('[data-test="wizard-next"]').trigger("click");
-    await flushPromises();
+    expect(globalText(wrapper)).toContain("LLM 级联");
+    expect(wrapper.find('[data-test="wizard-preannotate"]').exists()).toBe(true);
 
     await wrapper.find('[data-test="wizard-submit"]').trigger("click");
     await flushPromises();
@@ -533,6 +532,30 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
         pushedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
         return { body: { pushed: 1, cluster_ids: ["clu_abc"] } };
       }
+      if (url === "/api/eval/rounds/evr-1/query-sets" && method === "POST" && init.body) {
+        return {
+          body: {
+            item: {
+              id: "qs_saved_1",
+              project_id: "proj-1",
+              name: "v2 规则优化评测 · 低分查询集",
+              slug: "v2-low-score",
+              kind: "regression",
+              version: 1,
+              method: "low_score",
+              spec: {},
+              description: null,
+              item_count: 2,
+              created_at: "2026-12-15T09:00:00.000Z",
+              updated_at: "2026-12-15T09:00:00.000Z",
+            },
+            items: [
+              { id: "qsi-1", query_set_id: "qs_saved_1", query: "机械键盘", query_hash: "hash-q2", category: "数码", daily_pv: 200, tags: [] },
+              { id: "qsi-2", query_set_id: "qs_saved_1", query: "蓝牙耳机", query_hash: "hash-q1", category: "数码", daily_pv: 100, tags: [] },
+            ],
+          },
+        };
+      }
       if (url === "/api/eval/rounds/evr-1/judgments") {
         return { body: { items: currentRoundDetail().judgments } };
       }
@@ -620,17 +643,20 @@ describe("Eval closed-loop flow (Wave 6C)", () => {
     expect(pushedBody).toMatchObject({ queries: ["机械键盘"] });
     expect(wrapper.find('[data-test="push-result"]').text()).toContain("clu_abc");
     expect(wrapper.find('[data-test="push-cases-link"]').attributes("href")).toBe("/cases/clusters");
+    expect(wrapper.find('[data-test="push-cluster-link-clu_abc"]').attributes("href")).toBe(
+      "/cases/clusters/clu_abc",
+    );
     expect(document.body.textContent ?? "").toContain("clu_abc");
 
-    // Export as experiment query set.
+    // Save as standard Query Set and hand off to experiment via query_set_id.
     await wrapper.find('[data-test="export-query-set"]').trigger("click");
     await flushPromises();
     const link = wrapper.find('[data-test="experiment-query-set-link"]');
     expect(link.exists()).toBe(true);
     const href = link.attributes("href") ?? "";
-    expect(href).toContain("/experiments/new?query_set=");
-    expect(decodeURIComponent(href)).toContain("机械键盘");
-    expect(writeText).toHaveBeenCalled();
+    expect(href).toContain("/experiments/new?query_set_id=qs_saved_1");
+    expect(href).not.toContain("query_set=");
+    expect(wrapper.find('[data-test="query-set-ready"]').exists()).toBe(true);
 
     // Metrics version compare.
     await wrapper.find("#tab-compare").trigger("click");
