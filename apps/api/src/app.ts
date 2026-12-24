@@ -668,6 +668,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.now ? { now: deps.now } : {}),
     adapterResolver,
     rulesService,
+    ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });
 
   registerOverviewRoutes(app, {
