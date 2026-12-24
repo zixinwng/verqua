@@ -528,6 +528,7 @@ export interface EvalGateRun {
 
 export interface CaseCluster {
   cluster_id: string;
+  project_id?: string;
   title: string;
   status: "open" | "attributed" | "fixing" | "verified" | "closed";
   signal_bucket: "zero_result" | "low_relevance" | "low_ctr" | "feedback" | "mixed";
@@ -555,6 +556,9 @@ export interface CaseCluster {
   linked_ruleset_version: string | null;
   linked_experiment_id: string | null;
   assignee_id: string | null;
+  severity: "low" | "medium" | "high" | "critical";
+  severity_source?: "derived" | "human" | string;
+  attributions?: CaseAttribution[];
   created_at: string;
   updated_at: string;
 }
@@ -814,6 +818,387 @@ export interface CasesOverviewResult {
   type_distribution: CasesOverviewTypeDistribution[];
   status_progress: CasesOverviewStatusProgress[];
   top_clusters: CasesOverviewTopCluster[];
+}
+
+export interface CaseListPage {
+  items: CaseItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ClusterQueueCounts {
+  all: number;
+  pending_attribution: number;
+  merge_suggestion: number;
+  handoff_sent: number;
+  to_verify: number;
+}
+
+export interface ClusterListPage {
+  items: CaseCluster[];
+  total: number;
+  limit: number;
+  offset: number;
+  queue_counts: ClusterQueueCounts;
+}
+
+export interface CaseBatchAssignResult {
+  batch_id: string;
+  target_cluster_id: string;
+  updated: number;
+  skipped: number;
+  case_ids: string[];
+  affected_cluster_ids: string[];
+}
+
+export interface CaseBatchCloseResult {
+  batch_id: string;
+  mode: "close" | "ignore";
+  updated: number;
+  skipped: number;
+  case_ids: string[];
+}
+
+export interface CaseBatchEvalResult {
+  batch_id: string;
+  round_id: string;
+  query_count: number;
+  updated: number;
+  case_ids: string[];
+}
+
+export interface TelemetryScanThresholds {
+  zero_result_rate?: number;
+  low_ctr_ratio?: number;
+  high_rewrite_rate?: number;
+}
+
+export interface TelemetryScanRequest {
+  project_id?: string;
+  days?: number;
+  env?: "primary" | "staging";
+  thresholds?: TelemetryScanThresholds;
+  min_pv?: number;
+  limit?: number;
+  dry_run?: boolean;
+  idempotency_key?: string;
+}
+
+export interface TelemetryAnomalyFlag {
+  code: "zero_result_rate" | "low_ctr_ratio" | "high_rewrite_rate";
+  value: number;
+  threshold: number;
+}
+
+export interface TelemetryScanCandidate {
+  query: string;
+  query_hash: string;
+  signal_type: CaseItem["signal_type"];
+  severity: CaseItem["severity"];
+  affected_pv: number;
+  pv: number;
+  clicks: number;
+  conversions: number;
+  zero_result_count: number;
+  ctr: number;
+  zero_result_rate: number;
+  rewrite_count: number | null;
+  rewrite_rate: number | null;
+  sources: string[];
+  updated_at: string | null;
+  anomaly_flags: TelemetryAnomalyFlag[];
+  reasons: string[];
+  title: string;
+  description: string;
+  duplicate?: boolean;
+}
+
+export interface TelemetryScanResult {
+  project_id: string;
+  generated_at: string;
+  window: { from: string; to: string; days: number; granularity: "day"; env?: string };
+  thresholds: Required<TelemetryScanThresholds>;
+  baseline_ctr: number;
+  scan_key: string;
+  scan: {
+    scanned: number;
+    known: number;
+    unknown: number;
+    skipped_no_query: number;
+    eligible: number;
+    skipped_duplicates: number;
+    reason?: string;
+  };
+  candidates: TelemetryScanCandidate[];
+  ingested: number;
+  deduplicated: number;
+  reopened?: number;
+  skipped_duplicates: number;
+  skipped_unknown: number;
+  cluster_ids: string[];
+  batch_id: string;
+  dry_run: boolean;
+}
+
+export interface MergeSuggestionCard {
+  suggestion_id: string;
+  status: "pending";
+  similarity: number | null;
+  reason_code: string | null;
+  reason: string | null;
+  target_cluster_id: string;
+  created_at: string;
+  a: CaseCluster;
+  b: CaseCluster;
+}
+
+export interface MergeSuggestionPage {
+  items: MergeSuggestionCard[];
+  total: number;
+}
+
+export interface MergeSuggestionDecisionResult {
+  suggestion_id: string;
+  status: "accepted" | "ignored";
+  merge?: {
+    target: CaseCluster;
+    moved_cases: number;
+    source_cluster_ids: string[];
+  };
+}
+
+export interface ConfirmAttributionBody {
+  root_cause_category?: CaseCluster["root_cause_category"];
+  severity?: CaseCluster["severity"];
+  root_cause_summary?: string;
+  recommendation?: string | null;
+  assignee_id?: string | null;
+  note?: string;
+}
+
+export interface ConfirmAttributionResult extends CaseCluster {
+  attribution: CaseAttribution;
+  changed_fields: string[];
+  override: boolean;
+}
+
+export interface CaseSampleItem {
+  item_id: string;
+  title: string;
+  rank: number | null;
+  score: number | null;
+  category: string | null;
+  price: string | number | null;
+  grade: number | null;
+}
+
+export interface ModelOptimizationBrief {
+  track: "model";
+  problem_pattern: string;
+  root_cause_category: Exclude<CaseCluster["root_cause_category"], null>;
+  root_cause_summary: string | null;
+  recommendation: string | null;
+  representative_queries: Array<{
+    case_id: string;
+    query: string;
+    query_hash: string;
+    affected_pv: number;
+    symptom_tags: string[];
+  }>;
+  sample_pairs: Array<{
+    case_id: string;
+    query: string;
+    query_hash: string;
+    positive: CaseSampleItem[];
+    negative: CaseSampleItem[];
+    label_source: "grade" | "rank_score_heuristic";
+  }>;
+  feature_evidence: Array<{
+    case_id: string;
+    query: string;
+    item_id: string;
+    title: string;
+    rank: number | null;
+    score: number | null;
+    category: string | null;
+    price: string | number | null;
+    sample_kind: "positive" | "negative" | "unlabeled";
+  }>;
+  expected_pv: number;
+  sample_count: number;
+  query_count: number;
+}
+
+export interface DataEngineeringBrief {
+  track: "data_engineering";
+  problem_pattern: string;
+  root_cause_category: Exclude<CaseCluster["root_cause_category"], null>;
+  root_cause_summary: string | null;
+  recommendation: string | null;
+  abnormal_items: Array<{
+    case_id: string;
+    query: string;
+    item_id: string;
+    title: string;
+    rank: number | null;
+    score: number | null;
+    category: string | null;
+  }>;
+  serp_snapshots: Array<{
+    case_id: string;
+    query: string;
+    captured_at: string;
+    snapshot_items: Array<Record<string, unknown>>;
+  }>;
+  repro_queries: Array<{
+    case_id: string;
+    query: string;
+    query_hash: string;
+    affected_pv: number;
+    symptom_tags: string[];
+  }>;
+  expected_pv: number;
+  query_count: number;
+}
+
+export type DispositionTrack = "rules" | "model" | "data_engineering" | "pending";
+
+export interface ActionTicket {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  cluster_id: string;
+  kind: "model_optimization" | "data_engineering";
+  title: string;
+  status: "open" | "in_progress" | "resolved" | "closed";
+  assignee_id: string | null;
+  external_ref: string | null;
+  brief: Record<string, unknown>;
+  query_set_id: string | null;
+  outbound_event_id: string | null;
+  webhook_scheduled: number;
+  created_by: string | null;
+  created_by_type: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ClusterRoutingResult {
+  cluster_id: string;
+  project_id: string;
+  status: string;
+  root_cause_category: CaseCluster["root_cause_category"];
+  severity: CaseCluster["severity"];
+  severity_source: string;
+  assignee_id: string | null;
+  affected_pv: number;
+  routing: { track: DispositionTrack; ready: boolean };
+  rules: { handoff_available: boolean; sandbox_path: string; autopilot_path: string };
+  model_brief: ModelOptimizationBrief | null;
+  data_brief: DataEngineeringBrief | null;
+  mitigation: {
+    available: boolean;
+    handoff_available: boolean;
+    sandbox_path: string;
+    autopilot_path: string;
+  };
+  tickets: ActionTicket[];
+}
+
+export interface ActionTicketCreateResult {
+  ticket: ActionTicket;
+  routing: ClusterRoutingResult;
+  query_set?: { query_set_id: string; name: string; item_count: number };
+  webhook: { event_id?: string; scheduled: number };
+}
+
+export interface ClusterQuerySetResult {
+  query_set_id: string;
+  name: string;
+  item_count: number;
+}
+
+export interface ClusterExportResult {
+  filename: string;
+  format: string;
+  content: string;
+  row_count?: number;
+}
+
+export interface ClusterSerpSample {
+  type?: string;
+  query: string;
+  query_hash: string;
+  env: string;
+  sampled_at: string;
+  result_count: number;
+  effective_query?: string;
+  expanded_queries?: string[];
+  matched_rules?: Array<Record<string, unknown>>;
+  connector?: { name?: string; type?: string } | null;
+  ruleset_version?: string | null;
+  warnings?: unknown[];
+  snapshot_items: Array<Record<string, unknown>>;
+}
+
+export interface ClusterVerificationMetrics {
+  known: boolean;
+  coverage: number;
+  pv: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  ctr: number | null;
+  cvr: number | null;
+  zero_result_rate: number | null;
+  sources: string[];
+  updated_at: string | null;
+  reason?: string;
+}
+
+export interface ClusterVerificationTrendDay {
+  date: string;
+  known: boolean;
+  pv: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  zero_result_count: number | null;
+  ctr: number | null;
+  cvr: number | null;
+  zero_result_rate: number | null;
+  sources: string[];
+  updated_at: string | null;
+}
+
+export interface ClusterVerificationSummary {
+  cluster_id: string;
+  project_id: string;
+  status: string;
+  root_cause_category: CaseCluster["root_cause_category"];
+  severity: CaseCluster["severity"];
+  assignee_id: string | null;
+  stored_affected_pv: number;
+  linked: {
+    ruleset_version: string | null;
+    experiment_id: string | null;
+    links?: {
+      ruleset_name?: string;
+      ruleset_slug?: string;
+      ruleset_status?: string;
+      experiment_name?: string;
+      experiment_status?: string;
+    };
+  };
+  window: { from: string; to: string; days: number; granularity: "day"; env?: string };
+  metrics: ClusterVerificationMetrics;
+  trend: ClusterVerificationTrendDay[];
+  latest_serp_sample: ClusterSerpSample | null;
+}
+
+export interface ConfirmClosureResult {
+  cluster: CaseCluster;
+  verification: ClusterVerificationSummary;
+  already_closed: boolean;
 }
 
 /* ------------------------------------------------------------------ */

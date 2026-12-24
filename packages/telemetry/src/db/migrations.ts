@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS "tel_query_metrics_hourly" (
   "zero_result_count" integer NOT NULL DEFAULT 0,
   "clicks" integer NOT NULL DEFAULT 0,
   "conversions" integer NOT NULL DEFAULT 0,
+  "rewrite_count" integer NOT NULL DEFAULT 0,
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint
@@ -85,6 +86,7 @@ CREATE TABLE IF NOT EXISTS "tel_query_metrics_daily" (
   "zero_result_count" integer NOT NULL DEFAULT 0,
   "clicks" integer NOT NULL DEFAULT 0,
   "conversions" integer NOT NULL DEFAULT 0,
+  "rewrite_count" integer NOT NULL DEFAULT 0,
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint
@@ -195,6 +197,7 @@ CREATE TABLE IF NOT EXISTS "tel_query_metrics_hourly" (
   "zero_result_count" integer NOT NULL DEFAULT 0,
   "clicks" integer NOT NULL DEFAULT 0,
   "conversions" integer NOT NULL DEFAULT 0,
+  "rewrite_count" integer NOT NULL DEFAULT 0,
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint
@@ -215,6 +218,7 @@ CREATE TABLE IF NOT EXISTS "tel_query_metrics_daily" (
   "zero_result_count" integer NOT NULL DEFAULT 0,
   "clicks" integer NOT NULL DEFAULT 0,
   "conversions" integer NOT NULL DEFAULT 0,
+  "rewrite_count" integer NOT NULL DEFAULT 0,
   "updated_at" text NOT NULL
 );
 --> statement-breakpoint

@@ -170,6 +170,48 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     return c.json(result);
   });
 
+  app.post("/cases/batch/assign-cluster", async (c) => {
+    const body = await readJson(c);
+    const result = await service.batchAssignCluster(
+      tenantIdOf(c),
+      body,
+      actorOf(c.get("auth")),
+    );
+    return c.json(result);
+  });
+
+  app.post("/cases/batch/close", async (c) => {
+    const body = await readJson(c);
+    const result = await service.batchCloseCases(
+      tenantIdOf(c),
+      body,
+      actorOf(c.get("auth")),
+    );
+    return c.json(result);
+  });
+
+  app.post("/cases/batch/eval", async (c) => {
+    const body = await readJson(c);
+    const result = await service.batchCreateEval(
+      tenantIdOf(c),
+      body,
+      actorOf(c.get("auth")),
+      deps.evalRounds,
+    );
+    return c.json(result);
+  });
+
+  app.post("/scan/telemetry", ingestScope, async (c) => {
+    const body = await readJson(c);
+    const result = await service.scanTelemetry(
+      tenantIdOf(c),
+      body,
+      actorOf(c.get("auth")),
+      deps.metricsReader ? { metricsReader: deps.metricsReader } : {},
+    );
+    return c.json(result);
+  });
+
   app.get("/overview", async (c) => {
     const daysRaw = c.req.query("days");
     let days = 7;
@@ -195,15 +237,24 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
   app.get("/cases", async (c) => {
     const limitRaw = Number(c.req.query("limit"));
     const offsetRaw = Number(c.req.query("offset"));
-    const items = await service.listCases(tenantIdOf(c), {
-      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
+    const projectRaw = c.req.query("project_id")?.trim();
+    const projectId = projectRaw
+      ? await resolveCasesProjectId(deps.db, tenantIdOf(c), projectRaw)
+      : undefined;
+    const page = await service.listCasesPage(tenantIdOf(c), {
+      ...(projectId ? { project_id: projectId } : {}),
       ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
       ...(c.req.query("cluster_id") ? { cluster_id: c.req.query("cluster_id")! } : {}),
       ...(c.req.query("query_hash") ? { query_hash: c.req.query("query_hash")! } : {}),
+      ...(c.req.query("search")?.trim() ? { search: c.req.query("search")!.trim() } : {}),
+      ...(c.req.query("signal_type")?.trim()
+        ? { signal_type: c.req.query("signal_type")!.trim() }
+        : {}),
+      ...(c.req.query("severity")?.trim() ? { severity: c.req.query("severity")!.trim() } : {}),
       ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
-      ...(Number.isFinite(offsetRaw) && offsetRaw > 0 ? { offset: offsetRaw } : {}),
+      ...(Number.isFinite(offsetRaw) && offsetRaw >= 0 ? { offset: offsetRaw } : {}),
     });
-    return c.json({ items });
+    return c.json(page);
   });
 
   app.get("/cases/:id", async (c) => {
@@ -217,16 +268,89 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
       c.req.query("attention") === "true";
     const limitRaw = Number(c.req.query("limit"));
     const offsetRaw = Number(c.req.query("offset"));
-    const items = await service.listClusters(tenantIdOf(c), {
-      ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
+    const projectRaw = c.req.query("project_id")?.trim();
+    const projectId = projectRaw
+      ? await resolveCasesProjectId(deps.db, tenantIdOf(c), projectRaw)
+      : undefined;
+    const q = (name: string): string | undefined => {
+      const value = c.req.query(name)?.trim();
+      return value ? value : undefined;
+    };
+    const page = await service.listClustersPage(tenantIdOf(c), {
+      ...(projectId ? { project_id: projectId } : {}),
       ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
       ...(attention ? { attention: true } : {}),
-      ...(c.req.query("queue") ? { queue: c.req.query("queue")! } : {}),
-      ...(c.req.query("sort") ? { sort: c.req.query("sort")! } : {}),
+      ...(q("queue") ? { queue: q("queue")! } : {}),
+      ...(q("sort") ? { sort: q("sort")! } : {}),
+      ...(q("search") ? { search: q("search")! } : {}),
+      ...(q("signal") ? { signal: q("signal")! } : {}),
+      ...(q("signal_bucket") ? { signal_bucket: q("signal_bucket")! } : {}),
+      ...(q("signal_type") ? { signal_type: q("signal_type")! } : {}),
+      ...(q("root_cause") ? { root_cause: q("root_cause")! } : {}),
+      ...(q("root_cause_category") ? { root_cause_category: q("root_cause_category")! } : {}),
+      ...(q("severity") ? { severity: q("severity")! } : {}),
       ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
-      ...(Number.isFinite(offsetRaw) && offsetRaw > 0 ? { offset: offsetRaw } : {}),
+      ...(Number.isFinite(offsetRaw) && offsetRaw >= 0 ? { offset: offsetRaw } : {}),
     });
-    return c.json({ items });
+    return c.json(page);
+  });
+
+  app.get("/clusters/merge-suggestions", async (c) => {
+    const limitRaw = Number(c.req.query("limit"));
+    const offsetRaw = Number(c.req.query("offset"));
+    const projectRaw = c.req.query("project_id")?.trim();
+    const projectId = projectRaw
+      ? await resolveCasesProjectId(deps.db, tenantIdOf(c), projectRaw)
+      : undefined;
+    const page = await service.listMergeSuggestions(tenantIdOf(c), {
+      ...(projectId ? { project_id: projectId } : {}),
+      ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {}),
+      ...(Number.isFinite(offsetRaw) && offsetRaw >= 0 ? { offset: offsetRaw } : {}),
+    });
+    return c.json(page);
+  });
+
+  app.post("/clusters/merge-suggestions/refresh", async (c) => {
+    const body = await readJson(c);
+    const projectRaw =
+      typeof body.project_id === "string" && body.project_id.trim()
+        ? await resolveCasesProjectId(deps.db, tenantIdOf(c), body.project_id.trim())
+        : undefined;
+    const result = await service.refreshMergeSuggestions(tenantIdOf(c), {
+      ...(projectRaw ? { project_id: projectRaw } : {}),
+      ...(typeof body.threshold === "number" ? { threshold: body.threshold } : {}),
+    });
+    return c.json(result);
+  });
+
+  app.post("/clusters/merge-suggestions/:id/confirm", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const result = await service.confirmMergeSuggestion(
+      tenantIdOf(c),
+      c.req.param("id"),
+      {
+        ...(body && typeof body === "object" && "project_id" in body
+          ? { projectKey: (body as { project_id?: unknown }).project_id }
+          : {}),
+        actor: actorOf(c.get("auth")),
+      },
+    );
+    return c.json(result);
+  });
+
+  app.post("/clusters/merge-suggestions/:id/ignore", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const result = await service.ignoreMergeSuggestion(
+      tenantIdOf(c),
+      c.req.param("id"),
+      {
+        ...(body && typeof body === "object" && "project_id" in body
+          ? { projectKey: (body as { project_id?: unknown }).project_id }
+          : {}),
+        actor: actorOf(c.get("auth")),
+      },
+    );
+    return c.json(result);
   });
 
   app.post("/clusters/merge", async (c) => {
@@ -252,6 +376,17 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     const result = await service.attributeCluster(tenantIdOf(c), c.req.param("id"), {
       forceRule,
     });
+    return c.json(result);
+  });
+
+  app.post("/clusters/:id/attribution/confirm", async (c) => {
+    const body = await readJson(c);
+    const result = await service.confirmClusterAttribution(
+      tenantIdOf(c),
+      c.req.param("id"),
+      body,
+      actorOf(c.get("auth")),
+    );
     return c.json(result);
   });
 
@@ -294,6 +429,111 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
       tenantIdOf(c),
       c.req.param("id"),
       body.status,
+    );
+    return c.json(result);
+  });
+
+  app.get("/clusters/:id/verification", async (c) => {
+    const daysRaw = c.req.query("days");
+    const envRaw = c.req.query("env");
+    const result = await service.getClusterVerification(tenantIdOf(c), c.req.param("id"), {
+      ...(daysRaw !== undefined ? { days: daysRaw as unknown as number } : {}),
+      ...(envRaw !== undefined ? { env: envRaw as "primary" | "staging" } : {}),
+      ...(deps.metricsReader ? { metricsReader: deps.metricsReader } : {}),
+      ...(deps.verificationLinks ? { linkResolver: deps.verificationLinks } : {}),
+    });
+    return c.json(result);
+  });
+
+  app.post("/clusters/:id/verification/serp", async (c) => {
+    if (!deps.autoDiagnosis) {
+      return c.json(
+        { error: "auto_diagnosis_unavailable", message: "Auto diagnosis provider is not configured" },
+        503,
+      );
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const result = await service.sampleClusterSerp(
+      tenantIdOf(c),
+      c.req.param("id"),
+      body,
+      deps.autoDiagnosis,
+      actorOf(c.get("auth")),
+    );
+    return c.json(result);
+  });
+
+  app.post("/clusters/:id/confirm-closure", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const result = await service.confirmClusterClosure(
+      tenantIdOf(c),
+      c.req.param("id"),
+      body,
+      actorOf(c.get("auth")),
+      {
+        ...(deps.metricsReader ? { metricsReader: deps.metricsReader } : {}),
+        ...(deps.verificationLinks ? { linkResolver: deps.verificationLinks } : {}),
+      },
+    );
+    return c.json(result);
+  });
+
+  app.get("/clusters/:id/routing", async (c) => {
+    const result = await service.getClusterRouting(tenantIdOf(c), c.req.param("id"));
+    return c.json(result);
+  });
+
+  app.get("/clusters/:id/tickets", async (c) => {
+    const result = await service.listActionTickets(tenantIdOf(c), c.req.param("id"));
+    return c.json(result);
+  });
+
+  app.post("/clusters/:id/tickets", async (c) => {
+    const body = await readJson(c);
+    const result = await service.createActionTicket(
+      tenantIdOf(c),
+      c.req.param("id"),
+      body,
+      actorOf(c.get("auth")),
+    );
+    return c.json(result, 201);
+  });
+
+  app.post("/clusters/:id/query-set", async (c) => {
+    const body = await readJson(c);
+    const result = await service.createClusterQuerySet(
+      tenantIdOf(c),
+      c.req.param("id"),
+      body,
+      actorOf(c.get("auth")),
+    );
+    return c.json(result, 201);
+  });
+
+  app.get("/clusters/:id/exports/samples", async (c) => {
+    const result = await service.exportClusterSamples(tenantIdOf(c), c.req.param("id"), {
+      ...(c.req.query("format") ? { format: c.req.query("format")! } : {}),
+      ...(c.req.query("project_id") ? { projectKey: c.req.query("project_id")! } : {}),
+    });
+    return c.json(result);
+  });
+
+  app.get("/clusters/:id/exports/brief", async (c) => {
+    const result = await service.exportClusterBrief(tenantIdOf(c), c.req.param("id"), {
+      ...(c.req.query("format") ? { format: c.req.query("format")! } : {}),
+      ...(c.req.query("ticket_id") ? { ticketId: c.req.query("ticket_id")! } : {}),
+      ...(c.req.query("project_id") ? { projectKey: c.req.query("project_id")! } : {}),
+    });
+    return c.json(result);
+  });
+
+  app.patch("/tickets/:id", async (c) => {
+    const body = await readJson(c);
+    const result = await service.updateActionTicket(
+      tenantIdOf(c),
+      c.req.param("id"),
+      body,
+      actorOf(c.get("auth")),
     );
     return c.json(result);
   });

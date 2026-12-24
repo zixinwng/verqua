@@ -9,27 +9,36 @@ import {
   ElTimeline,
   ElTimelineItem,
 } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   casesApi,
+  platformApi,
+  type ActionTicket,
   type CaseCluster,
   type CaseHistoryEvent,
   type CaseItem,
+  type ClusterRoutingResult,
+  type ClusterSerpSample,
+  type ClusterVerificationSummary,
+  type DispositionTrack,
 } from "../../api/client";
+import { useAuthStore } from "../../stores/auth";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
+import { downloadTextFile } from "../../utils/evalMetrics";
 import { formatTime, prettyJson } from "../../utils/format";
 import CaseDetailDialog from "./CaseDetailDialog.vue";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
 
 const clusterId = computed(() => String(route.params.id ?? ""));
 
@@ -62,7 +71,18 @@ const activeMember = ref<CaseItem | null>(null);
 const activeMemberLoading = ref(false);
 const activeMemberError = ref("");
 
-const STATUS_TRANSITIONS = ["open", "attributed", "fixing", "verified", "closed"] as const;
+const statusTransitions = ["open", "attributed", "fixing", "verified", "closed"] as const;
+const ROOT_CAUSES = [
+  "tokenization",
+  "synonym",
+  "recall",
+  "ranking",
+  "data",
+  "frontend",
+  "other",
+] as const;
+const SEVERITIES = ["low", "medium", "high", "critical"] as const;
+const TICKET_STATUSES = ["open", "in_progress", "resolved", "closed"] as const;
 
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
   { label: t("cases.clusters.title"), to: "/cases/clusters" },
@@ -105,9 +125,41 @@ const activeMemberIndex = computed(() => {
   return members.value.findIndex((m) => m.id === activeMember.value?.id);
 });
 
+const aiAttribution = computed(() => {
+  const list = cluster.value?.attributions ?? [];
+  return list.find((entry) => entry.proposed_by !== "human") ?? null;
+});
+
+const humanAttribution = computed(() => {
+  const list = cluster.value?.attributions ?? [];
+  return list.find((entry) => entry.proposed_by === "human") ?? null;
+});
+
+const humanAttributionType = computed(() => {
+  const evidence = humanAttribution.value?.evidence;
+  if (evidence && typeof evidence === "object" && !Array.isArray(evidence)) {
+    const type = (evidence as Record<string, unknown>).type;
+    if (type === "human_attribution_override") return "override";
+    if (type === "human_attribution_confirmed") return "confirmed";
+  }
+  return humanAttribution.value ? "confirmed" : null;
+});
+
+function attributionFieldLabel(field: string): string {
+  const key = `cases.governance.attribution.fields.${field}`;
+  const translated = t(key);
+  return translated === key ? field : translated;
+}
+
+const formattingNumber = new Intl.NumberFormat("en-US");
 function formatPv(value: unknown): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  return new Intl.NumberFormat("en-US").format(Math.round(value));
+  return formattingNumber.format(Math.round(value));
+}
+
+function formatPercent(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return `${(value * 100).toFixed(1)}%`;
 }
 
 function statusLabel(status: unknown): string {
@@ -132,16 +184,16 @@ function rootCauseLabel(category: unknown): string {
   return translated === key ? category : translated;
 }
 
-function signalLabel(value: unknown): string {
+function severityLabel(value: unknown): string {
   if (typeof value !== "string" || !value) return "—";
-  const key = `cases.clusterDetail.signals.${value}`;
+  const key = `cases.clusterDetail.severities.${value}`;
   const translated = t(key);
   return translated === key ? value : translated;
 }
 
-function severityLabel(value: unknown): string {
+function signalLabel(value: unknown): string {
   if (typeof value !== "string" || !value) return "—";
-  const key = `cases.clusterDetail.severities.${value}`;
+  const key = `cases.clusterDetail.signals.${value}`;
   const translated = t(key);
   return translated === key ? value : translated;
 }
@@ -158,6 +210,45 @@ function formatEventSummary(event: CaseHistoryEvent): string {
     event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
       ? (event.payload as Record<string, unknown>)
       : {};
+  const payloadType = typeof payload.type === "string" ? payload.type : "";
+  if (payloadType === "human_attribution_confirmed") {
+    return t("cases.governance.events.humanAttributionConfirmed", {
+      category: rootCauseLabel(payload.category),
+    });
+  }
+  if (payloadType === "human_attribution_override") {
+    return t("cases.governance.events.humanAttributionOverride", {
+      category: rootCauseLabel(payload.category),
+    });
+  }
+  if (payloadType === "action_ticket_created") {
+    return t("cases.governance.events.actionTicketCreated", {
+      title: `${ticketKindLabel(payload.kind)} ${String(payload.ticket_id ?? "")}`.trim(),
+    });
+  }
+  if (payloadType === "action_ticket_updated") {
+    return t("cases.governance.events.actionTicketUpdated", {
+      title: String(payload.ticket_id ?? ""),
+    });
+  }
+  if (payloadType === "cluster_query_set_saved") {
+    return t("cases.governance.events.querySetSaved", {
+      name: String(payload.name ?? payload.query_set_id ?? ""),
+    });
+  }
+  if (payloadType === "ai_merge_suggestion_decision") {
+    return t("cases.governance.events.mergeSuggestionDecision", {
+      status: String(payload.status ?? ""),
+    });
+  }
+  if (payloadType === "verification_serp_sample") {
+    return t("cases.governance.events.serpSample", {
+      query: String(payload.query ?? ""),
+    });
+  }
+  if (payloadType === "cluster.closure_confirmed") {
+    return t("cases.governance.events.closureConfirmed");
+  }
   if (event.kind === "transition" && event.to_status) {
     return t("cases.clusterDetail.eventSummaryTransition", { to: statusLabel(event.to_status) });
   }
@@ -181,12 +272,501 @@ function formatEventSummary(event: CaseHistoryEvent): string {
   if (event.kind === "recluster") {
     return t("cases.clusterDetail.eventSummaryRecluster");
   }
-  if (typeof payload.type === "string" && payload.type) {
-    return t("cases.clusterDetail.eventSummaryNote", { type: payload.type });
+  if (payloadType) {
+    return t("cases.clusterDetail.eventSummaryNote", { type: payloadType });
   }
   return eventKindLabel(event.kind);
 }
 
+/* Owner options */
+const ownerOptions = ref<Array<{ id: string; label: string }>>([]);
+const ownerLoadFailed = ref(false);
+
+async function loadOwnerOptions() {
+  if (!cluster.value?.project_id) return;
+  ownerLoadFailed.value = false;
+  const map = new Map<string, string>();
+  const add = (id: string, label: string) => {
+    if (!id) return;
+    if (!map.has(id)) map.set(id, label || id);
+  };
+  let failed = false;
+  try {
+    const projectMembers = await platformApi.listProjectMembers(cluster.value.project_id);
+    for (const member of projectMembers) {
+      add(member.user_id, `${member.name || member.user_id} (${member.email})`);
+    }
+  } catch {
+    failed = true;
+  }
+  if (auth.role === "owner" || auth.role === "admin") {
+    try {
+      const tenantMembers = await platformApi.listMembers();
+      for (const member of tenantMembers) {
+        add(member.user_id, `${member.name || member.user_id} (${member.email})`);
+      }
+    } catch {
+      // Tenant member list requires admin; project members still remain available.
+    }
+  }
+  ownerOptions.value = [...map.entries()].map(([id, label]) => ({ id, label }));
+  ownerLoadFailed.value = failed;
+}
+
+function ownerLabel(id: unknown): string {
+  if (typeof id !== "string" || !id) return t("cases.governance.attribution.ownerUnassigned");
+  return ownerOptions.value.find((entry) => entry.id === id)?.label ?? id;
+}
+
+/* Attribution HITL */
+const confirmAttributionVisible = ref(false);
+const attributionEditVisible = ref(false);
+const attributionSubmitting = ref(false);
+const attributionError = ref("");
+const attributionNote = ref("");
+const attributionForm = reactive({
+  root_cause_category: "",
+  severity: "medium",
+  root_cause_summary: "",
+  recommendation: "",
+  assignee_id: "",
+  note: "",
+});
+
+function openConfirmAttribution() {
+  if (!cluster.value?.root_cause_category) {
+    ElMessage.warning(t("cases.governance.attribution.categoryRequired"));
+    return;
+  }
+  attributionNote.value = "";
+  attributionError.value = "";
+  confirmAttributionVisible.value = true;
+}
+
+function openEditAttribution() {
+  if (!cluster.value) return;
+  attributionForm.root_cause_category = cluster.value.root_cause_category ?? "";
+  attributionForm.severity = cluster.value.severity ?? "medium";
+  attributionForm.root_cause_summary = cluster.value.root_cause_summary ?? "";
+  attributionForm.recommendation = cluster.value.recommendation ?? "";
+  attributionForm.assignee_id = cluster.value.assignee_id ?? "";
+  attributionForm.note = "";
+  attributionError.value = "";
+  attributionEditVisible.value = true;
+  void loadOwnerOptions();
+}
+
+async function submitConfirmAttribution() {
+  if (!cluster.value) return;
+  attributionSubmitting.value = true;
+  attributionError.value = "";
+  try {
+    await casesApi.confirmClusterAttribution(clusterId.value, {
+      ...(attributionNote.value.trim() ? { note: attributionNote.value.trim() } : {}),
+    });
+    confirmAttributionVisible.value = false;
+    ElMessage.success(t("cases.governance.attribution.doneConfirm"));
+    await loadAll();
+  } catch {
+    attributionError.value = t("cases.governance.attribution.failed");
+  } finally {
+    attributionSubmitting.value = false;
+  }
+}
+
+async function submitOverrideAttribution() {
+  if (!cluster.value) return;
+  attributionError.value = "";
+  if (!attributionForm.root_cause_category) {
+    attributionError.value = t("cases.governance.attribution.categoryRequired");
+    return;
+  }
+  if (!attributionForm.root_cause_summary.trim()) {
+    attributionError.value = t("cases.governance.attribution.summaryRequired");
+    return;
+  }
+  attributionSubmitting.value = true;
+  try {
+    await casesApi.confirmClusterAttribution(clusterId.value, {
+      root_cause_category: attributionForm.root_cause_category as CaseCluster["root_cause_category"],
+      severity: attributionForm.severity as CaseCluster["severity"],
+      root_cause_summary: attributionForm.root_cause_summary.trim(),
+      recommendation: attributionForm.recommendation.trim() || null,
+      assignee_id: attributionForm.assignee_id || null,
+      ...(attributionForm.note.trim() ? { note: attributionForm.note.trim() } : {}),
+    });
+    attributionEditVisible.value = false;
+    ElMessage.success(t("cases.governance.attribution.doneOverride"));
+    await loadAll();
+  } catch {
+    attributionError.value = t("cases.governance.attribution.failed");
+  } finally {
+    attributionSubmitting.value = false;
+  }
+}
+
+/* Routing, tickets, exports */
+const routing = ref<ClusterRoutingResult | null>(null);
+const routingLoading = ref(false);
+const ticketDialogVisible = ref(false);
+const ticketSubmitting = ref(false);
+const ticketError = ref("");
+const ticketForm = reactive({
+  title: "",
+  assignee_id: "",
+  note: "",
+  persist_query_set: false,
+  query_set_name: "",
+});
+const ticketEditVisible = ref(false);
+const ticketEditSubmitting = ref(false);
+const ticketEditError = ref("");
+const activeTicket = ref<ActionTicket | null>(null);
+const ticketEditForm = reactive({
+  status: "open",
+  assignee_id: "",
+  external_ref: "",
+});
+const exportBusy = ref(false);
+
+function localTrack(category: unknown): DispositionTrack {
+  switch (category) {
+    case "synonym":
+    case "tokenization":
+      return "rules";
+    case "ranking":
+    case "recall":
+      return "model";
+    case "data":
+    case "frontend":
+    case "other":
+      return "data_engineering";
+    default:
+      return "pending";
+  }
+}
+
+const effectiveTrack = computed<DispositionTrack>(() => {
+  const remote = routing.value?.routing?.track;
+  if (remote) return remote;
+  return localTrack(cluster.value?.root_cause_category);
+});
+
+const tickets = computed<ActionTicket[]>(() => {
+  const list = routing.value?.tickets;
+  return Array.isArray(list) ? list : [];
+});
+
+const modelBrief = computed(() => routing.value?.model_brief ?? null);
+const dataBrief = computed(() => routing.value?.data_brief ?? null);
+
+async function loadRouting() {
+  if (!cluster.value?.cluster_id) return;
+  routingLoading.value = true;
+  try {
+    const result = await casesApi.getClusterRouting(clusterId.value);
+    if (result && typeof result === "object" && result.routing && typeof result.routing.track === "string") {
+      routing.value = result;
+    }
+  } catch {
+    // Routing is best-effort; local root-cause mapping remains available.
+  } finally {
+    routingLoading.value = false;
+  }
+}
+
+function trackLabel(track: DispositionTrack): string {
+  return t(`cases.governance.routing.tracks.${track}`);
+}
+
+function ticketKindLabel(kind: unknown): string {
+  if (kind === "model_optimization") return t("cases.governance.routing.ticketKindModel");
+  if (kind === "data_engineering") return t("cases.governance.routing.ticketKindData");
+  return String(kind ?? "—");
+}
+
+function ticketStatusLabel(status: unknown): string {
+  if (typeof status !== "string") return "—";
+  const key = `cases.governance.routing.ticketStatus.${status}`;
+  const translated = t(key);
+  return translated === key ? status : translated;
+}
+
+function ticketStatusTone(status: unknown): StatusTone {
+  if (status === "open") return "warning";
+  if (status === "in_progress") return "info";
+  if (status === "resolved" || status === "closed") return "success";
+  return "neutral";
+}
+
+function openTicketDialog() {
+  ticketError.value = "";
+  ticketForm.title =
+    effectiveTrack.value === "model"
+      ? t("cases.governance.routing.createTicket")
+      : t("cases.governance.routing.createDataTicket");
+  ticketForm.assignee_id = cluster.value?.assignee_id ?? "";
+  ticketForm.note = "";
+  ticketForm.persist_query_set = effectiveTrack.value === "model";
+  ticketForm.query_set_name = "";
+  ticketDialogVisible.value = true;
+  void loadOwnerOptions();
+}
+
+async function submitTicket() {
+  if (!cluster.value) return;
+  ticketSubmitting.value = true;
+  ticketError.value = "";
+  try {
+    const result = await casesApi.createClusterTicket(clusterId.value, {
+      project_id: cluster.value.project_id,
+      kind: effectiveTrack.value === "model" ? "model_optimization" : "data_engineering",
+      title: ticketForm.title.trim() || undefined,
+      ...(ticketForm.assignee_id ? { assignee_id: ticketForm.assignee_id } : {}),
+      ...(ticketForm.note.trim() ? { note: ticketForm.note.trim() } : {}),
+      persist_query_set: ticketForm.persist_query_set,
+      ...(ticketForm.query_set_name.trim() ? { query_set_name: ticketForm.query_set_name.trim() } : {}),
+    });
+    if (result?.routing) routing.value = result.routing;
+    ticketDialogVisible.value = false;
+    ElMessage.success(
+      result.webhook?.scheduled
+        ? t("cases.governance.routing.ticketDoneWebhook")
+        : t("cases.governance.routing.ticketDone"),
+    );
+    await loadEvents();
+    await loadRouting();
+  } catch {
+    ticketError.value = t("cases.governance.routing.ticketFailed");
+  } finally {
+    ticketSubmitting.value = false;
+  }
+}
+
+function openTicketEdit(ticket: ActionTicket) {
+  activeTicket.value = ticket;
+  ticketEditForm.status = ticket.status;
+  ticketEditForm.assignee_id = ticket.assignee_id ?? "";
+  ticketEditForm.external_ref = ticket.external_ref ?? "";
+  ticketEditError.value = "";
+  ticketEditVisible.value = true;
+  void loadOwnerOptions();
+}
+
+async function submitTicketEdit() {
+  if (!activeTicket.value) return;
+  ticketEditSubmitting.value = true;
+  ticketEditError.value = "";
+  try {
+    await casesApi.updateActionTicket(activeTicket.value.id, {
+      status: ticketEditForm.status as ActionTicket["status"],
+      assignee_id: ticketEditForm.assignee_id || null,
+      external_ref: ticketEditForm.external_ref.trim() || null,
+    });
+    ticketEditVisible.value = false;
+    ElMessage.success(t("cases.governance.routing.ticketUpdated"));
+    await loadEvents();
+    await loadRouting();
+  } catch {
+    ticketEditError.value = t("cases.governance.routing.ticketUpdateFailed");
+  } finally {
+    ticketEditSubmitting.value = false;
+  }
+}
+
+async function saveQuerySet() {
+  if (!cluster.value) return;
+  try {
+    const result = await casesApi.createClusterQuerySet(clusterId.value, {
+      project_id: cluster.value.project_id,
+      name: `${cluster.value.title} · QuerySet`,
+    });
+    ElMessage.success(
+      t("cases.governance.routing.querySetSaved", {
+        name: result.name,
+        count: result.item_count,
+      }),
+    );
+    await loadEvents();
+    await loadRouting();
+  } catch {
+    ElMessage.error(t("cases.governance.routing.querySetFailed"));
+  }
+}
+
+async function exportSamples(format: "jsonl" | "csv") {
+  if (!cluster.value) return;
+  exportBusy.value = true;
+  try {
+    const result = await casesApi.exportClusterSamples(clusterId.value, {
+      format,
+      project_id: cluster.value.project_id,
+    });
+    downloadTextFile(
+      result.filename,
+      result.content,
+      format === "csv" ? "text/csv;charset=utf-8" : "application/x-ndjson;charset=utf-8",
+    );
+    ElMessage.success(t("cases.governance.routing.exportDone", { filename: result.filename }));
+  } catch {
+    ElMessage.error(t("cases.governance.routing.exportFailed"));
+  } finally {
+    exportBusy.value = false;
+  }
+}
+
+async function exportBriefMarkdown() {
+  if (!cluster.value) return;
+  exportBusy.value = true;
+  try {
+    const result = await casesApi.exportClusterBrief(clusterId.value, {
+      format: "markdown",
+      project_id: cluster.value.project_id,
+    });
+    downloadTextFile(result.filename, result.content, "text/markdown;charset=utf-8");
+    ElMessage.success(t("cases.governance.routing.exportDone", { filename: result.filename }));
+  } catch {
+    ElMessage.error(t("cases.governance.routing.exportFailed"));
+  } finally {
+    exportBusy.value = false;
+  }
+}
+
+/* Verification */
+const verification = ref<ClusterVerificationSummary | null>(null);
+const verificationLoading = ref(false);
+const verificationError = ref("");
+const serpSample = ref<ClusterSerpSample | null>(null);
+const serpLoading = ref(false);
+const serpError = ref("");
+const closureDialogVisible = ref(false);
+const closureNote = ref("");
+const closureSubmitting = ref(false);
+const closureError = ref("");
+
+const showVerificationPanel = computed(() =>
+  Boolean(cluster.value && ["fixing", "verified", "closed"].includes(cluster.value.status)),
+);
+
+function validVerification(value: unknown): value is ClusterVerificationSummary {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      "metrics" in (value as Record<string, unknown>) &&
+      Array.isArray((value as Record<string, unknown>).trend),
+  );
+}
+
+function validSerpSample(value: unknown): value is ClusterSerpSample {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      typeof (value as Record<string, unknown>).query === "string" &&
+      Array.isArray((value as Record<string, unknown>).snapshot_items),
+  );
+}
+
+async function loadVerification() {
+  if (!cluster.value || !showVerificationPanel.value) {
+    verification.value = null;
+    return;
+  }
+  verificationLoading.value = true;
+  verificationError.value = "";
+  try {
+    const result = await casesApi.getClusterVerification(clusterId.value, { days: 7 });
+    if (validVerification(result)) {
+      verification.value = result;
+      serpSample.value = result.latest_serp_sample ?? null;
+    } else {
+      verification.value = null;
+    }
+  } catch {
+    verificationError.value = t("cases.clusterDetail.loadFailed");
+    verification.value = null;
+  } finally {
+    verificationLoading.value = false;
+  }
+  if (
+    showVerificationPanel.value &&
+    cluster.value.status !== "closed" &&
+    verification.value &&
+    !verification.value.latest_serp_sample
+  ) {
+    void refreshSerp(true);
+  }
+}
+
+async function refreshSerp(silent = false) {
+  if (!cluster.value) return;
+  serpLoading.value = true;
+  serpError.value = "";
+  try {
+    const result = await casesApi.sampleClusterSerp(clusterId.value, {});
+    if (validSerpSample(result)) {
+      serpSample.value = result;
+    }
+    if (!silent && serpSample.value) void loadEvents();
+  } catch (error) {
+    if (silent) {
+      serpError.value = t("cases.governance.verification.serpUnavailable");
+    } else {
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? String((error as { code?: unknown }).code)
+          : "";
+      serpError.value =
+        code === "auto_diagnosis_unavailable"
+          ? t("cases.governance.verification.serpUnavailable")
+          : t("cases.governance.verification.serpFailed");
+    }
+  } finally {
+    serpLoading.value = false;
+  }
+}
+
+function openClosureDialog() {
+  closureNote.value = "";
+  closureError.value = "";
+  closureDialogVisible.value = true;
+}
+
+async function submitClosure() {
+  if (!cluster.value) return;
+  closureSubmitting.value = true;
+  closureError.value = "";
+  try {
+    const result = await casesApi.confirmClusterClosure(clusterId.value, {
+      ...(closureNote.value.trim() ? { note: closureNote.value.trim() } : {}),
+    });
+    if (result?.cluster) cluster.value = result.cluster;
+    closureDialogVisible.value = false;
+    ElMessage.success(t("cases.governance.verification.closureDone"));
+    await loadAll();
+  } catch {
+    closureError.value = t("cases.governance.verification.closureFailed");
+  } finally {
+    closureSubmitting.value = false;
+  }
+}
+
+function serpConnectorLabel(): string {
+  const connector = serpSample.value?.connector;
+  if (!connector) return "—";
+  return [connector.name, connector.type].filter(Boolean).join(" · ") || "—";
+}
+
+function linkedRulesetStatus(): string {
+  const status = verification.value?.linked?.links?.ruleset_status;
+  return status ? t("cases.governance.verification.rulesetStatus", { status }) : "";
+}
+
+function linkedExperimentStatus(): string {
+  const status = verification.value?.linked?.links?.experiment_status;
+  return status ? t("cases.governance.verification.experimentStatus", { status }) : "";
+}
+
+/* Existing flows */
 async function loadEvents() {
   try {
     events.value = await casesApi.listClusterEvents(clusterId.value);
@@ -218,6 +798,11 @@ async function loadAll() {
   } finally {
     loading.value = false;
   }
+  if (cluster.value) {
+    void loadOwnerOptions();
+    void loadRouting();
+    void loadVerification();
+  }
 }
 
 async function runAttribution() {
@@ -245,6 +830,7 @@ async function runAttribution() {
     }
     cluster.value = updated;
     await loadEvents();
+    void loadRouting();
     ElMessage.success(t("cases.clusterDetail.attributionDone"));
   } catch {
     actionError.value = t("cases.clusterDetail.attributionFailed");
@@ -270,6 +856,7 @@ async function confirmStatusChange() {
     }
     statusDialogVisible.value = false;
     await loadEvents();
+    void loadVerification();
     ElMessage.success(t("cases.clusterDetail.statusDone"));
   } catch {
     actionError.value = t("cases.clusterDetail.statusFailed");
@@ -378,6 +965,11 @@ function goNextMember() {
   }
 }
 
+function formatTicketQuerySet(ticket: ActionTicket): string {
+  if (!ticket.query_set_id) return "";
+  return t("cases.governance.routing.ticketQuerySetBadge", { name: ticket.query_set_id });
+}
+
 onMounted(loadAll);
 </script>
 
@@ -392,6 +984,10 @@ onMounted(loadAll);
       <template v-if="cluster" #meta>
         <div class="sl-inline sl-wrap">
           <StatusBadge :label="statusLabel(cluster.status)" :tone="statusTone(cluster.status)" />
+          <StatusBadge
+            :label="severityLabel(cluster.severity)"
+            :tone="cluster.severity === 'critical' || cluster.severity === 'high' ? 'danger' : 'warning'"
+          />
           <code class="cluster-id-chip">{{ clusterId }}</code>
         </div>
       </template>
@@ -419,18 +1015,6 @@ onMounted(loadAll);
             @click="createEvalRound"
           >
             {{ t("cases.clusterDetail.evalAction") }}
-          </ElButton>
-          <ElButton
-            type="primary"
-            :loading="handoffLoading"
-            data-test="cluster-handoff"
-            @click="handoff"
-          >
-            {{
-              handoffLoading
-                ? t("cases.clusterDetail.handoffRunning")
-                : t("cases.clusterDetail.handoffAction")
-            }}
           </ElButton>
         </div>
       </template>
@@ -495,9 +1079,81 @@ onMounted(loadAll);
               :label="`${t('cases.clusterDetail.attributionCategory')}: ${rootCauseLabel(cluster.root_cause_category)}`"
               tone="accent"
             />
+            <StatusBadge
+              :label="`${t('cases.governance.attribution.severityLabel')}: ${severityLabel(cluster.severity)}`"
+              tone="warning"
+            />
+            <StatusBadge
+              v-if="humanAttributionType === 'override'"
+              :label="t('cases.governance.attribution.overriddenBadge')"
+              tone="success"
+            />
+            <StatusBadge
+              v-else-if="humanAttributionType === 'confirmed'"
+              :label="t('cases.governance.attribution.confirmedBadge')"
+              tone="success"
+            />
+            <StatusBadge
+              v-else
+              :label="t('cases.governance.attribution.pendingBadge')"
+              tone="info"
+            />
+            <span class="sl-field__hint">
+              {{ t("cases.governance.attribution.ownerLabel") }}: {{ ownerLabel(cluster.assignee_id) }}
+            </span>
             <span v-if="cluster.linked_experiment_id" class="sl-field__hint">
               {{ t("cases.clusterDetail.linkedExperiment") }}: {{ cluster.linked_experiment_id }}
             </span>
+          </div>
+          <div
+            v-if="humanAttribution"
+            class="sl-stack"
+            data-test="cluster-attribution-human"
+            style="gap: 4px"
+          >
+            <span class="sl-field__label">
+              {{ t("cases.governance.attribution.humanRecord") }}
+            </span>
+            <span class="sl-field__hint">
+              {{
+                t("cases.governance.attribution.changedFields", {
+                  fields:
+                    humanAttribution.evidence &&
+                    typeof humanAttribution.evidence === "object" &&
+                    Array.isArray((humanAttribution.evidence as Record<string, unknown>).changed_fields)
+                      ? ((humanAttribution.evidence as Record<string, unknown>).changed_fields as string[])
+                          .map((field) => attributionFieldLabel(field))
+                          .join(", ") || "—"
+                      : "—",
+                })
+              }}
+            </span>
+          </div>
+          <div class="sl-stack" data-test="cluster-attribution-ai-original" style="gap: 4px">
+            <span class="sl-field__label">{{ t("cases.governance.attribution.aiOriginal") }}</span>
+            <span v-if="aiAttribution" class="sl-field__hint">
+              {{ rootCauseLabel(aiAttribution.category) }} · {{ aiAttribution.hypothesis }}
+            </span>
+            <span v-else class="sl-field__hint">
+              {{ t("cases.governance.attribution.aiNone") }}
+            </span>
+          </div>
+          <div class="sl-inline sl-wrap">
+            <ElButton
+              v-if="cluster.root_cause_category"
+              size="small"
+              data-test="cluster-confirm-attribution"
+              @click="openConfirmAttribution"
+            >
+              {{ t("cases.governance.attribution.confirmAction") }}
+            </ElButton>
+            <ElButton
+              size="small"
+              data-test="cluster-edit-attribution"
+              @click="openEditAttribution"
+            >
+              {{ t("cases.governance.attribution.editAction") }}
+            </ElButton>
           </div>
           <div
             v-if="handoffResult"
@@ -511,24 +1167,513 @@ onMounted(loadAll);
                 : t("cases.clusterDetail.handoffNotPublished")
             }}
           </div>
-          <div class="sl-inline sl-wrap">
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
-              :to="{ path: '/rules/sandbox', query: { cluster_id: clusterId } }"
-              data-test="cluster-handoff-sandbox-link"
-            >
-              {{ t("cases.clusterDetail.handoffSandboxLink") }}
-            </RouterLink>
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
-              :to="{ path: '/overview/autopilot', query: { cluster_id: clusterId } }"
-              data-test="cluster-handoff-autopilot-link"
-            >
-              {{ t("cases.clusterDetail.handoffAutopilotLink") }}
-            </RouterLink>
-          </div>
         </div>
       </AiInsightCard>
+
+      <section class="sl-card sl-stack" data-test="cluster-routing-panel">
+        <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
+          <div class="sl-inline sl-wrap" style="align-items: center">
+            <h2 class="sl-card__title">{{ t("cases.governance.routing.title") }}</h2>
+            <StatusBadge :label="trackLabel(effectiveTrack)" tone="accent" />
+          </div>
+          <span class="sl-field__hint">
+            {{
+              t(`cases.governance.routing.trackHints.${effectiveTrack}`)
+            }}
+          </span>
+        </div>
+
+        <div class="sl-inline sl-wrap">
+          <ElButton
+            type="primary"
+            :loading="handoffLoading"
+            data-test="cluster-handoff"
+            @click="handoff"
+          >
+            {{
+              handoffLoading
+                ? t("cases.clusterDetail.handoffRunning")
+                : effectiveTrack === "rules"
+                  ? t("cases.clusterDetail.handoffAction")
+                  : t("cases.governance.routing.handoffActionMitigation")
+            }}
+          </ElButton>
+          <RouterLink
+            class="sl-button sl-button--secondary sl-button--sm"
+            :to="{ path: '/rules/sandbox', query: { cluster_id: clusterId } }"
+            data-test="cluster-handoff-sandbox-link"
+          >
+            {{ t("cases.clusterDetail.handoffSandboxLink") }}
+          </RouterLink>
+          <RouterLink
+            class="sl-button sl-button--secondary sl-button--sm"
+            :to="{ path: '/overview/autopilot', query: { cluster_id: clusterId } }"
+            data-test="cluster-handoff-autopilot-link"
+          >
+            {{ t("cases.clusterDetail.handoffAutopilotLink") }}
+          </RouterLink>
+        </div>
+
+        <p
+          v-if="effectiveTrack === 'pending'"
+          class="sl-card__description"
+          data-test="cluster-routing-pending"
+        >
+          {{ t("cases.governance.routing.pendingHint") }}
+        </p>
+
+        <template v-else-if="effectiveTrack === 'model'">
+          <div class="sl-stack" data-test="cluster-model-brief">
+            <div class="sl-inline sl-wrap">
+              <strong>{{ t("cases.governance.routing.modelBriefTitle") }}</strong>
+              <span v-if="modelBrief" class="sl-field__hint">
+                {{ t("cases.governance.routing.expectedPv") }}: {{ formatPv(modelBrief.expected_pv) }}
+              </span>
+              <span v-if="modelBrief" class="sl-field__hint">
+                {{ t("cases.governance.routing.sampleCount") }}: {{ modelBrief.sample_count }}
+              </span>
+            </div>
+            <template v-if="modelBrief">
+              <p class="sl-card__description">
+                {{ t("cases.governance.routing.problemPattern") }}: {{ modelBrief.problem_pattern }}
+              </p>
+              <div class="sl-stack" style="gap: 4px">
+                <span class="sl-field__label">{{ t("cases.governance.routing.representativeQueries") }}</span>
+                <div class="sl-inline sl-wrap">
+                  <span
+                    v-for="rep in modelBrief.representative_queries"
+                    :key="rep.case_id"
+                    class="sl-field__hint"
+                  >
+                    {{ rep.query }} (PV {{ formatPv(rep.affected_pv) }})
+                  </span>
+                </div>
+              </div>
+              <div class="sl-stack" style="gap: 4px">
+                <span class="sl-field__label">{{ t("cases.governance.routing.samplePairs") }}</span>
+                <div
+                  v-for="pair in modelBrief.sample_pairs"
+                  :key="pair.case_id"
+                  class="sl-stack"
+                  style="gap: 2px"
+                >
+                  <strong>{{ pair.query }}</strong>
+                  <span class="sl-field__hint">
+                    {{
+                      pair.label_source === "grade"
+                        ? t("cases.governance.routing.labelSourceGrade")
+                        : t("cases.governance.routing.labelSourceHeuristic")
+                    }}
+                  </span>
+                  <div class="sl-inline sl-wrap">
+                    <span class="sl-field__hint">{{ t("cases.governance.routing.positiveSamples") }}:</span>
+                    <span
+                      v-for="item in pair.positive"
+                      :key="`pos-${item.item_id}`"
+                      class="sl-field__hint"
+                    >
+                      {{ item.title }} (#{{ item.rank ?? "—" }})
+                    </span>
+                  </div>
+                  <div class="sl-inline sl-wrap">
+                    <span class="sl-field__hint">{{ t("cases.governance.routing.negativeSamples") }}:</span>
+                    <span
+                      v-for="item in pair.negative"
+                      :key="`neg-${item.item_id}`"
+                      class="sl-field__hint"
+                    >
+                      {{ item.title }} (#{{ item.rank ?? "—" }})
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div class="sl-stack" style="gap: 4px">
+                <span class="sl-field__label">{{ t("cases.governance.routing.featureEvidence") }}</span>
+                <div
+                  v-for="evidence in modelBrief.feature_evidence.slice(0, 10)"
+                  :key="`${evidence.case_id}-${evidence.item_id}`"
+                  class="sl-field__hint"
+                >
+                  {{ evidence.query }} · {{ evidence.title }} [{{ evidence.sample_kind }}] · rank
+                  {{ evidence.rank ?? "—" }} · score {{ evidence.score ?? "—" }} · {{ evidence.category ?? "—" }}
+                </div>
+              </div>
+            </template>
+            <p v-else class="sl-card__description">
+              {{ t("cases.governance.routing.noBriefData") }}
+            </p>
+            <div class="sl-inline sl-wrap">
+              <ElButton
+                size="small"
+                :loading="exportBusy"
+                data-test="cluster-export-samples-jsonl"
+                @click="exportSamples('jsonl')"
+              >
+                {{ t("cases.governance.routing.exportSamplesJsonl") }}
+              </ElButton>
+              <ElButton
+                size="small"
+                :loading="exportBusy"
+                data-test="cluster-export-samples-csv"
+                @click="exportSamples('csv')"
+              >
+                {{ t("cases.governance.routing.exportSamplesCsv") }}
+              </ElButton>
+              <ElButton size="small" data-test="cluster-save-queryset" @click="saveQuerySet">
+                {{ t("cases.governance.routing.saveQuerySet") }}
+              </ElButton>
+              <ElButton
+                size="small"
+                type="primary"
+                data-test="cluster-create-ticket"
+                @click="openTicketDialog"
+              >
+                {{ t("cases.governance.routing.createTicket") }}
+              </ElButton>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="effectiveTrack === 'data_engineering'">
+          <div class="sl-stack" data-test="cluster-data-brief">
+            <div class="sl-inline sl-wrap">
+              <strong>{{ t("cases.governance.routing.dataBriefTitle") }}</strong>
+              <span v-if="dataBrief" class="sl-field__hint">
+                {{ t("cases.governance.routing.expectedPv") }}: {{ formatPv(dataBrief.expected_pv) }}
+              </span>
+            </div>
+            <template v-if="dataBrief">
+              <p class="sl-card__description">
+                {{ t("cases.governance.routing.problemPattern") }}: {{ dataBrief.problem_pattern }}
+              </p>
+              <div class="sl-stack" style="gap: 4px">
+                <span class="sl-field__label">{{ t("cases.governance.routing.abnormalItems") }}</span>
+                <div
+                  v-for="item in dataBrief.abnormal_items.slice(0, 15)"
+                  :key="`${item.case_id}-${item.item_id}`"
+                  class="sl-field__hint"
+                >
+                  {{ item.item_id }} · {{ item.title }} · {{ item.query }} · rank
+                  {{ item.rank ?? "—" }} · {{ item.category ?? "—" }}
+                </div>
+              </div>
+              <div class="sl-stack" style="gap: 4px">
+                <span class="sl-field__label">{{ t("cases.governance.routing.serpSnapshots") }}</span>
+                <div
+                  v-for="snapshot in dataBrief.serp_snapshots.slice(0, 10)"
+                  :key="snapshot.case_id"
+                  class="sl-field__hint"
+                >
+                  {{ snapshot.query }} · {{ snapshot.snapshot_items.length }} items · {{ formatTime(snapshot.captured_at) }}
+                </div>
+              </div>
+              <div class="sl-stack" style="gap: 4px">
+                <span class="sl-field__label">{{ t("cases.governance.routing.reproQueries") }}</span>
+                <div class="sl-inline sl-wrap">
+                  <span
+                    v-for="rep in dataBrief.repro_queries"
+                    :key="rep.case_id"
+                    class="sl-field__hint"
+                  >
+                    {{ rep.query }} (PV {{ formatPv(rep.affected_pv) }})
+                  </span>
+                </div>
+              </div>
+            </template>
+            <p v-else class="sl-card__description">
+              {{ t("cases.governance.routing.noBriefData") }}
+            </p>
+            <div class="sl-inline sl-wrap">
+              <ElButton
+                size="small"
+                type="primary"
+                data-test="cluster-create-ticket"
+                @click="openTicketDialog"
+              >
+                {{ t("cases.governance.routing.createDataTicket") }}
+              </ElButton>
+              <ElButton
+                size="small"
+                :loading="exportBusy"
+                data-test="cluster-export-brief-markdown"
+                @click="exportBriefMarkdown"
+              >
+                {{ t("cases.governance.routing.exportBriefMarkdown") }}
+              </ElButton>
+              <ElButton
+                size="small"
+                :loading="serpLoading"
+                data-test="cluster-retest-serp"
+                @click="refreshSerp(false)"
+              >
+                {{ t("cases.governance.routing.retestAction") }}
+              </ElButton>
+            </div>
+          </div>
+        </template>
+
+        <div class="sl-stack" data-test="cluster-tickets">
+          <span class="sl-field__label">{{ t("cases.governance.routing.ticketListTitle") }}</span>
+          <p v-if="tickets.length === 0" class="sl-field__hint">
+            {{ t("cases.governance.routing.ticketEmpty") }}
+          </p>
+          <div
+            v-for="ticket in tickets"
+            :key="ticket.id"
+            class="sl-inline sl-wrap"
+            style="align-items: center"
+            :data-test="`cluster-ticket-${ticket.id}`"
+          >
+            <strong>{{ ticket.title }}</strong>
+            <StatusBadge :label="ticketKindLabel(ticket.kind)" tone="info" />
+            <StatusBadge :label="ticketStatusLabel(ticket.status)" :tone="ticketStatusTone(ticket.status)" />
+            <span class="sl-field__hint">{{ ownerLabel(ticket.assignee_id) }}</span>
+            <span v-if="ticket.external_ref" class="sl-field__hint">
+              {{ t("cases.governance.routing.ticketExternalRefLabel") }}: {{ ticket.external_ref }}
+            </span>
+            <span v-if="ticket.query_set_id" class="sl-field__hint">
+              {{ formatTicketQuerySet(ticket) }}
+            </span>
+            <span v-if="ticket.webhook_scheduled > 0" class="sl-field__hint">
+              {{ t("cases.governance.routing.ticketDoneWebhook") }}
+            </span>
+            <ElButton
+              size="small"
+              :data-test="`ticket-edit-${ticket.id}`"
+              @click="openTicketEdit(ticket)"
+            >
+              {{ t("cases.governance.routing.ticketEditAction") }}
+            </ElButton>
+          </div>
+        </div>
+      </section>
+
+      <section
+        v-if="showVerificationPanel"
+        class="sl-card sl-stack"
+        data-test="cluster-verification-panel"
+      >
+        <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
+          <div class="sl-stack" style="gap: 2px">
+            <h2 class="sl-card__title">{{ t("cases.governance.verification.title") }}</h2>
+            <span class="sl-field__hint">{{ t("cases.governance.verification.subtitle") }}</span>
+          </div>
+          <StatusBadge
+            v-if="cluster.status === 'closed'"
+            :label="t('cases.governance.verification.closedBadge')"
+            tone="success"
+          />
+        </div>
+        <p v-if="cluster.status === 'closed'" class="sl-field__hint">
+          {{ t("cases.governance.verification.closedHint") }}
+        </p>
+        <p v-if="verificationError" class="sl-form-error" role="alert">
+          {{ verificationError }}
+        </p>
+        <template v-if="verification">
+          <div class="sl-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+            <div class="sl-stack" data-test="verification-linked">
+              <span class="sl-field__label">{{ t("cases.governance.verification.linkedVersion") }}</span>
+              <div class="sl-inline sl-wrap">
+                <template v-if="verification.linked.ruleset_version">
+                  <code>{{ verification.linked.ruleset_version }}</code>
+                  <span v-if="verification.linked.links?.ruleset_name" class="sl-field__hint">
+                    {{ verification.linked.links.ruleset_name }}
+                  </span>
+                  <span v-if="linkedRulesetStatus()" class="sl-field__hint">
+                    {{ linkedRulesetStatus() }}
+                  </span>
+                  <RouterLink class="sl-link" to="/rules/releases">
+                    {{ t("cases.governance.verification.linkView") }}
+                  </RouterLink>
+                </template>
+                <span v-else class="sl-field__hint">
+                  {{ t("cases.governance.verification.notLinked") }}
+                </span>
+              </div>
+              <span class="sl-field__label">{{ t("cases.governance.verification.linkedExperiment") }}</span>
+              <div class="sl-inline sl-wrap">
+                <template v-if="verification.linked.experiment_id">
+                  <RouterLink
+                    class="sl-link"
+                    :to="`/experiments/${verification.linked.experiment_id}`"
+                    data-test="verification-experiment-link"
+                  >
+                    {{ verification.linked.experiment_id }}
+                  </RouterLink>
+                  <span v-if="verification.linked.links?.experiment_name" class="sl-field__hint">
+                    {{ verification.linked.links.experiment_name }}
+                  </span>
+                  <span v-if="linkedExperimentStatus()" class="sl-field__hint">
+                    {{ linkedExperimentStatus() }}
+                  </span>
+                </template>
+                <span v-else class="sl-field__hint">
+                  {{ t("cases.governance.verification.notLinked") }}
+                </span>
+              </div>
+            </div>
+            <div class="sl-stack">
+              <div class="sl-inline sl-wrap">
+                <StatusBadge
+                  :label="
+                    verification.metrics.known
+                      ? t('cases.governance.verification.knownBadge')
+                      : t('cases.governance.verification.unknownBadge')
+                  "
+                  :tone="verification.metrics.known ? 'success' : 'neutral'"
+                />
+                <span v-if="verification.metrics.sources.length > 0" class="sl-field__hint">
+                  {{ t("cases.governance.verification.sources", { sources: verification.metrics.sources.join(", ") }) }}
+                </span>
+                <span v-if="verification.metrics.updated_at" class="sl-field__hint">
+                  {{
+                    t("cases.governance.verification.updatedAt", {
+                      updatedAt: formatTime(verification.metrics.updated_at),
+                    })
+                  }}
+                </span>
+              </div>
+              <div class="sl-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+                <MetricTile
+                  :label="t('cases.governance.verification.storedPv')"
+                  :value="formatPv(verification.stored_affected_pv)"
+                  tone="warning"
+                  data-test="verification-stored-pv"
+                />
+                <MetricTile
+                  :label="t('cases.governance.verification.livePv')"
+                  :value="verification.metrics.known ? formatPv(verification.metrics.pv) : '—'"
+                  tone="danger"
+                  data-test="verification-live-pv"
+                />
+                <MetricTile
+                  :label="t('cases.governance.verification.zeroResultRate')"
+                  :value="
+                    verification.metrics.known
+                      ? formatPercent(verification.metrics.zero_result_rate)
+                      : '—'
+                  "
+                  tone="info"
+                  data-test="verification-zero-rate"
+                />
+                <MetricTile
+                  :label="t('cases.governance.verification.ctr')"
+                  :value="verification.metrics.known ? formatPercent(verification.metrics.ctr) : '—'"
+                  tone="accent"
+                  data-test="verification-ctr"
+                />
+              </div>
+              <p
+                v-if="!verification.metrics.known"
+                class="sl-banner sl-banner--warning"
+                data-test="verification-no-metrics"
+              >
+                {{ t("cases.governance.verification.noMetrics") }}
+              </p>
+            </div>
+          </div>
+          <div class="sl-stack" data-test="verification-trend">
+            <span class="sl-field__label">{{ t("cases.governance.verification.trendTitle") }}</span>
+            <div
+              v-for="day in verification.trend"
+              :key="day.date"
+              class="sl-inline sl-wrap"
+              :data-test="`verification-trend-day-${day.date}`"
+            >
+              <code>{{ day.date }}</code>
+              <template v-if="day.known">
+                <span class="sl-field__hint">
+                  {{ t("cases.governance.verification.trendKnown") }} · PV {{ formatPv(day.pv) }} ·
+                  {{ t("cases.governance.verification.zeroResultRate") }} {{ formatPercent(day.zero_result_rate) }} ·
+                  {{ t("cases.governance.verification.ctr") }} {{ formatPercent(day.ctr) }}
+                </span>
+                <span v-if="day.sources.length > 0" class="sl-field__hint">
+                  {{ t("cases.governance.verification.sources", { sources: day.sources.join(", ") }) }}
+                </span>
+              </template>
+              <span v-else class="sl-field__hint">
+                {{ t("cases.governance.verification.trendUnknown") }}
+              </span>
+            </div>
+          </div>
+        </template>
+
+        <div class="sl-stack" data-test="verification-serp">
+          <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
+            <span class="sl-field__label">{{ t("cases.governance.verification.serpTitle") }}</span>
+            <ElButton
+              size="small"
+              :loading="serpLoading"
+              data-test="cluster-serp-refresh"
+              @click="refreshSerp(false)"
+            >
+              {{
+                serpLoading
+                  ? t("cases.governance.verification.serpRefreshing")
+                  : t("cases.governance.verification.serpRefresh")
+              }}
+            </ElButton>
+          </div>
+          <p v-if="serpError" class="sl-field__hint" data-test="verification-serp-error">
+            {{ serpError }}
+          </p>
+          <template v-if="serpSample">
+            <div class="sl-inline sl-wrap">
+              <span class="sl-field__hint">
+                {{ t("cases.governance.verification.serpQuery") }}: {{ serpSample.query }}
+              </span>
+              <span class="sl-field__hint">
+                {{ t("cases.governance.verification.serpSampledAt") }}:
+                {{ formatTime(serpSample.sampled_at) }}
+              </span>
+              <span class="sl-field__hint">
+                {{ t("cases.governance.verification.serpConnector") }}: {{ serpConnectorLabel() }}
+              </span>
+              <span class="sl-field__hint">
+                {{ t("cases.governance.verification.serpResultCount") }}: {{ serpSample.result_count }}
+              </span>
+            </div>
+            <ElTable
+              :data="serpSample.snapshot_items"
+              style="width: 100%"
+              data-test="cluster-serp-table"
+            >
+              <ElTableColumn :label="t('cases.governance.verification.serpColRank')" width="72">
+                <template #default="{ row }">{{ row.rank ?? "—" }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('cases.governance.verification.serpColTitle')" min-width="180">
+                <template #default="{ row }">{{ row.title ?? "—" }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('cases.governance.verification.serpColItem')" width="140">
+                <template #default="{ row }">{{ row.item_id ?? row.product_id ?? "—" }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('cases.governance.verification.serpColScore')" width="90">
+                <template #default="{ row }">{{ typeof row.score === "number" ? row.score.toFixed(2) : "—" }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('cases.governance.verification.serpColCategory')" width="110">
+                <template #default="{ row }">{{ row.category ?? "—" }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('cases.governance.verification.serpColPrice')" width="90">
+                <template #default="{ row }">{{ row.price ?? "—" }}</template>
+              </ElTableColumn>
+            </ElTable>
+          </template>
+          <p v-else-if="!serpError" class="sl-field__hint" data-test="verification-serp-empty">
+            {{ t("cases.governance.verification.serpEmpty") }}
+          </p>
+        </div>
+
+        <div v-if="cluster.status !== 'closed'" class="sl-inline sl-wrap">
+          <ElButton
+            type="primary"
+            data-test="cluster-confirm-closure"
+            @click="openClosureDialog"
+          >
+            {{ t("cases.governance.verification.confirmClosure") }}
+          </ElButton>
+        </div>
+      </section>
 
       <section class="sl-card sl-stack">
         <div class="sl-inline cluster-section-head">
@@ -621,13 +1766,14 @@ onMounted(loadAll);
       v-model="statusDialogVisible"
       :title="t('cases.clusterDetail.statusDialogTitle')"
       width="440px"
+      align-center
       :close-on-click-modal="false"
       data-test="cluster-status-dialog"
     >
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.clusterDetail.statusSelectLabel") }}</span>
         <select v-model="nextStatus" class="sl-select" data-test="cluster-status-select">
-          <option v-for="status in STATUS_TRANSITIONS" :key="status" :value="status">
+          <option v-for="status in statusTransitions" :key="status" :value="status">
             {{ statusLabel(status) }}
           </option>
         </select>
@@ -650,6 +1796,7 @@ onMounted(loadAll);
       v-model="splitDialogVisible"
       :title="t('cases.clusterDetail.splitDialogTitle')"
       width="460px"
+      align-center
       :close-on-click-modal="false"
       data-test="cluster-split-dialog"
     >
@@ -684,6 +1831,7 @@ onMounted(loadAll);
       v-model="reclusterDialogVisible"
       :title="t('cases.clusterDetail.reclusterDialogTitle')"
       width="440px"
+      align-center
       :close-on-click-modal="false"
       data-test="cluster-recluster-dialog"
     >
@@ -697,6 +1845,336 @@ onMounted(loadAll);
           @click="confirmRecluster"
         >
           {{ t("cases.clusterDetail.reclusterConfirmAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Confirm Attribution Dialog -->
+    <ElDialog
+      v-model="confirmAttributionVisible"
+      :title="t('cases.governance.attribution.confirmDialogTitle')"
+      width="520px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="cluster-confirm-attribution-dialog"
+    >
+      <div v-if="cluster" class="sl-stack">
+        <p class="sl-card__description">
+          {{ t("cases.governance.attribution.confirmDialogHint") }}
+        </p>
+        <div class="sl-stack" style="gap: 4px">
+          <span class="sl-field__hint">
+            {{ t("cases.governance.attribution.categoryLabel") }}: {{ rootCauseLabel(cluster.root_cause_category) }}
+          </span>
+          <span class="sl-field__hint">
+            {{ t("cases.governance.attribution.severityLabel") }}: {{ severityLabel(cluster.severity) }}
+          </span>
+          <span class="sl-field__hint">
+            {{ t("cases.governance.attribution.ownerLabel") }}: {{ ownerLabel(cluster.assignee_id) }}
+          </span>
+        </div>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.attribution.noteLabel") }}</span>
+          <ElInput
+            v-model="attributionNote"
+            :placeholder="t('cases.governance.attribution.notePlaceholder')"
+            data-test="attribution-confirm-note"
+          />
+        </label>
+        <p v-if="attributionError" class="sl-form-error" role="alert">
+          {{ attributionError }}
+        </p>
+      </div>
+      <template #footer>
+        <ElButton @click="confirmAttributionVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="attributionSubmitting"
+          data-test="attribution-confirm-submit"
+          @click="submitConfirmAttribution"
+        >
+          {{ t("cases.governance.attribution.confirmSubmit") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Override Attribution Dialog -->
+    <ElDialog
+      v-model="attributionEditVisible"
+      :title="t('cases.governance.attribution.editDialogTitle')"
+      width="620px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="cluster-attribution-dialog"
+    >
+      <div class="sl-stack">
+        <p class="sl-card__description">{{ t("cases.governance.attribution.editDialogHint") }}</p>
+        <div class="sl-form-grid">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("cases.governance.attribution.categoryLabel") }}</span>
+            <select
+              v-model="attributionForm.root_cause_category"
+              class="sl-select"
+              data-test="attribution-form-category"
+            >
+              <option value="">{{ t("cases.clusters.allRootCauses") }}</option>
+              <option v-for="category in ROOT_CAUSES" :key="category" :value="category">
+                {{ rootCauseLabel(category) }}
+              </option>
+            </select>
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("cases.governance.attribution.severityLabel") }}</span>
+            <select
+              v-model="attributionForm.severity"
+              class="sl-select"
+              data-test="attribution-form-severity"
+            >
+              <option v-for="severity in SEVERITIES" :key="severity" :value="severity">
+                {{ severityLabel(severity) }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.attribution.ownerLabel") }}</span>
+          <select
+            v-model="attributionForm.assignee_id"
+            class="sl-select"
+            data-test="attribution-form-owner"
+          >
+            <option value="">{{ t("cases.governance.attribution.ownerUnassigned") }}</option>
+            <option
+              v-if="attributionForm.assignee_id && !ownerOptions.some((entry) => entry.id === attributionForm.assignee_id)"
+              :value="attributionForm.assignee_id"
+            >
+              {{ attributionForm.assignee_id }}
+            </option>
+            <option v-for="option in ownerOptions" :key="option.id" :value="option.id">
+              {{ option.label }}
+            </option>
+          </select>
+          <span v-if="ownerLoadFailed" class="sl-field__hint">
+            {{ t("cases.governance.attribution.ownerLoadFailed") }}
+          </span>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.attribution.summaryLabel") }}</span>
+          <ElInput
+            v-model="attributionForm.root_cause_summary"
+            type="textarea"
+            :rows="3"
+            data-test="attribution-form-summary"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.attribution.recommendationLabel") }}</span>
+          <ElInput
+            v-model="attributionForm.recommendation"
+            type="textarea"
+            :rows="2"
+            data-test="attribution-form-recommendation"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.attribution.noteLabel") }}</span>
+          <ElInput
+            v-model="attributionForm.note"
+            :placeholder="t('cases.governance.attribution.notePlaceholder')"
+            data-test="attribution-form-note"
+          />
+        </label>
+        <p v-if="attributionError" class="sl-form-error" role="alert">
+          {{ attributionError }}
+        </p>
+      </div>
+      <template #footer>
+        <ElButton @click="attributionEditVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="attributionSubmitting"
+          data-test="attribution-edit-submit"
+          @click="submitOverrideAttribution"
+        >
+          {{ t("cases.governance.attribution.editSubmit") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Create Ticket Dialog -->
+    <ElDialog
+      v-model="ticketDialogVisible"
+      :title="t('cases.governance.routing.ticketDialogTitle')"
+      width="560px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="cluster-ticket-dialog"
+    >
+      <div class="sl-stack">
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.routing.ticketTitleLabel") }}</span>
+          <ElInput
+            v-model="ticketForm.title"
+            :placeholder="t('cases.governance.routing.ticketTitlePlaceholder')"
+            data-test="ticket-form-title"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.routing.ticketAssigneeLabel") }}</span>
+          <select
+            v-model="ticketForm.assignee_id"
+            class="sl-select"
+            data-test="ticket-form-assignee"
+          >
+            <option value="">{{ t("cases.governance.attribution.ownerUnassigned") }}</option>
+            <option
+              v-if="ticketForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketForm.assignee_id)"
+              :value="ticketForm.assignee_id"
+            >
+              {{ ticketForm.assignee_id }}
+            </option>
+            <option v-for="option in ownerOptions" :key="option.id" :value="option.id">
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.routing.ticketNoteLabel") }}</span>
+          <ElInput
+            v-model="ticketForm.note"
+            type="textarea"
+            :rows="2"
+            data-test="ticket-form-note"
+          />
+        </label>
+        <label class="sl-inline" style="align-items: center; gap: 8px">
+          <input
+            v-model="ticketForm.persist_query_set"
+            type="checkbox"
+            data-test="ticket-form-persist-queryset"
+          />
+          <span class="sl-field__label">{{ t("cases.governance.routing.ticketPersistQuerySet") }}</span>
+        </label>
+        <label v-if="ticketForm.persist_query_set" class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.routing.ticketQuerySetNameLabel") }}</span>
+          <ElInput
+            v-model="ticketForm.query_set_name"
+            data-test="ticket-form-queryset-name"
+          />
+        </label>
+        <p v-if="ticketError" class="sl-form-error" role="alert">{{ ticketError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="ticketDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="ticketSubmitting"
+          data-test="ticket-form-submit"
+          @click="submitTicket"
+        >
+          {{ t("cases.governance.routing.ticketSubmit") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Update Ticket Dialog -->
+    <ElDialog
+      v-model="ticketEditVisible"
+      :title="t('cases.governance.routing.ticketEditTitle')"
+      width="520px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="ticket-update-dialog"
+    >
+      <div class="sl-stack">
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.routing.ticketStatusLabel") }}</span>
+          <select
+            v-model="ticketEditForm.status"
+            class="sl-select"
+            data-test="ticket-update-status"
+          >
+            <option v-for="status in TICKET_STATUSES" :key="status" :value="status">
+              {{ ticketStatusLabel(status) }}
+            </option>
+          </select>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.routing.ticketAssigneeLabel") }}</span>
+          <select
+            v-model="ticketEditForm.assignee_id"
+            class="sl-select"
+            data-test="ticket-update-assignee"
+          >
+            <option value="">{{ t("cases.governance.attribution.ownerUnassigned") }}</option>
+            <option
+              v-if="ticketEditForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketEditForm.assignee_id)"
+              :value="ticketEditForm.assignee_id"
+            >
+              {{ ticketEditForm.assignee_id }}
+            </option>
+            <option v-for="option in ownerOptions" :key="option.id" :value="option.id">
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.routing.ticketExternalRefLabel") }}</span>
+          <ElInput
+            v-model="ticketEditForm.external_ref"
+            :placeholder="t('cases.governance.routing.ticketExternalRefPlaceholder')"
+            data-test="ticket-update-ref"
+          />
+        </label>
+        <p v-if="ticketEditError" class="sl-form-error" role="alert">{{ ticketEditError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="ticketEditVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="ticketEditSubmitting"
+          data-test="ticket-update-submit"
+          @click="submitTicketEdit"
+        >
+          {{ t("cases.governance.routing.ticketEditAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Confirm Closure Dialog -->
+    <ElDialog
+      v-model="closureDialogVisible"
+      :title="t('cases.governance.verification.confirmDialogTitle')"
+      width="520px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="cluster-confirm-closure-dialog"
+    >
+      <div class="sl-stack">
+        <p class="sl-card__description">
+          {{ t("cases.governance.verification.confirmDialogHint") }}
+        </p>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.verification.closureNoteLabel") }}</span>
+          <ElInput
+            v-model="closureNote"
+            type="textarea"
+            :rows="2"
+            :placeholder="t('cases.governance.verification.closureNotePlaceholder')"
+            data-test="cluster-closure-note"
+          />
+        </label>
+        <p v-if="closureError" class="sl-form-error" role="alert">{{ closureError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="closureDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="closureSubmitting"
+          data-test="cluster-confirm-closure-confirm"
+          @click="submitClosure"
+        >
+          {{ t("cases.governance.verification.confirmSubmit") }}
         </ElButton>
       </template>
     </ElDialog>

@@ -16,6 +16,26 @@ import type {
   CaseEvalImportResult,
   CaseAutoDiagnoseResult,
   CaseOrganizeResult,
+  CaseBatchAssignResult,
+  CaseBatchCloseResult,
+  CaseBatchEvalResult,
+  CaseListPage,
+  ClusterListPage,
+  ClusterRoutingResult,
+  ClusterExportResult,
+  ClusterQuerySetResult,
+  ClusterSerpSample,
+  ClusterVerificationSummary,
+  ConfirmAttributionBody,
+  ConfirmAttributionResult,
+  ConfirmClosureResult,
+  ActionTicket,
+  ActionTicketCreateResult,
+  MergeSuggestionCard,
+  MergeSuggestionDecisionResult,
+  MergeSuggestionPage,
+  TelemetryScanRequest,
+  TelemetryScanResult,
   CasesOverviewResult,
   ChangeRequest,
   CreateChangeRequestBody,
@@ -1081,6 +1101,47 @@ export const casesApi = {
   getCasesOverview(query: { project_id?: string; days?: number } = {}) {
     return apiRequest<CasesOverviewResult>("/api/cases/overview", { query });
   },
+  scanTelemetry(body: TelemetryScanRequest) {
+    return apiRequest<TelemetryScanResult>("/api/cases/scan/telemetry", {
+      method: "POST",
+      body,
+    });
+  },
+  listCasesPage(
+    query: {
+      project_id?: string;
+      status?: string;
+      cluster_id?: string;
+      query_hash?: string;
+      search?: string;
+      signal_type?: string;
+      severity?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) {
+    return apiRequest<CaseListPage>("/api/cases/cases", { query });
+  },
+  listClustersPage(
+    query: {
+      project_id?: string;
+      status?: string;
+      attention?: string | number | boolean;
+      queue?: string;
+      sort?: string;
+      search?: string;
+      signal?: string;
+      signal_bucket?: string;
+      signal_type?: string;
+      root_cause?: string;
+      root_cause_category?: string;
+      severity?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) {
+    return apiRequest<ClusterListPage>("/api/cases/clusters", { query });
+  },
   async listClusters(
     query: {
       project_id?: string;
@@ -1088,6 +1149,13 @@ export const casesApi = {
       attention?: string | number | boolean;
       queue?: string;
       sort?: string;
+      search?: string;
+      signal?: string;
+      signal_bucket?: string;
+      signal_type?: string;
+      root_cause?: string;
+      root_cause_category?: string;
+      severity?: string;
       limit?: number;
       offset?: number;
     } = {},
@@ -1105,6 +1173,37 @@ export const casesApi = {
       source_cluster_ids?: string[];
     }>("/api/cases/clusters/merge", { method: "POST", body });
   },
+  listMergeSuggestions(
+    query: { project_id?: string; limit?: number; offset?: number } = {},
+  ) {
+    return apiRequest<MergeSuggestionPage>("/api/cases/clusters/merge-suggestions", { query });
+  },
+  refreshMergeSuggestions(body: { project_id?: string; threshold?: number } = {}) {
+    return apiRequest<{
+      generated: number;
+      items: MergeSuggestionCard[];
+      total: number;
+      project_id: string;
+    }>("/api/cases/clusters/merge-suggestions/refresh", { method: "POST", body });
+  },
+  confirmMergeSuggestion(id: string, body: { project_id?: string } = {}) {
+    return apiRequest<MergeSuggestionDecisionResult>(
+      `/api/cases/clusters/merge-suggestions/${seg(id)}/confirm`,
+      { method: "POST", body },
+    );
+  },
+  ignoreMergeSuggestion(id: string, body: { project_id?: string } = {}) {
+    return apiRequest<MergeSuggestionDecisionResult>(
+      `/api/cases/clusters/merge-suggestions/${seg(id)}/ignore`,
+      { method: "POST", body },
+    );
+  },
+  confirmClusterAttribution(clusterId: string, body: ConfirmAttributionBody) {
+    return apiRequest<ConfirmAttributionResult>(
+      `/api/cases/clusters/${seg(clusterId)}/attribution/confirm`,
+      { method: "POST", body },
+    );
+  },
   attributeCluster(clusterId: string, body: { force_rule?: boolean } = {}) {
     return apiRequest<
       CaseCluster & {
@@ -1121,6 +1220,94 @@ export const casesApi = {
       published: boolean;
       event_id?: string;
     }>(`/api/cases/clusters/${seg(clusterId)}/handoff`, { method: "POST" });
+  },
+  getClusterRouting(clusterId: string) {
+    return apiRequest<ClusterRoutingResult>(
+      `/api/cases/clusters/${seg(clusterId)}/routing`,
+    );
+  },
+  createClusterTicket(
+    clusterId: string,
+    body: {
+      project_id?: string;
+      kind?: "model_optimization" | "data_engineering";
+      title?: string;
+      assignee_id?: string | null;
+      note?: string;
+      persist_query_set?: boolean;
+      query_set_name?: string;
+    },
+  ) {
+    return apiRequest<ActionTicketCreateResult>(
+      `/api/cases/clusters/${seg(clusterId)}/tickets`,
+      { method: "POST", body },
+    );
+  },
+  async listClusterTickets(clusterId: string) {
+    return unwrapItems<ActionTicket>(
+      await apiRequest(`/api/cases/clusters/${seg(clusterId)}/tickets`),
+    );
+  },
+  updateActionTicket(
+    ticketId: string,
+    body: {
+      status?: ActionTicket["status"];
+      assignee_id?: string | null;
+      external_ref?: string | null;
+    },
+  ) {
+    return apiRequest<{ ticket: ActionTicket }>(`/api/cases/tickets/${seg(ticketId)}`, {
+      method: "PATCH",
+      body,
+    });
+  },
+  createClusterQuerySet(clusterId: string, body: { project_id?: string; name?: string } = {}) {
+    return apiRequest<ClusterQuerySetResult>(
+      `/api/cases/clusters/${seg(clusterId)}/query-set`,
+      { method: "POST", body },
+    );
+  },
+  exportClusterSamples(
+    clusterId: string,
+    query: { format?: "jsonl" | "csv"; project_id?: string } = {},
+  ) {
+    return apiRequest<ClusterExportResult>(
+      `/api/cases/clusters/${seg(clusterId)}/exports/samples`,
+      { query },
+    );
+  },
+  exportClusterBrief(
+    clusterId: string,
+    query: { format?: "markdown" | "json"; project_id?: string; ticket_id?: string } = {},
+  ) {
+    return apiRequest<ClusterExportResult>(
+      `/api/cases/clusters/${seg(clusterId)}/exports/brief`,
+      { query },
+    );
+  },
+  getClusterVerification(
+    clusterId: string,
+    query: { days?: number; env?: "primary" | "staging" } = {},
+  ) {
+    return apiRequest<ClusterVerificationSummary>(
+      `/api/cases/clusters/${seg(clusterId)}/verification`,
+      { query },
+    );
+  },
+  sampleClusterSerp(
+    clusterId: string,
+    body: { query?: string; env?: "primary" | "staging" } = {},
+  ) {
+    return apiRequest<ClusterSerpSample>(
+      `/api/cases/clusters/${seg(clusterId)}/verification/serp`,
+      { method: "POST", body },
+    );
+  },
+  confirmClusterClosure(clusterId: string, body: { note?: string } = {}) {
+    return apiRequest<ConfirmClosureResult>(
+      `/api/cases/clusters/${seg(clusterId)}/confirm-closure`,
+      { method: "POST", body },
+    );
   },
   splitCluster(
     clusterId: string,
@@ -1156,12 +1343,43 @@ export const casesApi = {
     );
     return unwrapItems<CaseHistoryEvent>(payload as ListResponse<CaseHistoryEvent>);
   },
+  batchAssignCluster(body: { project_id?: string; case_ids: string[]; cluster_id: string }) {
+    return apiRequest<CaseBatchAssignResult>("/api/cases/cases/batch/assign-cluster", {
+      method: "POST",
+      body,
+    });
+  },
+  batchCloseCases(body: {
+    project_id?: string;
+    case_ids: string[];
+    mode?: "close" | "ignore";
+    reason?: string;
+  }) {
+    return apiRequest<CaseBatchCloseResult>("/api/cases/cases/batch/close", {
+      method: "POST",
+      body,
+    });
+  },
+  batchCreateEval(body: {
+    project_id?: string;
+    case_ids: string[];
+    name?: string;
+    mode?: string;
+  }) {
+    return apiRequest<CaseBatchEvalResult>("/api/cases/cases/batch/eval", {
+      method: "POST",
+      body,
+    });
+  },
   async listCases(
     query: {
       project_id?: string;
       status?: string;
       cluster_id?: string;
       query_hash?: string;
+      search?: string;
+      signal_type?: string;
+      severity?: string;
       limit?: number;
       offset?: number;
     } = {},

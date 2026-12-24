@@ -14,12 +14,15 @@ import { RouterLink, useRoute } from "vue-router";
 import {
   casesApi,
   type CaseAutoDiagnoseResult,
+  type CaseBatchEvalResult,
   type CaseCluster,
   type CaseItem,
+  type CaseListPage,
 } from "../../api/client";
 import LlmFallbackBanner from "../../components/LlmFallbackBanner.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
+import { useTenantStore } from "../../stores/tenant";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
@@ -27,10 +30,12 @@ import type { StatusTone } from "../../ui-kit/types";
 import { formatTime } from "../../utils/format";
 import CaseDetailDialog from "./CaseDetailDialog.vue";
 import CasesImportDialog from "./CasesImportDialog.vue";
+import CasesTelemetryScanDialog from "./CasesTelemetryScanDialog.vue";
 
 const { t } = useI18n();
 const route = useRoute();
 const projectStore = useProjectStore();
+const tenantStore = useTenantStore();
 
 const STATUSES = [
   "new",
@@ -54,17 +59,25 @@ const filters = reactive({
 });
 const page = ref(1);
 
+const emptyPage: CaseListPage = { items: [], total: 0, limit: pageSize, offset: 0 };
+
 const state = useAsyncData(
   () =>
-    casesApi.listCases({
+    casesApi.listCasesPage({
       ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
       ...(filters.status ? { status: filters.status } : {}),
       ...(filters.cluster_id.trim() ? { cluster_id: filters.cluster_id.trim() } : {}),
+      ...(filters.search.trim() ? { search: filters.search.trim() } : {}),
+      ...(filters.signal_type ? { signal_type: filters.signal_type } : {}),
+      ...(filters.severity ? { severity: filters.severity } : {}),
       limit: pageSize,
       offset: (page.value - 1) * pageSize,
     }),
-  [] as CaseItem[],
+  emptyPage,
 );
+
+const rows = computed<CaseItem[]>(() => state.data.value.items ?? []);
+const total = computed(() => state.data.value.total ?? 0);
 
 const clustersState = useAsyncData(
   () =>
@@ -83,23 +96,46 @@ const clusterTitleMap = computed<Record<string, string>>(() => {
   return map;
 });
 
-const filteredRows = computed(() => {
-  const kw = filters.search.trim().toLowerCase();
-  return state.data.value.filter((row) => {
-    if (filters.signal_type && row.signal_type !== filters.signal_type) return false;
-    if (filters.severity && row.severity !== filters.severity) return false;
-    if (kw) {
-      const text = `${row.query} ${row.title ?? ""} ${row.id}`.toLowerCase();
-      if (!text.includes(kw)) return false;
-    }
-    return true;
-  });
-});
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
-const total = computed(() => {
-  const count = state.data.value.length;
-  return (page.value - 1) * pageSize + count + (count === pageSize ? pageSize : 0);
-});
+function applyFilters() {
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  page.value = 1;
+  void state.run();
+}
+
+watch(
+  () => filters.search,
+  () => {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      page.value = 1;
+      void state.run();
+    }, 250);
+  },
+);
+
+const selectedRows = ref<CaseItem[]>([]);
+const selectedIds = computed(() => selectedRows.value.map((row) => row.id));
+const tableRef = ref<{ clearSelection: () => void } | null>(null);
+const evalEnabled = computed(() => tenantStore.isModuleEnabled("eval"));
+
+function onSelectionChange(selection: CaseItem[]) {
+  selectedRows.value = selection;
+}
+
+function clearSelection() {
+  selectedRows.value = [];
+  tableRef.value?.clearSelection();
+}
+
+async function reloadAll() {
+  await Promise.all([state.run(), clustersState.run()]);
+}
 
 const addVisible = ref(false);
 const addSubmitting = ref(false);
@@ -120,6 +156,7 @@ const detailError = ref("");
 const selectedCase = ref<CaseItem | null>(null);
 const organizing = ref(false);
 const casesImportVisible = ref(route.query.import === "1");
+const scanVisible = ref(false);
 watch(
   () => route.query.import,
   (value) => {
@@ -129,15 +166,23 @@ watch(
 
 const selectedIndex = computed(() => {
   if (!selectedCase.value) return -1;
-  return filteredRows.value.findIndex((row) => row.id === selectedCase.value?.id);
+  return rows.value.findIndex((row) => row.id === selectedCase.value?.id);
 });
 
 function openImportDialog() {
   casesImportVisible.value = true;
 }
 
+function openScanDialog() {
+  scanVisible.value = true;
+}
+
 async function onCasesImported() {
-  await Promise.all([state.run(), clustersState.run()]);
+  await reloadAll();
+}
+
+async function onScanCompleted() {
+  await reloadAll();
 }
 
 async function runOrganize() {
@@ -152,7 +197,7 @@ async function runOrganize() {
         clusters: result.clusters?.length ?? 0,
       }),
     );
-    await Promise.all([state.run(), clustersState.run()]);
+    await reloadAll();
   } catch {
     ElMessage.error(t("cases.items.organizeFailed"));
   } finally {
@@ -189,11 +234,119 @@ async function submitSmartAdd() {
     detailVisible.value = true;
     smartAddVisible.value = false;
     ElMessage.success(t("cases.items.smartAddSucceeded"));
-    await Promise.all([state.run(), clustersState.run()]);
+    await reloadAll();
   } catch {
     smartAddError.value = t("cases.items.smartAddFailed");
   } finally {
     smartAddSubmitting.value = false;
+  }
+}
+
+const batchAssignVisible = ref(false);
+const batchAssignSubmitting = ref(false);
+const batchAssignError = ref("");
+const batchAssignForm = reactive({ cluster_id: "" });
+
+const batchCloseVisible = ref(false);
+const batchCloseSubmitting = ref(false);
+const batchCloseError = ref("");
+const batchCloseForm = reactive({ mode: "close" as "close" | "ignore", reason: "" });
+
+const batchEvalVisible = ref(false);
+const batchEvalSubmitting = ref(false);
+const batchEvalError = ref("");
+const batchEvalForm = reactive({ name: "" });
+const batchEvalResult = ref<CaseBatchEvalResult | null>(null);
+
+function openBatchAssign() {
+  if (selectedIds.value.length === 0) return;
+  batchAssignError.value = "";
+  batchAssignForm.cluster_id = "";
+  batchAssignVisible.value = true;
+}
+
+async function submitBatchAssign() {
+  if (!batchAssignForm.cluster_id) {
+    batchAssignError.value = t("cases.governance.batch.assignSelectPlaceholder");
+    return;
+  }
+  batchAssignSubmitting.value = true;
+  batchAssignError.value = "";
+  try {
+    const result = await casesApi.batchAssignCluster({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      case_ids: [...selectedIds.value],
+      cluster_id: batchAssignForm.cluster_id,
+    });
+    ElMessage.success(t("cases.governance.batch.assignDone", { updated: result.updated }));
+    batchAssignVisible.value = false;
+    clearSelection();
+    await reloadAll();
+  } catch {
+    batchAssignError.value = t("cases.governance.batch.assignFailed");
+  } finally {
+    batchAssignSubmitting.value = false;
+  }
+}
+
+function openBatchClose() {
+  if (selectedIds.value.length === 0) return;
+  batchCloseError.value = "";
+  batchCloseForm.mode = "close";
+  batchCloseForm.reason = "";
+  batchCloseVisible.value = true;
+}
+
+async function submitBatchClose() {
+  batchCloseSubmitting.value = true;
+  batchCloseError.value = "";
+  try {
+    const result = await casesApi.batchCloseCases({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      case_ids: [...selectedIds.value],
+      mode: batchCloseForm.mode,
+      ...(batchCloseForm.reason.trim() ? { reason: batchCloseForm.reason.trim() } : {}),
+    });
+    ElMessage.success(t("cases.governance.batch.closeDone", { updated: result.updated }));
+    batchCloseVisible.value = false;
+    clearSelection();
+    await reloadAll();
+  } catch {
+    batchCloseError.value = t("cases.governance.batch.closeFailed");
+  } finally {
+    batchCloseSubmitting.value = false;
+  }
+}
+
+function openBatchEval() {
+  if (selectedIds.value.length === 0) return;
+  batchEvalError.value = "";
+  batchEvalResult.value = null;
+  batchEvalForm.name = t("cases.governance.batch.evalDialogTitle");
+  batchEvalVisible.value = true;
+}
+
+async function submitBatchEval() {
+  if (!evalEnabled.value) {
+    batchEvalError.value = t("cases.governance.batch.evalDisabled");
+    return;
+  }
+  batchEvalSubmitting.value = true;
+  batchEvalError.value = "";
+  try {
+    const result = await casesApi.batchCreateEval({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      case_ids: [...selectedIds.value],
+      ...(batchEvalForm.name.trim() ? { name: batchEvalForm.name.trim() } : {}),
+    });
+    batchEvalResult.value = result;
+    ElMessage.success(t("cases.governance.batch.evalDone", { count: result.query_count }));
+    clearSelection();
+    await reloadAll();
+  } catch {
+    batchEvalError.value = t("cases.governance.batch.evalFailed");
+  } finally {
+    batchEvalSubmitting.value = false;
   }
 }
 
@@ -237,13 +390,9 @@ function severityTone(value: unknown): StatusTone {
   return "info";
 }
 
-function applyFilters() {
-  page.value = 1;
-  void state.run();
-}
-
 function onPageChange(next: number) {
   page.value = next;
+  clearSelection();
   void state.run();
 }
 
@@ -301,7 +450,9 @@ async function submitAdd() {
   }
 }
 
-async function openDetail(row: unknown) {
+async function openDetail(row: unknown, _column?: unknown, event?: MouseEvent) {
+  const target = event?.target as HTMLElement | null;
+  if (target?.closest("input,button,a,.el-checkbox")) return;
   const item = row as CaseItem;
   if (!item || !item.id) return;
   selectedCase.value = item;
@@ -319,13 +470,13 @@ async function openDetail(row: unknown) {
 
 function goPrevCase() {
   if (selectedIndex.value > 0) {
-    void openDetail(filteredRows.value[selectedIndex.value - 1]);
+    void openDetail(rows.value[selectedIndex.value - 1]);
   }
 }
 
 function goNextCase() {
-  if (selectedIndex.value >= 0 && selectedIndex.value < filteredRows.value.length - 1) {
-    void openDetail(filteredRows.value[selectedIndex.value + 1]);
+  if (selectedIndex.value >= 0 && selectedIndex.value < rows.value.length - 1) {
+    void openDetail(rows.value[selectedIndex.value + 1]);
   }
 }
 
@@ -334,12 +485,14 @@ watch(
   () => {
     page.value = 1;
     filters.cluster_id = "";
-    void Promise.all([state.run(), clustersState.run()]);
+    clearSelection();
+    void reloadAll();
   },
 );
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
+  if (!tenantStore.loaded) await tenantStore.load();
   void state.run();
   void clustersState.run();
 });
@@ -352,6 +505,9 @@ onMounted(async () => {
       :subtitle="t('cases.items.subtitle')"
     >
       <template #actions>
+        <ElButton data-test="cases-scan-open" @click="openScanDialog">
+          {{ t("cases.governance.scan.action") }}
+        </ElButton>
         <ElButton
           :loading="organizing"
           data-test="cases-organize-button"
@@ -383,6 +539,8 @@ onMounted(async () => {
           clearable
           :placeholder="t('cases.items.searchPlaceholder')"
           data-test="cases-item-search"
+          @keyup.enter="applyFilters"
+          @clear="applyFilters"
         />
       </label>
       <label class="sl-field">
@@ -405,6 +563,7 @@ onMounted(async () => {
           v-model="filters.signal_type"
           class="sl-select"
           data-test="cases-item-signal-filter"
+          @change="applyFilters"
         >
           <option value="">{{ t("cases.items.allSignals") }}</option>
           <option v-for="signal in SIGNAL_TYPES" :key="signal" :value="signal">
@@ -418,6 +577,7 @@ onMounted(async () => {
           v-model="filters.severity"
           class="sl-select"
           data-test="cases-item-severity-filter"
+          @change="applyFilters"
         >
           <option value="">{{ t("cases.items.allSeverities") }}</option>
           <option v-for="severity in SEVERITIES" :key="severity" :value="severity">
@@ -445,6 +605,34 @@ onMounted(async () => {
       </label>
     </section>
 
+    <section
+      v-if="selectedIds.length > 0"
+      class="sl-card sl-inline sl-wrap"
+      data-test="cases-batch-toolbar"
+      style="align-items: center; justify-content: space-between"
+    >
+      <span class="sl-field__label">
+        {{ t("cases.governance.batch.selected", { count: selectedIds.length }) }}
+      </span>
+      <div class="sl-inline sl-wrap">
+        <ElButton size="small" data-test="cases-batch-assign" @click="openBatchAssign">
+          {{ t("cases.governance.batch.assign") }}
+        </ElButton>
+        <ElButton size="small" data-test="cases-batch-close" @click="openBatchClose">
+          {{ t("cases.governance.batch.close") }}
+        </ElButton>
+        <ElButton
+          size="small"
+          data-test="cases-batch-eval"
+          :disabled="!evalEnabled"
+          :title="!evalEnabled ? t('cases.governance.batch.evalDisabled') : undefined"
+          @click="openBatchEval"
+        >
+          {{ t("cases.governance.batch.eval") }}
+        </ElButton>
+      </div>
+    </section>
+
     <ErrorState
       v-if="state.error.value"
       :title="t('common.loadingFailed')"
@@ -454,14 +642,17 @@ onMounted(async () => {
     />
     <template v-else>
       <ElTable
-        :data="filteredRows"
+        ref="tableRef"
+        :data="rows"
         v-loading="state.loading.value"
         row-key="id"
         :empty-text="t('common.empty')"
         data-test="cases-items-table"
         style="width: 100%"
+        @selection-change="onSelectionChange"
         @row-click="openDetail"
       >
+        <ElTableColumn type="selection" width="48" />
         <ElTableColumn :label="t('cases.items.colQuery')" min-width="200">
           <template #default="{ row }">
             <div class="sl-stack" style="gap: 2px">
@@ -521,7 +712,7 @@ onMounted(async () => {
       </ElTable>
 
       <ElPagination
-        v-if="state.data.value.length > 0 || page > 1"
+        v-if="rows.length > 0 || page > 1"
         :current-page="page"
         :page-size="pageSize"
         :total="total"
@@ -535,6 +726,7 @@ onMounted(async () => {
       v-model="addVisible"
       :title="t('cases.items.addTitle')"
       width="560px"
+      align-center
       :close-on-click-modal="false"
       data-test="badcase-add-dialog"
     >
@@ -618,6 +810,7 @@ onMounted(async () => {
       v-model="smartAddVisible"
       :title="t('cases.items.smartAddTitle')"
       width="520px"
+      align-center
       :close-on-click-modal="false"
       data-test="smart-add-dialog"
     >
@@ -654,6 +847,139 @@ onMounted(async () => {
       </template>
     </ElDialog>
 
+    <ElDialog
+      v-model="batchAssignVisible"
+      :title="t('cases.governance.batch.assignDialogTitle')"
+      width="500px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="cases-batch-assign-dialog"
+    >
+      <div class="sl-stack">
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.batch.assignClusterLabel") }}</span>
+          <select
+            v-model="batchAssignForm.cluster_id"
+            class="sl-select"
+            data-test="cases-batch-assign-cluster"
+          >
+            <option value="">{{ t("cases.governance.batch.assignSelectPlaceholder") }}</option>
+            <option
+              v-for="cluster in clustersState.data.value.filter((item) => item.status !== 'closed')"
+              :key="cluster.cluster_id"
+              :value="cluster.cluster_id"
+            >
+              {{ cluster.title }}
+            </option>
+          </select>
+        </label>
+        <p v-if="batchAssignError" class="sl-form-error" role="alert">
+          {{ batchAssignError }}
+        </p>
+      </div>
+      <template #footer>
+        <ElButton @click="batchAssignVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="batchAssignSubmitting"
+          data-test="cases-batch-assign-confirm"
+          @click="submitBatchAssign"
+        >
+          {{ t("cases.governance.batch.assignConfirm") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="batchCloseVisible"
+      :title="t('cases.governance.batch.closeDialogTitle')"
+      width="500px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="cases-batch-close-dialog"
+    >
+      <div class="sl-stack">
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.batch.closeModeLabel") }}</span>
+          <select
+            v-model="batchCloseForm.mode"
+            class="sl-select"
+            data-test="cases-batch-close-mode"
+          >
+            <option value="close">{{ t("cases.governance.batch.closeModeClose") }}</option>
+            <option value="ignore">{{ t("cases.governance.batch.closeModeIgnore") }}</option>
+          </select>
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.batch.closeReasonLabel") }}</span>
+          <ElInput
+            v-model="batchCloseForm.reason"
+            :placeholder="t('cases.governance.batch.closeReasonPlaceholder')"
+            data-test="cases-batch-close-reason"
+          />
+        </label>
+        <p v-if="batchCloseError" class="sl-form-error" role="alert">
+          {{ batchCloseError }}
+        </p>
+      </div>
+      <template #footer>
+        <ElButton @click="batchCloseVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="batchCloseSubmitting"
+          data-test="cases-batch-close-confirm"
+          @click="submitBatchClose"
+        >
+          {{ t("cases.governance.batch.closeConfirm") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="batchEvalVisible"
+      :title="t('cases.governance.batch.evalDialogTitle')"
+      width="500px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="cases-batch-eval-dialog"
+    >
+      <div class="sl-stack">
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("cases.governance.batch.evalNameLabel") }}</span>
+          <ElInput
+            v-model="batchEvalForm.name"
+            :placeholder="t('cases.governance.batch.evalNamePlaceholder')"
+            data-test="cases-batch-eval-name"
+          />
+        </label>
+        <p v-if="batchEvalError" class="sl-form-error" role="alert">
+          {{ batchEvalError }}
+        </p>
+        <div v-if="batchEvalResult" class="sl-banner sl-banner--success" data-test="cases-batch-eval-result">
+          {{ t("cases.governance.batch.evalDone", { count: batchEvalResult.query_count }) }}
+          <RouterLink
+            v-if="evalEnabled"
+            class="sl-link"
+            :to="`/eval/rounds/${batchEvalResult.round_id}`"
+          >
+            {{ t("cases.governance.batch.evalResultLink") }}
+          </RouterLink>
+        </div>
+      </div>
+      <template #footer>
+        <ElButton @click="batchEvalVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="batchEvalSubmitting"
+          :disabled="!evalEnabled"
+          data-test="cases-batch-eval-confirm"
+          @click="submitBatchEval"
+        >
+          {{ t("cases.governance.batch.evalConfirm") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
     <CaseDetailDialog
       v-model="detailVisible"
       :item="selectedCase"
@@ -661,7 +987,7 @@ onMounted(async () => {
       :error="detailError"
       :cluster-title-map="clusterTitleMap"
       :has-prev="selectedIndex > 0"
-      :has-next="selectedIndex >= 0 && selectedIndex < filteredRows.length - 1"
+      :has-next="selectedIndex >= 0 && selectedIndex < rows.length - 1"
       @prev="goPrevCase"
       @next="goNextCase"
     />
@@ -670,6 +996,12 @@ onMounted(async () => {
       v-model="casesImportVisible"
       :project-id="projectStore.activeProjectId || undefined"
       @imported="onCasesImported"
+    />
+
+    <CasesTelemetryScanDialog
+      v-model="scanVisible"
+      :project-id="projectStore.activeProjectId || undefined"
+      @completed="onScanCompleted"
     />
   </div>
 </template>

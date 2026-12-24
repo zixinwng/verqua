@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS "case_clusters" (
   "assignee_id" text,
   "linked_ruleset_version" text,
   "linked_experiment_id" text,
+  "severity" text NOT NULL DEFAULT 'medium',
+  "severity_source" text NOT NULL DEFAULT 'derived',
   "created_at" text NOT NULL,
   "updated_at" text NOT NULL
 );
@@ -101,3 +103,27 @@ CREATE TABLE IF NOT EXISTS "case_history_events" (
 CREATE INDEX IF NOT EXISTS "case_history_events_tenant_case_idx" ON "case_history_events" ("tenant_id", "case_id", "created_at");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "case_history_events_tenant_cluster_idx" ON "case_history_events" ("tenant_id", "cluster_id", "created_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "case_action_tickets" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "cluster_id" text NOT NULL,
+  "kind" text NOT NULL,
+  "title" text NOT NULL,
+  "status" text NOT NULL DEFAULT 'open',
+  "assignee_id" text,
+  "external_ref" text,
+  "brief_json" text NOT NULL,
+  "query_set_id" text,
+  "outbound_event_id" text,
+  "webhook_scheduled" integer NOT NULL DEFAULT 0,
+  "created_by" text,
+  "created_by_type" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "case_action_tickets_tenant_project_cluster_idx" ON "case_action_tickets" ("tenant_id", "project_id", "cluster_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "case_action_tickets_tenant_cluster_created_idx" ON "case_action_tickets" ("tenant_id", "cluster_id", "created_at");

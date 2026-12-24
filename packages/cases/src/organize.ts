@@ -9,6 +9,7 @@ import {
   recomputeCluster,
   signalBucketFor,
 } from "./clustering.js";
+import { generateMergeSuggestions } from "./merge-suggestions.js";
 import {
   inClause,
   insertHistory,
@@ -399,6 +400,12 @@ export async function organizeCases(
 
   for (const clusterId of affectedClusterIds) {
     await recomputeCluster(runtime, tenantId, clusterId);
+  }
+
+  try {
+    await generateMergeSuggestions(runtime, tenantId, { projectId });
+  } catch {
+    // Merge suggestion generation is best-effort and never blocks organization.
   }
 
   return {

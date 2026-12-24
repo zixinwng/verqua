@@ -74,6 +74,8 @@ export const caseClusters = pgTable(
     assigneeId: text("assignee_id"),
     linkedRulesetVersion: text("linked_ruleset_version"),
     linkedExperimentId: text("linked_experiment_id"),
+    severity: text("severity").notNull().default("medium"),
+    severitySource: text("severity_source").notNull().default("derived"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -139,6 +141,41 @@ export const caseHistoryEvents = pgTable(
       t.createdAt,
     ),
     index("case_history_events_tenant_cluster_idx").on(
+      t.tenantId,
+      t.clusterId,
+      t.createdAt,
+    ),
+  ],
+);
+
+export const caseActionTickets = pgTable(
+  "case_action_tickets",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    clusterId: text("cluster_id").notNull(),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    status: text("status").notNull().default("open"),
+    assigneeId: text("assignee_id"),
+    externalRef: text("external_ref"),
+    briefJson: text("brief_json").notNull(),
+    querySetId: text("query_set_id"),
+    outboundEventId: text("outbound_event_id"),
+    webhookScheduled: integer("webhook_scheduled").notNull().default(0),
+    createdBy: text("created_by"),
+    createdByType: text("created_by_type"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("case_action_tickets_tenant_project_cluster_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.clusterId,
+    ),
+    index("case_action_tickets_tenant_cluster_created_idx").on(
       t.tenantId,
       t.clusterId,
       t.createdAt,
