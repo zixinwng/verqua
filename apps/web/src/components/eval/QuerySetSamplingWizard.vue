@@ -27,6 +27,14 @@ import {
   type SamplingSpec,
 } from "../../api/client";
 
+interface SamplingInitialFilters {
+  q?: string;
+  category?: string | string[];
+  query_type?: string | string[];
+  min_pv?: number;
+  max_pv?: number;
+}
+
 const props = defineProps<{
   modelValue: boolean;
   projectId: string;
@@ -34,6 +42,7 @@ const props = defineProps<{
   libraryTotal?: number;
   categories?: string[];
   queryTypes?: string[];
+  initialFilters?: SamplingInitialFilters;
 }>();
 
 const emit = defineEmits<{
@@ -87,6 +96,34 @@ function resetWizard() {
   form.quotas = DEFAULT_QUOTAS();
   preview.value = null;
   previewError.value = "";
+}
+
+function normalizeFilterList(value: string | string[] | undefined): string[] {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function applyInitialFilters() {
+  const filters = props.initialFilters;
+  if (!filters) return;
+  form.filterQ = filters.q?.trim() ?? "";
+  form.filterCategories = normalizeFilterList(filters.category);
+  form.filterQueryTypes = normalizeFilterList(filters.query_type);
+  form.minPv =
+    typeof filters.min_pv === "number" && Number.isFinite(filters.min_pv)
+      ? filters.min_pv
+      : undefined;
+  form.maxPv =
+    typeof filters.max_pv === "number" && Number.isFinite(filters.max_pv)
+      ? filters.max_pv
+      : undefined;
 }
 
 const hasActiveFilters = computed(() =>
@@ -154,6 +191,7 @@ watch(
   (open) => {
     if (open) {
       resetWizard();
+      applyInitialFilters();
     }
   },
 );

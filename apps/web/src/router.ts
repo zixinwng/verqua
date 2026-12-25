@@ -8,8 +8,9 @@ import {
 } from "vue-router";
 import type { EnabledModule } from "./api/client";
 import { i18n } from "./i18n";
-import { canAccessAdmin } from "./navigation";
+import { canAccessAdmin, canAccessArbitration } from "./navigation";
 import { useAuthStore } from "./stores/auth";
+import { useProjectStore } from "./stores/project";
 import { useTenantStore } from "./stores/tenant";
 import AppLayout from "./layout/AppLayout.vue";
 import LandingPage from "./pages/LandingPage.vue";
@@ -63,6 +64,7 @@ declare module "vue-router" {
     public?: boolean;
     layout?: boolean;
     admin?: boolean;
+    requiresArbitration?: boolean;
   }
 }
 
@@ -114,7 +116,7 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "eval/arbitration",
           name: "eval-arbitration",
           component: EvalArbitrationPage,
-          meta: { module: "eval" },
+          meta: { module: "eval", requiresArbitration: true },
         },
         {
           path: "eval/exam",
@@ -176,6 +178,13 @@ export function buildRoutes(): RouteRecordRaw[] {
           redirect: {
             path: "/cases/clusters",
             query: { queue: "pending_attribution" },
+          },
+        },
+        {
+          path: "cases/badcases",
+          name: "cases-badcases",
+          redirect: {
+            path: "/cases/items",
           },
         },
         {
@@ -384,9 +393,24 @@ export function createAdminGuard(): NavigationGuard {
   };
 }
 
+export function createArbitrationGuard(): NavigationGuard {
+  return (to) => {
+    if (!to.meta.requiresArbitration) return true;
+    const auth = useAuthStore();
+    const projectStore = useProjectStore();
+    if (
+      canAccessArbitration(auth.role, auth.projectRoles, projectStore.activeProjectId)
+    ) {
+      return true;
+    }
+    return { path: "/eval/tasks", replace: true };
+  };
+}
+
 export function installGuards(router: Router): void {
   router.beforeEach(createRequireAuthGuard());
   router.beforeEach(createModuleGuard());
+  router.beforeEach(createArbitrationGuard());
   router.beforeEach(createAdminGuard());
 }
 

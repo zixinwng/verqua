@@ -20,6 +20,8 @@ export interface SerpRuleHit {
   match_pattern: string;
   priority: number;
   scope: "query" | "item" | "warning";
+  /** Compiled rule payload, used by the console to render readable scope labels. */
+  payload?: Record<string, unknown>;
 }
 
 export interface SerpItemDiff {
@@ -73,6 +75,9 @@ function hitOf(rule: CompiledRule, scope: SerpRuleHit["scope"]): SerpRuleHit {
     match_pattern: rule.match.pattern ?? "",
     priority: rule.priority,
     scope,
+    ...(rule.payload && typeof rule.payload === "object"
+      ? { payload: rule.payload as Record<string, unknown> }
+      : {}),
   };
 }
 
@@ -143,9 +148,19 @@ function itemMatchesRule(rule: CompiledRule, item: SandboxSearchItem): boolean {
           item_ids: (payload.item_ids as string[] | undefined) ?? [],
           categories: (payload.categories as string[] | undefined) ?? [],
           brands: (payload.brands as string[] | undefined) ?? [],
+          shops: (payload.shops as string[] | undefined) ?? [],
           attr_match: (payload.attr_match as
             | Record<string, string | number | Array<string | number>>
             | undefined),
+          parent_category:
+            typeof payload.parent_category === "string"
+              ? payload.parent_category
+              : undefined,
+          sub_categories: Array.isArray(payload.sub_categories)
+            ? payload.sub_categories.filter(
+                (entry): entry is string => typeof entry === "string",
+              )
+            : undefined,
         },
       );
     }

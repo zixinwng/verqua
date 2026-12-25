@@ -408,16 +408,27 @@ describe("Wave 6E experiments closed-loop flow", () => {
     const table = wrapper.find('[data-test="experiments-list-table"]');
     expect(table.classes()).toContain("sl-table-wrap--wide");
     const headers = table.findAll("thead th");
-    expect(headers).toHaveLength(11);
+    expect(headers).toHaveLength(8);
+    expect(headers.map((header) => header.text())).toEqual([
+      "实验名称",
+      "状态与护栏",
+      "流量分配",
+      "绑定策略版本",
+      "运行时长",
+      "核心 Lift 预览",
+      "结题结论",
+      "操作",
+    ]);
     expect(headers[0].classes()).toContain("sl-table__cell--sticky-left");
-    expect(headers[10].classes()).toContain("sl-table__cell--sticky-right");
+    expect(headers[7].classes()).toContain("sl-table__cell--sticky-right");
     expect(headers[0].attributes("style")).toContain("width: 260px");
     expect(headers[0].attributes("style")).toContain("min-width: 240px");
-    expect(headers[1].attributes("style")).toContain("width: 112px");
+    expect(headers[1].attributes("style")).toContain("width: 176px");
     expect(headers[1].classes()).toContain("sl-table__cell--nowrap");
-    expect(headers[9].classes()).toContain("sl-table__cell--nowrap");
-    expect(headers[10].classes()).toContain("sl-table__cell--nowrap");
+    expect(headers[6].classes()).toContain("sl-table__cell--nowrap");
+    expect(headers[7].classes()).toContain("sl-table__cell--nowrap");
     const firstRow = table.find('[data-test="data-row-exp-1"]');
+    expect(firstRow.text()).toContain("默认实验层 · 20% (0-2000)");
     const nameEllipsis = firstRow.find(".sl-table__ellipsis");
     expect(nameEllipsis.attributes("title")).toBe("同义词策略实验");
     expect(firstRow.find('[data-test="experiment-detail-link-exp-1"]').attributes("title")).toBe(
@@ -536,7 +547,12 @@ describe("Wave 6E experiments closed-loop flow", () => {
     );
     await flushPromises();
 
-    expect(wrapper.find("h1").text()).toBe("AI 建实验向导");
+    const dialogBody = wrapper.find('[data-test="experiment-new-dialog"]');
+    expect(dialogBody.exists()).toBe(true);
+    expect(dialogBody.element.closest(".el-dialog")?.getAttribute("style") ?? "").toContain(
+      "820px",
+    );
+    expect(dialogBody.element.closest(".el-drawer")).toBeNull();
     expect((field(wrapper, "experiment-ruleset-version").element as HTMLInputElement).value).toBe(
       "rp-main-v1",
     );
@@ -565,6 +581,15 @@ describe("Wave 6E experiments closed-loop flow", () => {
     await click(wrapper, "experiment-apply-plan");
     await flushPromises();
 
+    expect(wrapper.find('[data-test="experiment-mode-manual"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="experiment-wizard-panel-3"]').element).toBeInstanceOf(
+      HTMLElement,
+    );
+    expect(
+      (wrapper.find('[data-test="experiment-wizard-panel-3"]').element as HTMLElement).style
+        .display,
+    ).not.toBe("none");
+    expect(wrapper.find('[data-test="experiment-name"]').exists()).toBe(true);
     expect((field(wrapper, "experiment-name").element as HTMLInputElement).value).toBe(
       "同义词策略实验",
     );
@@ -644,6 +669,8 @@ describe("Wave 6E experiments closed-loop flow", () => {
     const wrapper = await mountAt(ctx, "/experiments/new");
     await flushPromises();
 
+    await click(wrapper, "experiment-mode-manual");
+    await click(wrapper, "experiment-wizard-step-3");
     await click(wrapper, "experiment-create-button");
     await flushPromises();
     expect(wrapper.find('[data-test="experiment-create-error"]').exists()).toBe(true);

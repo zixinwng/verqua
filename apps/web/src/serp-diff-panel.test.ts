@@ -175,6 +175,76 @@ describe("SerpDiffPanel", () => {
     expect(wrapper.find('[data-test="serp-diff-blocked"]').exists()).toBe(false);
   });
 
+  it("renders readable shop and hierarchical category rule labels from payloads", () => {
+    const ctx = createTestApp();
+    const payloadQueries: SerpQueryDiff[] = [
+      {
+        ...QUERIES[0]!,
+        items: [
+          item({
+            item_id: "sku_shop",
+            title: "德龙咖啡机",
+            before_rank: 2,
+            after_rank: 1,
+            movement: "up",
+            rank_delta: 1,
+            matched_rules: [
+              {
+                rule_id: "rul_shop_boost",
+                type: "boost",
+                match_mode: "contains",
+                match_pattern: "咖啡机",
+                priority: 100,
+                scope: "item",
+                payload: {
+                  scope: "shops",
+                  values: ["shop_vip"],
+                  mode: "multiply",
+                  weight: 1.5,
+                },
+              },
+            ],
+          }),
+          item({
+            item_id: "sku_cat",
+            title: "保护膜",
+            before_rank: 1,
+            after_rank: 2,
+            movement: "down",
+            rank_delta: -1,
+            matched_rules: [
+              {
+                rule_id: "rul_cat_bury",
+                type: "bury",
+                match_mode: "contains",
+                match_pattern: "手机膜",
+                priority: 90,
+                scope: "item",
+                payload: {
+                  scope: "categories",
+                  parent_category: "配件",
+                  sub_categories: ["保护膜", "支架"],
+                  mode: "multiply",
+                  multiplier: 0.5,
+                },
+              },
+            ],
+          }),
+        ],
+        blocked_items: [],
+        conflicts: { blocking: [], warnings: [], conflicts: [] },
+      },
+    ];
+    const wrapper = mount(SerpDiffPanel, {
+      props: { queries: payloadQueries },
+      global: { plugins: [ctx.i18n] },
+    });
+    const text = wrapper.text();
+    expect(text).toContain("商家「shop_vip」×1.5");
+    expect(text).toContain("类目「配件」下 保护膜、支架 ×0.5");
+    expect(text).not.toContain("加权提升 · 咖啡机");
+  });
+
   it("renders empty state when there are no queries", () => {
     const ctx = createTestApp();
     const wrapper = mount(SerpDiffPanel, {
@@ -234,5 +304,215 @@ describe("SerpDiffPanel", () => {
       "降噪耳机",
     );
     expect(fromSnapshot[0]?.items[0]?.movement).toBe("same");
+  });
+
+  it("supports interactive rule chips, bidirectional highlighting and item rule details", async () => {
+    const interactiveQuery: SerpQueryDiff = {
+      query: "蓝牙耳机",
+      effective_query: "蓝牙耳机 耳麦",
+      expanded_queries: ["耳麦"],
+      items: [
+        item({
+          item_id: "sku_boost",
+          title: "降噪耳机",
+          before_rank: 2,
+          after_rank: 1,
+          movement: "up",
+          rank_delta: 1,
+          before_score: 0.6,
+          after_score: 1.2,
+          score_delta: 0.6,
+          matched_rules: [
+            {
+              rule_id: "rul_boost",
+              type: "boost",
+              match_mode: "contains",
+              match_pattern: "耳机",
+              priority: 80,
+              scope: "item",
+            },
+          ],
+        }),
+        item({
+          item_id: "sku_pin",
+          title: "耳麦新品",
+          before_rank: null,
+          after_rank: 2,
+          movement: "new",
+          matched_rules: [
+            {
+              rule_id: "rul_pin",
+              type: "pin",
+              match_mode: "contains",
+              match_pattern: "耳机",
+              priority: 90,
+              scope: "item",
+            },
+          ],
+        }),
+        item({
+          item_id: "sku_same",
+          title: "普通耳机",
+          before_rank: 1,
+          after_rank: 3,
+          movement: "down",
+          rank_delta: -2,
+        }),
+      ],
+      blocked_items: [
+        item({
+          item_id: "sku_blocked",
+          title: "被拦截耳机",
+          before_rank: 4,
+          movement: "blocked",
+        }),
+      ],
+      matched_rules: [],
+      conflicts: { blocking: [], warnings: [], conflicts: [] },
+      warnings: [],
+      policy_blocked: false,
+    };
+
+    const ctx = createTestApp();
+    const wrapper = mount(SerpDiffPanel, {
+      props: {
+        queries: [interactiveQuery],
+        beforeLabel: "裸引擎 / 干预前基线",
+        afterLabel: "策略干预后结果",
+        rules: [
+          {
+            rule_id: "rul_boost",
+            type: "boost",
+            type_label: "加权提升",
+            label: "加权 ×1.5",
+            summary: "类目 ×1.5：耳机",
+            ruleset_label: "main · rp-main-v1",
+          },
+          {
+            rule_id: "rul_pin",
+            type: "pin",
+            type_label: "置顶固定",
+            label: "置顶 #1",
+            summary: "置顶 #1 sku_pin",
+            ruleset_label: "main · rp-main-v1",
+          },
+        ],
+        ruleDetails: [
+          {
+            rule_id: "rul_boost",
+            type: "boost",
+            type_label: "加权提升",
+            label: "加权 ×1.5",
+            summary: "类目 ×1.5：耳机",
+            match_mode: "contains",
+            match_pattern: "耳机",
+            priority: 80,
+            ruleset_label: "main · rp-main-v1",
+          },
+          {
+            rule_id: "rul_pin",
+            type: "pin",
+            type_label: "置顶固定",
+            label: "置顶 #1",
+            summary: "置顶 #1 sku_pin",
+            match_mode: "contains",
+            match_pattern: "耳机",
+            priority: 90,
+            ruleset_label: "main · rp-main-v1",
+          },
+        ],
+        movementLabels: {
+          up: "↑{n}",
+          down: "↓{n}",
+          new: "+新增",
+          blocked: "✕被拦截",
+          same: "不变",
+        },
+        blocklistBlocked: true,
+        blocklistVersion: "gb-v1",
+      },
+      global: { plugins: [ctx.i18n] },
+    });
+
+    expect(wrapper.text()).toContain("裸引擎 / 干预前基线");
+    expect(wrapper.text()).toContain("策略干预后结果");
+    expect(wrapper.find('[data-test="serp-diff-rule-chips"]').exists()).toBe(true);
+
+    const boostChip = wrapper.find('[data-test="serp-rule-chip-rul_boost"]');
+    expect(boostChip.exists()).toBe(true);
+    expect(boostChip.text()).toContain("加权 ×1.5");
+    expect(boostChip.text()).toContain("影响 1 条");
+    expect(wrapper.find('[data-test="serp-rule-chip-rul_pin"]').text()).toContain("置顶 #1");
+    expect(wrapper.find('[data-test="serp-rule-chip-__blocklist__"]').text()).toContain(
+      "黑名单拦截",
+    );
+
+    const afterRows = wrapper.findAll('[data-test="serp-after-item"]');
+    expect(afterRows[0]?.attributes("data-item-id")).toBe("sku_boost");
+    expect(afterRows[0]?.text()).toContain("↑1");
+    expect(afterRows[0]?.text()).toContain("加权 ×1.5");
+    expect(afterRows[1]?.text()).toContain("+新增");
+    expect(afterRows[1]?.text()).toContain("置顶 #1");
+
+    // Hover a rule chip highlights affected rows; clicking pins the highlight.
+    await boostChip.trigger("mouseenter");
+    expect(
+      wrapper.find('[data-test="serp-after-item"][data-item-id="sku_boost"]').attributes(
+        "data-highlighted",
+      ),
+    ).toBe("true");
+    expect(
+      wrapper.find('[data-test="serp-after-item"][data-item-id="sku_pin"]').attributes(
+        "data-highlighted",
+      ),
+    ).toBeUndefined();
+    await boostChip.trigger("mouseleave");
+    expect(
+      wrapper.find('[data-test="serp-after-item"][data-item-id="sku_boost"]').attributes(
+        "data-highlighted",
+      ),
+    ).toBeUndefined();
+    await boostChip.trigger("click");
+    expect(boostChip.attributes("aria-pressed")).toBe("true");
+    await boostChip.trigger("mouseenter");
+    await boostChip.trigger("mouseleave");
+    expect(
+      wrapper.find('[data-test="serp-after-item"][data-item-id="sku_boost"]').attributes(
+        "data-highlighted",
+      ),
+    ).toBe("true");
+    await boostChip.trigger("click");
+
+    // Hovering an item reveals its hit rules with summary and version.
+    const boostRow = wrapper.find('[data-test="serp-after-item"][data-item-id="sku_boost"]');
+    await boostRow.trigger("mouseenter");
+    const detail = wrapper.find('[data-test="serp-item-rule-detail"]');
+    expect(detail.exists()).toBe(true);
+    expect(detail.attributes("data-item-id")).toBe("sku_boost");
+    expect(detail.text()).toContain("加权提升");
+    expect(detail.text()).toContain("加权 ×1.5");
+    expect(detail.text()).toContain("类目 ×1.5：耳机");
+    expect(detail.text()).toContain("main · rp-main-v1");
+    expect(detail.text()).toContain("rul_boost");
+    expect(detail.text()).toContain("排名 #2 → #1");
+
+    // Hovering the pinned row highlights its rule chip in reverse.
+    await boostRow.trigger("mouseleave");
+    const pinRow = wrapper.find('[data-test="serp-after-item"][data-item-id="sku_pin"]');
+    await pinRow.trigger("mouseenter");
+    expect(
+      wrapper.find('[data-test="serp-rule-chip-rul_pin"]').classes(),
+    ).toContain("is-highlighted");
+    await pinRow.trigger("mouseleave");
+
+    // Blocklist chip highlights blocked rows and shows blocklist interception tags.
+    const blockedRow = wrapper.find('[data-test="serp-blocked-item"]');
+    expect(blockedRow.text()).toContain("✕被拦截");
+    expect(blockedRow.text()).toContain("黑名单拦截");
+    const blocklistChip = wrapper.find('[data-test="serp-rule-chip-__blocklist__"]');
+    await blocklistChip.trigger("mouseenter");
+    expect(blockedRow.attributes("data-highlighted")).toBe("true");
+    await blocklistChip.trigger("mouseleave");
+    expect(blockedRow.attributes("data-highlighted")).toBeUndefined();
   });
 });

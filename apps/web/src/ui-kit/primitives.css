@@ -722,6 +722,30 @@ html.dark .sl-select,
   flex-wrap: wrap;
 }
 
+.sl-form-section--collapsible > .sl-form-section__summary {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.sl-form-section--collapsible > .sl-form-section__summary::-webkit-details-marker {
+  display: none;
+}
+
+.sl-form-section--collapsible > .sl-form-section__summary .sl-form-section__title::after {
+  content: " ▸";
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sl-form-section--collapsible[open] > .sl-form-section__summary .sl-form-section__title::after {
+  content: " ▾";
+}
+
+.sl-form-section--collapsible > .sl-form-section__summary:hover .sl-form-section__title {
+  color: var(--accent-on-tint);
+}
+
 .sl-form-section__heading {
   display: flex;
   align-items: flex-start;

@@ -3,8 +3,6 @@ import {
   ElButton,
   ElDialog,
   ElMessage,
-  ElTable,
-  ElTableColumn,
 } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -18,10 +16,13 @@ import {
   type RuleSet,
   type RuleSuggestion,
 } from "../api/client";
+import AutopilotAutomationDialog from "../components/autopilot/AutopilotAutomationDialog.vue";
 import AutopilotDecisionCard from "../components/autopilot/AutopilotDecisionCard.vue";
 import AutopilotRuleTuneDialog, {
   type TuneRulePayload,
 } from "../components/autopilot/AutopilotRuleTuneDialog.vue";
+import AutopilotRunProgressCard from "../components/autopilot/AutopilotRunProgressCard.vue";
+import AutopilotSuggestionCard from "../components/autopilot/AutopilotSuggestionCard.vue";
 import LlmFallbackBanner from "../components/LlmFallbackBanner.vue";
 import SerpDiffPanel from "../components/rules/SerpDiffPanel.vue";
 import { useAsyncData } from "../composables/useAsyncData";
@@ -32,9 +33,19 @@ import ErrorState from "../ui-kit/ErrorState.vue";
 import PageHeader from "../ui-kit/PageHeader.vue";
 import StatusBadge from "../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../ui-kit/types";
+import {
+  autopilotRunClusterId,
+  autopilotRunTitle,
+  autopilotStatusLabel,
+  autopilotStatusTone,
+  autopilotStepNameLabel,
+  autopilotStepStatusLabel,
+  classifyAutopilotRun,
+  isApprovalSubmitted,
+  isGateOrApprovalProgress,
+  type AutopilotCockpitTab,
+} from "../utils/autopilot";
 import { formatTime, prettyJson } from "../utils/format";
-import { formatStatusLabel } from "../utils/labels";
-import { formatRulePayload } from "../utils/ruleFormat";
 import { serpQueriesFromSnapshot } from "../utils/serpDiff";
 
 const DEFAULT_SETTINGS: AutopilotSettingsDto = {
@@ -127,48 +138,106 @@ function suggestionTargetTitle(row: RuleSuggestion): string {
   return row.source_query ?? row.source_case_id ?? "—";
 }
 
-function suggestionQueryHint(row: RuleSuggestion): string {
-  if (!row.source_cluster_id || !row.source_query) return "";
-  return row.source_query === suggestionTargetTitle(row) ? "" : row.source_query;
-}
-
-function ruleTypeLabel(type: string): string {
-  const key = `rules.ruleTypes.${type}`;
-  const translated = t(key);
-  return translated === key ? type : translated;
-}
-
-interface SuggestionRuleSummary {
-  index: number;
-  label: string;
-  summary: string;
-  pattern: string;
-}
-
-function suggestionRuleSummaries(row: RuleSuggestion): SuggestionRuleSummary[] {
-  return (row.rules ?? []).map((rule) => ({
-    index: rule.index,
-    label: ruleTypeLabel(rule.type),
-    summary: formatRulePayload(rule, t),
-    pattern: `${rule.match?.mode ?? ""}:${rule.match?.pattern ?? ""}`,
-  }));
-}
-
 const TERMINAL_SUGGESTION_STATUSES = new Set(["accepted", "dismissed", "failed"]);
 
 function isPendingSuggestion(row: RuleSuggestion): boolean {
   return !TERMINAL_SUGGESTION_STATUSES.has(String(row.status));
 }
 
-const DECISION_STATUSES = new Set([
-  "awaiting_adoption",
-  "gate_passed",
-  "model_track_recommended",
+const activeTab = ref<AutopilotCockpitTab>("pending");
+const highlightRunId = ref("");
+const settingsVisible = ref(false);
+const approvalSubmittedIds = ref<Set<string>>(new Set());
+
+interface FeedbackLink {
+  label: string;
+  to?: string;
+  action?: () => void;
+  testId: string;
+}
+
+interface FeedbackState {
+  tone: "success" | "info" | "warning" | "danger";
+  title: string;
+  description: string;
+  links: FeedbackLink[];
+}
+
+const feedback = ref<FeedbackState | null>(null);
+
+function showFeedback(next: FeedbackState) {
+  feedback.value = next;
+}
+
+function closeFeedback() {
+  feedback.value = null;
+}
+
+function applyRunUpdate(updated: AutopilotRun | null | undefined) {
+  if (!updated?.run_id) return;
+  const list = runsState.data.value;
+  const index = list.findIndex((run) => run.run_id === updated.run_id);
+  if (index >= 0) {
+    runsState.data.value = list.map((run, current) =>
+      current === index ? { ...run, ...updated } : run,
+    );
+  } else {
+    runsState.data.value = [updated, ...list];
+  }
+}
+
+function runBucket(run: AutopilotRun): AutopilotCockpitTab {
+  return classifyAutopilotRun(run, approvalSubmittedIds.value);
+}
+
+const pendingRuns = computed(() =>
+  runsState.data.value.filter((run) => runBucket(run) === "pending"),
+);
+const progressRuns = computed(() =>
+  runsState.data.value.filter((run) => runBucket(run) === "progress"),
+);
+const doneRuns = computed(() =>
+  runsState.data.value.filter((run) => runBucket(run) === "done"),
+);
+const pendingSuggestions = computed(() =>
+  suggestionsState.data.value.filter((suggestion) => isPendingSuggestion(suggestion)),
+);
+const doneSuggestions = computed(() =>
+  suggestionsState.data.value.filter((suggestion) => !isPendingSuggestion(suggestion)),
+);
+const pendingCount = computed(
+  () => pendingRuns.value.length + pendingSuggestions.value.length,
+);
+const progressCount = computed(() => progressRuns.value.length);
+const doneCount = computed(() => doneRuns.value.length + doneSuggestions.value.length);
+const gateOrApprovalRuns = computed(() =>
+  progressRuns.value.filter((run) => isGateOrApprovalProgress(run)),
+);
+
+const tabs = computed<Array<{ key: AutopilotCockpitTab; label: string; count: number }>>(() => [
+  { key: "pending", label: t("ux.autopilot.tabs.pendingLabel"), count: pendingCount.value },
+  { key: "progress", label: t("ux.autopilot.tabs.progressLabel"), count: progressCount.value },
+  { key: "done", label: t("ux.autopilot.tabs.doneLabel"), count: doneCount.value },
 ]);
 
-const decisionRuns = computed(() =>
-  runsState.data.value.filter((run) => DECISION_STATUSES.has(String(run.status))),
-);
+function decisionRunTitle(run: AutopilotRun): string {
+  const clusterId = autopilotRunClusterId(run);
+  const clusterTitle = clusterId ? clusterTitleMap.value[clusterId] : undefined;
+  return autopilotRunTitle(run, clusterTitle);
+}
+
+function selectTab(tab: AutopilotCockpitTab) {
+  activeTab.value = tab;
+}
+
+function focusProgressRun(run: AutopilotRun) {
+  activeTab.value = "progress";
+  highlightRunId.value = run.run_id;
+}
+
+function isRunApprovalSubmitted(run: AutopilotRun): boolean {
+  return isApprovalSubmitted(run, approvalSubmittedIds.value);
+}
 
 const defaultClusterId =
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
@@ -218,7 +287,63 @@ function stopPolling() {
 }
 
 async function refreshActive() {
+  const previousStatuses = new Map(
+    runsState.data.value.map((run) => [run.run_id, String(run.status)]),
+  );
   await runsState.run();
+  for (const run of runsState.data.value) {
+    const previous = previousStatuses.get(run.run_id);
+    if (previous !== "waiting_gate") continue;
+    if (run.status === "gate_passed") {
+      activeTab.value = "pending";
+      highlightRunId.value = run.run_id;
+      const links: FeedbackLink[] = [];
+      const releaseLink = run.decision_context?.links.releases;
+      if (typeof releaseLink === "string" && releaseLink) {
+        links.push({
+          label: t("ux.autopilot.feedback.openReleases"),
+          to: releaseLink,
+          testId: "autopilot-feedback-releases-link",
+        });
+      }
+      const experimentLink = run.decision_context?.experiment?.link;
+      if (run.decision_context?.experiment?.eligible === true && experimentLink) {
+        links.push({
+          label: t("ux.autopilot.decision.createExperiment"),
+          to: experimentLink,
+          testId: "autopilot-feedback-experiment-link",
+        });
+      }
+      showFeedback({
+        tone: "success",
+        title: t("ux.autopilot.feedback.gatePassedTitle"),
+        description: t("ux.autopilot.feedback.gatePassedDescription", {
+          title: decisionRunTitle(run),
+        }),
+        links,
+      });
+    } else if (run.status === "gate_failed") {
+      activeTab.value = "done";
+      highlightRunId.value = run.run_id;
+      showFeedback({
+        tone: "danger",
+        title: t("ux.autopilot.feedback.gateFailedTitle"),
+        description: t("ux.autopilot.feedback.gateFailedDescription", {
+          title: decisionRunTitle(run),
+        }),
+        links: [
+          {
+            label: t("ux.autopilot.feedback.openDone"),
+            action: () => {
+              activeTab.value = "done";
+              highlightRunId.value = run.run_id;
+            },
+            testId: "autopilot-feedback-open-done",
+          },
+        ],
+      });
+    }
+  }
   if (detailVisible.value && activeRun.value?.run_id) {
     try {
       activeRun.value = await rulesApi.getAutopilotRun(activeRun.value.run_id);
@@ -239,46 +364,19 @@ function syncPolling() {
 watch(hasActiveRuns, syncPolling);
 
 function statusLabel(status: unknown): string {
-  if (typeof status !== "string" || !status) return "—";
-  const key = `overview.autopilot.status.${status}`;
-  const translated = t(key);
-  return translated === key ? formatStatusLabel(status) : translated;
+  return autopilotStatusLabel(status, t);
 }
 
 function statusTone(status: unknown): StatusTone {
-  if (status === "completed" || status === "gate_passed" || status === "model_brief_created" || status === "experiment_created") {
-    return status === "completed" || status === "model_brief_created" || status === "experiment_created"
-      ? "success"
-      : "warning";
-  }
-  if (status === "cancelled" || status === "dismissed") return "neutral";
-  if (
-    status === "generation_failed" ||
-    status === "validation_failed" ||
-    status === "preview_failed" ||
-    status === "version_failed" ||
-    status === "gate_failed"
-  ) {
-    return "danger";
-  }
-  if (status === "waiting_gate" || status === "awaiting_adoption") return "warning";
-  if (status === "model_track_recommended") return "accent";
-  if (status === "version_created") return "accent";
-  return "info";
+  return autopilotStatusTone(status);
 }
 
 function stepStatusLabel(status: unknown): string {
-  if (typeof status !== "string" || !status) return "—";
-  const key = `overview.autopilot.stepStatuses.${status}`;
-  const translated = t(key);
-  return translated === key ? status : translated;
+  return autopilotStepStatusLabel(status, t);
 }
 
 function stepNameLabel(name: unknown): string {
-  if (typeof name !== "string" || !name) return "—";
-  const key = `overview.autopilot.steps.${name}`;
-  const translated = t(key);
-  return translated === key ? name : translated;
+  return autopilotStepNameLabel(name, t);
 }
 
 function stepStatusTone(status: unknown): StatusTone {
@@ -287,66 +385,6 @@ function stepStatusTone(status: unknown): StatusTone {
   if (status === "running") return "accent";
   if (status === "skipped") return "neutral";
   return "info";
-}
-
-interface PipelineStage {
-  key: string;
-  labelKey: string;
-  status: string;
-}
-
-function normalizeStageStatus(status: string | undefined): string {
-  if (
-    status === "succeeded" ||
-    status === "running" ||
-    status === "failed" ||
-    status === "skipped"
-  ) {
-    return status;
-  }
-  return "pending";
-}
-
-function historyStages(run: AutopilotRun): PipelineStage[] {
-  const stepStatus = (name: string) =>
-    normalizeStageStatus(run.steps?.find((step) => step.name === name)?.status);
-  const modelTrack = run.status === "model_track_recommended";
-  const terminalSuccess =
-    run.status === "experiment_created" ||
-    run.status === "completed" ||
-    Boolean(run.experiment_id);
-  let diagnose = "succeeded";
-  if (run.status === "queued") diagnose = "pending";
-  if (run.status === "model_track_recommended") diagnose = "succeeded";
-  let generate = modelTrack ? "skipped" : stepStatus("generating");
-  if (!modelTrack && run.steps?.every((step) => step.status === "pending") && run.status === "awaiting_adoption") {
-    generate = "succeeded";
-  }
-  let sandbox = modelTrack ? "skipped" : stepStatus("previewing");
-  if (!modelTrack && !run.steps?.some((step) => step.name === "previewing") && generate === "succeeded") {
-    sandbox = "succeeded";
-  }
-  const gate = stepStatus("gate");
-  let approval = "pending";
-  if (run.triage?.approval_submitted_at || run.status === "gate_passed") approval = "running";
-  if (terminalSuccess) approval = "succeeded";
-  if (run.status === "dismissed" || run.status === "cancelled") approval = "skipped";
-  const experiment = terminalSuccess ? "succeeded" : "pending";
-  return [
-    { key: "diagnose", labelKey: "overview.autopilot.steps.diagnose", status: diagnose },
-    { key: "generate", labelKey: "overview.autopilot.steps.generate", status: generate },
-    { key: "sandbox", labelKey: "overview.autopilot.steps.sandbox", status: sandbox },
-    { key: "gate", labelKey: "overview.autopilot.steps.gate", status: gate },
-    { key: "approval", labelKey: "overview.autopilot.steps.approval", status: approval },
-    { key: "experiment", labelKey: "overview.autopilot.steps.onlineExperiment", status: experiment },
-  ];
-}
-
-function suggestionStatusLabel(status: unknown): string {
-  if (typeof status !== "string" || !status) return "—";
-  const key = `overview.autopilot.status.${status}`;
-  const translated = t(key);
-  return translated === key ? status : translated;
 }
 
 async function changeMode(mode: AutopilotSettingsDto["mode"]) {
@@ -358,9 +396,9 @@ async function changeMode(mode: AutopilotSettingsDto["mode"]) {
       mode,
     });
     if (updated && typeof updated.mode === "string") settings.value = { ...settings.value, ...updated };
-    ElMessage.success(t("overview.autopilot.modes.updated"));
+    ElMessage.success(t("ux.autopilot.settings.updated"));
   } catch {
-    ElMessage.error(t("overview.autopilot.modes.updateFailed"));
+    ElMessage.error(t("ux.autopilot.settings.updateFailed"));
   } finally {
     modeChanging.value = false;
   }
@@ -378,6 +416,10 @@ async function scanAll() {
         needs: summary.skipped_needs_attribution,
       }),
     );
+    if (summary.created > 0) {
+      activeTab.value = "pending";
+      closeFeedback();
+    }
     await Promise.all([runsState.run(), loadSettings()]);
   } catch {
     ElMessage.error(t("overview.autopilot.patrol.failed"));
@@ -405,7 +447,7 @@ async function submitStart() {
   }
   starting.value = true;
   try {
-    await rulesApi.startAutopilotRun({
+    const created = await rulesApi.startAutopilotRun({
       ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
       ...(startForm.rulesetId.trim() ? { ruleset_id: startForm.rulesetId.trim() } : {}),
       ...(clusterId ? { source_cluster_id: clusterId } : {}),
@@ -415,6 +457,11 @@ async function submitStart() {
     });
     startVisible.value = false;
     ElMessage.success(t("overview.autopilot.startSucceeded"));
+    if (created?.run_id) {
+      applyRunUpdate(created);
+      activeTab.value = classifyAutopilotRun(created, approvalSubmittedIds.value);
+      highlightRunId.value = created.run_id;
+    }
     await runsState.run();
   } catch {
     startError.value = t("overview.autopilot.startFailed");
@@ -447,6 +494,7 @@ async function resumeRun(row: unknown) {
   try {
     const updated = await rulesApi.resumeAutopilotRun(run.run_id, {});
     ElMessage.success(t("overview.autopilot.resumeDone"));
+    applyRunUpdate(updated);
     if (detailVisible.value && activeRun.value?.run_id === run.run_id && updated) {
       activeRun.value = updated;
     }
@@ -465,6 +513,7 @@ async function cancelRun(row: unknown) {
   try {
     const updated = await rulesApi.cancelAutopilotRun(run.run_id);
     ElMessage.success(t("overview.autopilot.cancelDone"));
+    applyRunUpdate(updated);
     if (detailVisible.value && activeRun.value?.run_id === run.run_id && updated) {
       activeRun.value = updated;
     }
@@ -504,7 +553,7 @@ async function confirmAdopt() {
   adopting.value = true;
   adoptError.value = "";
   try {
-    await rulesApi.adoptAutopilotRun(target.run_id, {
+    const updated = await rulesApi.adoptAutopilotRun(target.run_id, {
       ...(adoptRulesetId.value.trim() ? { ruleset_id: adoptRulesetId.value.trim() } : {}),
       ...(target.suggestion
         ? {
@@ -517,7 +566,30 @@ async function confirmAdopt() {
     });
     ElMessage.success(t("overview.autopilot.decision.adoptSucceeded"));
     adoptVisible.value = false;
+    if (updated?.run_id) applyRunUpdate(updated);
     await Promise.all([runsState.run(), suggestionsState.run()]);
+    const hasGate = adoptRequestGate.value;
+    activeTab.value = "progress";
+    highlightRunId.value = target.run_id;
+    showFeedback({
+      tone: "success",
+      title: t(hasGate ? "ux.autopilot.feedback.adoptTitle" : "ux.autopilot.feedback.adoptTitleNoGate"),
+      description: t(
+        hasGate
+          ? "ux.autopilot.feedback.adoptDescription"
+          : "ux.autopilot.feedback.adoptDescriptionNoGate",
+      ),
+      links: [
+        {
+          label: t("ux.autopilot.feedback.openProgress"),
+          action: () => {
+            activeTab.value = "progress";
+            highlightRunId.value = target.run_id;
+          },
+          testId: "autopilot-feedback-open-progress",
+        },
+      ],
+    });
   } catch {
     adoptError.value = t("overview.autopilot.decision.actionFailed");
   } finally {
@@ -542,10 +614,19 @@ async function saveTune(rules: TuneRulePayload[]) {
   tuneSaving.value = true;
   tuneError.value = "";
   try {
-    await rulesApi.tuneAutopilotRun(target.run_id, { rules });
+    const updated = await rulesApi.tuneAutopilotRun(target.run_id, { rules });
     ElMessage.success(t("overview.autopilot.tune.succeeded"));
     tuneVisible.value = false;
+    if (updated?.run_id) applyRunUpdate(updated);
     await runsState.run();
+    activeTab.value = "pending";
+    highlightRunId.value = target.run_id;
+    showFeedback({
+      tone: "success",
+      title: t("ux.autopilot.feedback.tuneTitle"),
+      description: t("ux.autopilot.feedback.tuneDescription"),
+      links: [],
+    });
   } catch {
     tuneError.value = t("overview.autopilot.tune.failed");
   } finally {
@@ -577,10 +658,19 @@ async function confirmDismissRun() {
   dismissRunSaving.value = true;
   dismissRunError.value = "";
   try {
-    await rulesApi.dismissAutopilotRun(target.run_id, { reason });
+    const updated = await rulesApi.dismissAutopilotRun(target.run_id, { reason });
     ElMessage.success(t("overview.autopilot.decision.dismissSucceeded"));
     dismissRunVisible.value = false;
+    if (updated?.run_id) applyRunUpdate(updated);
     await runsState.run();
+    activeTab.value = "done";
+    highlightRunId.value = target.run_id;
+    showFeedback({
+      tone: "info",
+      title: t("ux.autopilot.feedback.dismissTitle"),
+      description: t("ux.autopilot.feedback.dismissDescription"),
+      links: [],
+    });
   } catch {
     dismissRunError.value = t("overview.autopilot.decision.actionFailed");
   } finally {
@@ -605,10 +695,41 @@ async function confirmSubmitApproval() {
   submitApprovalSaving.value = true;
   submitApprovalError.value = "";
   try {
-    await rulesApi.submitAutopilotApproval(target.run_id);
+    const result = await rulesApi.submitAutopilotApproval(target.run_id);
+    const nextSubmitted = new Set(approvalSubmittedIds.value);
+    nextSubmitted.add(target.run_id);
+    approvalSubmittedIds.value = nextSubmitted;
+    const updatedRun =
+      result?.run ??
+      ({
+        ...target,
+        triage: {
+          ...(target.triage ?? {}),
+          approval_submitted_at: new Date().toISOString(),
+        },
+      } as AutopilotRun);
+    applyRunUpdate(updatedRun);
     ElMessage.success(t("overview.autopilot.decision.submitApprovalSucceeded"));
     submitApprovalVisible.value = false;
     await runsState.run();
+    activeTab.value = "progress";
+    highlightRunId.value = target.run_id;
+    const releaseLink =
+      (typeof result?.links?.releases === "string" && result.links.releases) ||
+      target.decision_context?.links.releases ||
+      "/rules/releases";
+    showFeedback({
+      tone: "success",
+      title: t("ux.autopilot.feedback.submitApprovalTitle"),
+      description: t("ux.autopilot.feedback.submitApprovalDescription"),
+      links: [
+        {
+          label: t("ux.autopilot.feedback.openReleases"),
+          to: releaseLink,
+          testId: "autopilot-feedback-releases-link",
+        },
+      ],
+    });
   } catch {
     submitApprovalError.value = t("overview.autopilot.decision.actionFailed");
   } finally {
@@ -642,14 +763,54 @@ async function confirmTriage() {
   triageSaving.value = true;
   triageError.value = "";
   try {
-    await rulesApi.triageAutopilotRun(target.run_id, { action: triageAction.value });
+    const updated = await rulesApi.triageAutopilotRun(target.run_id, { action: triageAction.value });
     ElMessage.success(
       triageAction.value === "generate_brief"
         ? t("overview.autopilot.triage.briefSucceeded")
         : t("overview.autopilot.triage.temporarySucceeded"),
     );
     triageVisible.value = false;
+    if (updated?.run_id) applyRunUpdate(updated);
     await runsState.run();
+    if (triageAction.value === "generate_brief") {
+      const clusterId = autopilotRunClusterId(updated ?? target);
+      const casesLink =
+        (updated?.decision_context?.links.clusters ??
+          target.decision_context?.links.clusters) ||
+        (clusterId ? `/cases/clusters/${clusterId}` : "/cases/clusters");
+      activeTab.value = "progress";
+      highlightRunId.value = target.run_id;
+      showFeedback({
+        tone: "success",
+        title: t("ux.autopilot.feedback.modelBriefTitle"),
+        description: t("ux.autopilot.feedback.modelBriefDescription"),
+        links: [
+          {
+            label: t("ux.autopilot.feedback.openCases"),
+            to: casesLink,
+            testId: "autopilot-feedback-cases-link",
+          },
+        ],
+      });
+    } else {
+      activeTab.value = "pending";
+      highlightRunId.value = target.run_id;
+      showFeedback({
+        tone: "success",
+        title: t("ux.autopilot.feedback.temporaryRuleTitle"),
+        description: t("ux.autopilot.feedback.temporaryRuleDescription"),
+        links: [
+          {
+            label: t("ux.autopilot.feedback.openPending"),
+            action: () => {
+              activeTab.value = "pending";
+              highlightRunId.value = target.run_id;
+            },
+            testId: "autopilot-feedback-open-pending",
+          },
+        ],
+      });
+    }
   } catch {
     triageError.value = t("overview.autopilot.triage.failed");
   } finally {
@@ -736,6 +897,21 @@ async function confirmAccept() {
     acceptVisible.value = false;
     acceptTarget.value = null;
     await Promise.all([suggestionsState.run(), runsState.run()]);
+    activeTab.value = "done";
+    showFeedback({
+      tone: "success",
+      title: t(
+        result.duplicate
+          ? "ux.autopilot.feedback.suggestionDuplicateTitle"
+          : "ux.autopilot.feedback.suggestionAcceptedTitle",
+      ),
+      description: t(
+        result.duplicate
+          ? "ux.autopilot.feedback.suggestionDuplicateDescription"
+          : "ux.autopilot.feedback.suggestionAcceptedDescription",
+      ),
+      links: [],
+    });
   } catch {
     acceptError.value = t("overview.autopilot.acceptFailed");
   } finally {
@@ -760,6 +936,13 @@ async function confirmDismiss() {
     dismissVisible.value = false;
     dismissTarget.value = null;
     await Promise.all([suggestionsState.run(), runsState.run()]);
+    activeTab.value = "done";
+    showFeedback({
+      tone: "info",
+      title: t("ux.autopilot.feedback.suggestionDismissedTitle"),
+      description: t("ux.autopilot.feedback.suggestionDismissedDescription"),
+      links: [],
+    });
   } catch {
     dismissError.value = t("overview.autopilot.dismissFailed");
   } finally {
@@ -907,6 +1090,10 @@ async function loadAll() {
 watch(
   () => projectStore.activeProjectId,
   () => {
+    activeTab.value = "pending";
+    highlightRunId.value = "";
+    approvalSubmittedIds.value = new Set();
+    closeFeedback();
     void loadAll();
   },
 );
@@ -923,49 +1110,82 @@ onBeforeUnmount(stopPolling);
       :subtitle="t('overview.autopilot.subtitle')"
     >
       <template #actions>
-        <ElButton type="primary" data-test="autopilot-start" @click="openStart">
-          {{ t("overview.autopilot.startAction") }}
+        <ElButton data-test="autopilot-settings-open" @click="settingsVisible = true">
+          {{ t("ux.autopilot.header.settings") }}
         </ElButton>
-      </template>
-    </PageHeader>
-    <LlmFallbackBanner />
-    <p class="sl-card__description">{{ t("overview.autopilot.runHint") }}</p>
-
-    <section class="sl-card autopilot-patrol-bar" data-test="autopilot-patrol-bar">
-      <div class="autopilot-patrol-bar__modes" role="group" :aria-label="t('overview.autopilot.modes.label')">
-        <button
-          v-for="mode in (['suggest', 'semi_auto', 'guarded_auto'] as const)"
-          :key="mode"
-          type="button"
-          class="mode-option"
-          :class="{ 'is-active': settings.mode === mode }"
-          :disabled="modeChanging"
-          :data-test="`autopilot-mode-${mode}`"
-          :aria-pressed="settings.mode === mode"
-          @click="changeMode(mode)"
-        >
-          <strong>{{ t(`overview.autopilot.modes.${mode}.label`) }}</strong>
-          <span>{{ t(`overview.autopilot.modes.${mode}.hint`) }}</span>
-        </button>
-      </div>
-      <div class="autopilot-patrol-bar__actions">
-        <span class="sl-field__hint" data-test="autopilot-last-patrol">
-          {{ t("overview.autopilot.patrol.lastPatrol", { time: settings.last_patrol_at ? formatTime(settings.last_patrol_at) : t("overview.autopilot.patrol.never") }) }}
-        </span>
+        <ElButton data-test="autopilot-start" @click="openStart">
+          {{ t("ux.autopilot.header.manualRun") }}
+        </ElButton>
         <ElButton
           type="primary"
           :loading="patrolling"
           data-test="autopilot-scan-all"
           @click="scanAll"
         >
-          {{ patrolling ? t("overview.autopilot.patrol.scanning") : t("overview.autopilot.patrol.scanAll") }}
+          {{ patrolling ? t("ux.autopilot.header.scanning") : t("ux.autopilot.header.scanAll") }}
         </ElButton>
+      </template>
+    </PageHeader>
+    <LlmFallbackBanner />
+
+    <section class="sl-card autopilot-patrol-bar" data-test="autopilot-patrol-bar">
+      <div class="autopilot-patrol-bar__summary">
+        <StatusBadge :label="t(`ux.autopilot.settings.modes.${settings.mode}.label`)" tone="info" />
+        <span class="sl-field__hint" data-test="autopilot-last-patrol">
+          {{
+            t("ux.autopilot.patrolBar.lastPatrol", {
+              time: settings.last_patrol_at
+                ? formatTime(settings.last_patrol_at)
+                : t("ux.autopilot.patrolBar.never"),
+            })
+          }}
+        </span>
       </div>
+      <p class="sl-field__hint autopilot-patrol-bar__hint">
+        {{ t(`ux.autopilot.settings.modes.${settings.mode}.hint`) }}
+      </p>
     </section>
 
     <p v-if="hasActiveRuns" class="sl-field__hint" data-test="autopilot-poll-hint">
       {{ t("overview.autopilot.pollHint") }}
     </p>
+
+    <div
+      v-if="feedback"
+      class="sl-banner autopilot-feedback"
+      :class="`sl-banner--${feedback.tone}`"
+      role="status"
+      data-test="autopilot-feedback-banner"
+    >
+      <div class="autopilot-feedback__body">
+        <strong>{{ feedback.title }}</strong>
+        <p>{{ feedback.description }}</p>
+        <div v-if="feedback.links.length > 0" class="sl-inline sl-wrap">
+          <template v-for="link in feedback.links" :key="link.testId">
+            <router-link
+              v-if="link.to"
+              class="sl-button sl-button--secondary sl-button--sm"
+              :to="link.to"
+              :data-test="link.testId"
+              @click="closeFeedback"
+            >
+              {{ link.label }}
+            </router-link>
+            <ElButton
+              v-else
+              size="small"
+              :data-test="link.testId"
+              @click="link.action?.()"
+            >
+              {{ link.label }}
+            </ElButton>
+          </template>
+        </div>
+      </div>
+      <ElButton text size="small" data-test="autopilot-feedback-close" @click="closeFeedback">
+        {{ t("ux.autopilot.feedback.dismissBanner") }}
+      </ElButton>
+    </div>
 
     <ErrorState
       v-if="runsState.error.value"
@@ -975,214 +1195,239 @@ onBeforeUnmount(stopPolling);
       @retry="loadAll"
     />
     <template v-else>
-      <section class="sl-stack" data-test="autopilot-decision-stream">
-        <div>
-          <h2 class="sl-card__title">{{ t("overview.autopilot.decision.title") }}</h2>
-          <p class="sl-card__description">{{ t("overview.autopilot.decision.subtitle") }}</p>
-        </div>
-        <div v-if="decisionRuns.length > 0" class="autopilot-decision-list">
-          <AutopilotDecisionCard
-            v-for="run in decisionRuns"
-            :key="run.run_id"
-            :run="run"
-            :cluster-title="decisionClusterTitle(run)"
-            :ruleset-name="run.ruleset_id ? rulesetName(run.ruleset_id) : undefined"
-            @adopt="handleDecisionAction('adopt', $event)"
-            @tune="handleDecisionAction('tune', $event)"
-            @dismiss="handleDecisionAction('dismiss', $event)"
-            @submit-approval="handleDecisionAction('submit-approval', $event)"
-            @experiment="handleDecisionAction('experiment', $event)"
-            @triage-brief="handleDecisionAction('triage-brief', $event)"
-            @triage-temporary="handleDecisionAction('triage-temporary', $event)"
-            @detail="handleDecisionAction('detail', $event)"
-          />
-        </div>
-        <div v-else class="sl-card autopilot-decision-empty" data-test="autopilot-decision-empty">
-          <EmptyState :title="t('overview.autopilot.decision.empty')" />
-        </div>
-      </section>
-
-      <section class="sl-stack">
-        <h2 class="sl-card__title">{{ t("overview.autopilot.suggestionsTitle") }}</h2>
-        <ElTable
-          :data="suggestionsState.data.value"
-          v-loading="suggestionsState.loading.value"
-          row-key="suggestion_id"
-          :empty-text="t('overview.autopilot.emptySuggestions')"
-          style="width: 100%"
-          data-test="autopilot-suggestions-table"
+      <div class="autopilot-tabs" role="tablist" :aria-label="t('ux.autopilot.tabs.ariaLabel')">
+        <button
+          v-for="tab in tabs"
+          :key="tab.key"
+          type="button"
+          class="autopilot-tab"
+          :class="{ 'is-active': activeTab === tab.key }"
+          role="tab"
+          :aria-selected="activeTab === tab.key"
+          :data-test="`autopilot-tab-${tab.key}`"
+          @click="selectTab(tab.key)"
         >
-          <ElTableColumn :label="t('common.id')" width="150">
-            <template #default="{ row }">
-              <span style="font-family: var(--font-mono); font-size: 12px">
-                {{ row.suggestion_id }}
-              </span>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colTarget')" min-width="190">
-            <template #default="{ row }">
-              <div class="sl-stack" style="gap: 2px">
-                <strong>{{ suggestionTargetTitle(row as RuleSuggestion) }}</strong>
-                <span
-                  v-if="suggestionQueryHint(row as RuleSuggestion)"
-                  class="sl-field__hint"
-                >
-                  {{ suggestionQueryHint(row as RuleSuggestion) }}
-                </span>
-              </div>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colRuleset')" min-width="150">
-            <template #default="{ row }">
-              {{ rulesetName(row.ruleset_id) }}
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colRules')" min-width="280">
-            <template #default="{ row }">
-              <div
-                v-if="suggestionRuleSummaries(row as RuleSuggestion).length > 0"
-                class="sl-stack"
-                style="gap: 6px"
-              >
-                <div
-                  v-for="rule in suggestionRuleSummaries(row as RuleSuggestion)"
-                  :key="rule.index"
-                  class="sl-inline"
-                  style="flex-wrap: wrap; gap: 6px"
-                >
-                  <StatusBadge :label="rule.label" tone="info" />
-                  <span>{{ rule.summary }}</span>
-                  <span class="sl-field__hint">{{ rule.pattern }}</span>
-                </div>
-              </div>
-              <span v-else>—</span>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.suggestionsProvider')" width="130">
-            <template #default="{ row }">{{ row.provider ?? "—" }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colStatus')" width="120">
-            <template #default="{ row }">
-              <StatusBadge
-                :label="suggestionStatusLabel(row.status)"
-                :tone="row.status === 'accepted' ? 'success' : row.status === 'dismissed' ? 'neutral' : 'warning'"
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colCreated')" width="170">
-            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('overview.autopilot.colActions')" width="170">
-            <template #default="{ row }">
-              <div v-if="isPendingSuggestion(row as RuleSuggestion)" class="sl-inline">
-                <ElButton
-                  size="small"
-                  type="primary"
-                  :data-test="`autopilot-suggestion-accept-${row.suggestion_id}`"
-                  @click="openAccept(row as RuleSuggestion)"
-                >
-                  {{ t("overview.autopilot.acceptAction") }}
-                </ElButton>
-                <ElButton
-                  size="small"
-                  :data-test="`autopilot-suggestion-dismiss-${row.suggestion_id}`"
-                  @click="openDismiss(row as RuleSuggestion)"
-                >
-                  {{ t("overview.autopilot.dismissAction") }}
-                </ElButton>
-              </div>
-              <span v-else>—</span>
-            </template>
-          </ElTableColumn>
-          <template #empty>
-            <EmptyState :title="t('overview.autopilot.emptySuggestions')" />
-          </template>
-        </ElTable>
-      </section>
+          <span>{{ tab.label }}</span> <span class="autopilot-tab__count" :data-test="`autopilot-tab-count-${tab.key}`">({{ tab.count }})</span>
+        </button>
+      </div>
 
-      <details class="sl-card autopilot-history" data-test="autopilot-history">
-        <summary class="autopilot-history__summary">
-          <strong>{{ t("overview.autopilot.history.title") }}</strong>
-          <span class="sl-field__hint">{{ t("overview.autopilot.history.count", { count: runsState.data.value.length }) }}</span>
-        </summary>
-        <div class="sl-stack" data-test="autopilot-runs-table">
-          <p v-if="runsState.data.value.length === 0" class="sl-card__description">
-            {{ t("overview.autopilot.emptyRuns") }}
-          </p>
-          <article
-            v-for="run in runsState.data.value"
-            :key="run.run_id"
-            class="sl-card autopilot-history__run"
-            :data-test="`autopilot-run-${run.run_id}`"
+      <div class="autopilot-panels" data-test="autopilot-runs-table">
+        <section
+          v-show="activeTab === 'pending'"
+          class="sl-stack autopilot-panel"
+          role="tabpanel"
+          data-test="autopilot-panel-pending"
+        >
+          <div>
+            <h2 class="sl-card__title">{{ t("ux.autopilot.pending.title") }}</h2>
+            <p class="sl-card__description">{{ t("ux.autopilot.pending.subtitle") }}</p>
+          </div>
+          <div
+            v-if="pendingRuns.length > 0 || pendingSuggestions.length > 0"
+            class="autopilot-decision-list"
+            data-test="autopilot-decision-stream"
           >
-            <div class="autopilot-history__run-head">
-              <div class="sl-stack" style="gap: 4px">
-                <strong>
-                  {{ decisionClusterTitle(run) ?? run.suggestion?.source_query ?? run.run_id }}
-                </strong>
-                <span class="sl-field__hint" style="font-family: var(--font-mono)">
-                  {{ run.run_id }} · {{ t("overview.autopilot.colSuggestion") }} {{ run.suggestion_id ?? "—" }}
-                </span>
+            <AutopilotDecisionCard
+              v-for="run in pendingRuns"
+              :key="run.run_id"
+              :run="run"
+              :cluster-title="decisionClusterTitle(run)"
+              :ruleset-name="run.ruleset_id ? rulesetName(run.ruleset_id) : undefined"
+              :highlighted="highlightRunId === run.run_id"
+              @adopt="handleDecisionAction('adopt', $event)"
+              @tune="handleDecisionAction('tune', $event)"
+              @dismiss="handleDecisionAction('dismiss', $event)"
+              @submit-approval="handleDecisionAction('submit-approval', $event)"
+              @experiment="handleDecisionAction('experiment', $event)"
+              @triage-brief="handleDecisionAction('triage-brief', $event)"
+              @triage-temporary="handleDecisionAction('triage-temporary', $event)"
+              @detail="handleDecisionAction('detail', $event)"
+            />
+            <AutopilotSuggestionCard
+              v-for="suggestion in pendingSuggestions"
+              :key="suggestion.suggestion_id"
+              :suggestion="suggestion"
+              :cluster-title="
+                suggestion.source_cluster_id
+                  ? clusterTitleMap[suggestion.source_cluster_id]
+                  : undefined
+              "
+              :ruleset-name="rulesetName(suggestion.ruleset_id)"
+              @accept="openAccept"
+              @dismiss="openDismiss"
+            />
+          </div>
+          <div
+            v-else
+            class="sl-card autopilot-decision-empty"
+            data-test="autopilot-decision-empty"
+          >
+            <div class="autopilot-guide">
+              <div>
+                <h3 class="autopilot-guide__title">{{ t("ux.autopilot.pending.emptyTitle") }}</h3>
+                <p class="sl-card__description">{{ t("ux.autopilot.pending.emptyDescription") }}</p>
               </div>
-              <div class="sl-inline sl-wrap">
-                <StatusBadge :label="statusLabel(run.status)" :tone="statusTone(run.status)" />
-                <StatusBadge :label="stepNameLabel(run.current_step)" tone="info" />
-                <span class="sl-field__hint">{{ rulesetName(run.ruleset_id) }}</span>
-              </div>
+              <section class="autopilot-guide__section" data-test="autopilot-next-steps">
+                <span class="sl-field__label">{{ t("ux.autopilot.pending.guideTitle") }}</span>
+                <div class="autopilot-guide__actions">
+                  <div
+                    v-if="gateOrApprovalRuns.length > 0"
+                    class="sl-surface-muted autopilot-guide__progress"
+                    data-test="autopilot-guide-progress"
+                  >
+                    <button
+                      type="button"
+                      class="autopilot-guide__progress-head"
+                      data-test="autopilot-guide-progress-open"
+                      @click="selectTab('progress')"
+                    >
+                      <strong>
+                        {{
+                          t("ux.autopilot.pending.guideProgress", {
+                            count: gateOrApprovalRuns.length,
+                          })
+                        }}
+                      </strong>
+                      <span>{{ t("ux.autopilot.pending.guideProgressAction") }} →</span>
+                    </button>
+                    <div class="sl-inline sl-wrap">
+                      <button
+                        v-for="run in gateOrApprovalRuns"
+                        :key="run.run_id"
+                        type="button"
+                        class="sl-button sl-button--ghost sl-button--sm"
+                        :data-test="`autopilot-guide-progress-item-${run.run_id}`"
+                        @click="focusProgressRun(run)"
+                      >
+                        {{ decisionRunTitle(run) }}
+                      </button>
+                    </div>
+                  </div>
+                  <p v-else class="sl-field__hint" data-test="autopilot-guide-progress-empty">
+                    {{ t("ux.autopilot.pending.guideProgressEmpty") }}
+                  </p>
+                  <div class="sl-inline sl-wrap">
+                    <router-link
+                      class="sl-button sl-button--secondary sl-button--sm"
+                      to="/experiments/list"
+                      data-test="autopilot-guide-experiments"
+                    >
+                      {{ t("ux.autopilot.pending.guideExperiments") }}
+                    </router-link>
+                    <router-link
+                      class="sl-button sl-button--secondary sl-button--sm"
+                      to="/cases/items"
+                      data-test="autopilot-guide-cases"
+                    >
+                      {{ t("ux.autopilot.pending.guideCases") }}
+                    </router-link>
+                    <ElButton
+                      size="small"
+                      :loading="patrolling"
+                      data-test="autopilot-guide-repatrol"
+                      @click="scanAll"
+                    >
+                      {{ t("ux.autopilot.pending.guideRepatrol") }}
+                    </ElButton>
+                  </div>
+                  <span class="sl-field__hint">{{ t("ux.autopilot.pending.guideRepatrolHint") }}</span>
+                </div>
+              </section>
             </div>
-            <ol class="autopilot-stepper">
-              <li
-                v-for="stage in historyStages(run)"
-                :key="stage.key"
-                class="autopilot-stepper__step"
-                :class="`is-${stage.status}`"
-                :data-test="`autopilot-stage-${stage.key}`"
-              >
-                <span class="autopilot-stepper__dot" aria-hidden="true" />
-                <span class="autopilot-stepper__name">{{ t(stage.labelKey) }}</span>
-                <span class="autopilot-stepper__status">{{ stepStatusLabel(stage.status) }}</span>
-              </li>
-            </ol>
-            <div class="sl-inline sl-wrap">
-              <ElButton
-                size="small"
-                :data-test="`autopilot-detail-${run.run_id}`"
-                @click="openDetail(run)"
-              >
-                {{ t("overview.autopilot.viewDetail") }}
-              </ElButton>
-              <ElButton
-                size="small"
-                :loading="busyRunId === run.run_id"
-                :disabled="run.status === 'completed' || run.status === 'cancelled'"
-                :data-test="`autopilot-resume-${run.run_id}`"
-                @click="resumeRun(run)"
-              >
-                {{
-                  busyRunId === run.run_id
-                    ? t("overview.autopilot.resuming")
-                    : t("overview.autopilot.resumeAction")
-                }}
-              </ElButton>
-              <ElButton
-                size="small"
-                type="danger"
-                :loading="busyRunId === run.run_id"
-                :disabled="run.status === 'completed' || run.status === 'cancelled'"
-                :data-test="`autopilot-cancel-${run.run_id}`"
-                @click="cancelRun(run)"
-              >
-                {{
-                  busyRunId === run.run_id
-                    ? t("overview.autopilot.cancelling")
-                    : t("overview.autopilot.cancelAction")
-                }}
-              </ElButton>
+          </div>
+        </section>
+
+        <section
+          v-show="activeTab === 'progress'"
+          class="sl-stack autopilot-panel"
+          role="tabpanel"
+          data-test="autopilot-panel-progress"
+        >
+          <div>
+            <h2 class="sl-card__title">{{ t("ux.autopilot.progress.title") }}</h2>
+            <p class="sl-card__description">{{ t("ux.autopilot.progress.subtitle") }}</p>
+          </div>
+          <div
+            v-if="progressRuns.length > 0"
+            class="autopilot-decision-list"
+            data-test="autopilot-progress-list"
+          >
+            <AutopilotRunProgressCard
+              v-for="run in progressRuns"
+              :key="run.run_id"
+              :run="run"
+              :cluster-title="decisionClusterTitle(run)"
+              :ruleset-name="run.ruleset_id ? rulesetName(run.ruleset_id) : undefined"
+              :busy="busyRunId === run.run_id"
+              :highlighted="highlightRunId === run.run_id"
+              :approval-submitted="isRunApprovalSubmitted(run)"
+              @detail="openDetail"
+              @resume="resumeRun"
+              @cancel="cancelRun"
+            />
+          </div>
+          <EmptyState v-else :title="t('ux.autopilot.progress.empty')" />
+        </section>
+
+        <section
+          v-show="activeTab === 'done'"
+          class="sl-stack autopilot-panel"
+          role="tabpanel"
+          data-test="autopilot-panel-done"
+        >
+          <div>
+            <h2 class="sl-card__title">{{ t("ux.autopilot.done.title") }}</h2>
+            <p class="sl-card__description">{{ t("ux.autopilot.done.subtitle") }}</p>
+          </div>
+          <div v-if="doneRuns.length > 0 || doneSuggestions.length > 0" class="sl-stack">
+            <div v-if="doneRuns.length > 0" class="sl-stack" data-test="autopilot-done-runs">
+              <h3 class="autopilot-subsection-title">{{ t("ux.autopilot.done.runsTitle") }}</h3>
+              <AutopilotRunProgressCard
+                v-for="run in doneRuns"
+                :key="run.run_id"
+                :run="run"
+                :cluster-title="decisionClusterTitle(run)"
+                :ruleset-name="run.ruleset_id ? rulesetName(run.ruleset_id) : undefined"
+                :busy="busyRunId === run.run_id"
+                :highlighted="highlightRunId === run.run_id"
+                @detail="openDetail"
+                @resume="resumeRun"
+                @cancel="cancelRun"
+              />
             </div>
-          </article>
-        </div>
-      </details>
+            <div
+              v-if="doneSuggestions.length > 0"
+              class="sl-stack"
+              data-test="autopilot-done-suggestions"
+            >
+              <h3 class="autopilot-subsection-title">
+                {{ t("ux.autopilot.done.suggestionsTitle") }}
+              </h3>
+              <AutopilotSuggestionCard
+                v-for="suggestion in doneSuggestions"
+                :key="suggestion.suggestion_id"
+                :suggestion="suggestion"
+                :cluster-title="
+                  suggestion.source_cluster_id
+                    ? clusterTitleMap[suggestion.source_cluster_id]
+                    : undefined
+                "
+                :ruleset-name="rulesetName(suggestion.ruleset_id)"
+                readonly
+              />
+            </div>
+          </div>
+          <EmptyState v-else :title="t('ux.autopilot.done.empty')" />
+        </section>
+      </div>
     </template>
+
+    <AutopilotAutomationDialog
+      v-model:visible="settingsVisible"
+      :settings="settings"
+      :saving="modeChanging"
+      @change-mode="changeMode"
+    />
 
     <ElDialog
       v-model="startVisible"
@@ -1689,62 +1934,106 @@ onBeforeUnmount(stopPolling);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
-.autopilot-patrol-bar__modes {
+.autopilot-patrol-bar__summary {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
   flex-wrap: wrap;
-  flex: 1 1 420px;
 }
 
-.mode-option {
+.autopilot-patrol-bar__hint {
+  margin: 0;
+  flex: 1 1 280px;
+}
+
+.autopilot-feedback {
+  align-items: flex-start;
+}
+
+.autopilot-feedback__body {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
+  gap: 6px;
+  min-width: 0;
+}
+
+.autopilot-feedback__body p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.autopilot-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.autopilot-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--text);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 500;
   cursor: pointer;
-  text-align: left;
-  flex: 1 1 160px;
-  transition: border-color var(--motion), background var(--motion);
+  white-space: nowrap;
+  transition: background var(--motion), border-color var(--motion), color var(--motion),
+    box-shadow var(--motion);
 }
 
-.mode-option strong {
-  font-size: 13px;
+.autopilot-tab:hover {
+  color: var(--text);
+  background: var(--surface-hover);
 }
 
-.mode-option span {
-  font-size: 11.5px;
-  color: var(--text-faint);
-  line-height: 1.4;
+.autopilot-tab.is-active {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 
-.mode-option.is-active {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-}
-
-.mode-option.is-active strong {
-  color: var(--accent-on-tint);
-}
-
-.mode-option:focus-visible {
+.autopilot-tab:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
-.autopilot-patrol-bar__actions {
-  display: flex;
+.autopilot-tab__count {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--surface-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.autopilot-tab.is-active .autopilot-tab__count {
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+}
+
+.autopilot-panels {
+  display: flex;
+  flex-direction: column;
+}
+
+.autopilot-panel {
+  gap: var(--space-4);
 }
 
 .autopilot-decision-list {
@@ -1753,95 +2042,77 @@ onBeforeUnmount(stopPolling);
   gap: var(--space-4);
 }
 
+.autopilot-subsection-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 .autopilot-decision-empty {
   padding: var(--space-4);
 }
 
-.autopilot-history__summary {
+.autopilot-guide {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  cursor: pointer;
+  flex-direction: column;
+  gap: var(--space-4);
 }
 
-.autopilot-history__run {
+.autopilot-guide__title {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.autopilot-guide__section {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.autopilot-history__run-head {
+.autopilot-guide__actions {
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 10px;
 }
 
-.autopilot-stepper {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.autopilot-guide__progress {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
+  width: 100%;
 }
 
-.autopilot-stepper__step {
-  display: inline-flex;
+.autopilot-guide__progress-head {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-full);
-  font-size: 11.5px;
-  color: var(--text-faint);
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
 }
 
-.autopilot-stepper__step:not(:last-child)::after {
-  content: "→";
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
-.autopilot-stepper__step.is-pending::after {
-  opacity: 0.6;
-}
-
-.autopilot-stepper__status {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-}
-
-.autopilot-stepper__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-
-.autopilot-stepper__step.is-succeeded {
-  border-color: var(--success-soft);
-  color: var(--success-on-tint);
-}
-
-.autopilot-stepper__step.is-succeeded .autopilot-stepper__dot {
-  background: var(--success);
-}
-
-.autopilot-stepper__step.is-running {
-  border-color: var(--accent-line);
+.autopilot-guide__progress-head span {
   color: var(--accent-on-tint);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.autopilot-stepper__step.is-failed {
-  border-color: var(--danger-soft);
-  color: var(--danger-on-tint);
-}
-
-.autopilot-stepper__step.is-failed .autopilot-stepper__dot {
-  background: var(--danger);
+.autopilot-guide__progress-head:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .autopilot-detail {

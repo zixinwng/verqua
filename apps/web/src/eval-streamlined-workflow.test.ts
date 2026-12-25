@@ -8,7 +8,26 @@ import {
   type MockRoute,
 } from "./test/helpers";
 
+const mountedWrappers: VueWrapper[] = [];
+
+async function mountPage(
+  ctx: Parameters<typeof mountAt>[0],
+  path: string,
+): Promise<VueWrapper> {
+  const wrapper = await mountAt(ctx, path);
+  mountedWrappers.push(wrapper);
+  return wrapper;
+}
+
 afterEach(() => {
+  for (const wrapper of mountedWrappers.splice(0)) {
+    try {
+      wrapper.unmount();
+    } catch {
+      // already unmounted by the test
+    }
+  }
+  activeWrapper = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
@@ -199,7 +218,7 @@ describe("eval streamlined workflow UI", () => {
       return defaultMockHandler(url);
     });
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/eval/query-sets");
+    const wrapper = await mountPage(ctx, "/eval/query-sets");
     activeWrapper = wrapper;
     await flushPromises();
 
@@ -381,7 +400,7 @@ describe("eval streamlined workflow UI", () => {
     });
 
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/eval/rounds");
+    const wrapper = await mountPage(ctx, "/eval/rounds");
     activeWrapper = wrapper;
     await flushPromises();
     await wrapper.find('[data-test="round-create"]').trigger("click");
@@ -410,14 +429,11 @@ describe("eval streamlined workflow UI", () => {
     expect(wrapper.find('[data-test="wizard-mode-cost-human"]').text()).toContain("人工成本高");
     expect(wrapper.find('[data-test="wizard-mode-time-human"]').text()).toContain("耗时慢");
     expect(wrapper.find('[data-test="wizard-comparison-section"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="wizard-comparison-baseline"]').text()).toContain("primary");
+    expect(wrapper.find('[data-test="wizard-comparison-pipeline"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="wizard-comparison-joint-hint"]').exists()).toBe(false);
 
-    // Choose ruleset comparison target.
-    const rulesetRadio = wrapper
-      .findAll(".el-radio-button")
-      .find((node) => node.text().includes("规则集版本"));
-    expect(rulesetRadio).toBeTruthy();
-    await rulesetRadio!.find("input").setValue(true);
-    await flushPromises();
+    // Override only the ruleset version (single-variable comparison).
     const rulesetSelect = wrapper.findComponent('[data-test="wizard-comparison-ruleset"]');
     expect(rulesetSelect.exists()).toBe(true);
     rulesetSelect.vm.$emit("update:modelValue", "rp-main-v1");
@@ -553,7 +569,7 @@ describe("eval streamlined workflow UI", () => {
       return defaultMockHandler(url);
     });
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/eval/rounds/evr-1");
+    const wrapper = await mountPage(ctx, "/eval/rounds/evr-1");
     activeWrapper = wrapper;
     await flushPromises();
 
@@ -661,8 +677,12 @@ describe("eval streamlined workflow UI", () => {
     });
 
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/eval/calibration");
+    const wrapper = await mountPage(ctx, "/eval/calibration");
     activeWrapper = wrapper;
+    await flushPromises();
+    expect(wrapper.find('[data-test="calibration-top-tabs"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="standard-bank-status-strip"]').exists()).toBe(true);
+    await wrapper.find("#tab-calibration").trigger("click");
     await flushPromises();
     const adjust = wrapper.find('[data-test="calibration-adjust-prompt"]');
     expect(adjust.exists()).toBe(true);
@@ -677,8 +697,10 @@ describe("eval streamlined workflow UI", () => {
     await wrapper.find('[data-test="run-calibration"]').exists();
     // Re-mount calibration with passed run to observe lock button.
     const ctx2 = createTestApp();
-    const wrapper2 = await mountAt(ctx2, "/eval/calibration");
+    const wrapper2 = await mountPage(ctx2, "/eval/calibration");
     activeWrapper = wrapper2;
+    await flushPromises();
+    await wrapper2.find("#tab-calibration").trigger("click");
     await flushPromises();
     expect(wrapper2.find('[data-test="calibration-lock-prompt"]').exists()).toBe(true);
     await wrapper2.find('[data-test="calibration-lock-prompt"]').trigger("click");
@@ -690,7 +712,7 @@ describe("eval streamlined workflow UI", () => {
 
     // Settings consumes calibration context, saves prompt and unlocks via dialog.
     const ctx3 = createTestApp();
-    const wrapper3 = await mountAt(
+    const wrapper3 = await mountPage(
       ctx3,
       "/eval/settings?from=calibration&calibration_run_id=cal-pass&focus=prompt",
     );
@@ -719,6 +741,10 @@ describe("eval streamlined workflow UI", () => {
     await clickBody("eval-settings-unlock-confirm");
     expect(unlockCalled).toBe(true);
     expect(wrapper3.find('[data-test="eval-settings-lock-status"]').text()).toContain("尚未锁定");
+    wrapper.unmount();
+    wrapper2.unmount();
+    wrapper3.unmount();
+    activeWrapper = null;
   });
 
   it("closes the gate loop: pass CTAs, failed regression SERP diff and push/sandbox actions", async () => {
@@ -834,7 +860,7 @@ describe("eval streamlined workflow UI", () => {
     });
 
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/eval/gates");
+    const wrapper = await mountPage(ctx, "/eval/gates");
     activeWrapper = wrapper;
     await flushPromises();
 
@@ -928,7 +954,7 @@ describe("eval streamlined workflow UI", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       const ctx = createTestApp();
-      const wrapper = await mountAt(ctx, "/eval/gates/gate-run");
+      const wrapper = await mountPage(ctx, "/eval/gates/gate-run");
       await flushPromises();
       expect(ctx.router.currentRoute.value.path).toBe("/eval/gates/gate-run");
       expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(true);
@@ -950,7 +976,7 @@ describe("eval streamlined workflow UI", () => {
       getGateCalls = 0;
       gateStatus = "running";
       const secondCtx = createTestApp();
-      const runningWrapper = await mountAt(secondCtx, "/eval/gates/gate-run");
+      const runningWrapper = await mountPage(secondCtx, "/eval/gates/gate-run");
       await flushPromises();
       expect(getGateCalls).toBe(1);
       vi.advanceTimersByTime(3000);
@@ -965,13 +991,13 @@ describe("eval streamlined workflow UI", () => {
     }
 
     const missingCtx = createTestApp();
-    const missingWrapper = await mountAt(missingCtx, "/eval/gates/gate-missing");
+    const missingWrapper = await mountPage(missingCtx, "/eval/gates/gate-missing");
     expect(missingWrapper.find('[data-test="gate-detail-not-found"]').exists()).toBe(true);
     expect(missingWrapper.text()).toContain("未找到该门禁运行");
     missingWrapper.unmount();
 
     const errorCtx = createTestApp();
-    const errorWrapper = await mountAt(errorCtx, "/eval/gates/gate-error");
+    const errorWrapper = await mountPage(errorCtx, "/eval/gates/gate-error");
     expect(errorWrapper.find('[data-test="gate-detail-error"]').exists()).toBe(true);
     expect(errorWrapper.text()).toContain("加载门禁详情失败");
   });
@@ -1002,13 +1028,14 @@ describe("eval streamlined workflow UI", () => {
       return defaultMockHandler(url);
     });
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/eval/rounds");
+    const wrapper = await mountPage(ctx, "/eval/rounds");
     activeWrapper = wrapper;
     await flushPromises();
 
     expect(wrapper.findAll(".sl-nav__label").map((n) => n.text())).toEqual([
       "评测轮次",
-      "标注与仲裁",
+      "标注台",
+      "仲裁台",
       "回归门禁",
     ]);
     expect(wrapper.find('[data-test="nav-section-toggle-eval-foundations"]').exists()).toBe(true);
@@ -1023,21 +1050,314 @@ describe("eval streamlined workflow UI", () => {
 
     await ctx.router.push("/eval/tasks?round_id=evr-1");
     await flushPromises();
-    expect(wrapper.find('[data-test="nav-item-eval-workbench"]').classes()).toContain("is-active");
-    expect(wrapper.find('[data-test="nav-badge-eval-workbench"]').text()).toBe("3");
-    expect(wrapper.find('[data-test="eval-workbench-tabs"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="eval-workbench-tab-arbitration"]').attributes("href")).toBe(
-      "/eval/arbitration?round_id=evr-1",
-    );
+    expect(wrapper.find('[data-test="nav-item-eval-tasks"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="nav-badge-eval-tasks"]').text()).toBe("2");
+    expect(wrapper.find('[data-test="nav-badge-eval-arbitration"]').text()).toBe("1");
+    expect(wrapper.find('[data-test="eval-workbench-tabs"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="tasks-exam-entry"]').exists()).toBe(true);
 
     await ctx.router.push("/eval/arbitration");
     await flushPromises();
-    expect(wrapper.find('[data-test="nav-item-eval-workbench"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="nav-item-eval-arbitration"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="eval-workbench-tabs"]').exists()).toBe(false);
 
     await ctx.router.push("/eval/query-sets");
     await flushPromises();
     expect(wrapper.find('[data-test="nav-item-eval-query-sets"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="nav-item-eval-query-sets"]').classes()).toContain("is-active");
+  });
+
+  it("renders a query set profile summary card with strata, categories, query types, samples and large-set warning", async () => {
+    const profileFixture = {
+      query_set_id: "qset_big",
+      total_queries: 600,
+      pv_known_count: 540,
+      pv_coverage_ratio: 0.9,
+      total_daily_pv: 123456,
+      library_daily_pv: 500000,
+      traffic_share: 0.2469,
+      strata: [
+        { key: "head", count: 60, ratio: 0.1, samples: ["降噪耳机", "蓝牙音箱"] },
+        { key: "mid", count: 120, ratio: 0.2, samples: ["咖啡机", "机械键盘"] },
+        { key: "tail", count: 360, ratio: 0.6, samples: ["小众词甲"] },
+        { key: "zero_result", count: 60, ratio: 0.1, samples: ["无结果词"] },
+      ],
+      categories: [
+        { key: "数码", count: 300, ratio: 0.5 },
+        { key: "家电", count: 150, ratio: 0.25 },
+      ],
+      category_count: 2,
+      query_types: [
+        { key: "brand", count: 200, ratio: 0.3333 },
+        { key: "category", count: 200, ratio: 0.3333 },
+        { key: "attribute", count: 100, ratio: 0.1667 },
+        { key: "scenario", count: 100, ratio: 0.1667 },
+      ],
+      missing: { pv: 60, category: 20, stratum: 0, query_type: 0 },
+    };
+    const bigSet = { ...savedQuerySet, id: "qset_big", name: "大词集", item_count: 600 };
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectItem] } };
+      if (url === "/api/platform/query-sets" || url.startsWith("/api/platform/query-sets?")) {
+        return { body: { items: [bigSet] } };
+      }
+      if (url === "/api/platform/query-sets/qset_big") {
+        return {
+          body: {
+            item: bigSet,
+            items: [
+              { id: "i1", query_set_id: "qset_big", query: "降噪耳机", query_hash: "h1", category: "数码", daily_pv: 3000, stratum: "head", tags: [] },
+              { id: "i2", query_set_id: "qset_big", query: "无结果词", query_hash: "h2", category: null, daily_pv: 0, stratum: null, tags: ["zero_result"] },
+            ],
+          },
+        };
+      }
+      if (url === "/api/eval/projects/proj-1/query-sets/qset_big/profile") {
+        return { body: profileFixture };
+      }
+      if (url === "/api/platform/llm-providers") return { body: { items: [] } };
+      if (url.startsWith("/api/rules/eligible-options")) {
+        return { body: { pipelines: [], rulesets: [] } };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountPage(ctx, "/eval/rounds");
+    activeWrapper = wrapper;
+    await flushPromises();
+    await wrapper.find('[data-test="round-create"]').trigger("click");
+    await flushPromises();
+
+    const querySetSelect = wrapper.findComponent('[data-test="wizard-query-set"]');
+    querySetSelect.vm.$emit("update:modelValue", "qset_big");
+    querySetSelect.vm.$emit("change", "qset_big");
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="wizard-qs-profile"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="qs-profile-total"]').text()).toContain("600");
+    expect(wrapper.find('[data-test="qs-profile-pv"]').text()).toContain("123,456");
+    expect(wrapper.find('[data-test="qs-profile-share"]').text()).toContain("24.7%");
+    expect(wrapper.find('[data-test="qs-profile-coverage"]').text()).toContain("90.0%");
+    expect(wrapper.find('[data-test="qs-profile-coverage"]').text()).toContain("540/600");
+
+    const largeWarning = wrapper.find('[data-test="qs-profile-large-warning"]');
+    expect(largeWarning.exists()).toBe(true);
+    expect(largeWarning.text()).toContain("600");
+    expect(largeWarning.text()).toContain("LLM 级联");
+    expect(largeWarning.text()).toContain("36 分钟");
+    expect(largeWarning.text()).toContain("低");
+
+    const strata = wrapper.find('[data-test="qs-profile-strata"]');
+    expect(strata.text()).toContain("头部词");
+    expect(strata.text()).toContain("10.0%");
+    expect(strata.text()).toContain("零结果词");
+    expect(wrapper.find('[data-test="qs-profile-categories"]').text()).toContain("数码");
+    expect(wrapper.find('[data-test="qs-profile-categories"]').text()).toContain("50.0%");
+    const types = wrapper.find('[data-test="qs-profile-types"]');
+    for (const label of ["品牌词", "类目词", "属性词", "场景词"]) {
+      expect(types.text()).toContain(label);
+    }
+    const samples = wrapper.find('[data-test="qs-profile-samples"]').text();
+    expect(samples).toContain("降噪耳机");
+    expect(samples).toContain("无结果词");
+    expect(wrapper.find('[data-test="qs-profile-missing-hint"]').exists()).toBe(true);
+  });
+
+  it("supports joint ruleset + pipeline overrides with a combined-effect hint and payload", async () => {
+    let roundBody: Record<string, unknown> | null = null;
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectItem] } };
+      if (url === "/api/platform/query-sets" || url.startsWith("/api/platform/query-sets?")) {
+        return { body: { items: [savedQuerySet] } };
+      }
+      if (url === "/api/platform/query-sets/qset_tel_1") {
+        return {
+          body: {
+            item: savedQuerySet,
+            items: [
+              { id: "qsi_1", query_set_id: "qset_tel_1", query: "降噪耳机", query_hash: "h1", category: null, daily_pv: 120, tags: [] },
+            ],
+          },
+        };
+      }
+      if (url === "/api/eval/projects/proj-1/query-sets/qset_tel_1/profile") {
+        return {
+          body: {
+            query_set_id: "qset_tel_1",
+            total_queries: 1,
+            pv_known_count: 1,
+            pv_coverage_ratio: 1,
+            total_daily_pv: 120,
+            library_daily_pv: null,
+            traffic_share: null,
+            strata: [{ key: "tail", count: 1, ratio: 1, samples: ["降噪耳机"] }],
+            categories: [],
+            category_count: 0,
+            query_types: [],
+            missing: { pv: 0, category: 1, stratum: 1, query_type: 1 },
+          },
+        };
+      }
+      if (url === "/api/platform/llm-providers") return { body: { items: [] } };
+      if (url.startsWith("/api/rules/eligible-options")) {
+        return {
+          body: {
+            pipelines: [
+              {
+                profile_id: "pl_1",
+                slug: "rerank",
+                name: "重排管线",
+                version: "pl-rerank-v1",
+                status: "active",
+                is_system_preset: false,
+                tunables_by_stage: {},
+              },
+            ],
+            rulesets: [
+              {
+                ruleset_id: "rs_1",
+                ruleset_slug: "main",
+                ruleset_name: "主站规则",
+                ruleset_version: "rp-main-v1",
+                status: "active",
+              },
+            ],
+          },
+        };
+      }
+      if (url === "/api/eval/projects/proj-1/rounds" && method === "POST" && init.body) {
+        roundBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return {
+          body: {
+            round: {
+              id: "evr_joint",
+              tenant_id: "tenant-1",
+              project_id: "proj-1",
+              name: "联合对比",
+              status: "draft",
+              mode: "llm_cascade",
+              config: "{}",
+              source_mode: "connector",
+              created_at: "2026-12-24T09:00:00.000Z",
+              completed_at: null,
+            },
+            queries: [],
+            judgments: [],
+            comparison: {
+              target: roundBody.comparison_target,
+              baseline_round_id: "evr_joint_base",
+            },
+          },
+          status: 201,
+        };
+      }
+      if (url === "/api/eval/rounds/evr_joint/preannotate" && method === "POST") {
+        return {
+          body: {
+            round_id: "evr_joint",
+            annotated: 1,
+            source: "llm",
+            llm_config_id: null,
+            model: "mock",
+            total: 1,
+            llm_annotated: 1,
+            judged: 1,
+            remaining: 0,
+            progress: 1,
+            baseline_round_id: "evr_joint_base",
+            baseline_annotated: 1,
+          },
+        };
+      }
+      if (url === "/api/eval/rounds/evr_joint") {
+        return {
+          body: {
+            round: {
+              id: "evr_joint",
+              tenant_id: "tenant-1",
+              project_id: "proj-1",
+              name: "联合对比",
+              status: "rating",
+              mode: "llm_cascade",
+              config: "{}",
+              created_at: "2026-12-24T09:00:00.000Z",
+              completed_at: null,
+            },
+            queries: [],
+            judgments: [],
+          },
+        };
+      }
+      if (url === "/api/eval/projects/proj-1/rounds" && method === "GET") {
+        return { body: { items: [] } };
+      }
+      if (url === "/api/eval/projects/proj-1/config") return { body: projectConfig };
+      if (url.startsWith("/api/eval/rounds/evr_joint/low-score-queries")) {
+        return { body: { total: 0, queries: [], next_cursor: null } };
+      }
+      if (url === "/api/eval/rounds/evr_joint/ai-insights" && method === "POST") {
+        return {
+          body: {
+            round_id: "evr_joint",
+            summary: "暂无",
+            degradation_patterns: [],
+            recommended_actions: [],
+            source: "heuristic",
+            low_score_count: 0,
+            metrics: null,
+            model: "mock",
+          },
+        };
+      }
+      if (url === "/api/eval/rounds/evr_joint/judgments") return { body: { items: [] } };
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountPage(ctx, "/eval/rounds");
+    activeWrapper = wrapper;
+    await flushPromises();
+    await wrapper.find('[data-test="round-create"]').trigger("click");
+    await flushPromises();
+
+    const querySetSelect = wrapper.findComponent('[data-test="wizard-query-set"]');
+    querySetSelect.vm.$emit("update:modelValue", "qset_tel_1");
+    querySetSelect.vm.$emit("change", "qset_tel_1");
+    await flushPromises();
+    await setBodyField("wizard-name", "联合对比");
+    await wrapper.find('[data-test="wizard-next"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="wizard-comparison-baseline"]').text()).toContain("primary");
+    const rulesetSelect = wrapper.findComponent('[data-test="wizard-comparison-ruleset"]');
+    rulesetSelect.vm.$emit("update:modelValue", "rp-main-v1");
+    await flushPromises();
+    expect(wrapper.find('[data-test="wizard-comparison-joint-hint"]').exists()).toBe(false);
+    const pipelineSelect = wrapper.findComponent('[data-test="wizard-comparison-pipeline"]');
+    pipelineSelect.vm.$emit("update:modelValue", "rerank::pl-rerank-v1");
+    await flushPromises();
+
+    const jointHint = wrapper.find('[data-test="wizard-comparison-joint-hint"]');
+    expect(jointHint.exists()).toBe(true);
+    expect(jointHint.text()).toContain("联合效果");
+    expect(jointHint.text()).toContain("拆成两轮");
+
+    await wrapper.find('[data-test="wizard-next"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="wizard-review-baseline"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="wizard-review-comparison"]').text()).toContain("rp-main-v1");
+    expect(wrapper.find('[data-test="wizard-review-comparison"]').text()).toContain("pl-rerank-v1");
+
+    await wrapper.find('[data-test="wizard-submit"]').trigger("click");
+    await flushPromises();
+    expect(roundBody?.comparison_target).toEqual({
+      type: "combined",
+      ruleset_id: "rs_1",
+      ruleset_version: "rp-main-v1",
+      pipeline: { profile: "rerank", version: "pl-rerank-v1", profile_id: "pl_1" },
+    });
   });
 
   it("prefills rules release approval and rules sandbox from entity query params", async () => {
@@ -1095,7 +1415,7 @@ describe("eval streamlined workflow UI", () => {
     });
 
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/rules/releases?tab=rulesets&version=rp-main-v2");
+    const wrapper = await mountPage(ctx, "/rules/releases?tab=rulesets&version=rp-main-v2");
     activeWrapper = wrapper;
     await flushPromises();
     expect((field("releases-search-input").element as HTMLInputElement).value).toBe("rp-main-v2");
@@ -1104,7 +1424,7 @@ describe("eval streamlined workflow UI", () => {
     expect(tableText).not.toContain("rp-main-v1");
 
     const ctx2 = createTestApp();
-    const wrapper2 = await mountAt(ctx2, "/rules/sandbox?ruleset_id=rs_main&query=%E9%99%8D%E5%99%AA%E8%80%B3%E6%9C%BA");
+    const wrapper2 = await mountPage(ctx2, "/rules/sandbox?ruleset_id=rs_main&query=%E9%99%8D%E5%99%AA%E8%80%B3%E6%9C%BA");
     activeWrapper = wrapper2;
     await flushPromises();
     expect((wrapper2.find('[data-test="sandbox-query"]').element as HTMLInputElement).value).toBe(

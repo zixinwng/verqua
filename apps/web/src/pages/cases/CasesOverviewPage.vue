@@ -3,12 +3,12 @@ import { ElButton, ElTable, ElTableColumn } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
+import type { CasesOverviewSeverity } from "../../api/client";
 import {
-  casesApi,
-  type CasesOverviewResult,
-  type CasesOverviewSeverity,
-  type CasesOverviewTopCluster,
-} from "../../api/client";
+  uxCasesApi,
+  type UxCasesOverviewResult,
+  type UxOverviewTopCluster,
+} from "../../api/ux/cases";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -19,6 +19,19 @@ import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { useTimeWindow } from "../../composables/useTimeWindow";
 import { inclusiveUtcWindowDates } from "../../utils/timeWindow";
+import {
+  clusterStatusLabel,
+  clusterStatusTone,
+  formatPv as formatPvNumber,
+  formatPercent as formatPercentValue,
+  rootCauseLabel,
+  severityLabel,
+  severityTone,
+  signalLabel,
+  stageLabel,
+  stageTone,
+  trackLabel,
+} from "../../utils/casesUx";
 import CasesTelemetryScanDialog from "./CasesTelemetryScanDialog.vue";
 
 const { t } = useI18n();
@@ -37,13 +50,13 @@ const scanVisible = ref(false);
 
 const state = useAsyncData(
   () =>
-    casesApi.getCasesOverview({
+    uxCasesApi.getCasesOverview({
       ...(projectStore.activeProjectId
         ? { project_id: projectStore.activeProjectId }
         : {}),
       days: days.value,
     }),
-  null as CasesOverviewResult | null,
+  null as UxCasesOverviewResult | null,
 );
 
 watch(
@@ -66,7 +79,7 @@ async function onScanCompleted() {
   await state.run();
 }
 
-const overview = computed<CasesOverviewResult | null>(() => {
+const overview = computed<UxCasesOverviewResult | null>(() => {
   const value = state.data.value;
   return value && value.kpis ? value : null;
 });
@@ -85,13 +98,11 @@ const maxPv = computed(() =>
 );
 
 function formatPercent(value: unknown): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  return `${(value * 100).toFixed(1)}%`;
+  return formatPercentValue(value);
 }
 
 function formatPv(value: unknown): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  return new Intl.NumberFormat("en-US").format(Math.round(value));
+  return formatPvNumber(value);
 }
 
 function normalizeSeverity(value: unknown): CasesOverviewSeverity {
@@ -101,45 +112,32 @@ function normalizeSeverity(value: unknown): CasesOverviewSeverity {
   return "medium";
 }
 
-function severityLabel(value: unknown): string {
-  const severity = normalizeSeverity(value);
-  const key = `cases.overview.severity.${severity}`;
-  const translated = t(key);
-  return translated === key ? severity : translated;
-}
-
-function severityTone(value: unknown): StatusTone {
-  const severity = normalizeSeverity(value);
-  if (severity === "critical" || severity === "high") return "danger";
-  if (severity === "medium") return "warning";
-  return "info";
+function severityText(value: unknown): string {
+  return severityLabel(t, value);
 }
 
 function severityClass(value: unknown): string {
   return `severity-${normalizeSeverity(value)}`;
 }
 
+function severityBadgeTone(value: unknown): StatusTone {
+  return severityTone(value);
+}
+
 function statusTone(status: unknown): StatusTone {
-  if (status === "open") return "warning";
-  if (status === "attributed") return "accent";
-  if (status === "fixing") return "info";
-  if (status === "verified") return "success";
-  if (status === "closed") return "neutral";
-  return "neutral";
+  return clusterStatusTone(status);
 }
 
 function statusLabel(status: unknown): string {
-  if (typeof status !== "string" || !status) return "—";
-  const key = `cases.clusters.status.${status}`;
-  const translated = t(key);
-  return translated === key ? status : translated;
+  return clusterStatusLabel(t, status);
 }
 
-function signalLabel(bucket: unknown): string {
-  if (typeof bucket !== "string" || !bucket) return "—";
-  const key = `cases.clusters.signalBuckets.${bucket}`;
-  const translated = t(key);
-  return translated === key ? bucket : translated;
+function signalText(bucket: unknown): string {
+  return signalLabel(t, bucket);
+}
+
+function rootCauseText(category: unknown): string {
+  return rootCauseLabel(t, category);
 }
 
 function pvSourceLabel(source: unknown): string {
@@ -148,7 +146,12 @@ function pvSourceLabel(source: unknown): string {
     : t("cases.overview.pvSourceStored");
 }
 
-function bubbleStyle(cluster: CasesOverviewTopCluster): Record<string, string> {
+function topClusterStage(cluster: UxOverviewTopCluster): string {
+  if (cluster.stage?.key) return stageLabel(t, cluster.stage);
+  return "";
+}
+
+function bubbleStyle(cluster: UxOverviewTopCluster): Record<string, string> {
   const ratio = Math.min(1, Math.max(0, cluster.pv / maxPv.value));
   const size = Math.round(96 + 56 * Math.sqrt(ratio));
   return {
@@ -164,7 +167,7 @@ function barWidth(share: unknown): string {
 }
 
 function quoteSummary(value: unknown): string {
-  const cluster = value as CasesOverviewTopCluster;
+  const cluster = value as UxOverviewTopCluster;
   const queries = (cluster.representative_queries ?? [])
     .map((item) => item.query)
     .slice(0, 3)
@@ -347,7 +350,7 @@ function stageLink(status: string) {
               :data-test="`overview-type-${bucket.signal_bucket}`"
             >
               <div class="overview-type-row__head">
-                <strong>{{ signalLabel(bucket.signal_bucket) }}</strong>
+                <strong>{{ signalText(bucket.signal_bucket) }}</strong>
                 <span class="sl-field__hint">
                   {{
                     t("cases.overview.typeMeta", {
@@ -414,83 +417,121 @@ function stageLink(status: string) {
         </section>
 
         <section class="sl-card sl-stack" data-test="overview-top-clusters">
-          <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
-            <h2 class="sl-card__title">{{ t("cases.overview.topTitle") }}</h2>
-            <span class="sl-field__hint">{{ t("cases.overview.topHint") }}</span>
+          <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
+            <div class="sl-stack" style="gap: 2px">
+              <h2 class="sl-card__title">
+                {{ t("ux.cases.overview.topTitle", { n: overview.top_clusters.length }) }}
+              </h2>
+              <span class="sl-field__hint">{{ t("ux.cases.overview.topHint") }}</span>
+            </div>
+            <RouterLink
+              class="sl-link"
+              :to="{ path: '/cases/clusters', query: { days: days } }"
+              data-test="overview-all-clusters-link"
+            >
+              {{ t("ux.cases.overview.topLink") }}
+            </RouterLink>
           </div>
-          <ElTable
-            :data="overview.top_clusters"
-            row-key="cluster_id"
-            style="width: 100%"
-            data-test="overview-top-table"
-          >
-            <ElTableColumn :label="t('cases.overview.colCluster')" min-width="220">
-              <template #default="{ row }">
-                <div class="sl-stack" style="gap: 3px">
-                  <RouterLink
-                    class="sl-link"
-                    :to="`/cases/clusters/${row.cluster_id}`"
-                    :data-test="`overview-cluster-link-${row.cluster_id}`"
-                  >
-                    {{ row.title }}
-                  </RouterLink>
-                  <span class="sl-field__hint">{{ quoteSummary(row) }}</span>
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('cases.overview.colType')" width="110">
-              <template #default="{ row }">{{ signalLabel(row.signal_bucket) }}</template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('cases.overview.colSeverity')" width="110">
-              <template #default="{ row }">
-                <StatusBadge
-                  :label="severityLabel(row.severity)"
-                  :tone="severityTone(row.severity)"
-                />
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('cases.overview.colPv')" min-width="170">
-              <template #default="{ row }">
-                <div class="overview-pv-cell">
-                  <div class="sl-inline" style="justify-content: space-between">
-                    <strong>{{ formatPv(row.pv) }}</strong>
-                    <span
-                      class="overview-pv-source"
-                      :class="row.pv_source"
-                      :data-test="`overview-pv-source-${row.cluster_id}`"
+          <div class="overview-top-scroll">
+            <ElTable
+              :data="overview.top_clusters"
+              row-key="cluster_id"
+              style="width: 100%"
+              data-test="overview-top-table"
+            >
+              <ElTableColumn :label="t('ux.cases.overview.colCluster')" min-width="220">
+                <template #default="{ row }">
+                  <div class="sl-stack" style="gap: 3px">
+                    <RouterLink
+                      class="sl-link"
+                      :to="`/cases/clusters/${row.cluster_id}`"
+                      :data-test="`overview-cluster-link-${row.cluster_id}`"
                     >
-                      {{ pvSourceLabel(row.pv_source) }}
+                      {{ row.title }}
+                    </RouterLink>
+                    <span class="sl-field__hint">{{ quoteSummary(row) }}</span>
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('ux.cases.overview.colSignal')" width="104">
+                <template #default="{ row }">{{ signalText(row.signal_bucket) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('ux.cases.overview.colRootCause')" width="104">
+                <template #default="{ row }">{{ rootCauseText(row.root_cause_category) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('ux.cases.overview.colSeverity')" width="100">
+                <template #default="{ row }">
+                  <StatusBadge
+                    :label="severityText(row.severity)"
+                    :tone="severityBadgeTone(row.severity)"
+                  />
+                </template>
+              </ElTableColumn>
+              <ElTableColumn
+                :label="t('ux.cases.overview.colPv', { window: overviewWindowLabel })"
+                min-width="180"
+              >
+                <template #default="{ row }">
+                  <div class="overview-pv-cell">
+                    <div class="sl-inline" style="justify-content: space-between">
+                      <strong>{{ formatPv(row.pv) }}</strong>
+                      <span
+                        class="overview-pv-source"
+                        :class="row.pv_source"
+                        :data-test="`overview-pv-source-${row.cluster_id}`"
+                      >
+                        {{ pvSourceLabel(row.pv_source) }}
+                      </span>
+                    </div>
+                    <div class="overview-bar-track overview-bar-track--sm">
+                      <div
+                        class="overview-bar-fill"
+                        :class="severityClass(row.severity)"
+                        :style="{ width: barWidth(row.pv_share) }"
+                      />
+                    </div>
+                    <span class="sl-field__hint">{{ formatPercent(row.pv_share) }}</span>
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('ux.cases.overview.colCases')" prop="case_count" width="104" />
+              <ElTableColumn :label="t('ux.cases.overview.colStatus')" width="100">
+                <template #default="{ row }">
+                  <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('ux.cases.overview.colStage')" min-width="190">
+                <template #default="{ row }">
+                  <div
+                    v-if="topClusterStage(row as UxOverviewTopCluster)"
+                    class="sl-stack"
+                    style="gap: 2px"
+                    :data-test="`overview-stage-cell-${row.cluster_id}`"
+                  >
+                    <StatusBadge
+                      :label="topClusterStage(row as UxOverviewTopCluster)"
+                      :tone="row.stage?.key ? stageTone(row.stage) : 'neutral'"
+                    />
+                    <span v-if="row.stage?.track" class="sl-field__hint">
+                      {{ trackLabel(t, row.stage.track) }}
                     </span>
                   </div>
-                  <div class="overview-bar-track overview-bar-track--sm">
-                    <div
-                      class="overview-bar-fill"
-                      :class="severityClass(row.severity)"
-                      :style="{ width: barWidth(row.pv_share) }"
-                    />
-                  </div>
-                  <span class="sl-field__hint">{{ formatPercent(row.pv_share) }}</span>
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('cases.overview.colBadcases')" prop="case_count" width="110" />
-            <ElTableColumn :label="t('cases.overview.colStatus')" width="110">
-              <template #default="{ row }">
-                <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('cases.overview.colActions')" width="120">
-              <template #default="{ row }">
-                <RouterLink
-                  class="sl-button sl-button--secondary sl-button--sm"
-                  :to="`/cases/clusters/${row.cluster_id}`"
-                  :data-test="`overview-govern-${row.cluster_id}`"
-                >
-                  {{ t("cases.overview.goGovern") }}
-                </RouterLink>
-              </template>
-            </ElTableColumn>
-          </ElTable>
+                  <span v-else class="sl-field__hint">—</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('ux.cases.overview.colActions')" width="116">
+                <template #default="{ row }">
+                  <RouterLink
+                    class="sl-button sl-button--secondary sl-button--sm"
+                    :to="`/cases/clusters/${row.cluster_id}`"
+                    :data-test="`overview-govern-${row.cluster_id}`"
+                  >
+                    {{ t("cases.overview.goGovern") }}
+                  </RouterLink>
+                </template>
+              </ElTableColumn>
+            </ElTable>
+          </div>
         </section>
       </template>
     </template>
@@ -712,6 +753,13 @@ function stageLink(status: string) {
 }
 .overview-empty {
   align-items: flex-start;
+}
+.overview-top-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+.overview-top-scroll :deep(.el-table) {
+  min-width: 1280px;
 }
 @media (max-width: 1100px) {
   .overview-kpis {

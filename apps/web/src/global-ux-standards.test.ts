@@ -359,6 +359,7 @@ describe("global UX source guards", () => {
   it("keeps migrated dialogs free of outer sl-card frames and flattens nested cards in CSS", () => {
     const migrated = [
       "pages/experiments/ExperimentsLayersPage.vue",
+      "pages/experiments/ExperimentsNewPage.vue",
       "pages/eval/EvalGatesPage.vue",
       "pages/eval/EvalGateDetailPage.vue",
       "pages/eval/EvalRoundDetailPage.vue",

@@ -20,7 +20,7 @@ const SYSTEM_PROMPT = [
   "你是搜索规则助手。根据问题簇或异常词生成最多 5 条可验证的搜索规则建议。",
   "规则类型只能是 rewrite|synonym|fallback|boost|bury|pin|block；match.mode 只能是 exact|contains|regex|any。",
   "只输出 JSON：{\"rules\":[{\"type\":\"rewrite\",\"match\":{\"mode\":\"contains\",\"pattern\":\"...\"},\"priority\":100,\"payload\":{...},\"confidence\":0.8,\"reason\":\"...\",\"source_case_id\":\"...\"}]}。",
-  "payload 必须是合法规则载荷：rewrite {target_query}; synonym {direction,terms}; fallback {min_results,strategy,item_ids|fallback_query}; boost {scope,values,attr_key?,mode,weight}; bury {scope,values,attr_key?,mode,weight?}; pin {pins}; block {scope,values,attr_key?}。",
+  "payload 必须是合法规则载荷：rewrite {target_query}; synonym {direction,terms}; fallback {min_results,strategy,item_ids|fallback_query}; boost {scope:items|categories|brands|shops|attr,values|parent_category+sub_categories,attr_key?,mode,weight}; bury {scope:items|categories|brands|shops|attr,values|parent_category+sub_categories,attr_key?,mode,weight?}; pin {pins}; block {scope,values,attr_key?}。",
 ].join("\n");
 
 export interface GenerateSuggestionInput {

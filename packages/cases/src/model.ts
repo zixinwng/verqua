@@ -15,6 +15,14 @@ import type {
   ClusterSignalBucket,
   ClusterStatus,
 } from "./db/schema.shared.js";
+import type { ClusterOnlineMetrics, MetricsWindow } from "./metrics.js";
+import type { CaseOfflineMetrics, ClusterOfflineAggregate } from "./offline-metrics.js";
+import type {
+  AttributionMeta,
+  CaseProvenance,
+  ClusterProvenance,
+} from "./provenance.js";
+import type { ClusterStageInfo } from "./stage.js";
 
 export interface CasesRuntime {
   db: PlatformDatabase;
@@ -149,6 +157,13 @@ export interface CaseDto {
   linked_experiment_id: string | null;
   created_at: string;
   updated_at: string;
+  stored_affected_pv?: number;
+  pv?: number;
+  pv_source?: "live" | "stored";
+  metrics?: ClusterOnlineMetrics;
+  metrics_window?: MetricsWindow;
+  offline_metrics?: CaseOfflineMetrics;
+  provenance?: CaseProvenance;
 }
 
 export interface ClusterRepresentativeQuery {
@@ -179,6 +194,15 @@ export interface ClusterDto {
   severity_source: string;
   created_at: string;
   updated_at: string;
+  stored_affected_pv?: number;
+  pv?: number;
+  pv_source?: "live" | "stored";
+  metrics?: ClusterOnlineMetrics;
+  offline_metrics?: ClusterOfflineAggregate;
+  stage?: ClusterStageInfo;
+  provenance?: ClusterProvenance;
+  attribution_meta?: AttributionMeta;
+  metrics_window?: MetricsWindow;
 }
 
 export interface AttributionDto {
@@ -234,8 +258,9 @@ export async function resolveCasesProjectId(
   return project.id;
 }
 
-export function serializeCase(row: CaseItemRow): CaseDto {
+export function serializeCase(row: CaseItemRow, extras: Partial<CaseDto> = {}): CaseDto {
   return {
+    ...extras,
     id: row.id,
     project_id: row.project_id,
     query: row.query,
@@ -285,8 +310,10 @@ export function serializeAttribution(row: CaseAttributionRow): AttributionDto {
 export function serializeCluster(
   row: CaseClusterRow,
   representatives: ClusterRepresentativeQuery[] = [],
+  extras: Partial<ClusterDto> = {},
 ): ClusterDto {
   return {
+    ...extras,
     cluster_id: row.id,
     project_id: row.project_id,
     title: row.title,

@@ -142,7 +142,41 @@ export function createCaseAutoDiagnoser(deps: {
       let expandedQueries: string[] = [];
       let matchedRules: Array<Record<string, unknown>> = [];
       let rulesetVersion: string | null = null;
+      let rulesetInfo: {
+        id: string | null;
+        slug: string | null;
+        name: string | null;
+      } | null = null;
+      let pipelineInfo: {
+        profile_id: string | null;
+        slug: string | null;
+        name: string | null;
+        version: string | null;
+      } | null = null;
       let warnings: unknown[] | undefined;
+      try {
+        const pipelineRow = await deps.db.get<{
+          id: string;
+          slug: string;
+          name: string;
+          active_version: string | null;
+        }>(
+          `SELECT id, slug, name, active_version FROM rule_pipeline_profiles
+           WHERE tenant_id = ? AND project_id = ? AND active_version IS NOT NULL
+           ORDER BY updated_at DESC LIMIT 1`,
+          [input.tenantId, input.projectId],
+        );
+        if (pipelineRow) {
+          pipelineInfo = {
+            profile_id: pipelineRow.id,
+            slug: pipelineRow.slug,
+            name: pipelineRow.name,
+            version: pipelineRow.active_version,
+          };
+        }
+      } catch {
+        pipelineInfo = null;
+      }
       try {
         const resolved = await deps.adapterResolver.resolve({
           tenantId: input.tenantId,
@@ -201,6 +235,13 @@ export function createCaseAutoDiagnoser(deps: {
           expandedQueries = result.expanded_queries ?? [];
           warnings = result.warnings;
           rulesetVersion = activeRuleset?.active_ruleset_version ?? null;
+          if (activeRuleset) {
+            rulesetInfo = {
+              id: activeRuleset.id,
+              slug: activeRuleset.slug ?? null,
+              name: activeRuleset.name ?? null,
+            };
+          }
           const normalizedQuery = normalizeQuery(input.query);
           const nowMs = now.getTime();
           matchedRules = rules
@@ -254,6 +295,8 @@ export function createCaseAutoDiagnoser(deps: {
         matched_rules: matchedRules,
         connector,
         ruleset_version: rulesetVersion,
+        ...(rulesetInfo ? { ruleset: rulesetInfo } : {}),
+        ...(pipelineInfo ? { pipeline: pipelineInfo } : {}),
         ...(warnings !== undefined ? { warnings } : {}),
         metrics,
       };

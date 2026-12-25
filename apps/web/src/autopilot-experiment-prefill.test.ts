@@ -233,6 +233,8 @@ describe("Autopilot experiment prefill", () => {
     ).toBe("main::pl-main-v2");
 
     await fillRequiredFields(wrapper);
+    await wrapper.find('[data-test="experiment-mode-manual"]').trigger("click");
+    await wrapper.find('[data-test="experiment-wizard-step-3"]').trigger("click");
     await wrapper.find('[data-test="experiment-create-button"]').trigger("click");
     await flushPromises();
 
@@ -278,6 +280,8 @@ describe("Autopilot experiment prefill", () => {
     await flushPromises();
 
     await fillRequiredFields(wrapper);
+    await wrapper.find('[data-test="experiment-mode-manual"]').trigger("click");
+    await wrapper.find('[data-test="experiment-wizard-step-3"]').trigger("click");
     await wrapper.find('[data-test="experiment-create-button"]').trigger("click");
     await flushPromises();
 

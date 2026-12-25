@@ -18,12 +18,19 @@ import {
   type ActionTicket,
   type CaseCluster,
   type CaseHistoryEvent,
-  type CaseItem,
   type ClusterRoutingResult,
   type ClusterSerpSample,
   type ClusterVerificationSummary,
   type DispositionTrack,
 } from "../../api/client";
+import {
+  uxCasesApi,
+  type UxCaseCluster,
+  type UxCaseItem,
+  type UxClusterProvenance,
+  type UxExpandedBadcasesResult,
+} from "../../api/ux/cases";
+import SimilarBadcaseDiscovery from "../../components/cases/SimilarBadcaseDiscovery.vue";
 import { useAuthStore } from "../../stores/auth";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -36,7 +43,17 @@ import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
 import { useTimeWindow } from "../../composables/useTimeWindow";
 import { downloadTextFile } from "../../utils/evalMetrics";
 import { formatTime, prettyJson } from "../../utils/format";
-import { inclusiveUtcWindowDates } from "../../utils/timeWindow";
+import { inclusiveUtcWindowDates, normalizeTimeWindowDays } from "../../utils/timeWindow";
+import {
+  armLabel,
+  attributionModelText,
+  formatPercent as formatPercentValue,
+  formatScore,
+  pvSourceLabel,
+  resolvedWindowLabel,
+  stageLabel,
+  stageTone,
+} from "../../utils/casesUx";
 import CaseDetailDialog from "./CaseDetailDialog.vue";
 
 const { t } = useI18n();
@@ -46,8 +63,8 @@ const auth = useAuthStore();
 
 const clusterId = computed(() => String(route.params.id ?? ""));
 
-const cluster = ref<CaseCluster | null>(null);
-const members = ref<CaseItem[]>([]);
+const cluster = ref<UxCaseCluster | null>(null);
+const members = ref<UxCaseItem[]>([]);
 const events = ref<CaseHistoryEvent[]>([]);
 const loading = ref(false);
 const loadError = ref("");
@@ -58,6 +75,55 @@ const handoffLoading = ref(false);
 const handoffResult = ref<{ published: boolean; event_id?: string } | null>(null);
 const selectedCaseIds = ref<string[]>([]);
 const memberTableRef = ref<{ clearSelection: () => void } | null>(null);
+const membersSectionRef = ref<HTMLElement | null>(null);
+const membersHighlighted = ref(false);
+let membersHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+
+const WINDOW_PRESETS = [7, 14, 30, 90] as const;
+const {
+  days,
+  presets: windowPresets,
+  setDays,
+  presetLabel,
+  windowLabel,
+} = useTimeWindow({
+  initial: normalizeTimeWindowDays(route.query.days, WINDOW_PRESETS),
+  presets: WINDOW_PRESETS,
+});
+
+function detailQuery(): { days?: number } {
+  return days.value !== 7 ? { days: days.value } : {};
+}
+
+async function fetchCluster(): Promise<UxCaseCluster> {
+  const candidate = await uxCasesApi.getCluster(clusterId.value, detailQuery());
+  if (
+    candidate &&
+    typeof candidate === "object" &&
+    typeof (candidate as UxCaseCluster).cluster_id === "string"
+  ) {
+    return candidate as UxCaseCluster;
+  }
+  // Legacy endpoints / mocks may ignore the days query and return an empty page.
+  return uxCasesApi.getCluster(clusterId.value);
+}
+
+const detailWindowLabel = computed(() =>
+  resolvedWindowLabel(t, cluster.value?.metrics_window ?? null, days.value),
+);
+
+function scrollToMembers() {
+  const el = membersSectionRef.value;
+  if (el && typeof el.scrollIntoView === "function") {
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  membersHighlighted.value = true;
+  if (membersHighlightTimer) clearTimeout(membersHighlightTimer);
+  membersHighlightTimer = setTimeout(() => {
+    membersHighlighted.value = false;
+    membersHighlightTimer = null;
+  }, 1600);
+}
 
 const statusDialogVisible = ref(false);
 const nextStatus = ref("open");
@@ -71,7 +137,7 @@ const reclusterDialogVisible = ref(false);
 const reclustering = ref(false);
 
 const memberDetailVisible = ref(false);
-const activeMember = ref<CaseItem | null>(null);
+const activeMember = ref<UxCaseItem | null>(null);
 const activeMemberLoading = ref(false);
 const activeMemberError = ref("");
 
@@ -107,11 +173,198 @@ const headerSubtitle = computed(() => {
   ].join(" · ");
 });
 
-const attributionSource = computed(() =>
-  cluster.value?.root_cause_category && cluster.value?.confidence !== null
+const attributionSource = computed(() => {
+  const meta = cluster.value?.attribution_meta;
+  if (meta?.source === "llm") return "llm";
+  if (meta?.source === "heuristic" || meta?.source === "human") return "heuristic";
+  return cluster.value?.root_cause_category && cluster.value?.confidence !== null
     ? "llm"
-    : "heuristic",
+    : "heuristic";
+});
+
+const attributionMetaInfo = computed(() => {
+  const meta = cluster.value?.attribution_meta;
+  if (meta && meta.source !== "none") return meta;
+  const ai = aiAttribution.value;
+  if (ai) {
+    const evidence =
+      ai.evidence && typeof ai.evidence === "object" && !Array.isArray(ai.evidence)
+        ? (ai.evidence as Record<string, unknown>)
+        : {};
+    const source = ai.proposed_by === "rule" ? "heuristic" : "llm";
+    return {
+      source,
+      model:
+        typeof evidence.attribution_model === "string"
+          ? evidence.attribution_model
+          : source === "heuristic"
+            ? "heuristic-rules"
+            : null,
+      provider:
+        typeof evidence.attribution_provider === "string"
+          ? evidence.attribution_provider
+          : source === "heuristic"
+            ? "heuristic"
+            : "llm",
+      attributed_at: ai.created_at ?? null,
+      confidence: ai.confidence ?? cluster.value?.confidence ?? null,
+    };
+  }
+  const human = humanAttribution.value;
+  if (human) {
+    return {
+      source: "human",
+      model: null,
+      provider: null,
+      attributed_at: human.created_at ?? null,
+      confidence: human.confidence ?? cluster.value?.confidence ?? null,
+    };
+  }
+  return null;
+});
+
+const attributionMetaLabel = computed(() =>
+  attributionModelText(t, attributionMetaInfo.value, (value) =>
+    value ? formatTime(value) : "—",
+  ),
 );
+
+const confidenceModelHint = computed(() => {
+  const meta = attributionMetaInfo.value;
+  if (!meta) return undefined;
+  const model =
+    meta.model ?? (meta.source === "heuristic" ? "heuristic-rules" : meta.source === "human" ? "human" : "—");
+  return t("ux.cases.detail.kpiConfidenceHint", {
+    model,
+    time: meta.attributed_at ? formatTime(meta.attributed_at) : "—",
+  });
+});
+
+const stageInfo = computed(() => cluster.value?.stage ?? null);
+const stageText = computed(() =>
+  stageInfo.value?.key ? stageLabel(t, stageInfo.value) : "",
+);
+
+const displayPvValue = computed(() => {
+  const current = cluster.value;
+  if (!current) return 0;
+  return typeof current.pv === "number" && Number.isFinite(current.pv)
+    ? current.pv
+    : Number(current.affected_pv ?? 0);
+});
+
+const displayPvSource = computed<"live" | "stored">(() =>
+  cluster.value?.pv_source === "live" ? "live" : "stored",
+);
+
+const onlineAggregate = computed(() => cluster.value?.metrics ?? null);
+const offlineAggregate = computed(() => cluster.value?.offline_metrics ?? null);
+
+interface ClusterProvenanceView {
+  sourceType: string;
+  experiment: {
+    experiment_id: string;
+    name: string | null;
+    status: string | null;
+    arm: string | null | undefined;
+    href: string;
+  } | null;
+  round: { round_id: string; name: string | null; status: string | null; href: string } | null;
+  pipeline: { name: string | null; slug: string | null; version: string | null; href: string } | null;
+  ruleset: { version: string; name: string | null; href: string } | null;
+  links: Array<{ kind: string; target_id: string; label: string | null; to: string }>;
+}
+
+const clusterProvenanceView = computed<ClusterProvenanceView | null>(() => {
+  const current = cluster.value;
+  if (!current) return null;
+  const provenance: UxClusterProvenance | undefined = current.provenance;
+  if (provenance) {
+    return {
+      sourceType: provenance.source_type ?? "cluster",
+      experiment: provenance.experiment
+        ? {
+            experiment_id: provenance.experiment.experiment_id,
+            name: provenance.experiment.name,
+            status: provenance.experiment.status,
+            arm: provenance.experiment.arm ?? "unknown",
+            href: provenance.experiment.href,
+          }
+        : null,
+      round: provenance.round ?? null,
+      pipeline: provenance.pipeline ?? null,
+      ruleset: provenance.ruleset
+        ? {
+            version: provenance.ruleset.version,
+            name: provenance.ruleset.name,
+            href: provenance.ruleset.href,
+          }
+        : null,
+      links: Array.isArray(provenance.disposition_links)
+        ? provenance.disposition_links
+        : [],
+    };
+  }
+  const experimentId = current.linked_experiment_id;
+  const version = current.linked_ruleset_version;
+  const links: ClusterProvenanceView["links"] = [];
+  if (experimentId) {
+    links.push({
+      kind: "experiment",
+      target_id: experimentId,
+      label: experimentId,
+      to: `/experiments/${encodeURIComponent(experimentId)}`,
+    });
+  }
+  if (version) {
+    links.push({
+      kind: "ruleset",
+      target_id: version,
+      label: version,
+      to: `/rules/releases?ruleset_version=${encodeURIComponent(version)}`,
+    });
+  }
+  return {
+    sourceType: experimentId ? "experiment" : "cluster",
+    experiment: experimentId
+      ? {
+          experiment_id: experimentId,
+          name: null,
+          status: null,
+          arm: "unknown",
+          href: `/experiments/${encodeURIComponent(experimentId)}`,
+        }
+      : null,
+    round: null,
+    pipeline: null,
+    ruleset: version
+      ? {
+          version,
+          name: null,
+          href: `/rules/releases?ruleset_version=${encodeURIComponent(version)}`,
+        }
+      : null,
+    links,
+  };
+});
+
+function onExpandedCreated(_result: UxExpandedBadcasesResult) {
+  void loadAll();
+}
+
+function memberPv(row: UxCaseItem): number {
+  if (typeof row.pv === "number" && Number.isFinite(row.pv)) return row.pv;
+  return Number(row.affected_pv ?? 0);
+}
+
+function memberOfflineText(row: UxCaseItem): string {
+  const offline = row.offline_metrics;
+  if (!offline?.known) return t("ux.cases.detail.memberOfflineUnknown");
+  return t("ux.cases.detail.memberOfflineValue", {
+    ndcg: formatScore(offline.ndcg),
+    low: offline.low_score_rate !== null ? formatPercentValue(offline.low_score_rate) : "—",
+  });
+}
 
 const attributionSummary = computed(() => {
   if (!cluster.value) return "";
@@ -490,8 +743,12 @@ async function loadRouting() {
   }
 }
 
-function trackLabel(track: DispositionTrack): string {
-  return t(`cases.governance.routing.tracks.${track}`);
+function trackLabel(track: DispositionTrack | string | null | undefined): string {
+  const value = String(track ?? "pending");
+  if (value === "convergence" || value === "verification") {
+    return t(`ux.cases.tracks.${value}`);
+  }
+  return t(`cases.governance.routing.tracks.${value}`);
 }
 
 function ticketKindLabel(kind: unknown): string {
@@ -658,17 +915,6 @@ const closureDialogVisible = ref(false);
 const closureNote = ref("");
 const closureSubmitting = ref(false);
 const closureError = ref("");
-const {
-  days: verificationDays,
-  presets: verificationPresets,
-  setDays: setVerificationDays,
-  presetLabel: verificationPresetLabel,
-  windowLabel: verificationWindowLabel,
-} = useTimeWindow({
-  initial: 7,
-  presets: [7, 14, 30, 90],
-});
-
 const showVerificationPanel = computed(() =>
   Boolean(cluster.value && ["fixing", "verified", "closed"].includes(cluster.value.status)),
 );
@@ -676,10 +922,10 @@ const showVerificationPanel = computed(() =>
 const verificationWindowText = computed(() => {
   const window = verification.value?.window;
   const dates = inclusiveUtcWindowDates(window ?? {});
-  if (window && window.days === verificationDays.value && dates) {
-    return verificationWindowLabel(dates.from, dates.to, window.days);
+  if (window && window.days === days.value && dates) {
+    return windowLabel(dates.from, dates.to, window.days);
   }
-  return verificationWindowLabel();
+  return detailWindowLabel.value;
 });
 
 function validVerification(value: unknown): value is ClusterVerificationSummary {
@@ -709,7 +955,7 @@ async function loadVerification() {
   verificationError.value = "";
   try {
     const result = await casesApi.getClusterVerification(clusterId.value, {
-      days: verificationDays.value,
+      days: days.value,
     });
     if (validVerification(result)) {
       verification.value = result;
@@ -733,9 +979,33 @@ async function loadVerification() {
   }
 }
 
-watch(verificationDays, () => {
-  if (showVerificationPanel.value) void loadVerification();
+watch(days, () => {
+  if (!clusterId.value) return;
+  void reloadForWindow();
 });
+
+async function reloadForWindow() {
+  if (!clusterId.value) return;
+  actionError.value = "";
+  const verificationTask = showVerificationPanel.value
+    ? loadVerification()
+    : Promise.resolve();
+  const relationTask = loadRelation();
+  try {
+    const fetched = await fetchCluster();
+    if (
+      fetched &&
+      typeof fetched === "object" &&
+      "cluster_id" in fetched &&
+      typeof fetched.cluster_id === "string"
+    ) {
+      cluster.value = fetched;
+    }
+  } catch {
+    // Keep the currently displayed cluster data if the window refresh fails.
+  }
+  await Promise.all([relationTask, verificationTask]);
+}
 
 async function refreshSerp(silent = false) {
   if (!cluster.value) return;
@@ -817,10 +1087,12 @@ async function loadEvents() {
 
 async function loadRelation() {
   try {
-    members.value = await casesApi.listCases({
+    const page = await uxCasesApi.listCases({
       cluster_id: clusterId.value,
+      days: days.value,
       limit: 200,
     });
+    members.value = page.items ?? [];
   } catch {
     members.value = [];
   }
@@ -831,7 +1103,7 @@ async function loadAll() {
   loadError.value = "";
   actionError.value = "";
   try {
-    cluster.value = await casesApi.getCluster(clusterId.value);
+    cluster.value = await fetchCluster();
     await Promise.all([loadRelation(), loadEvents()]);
   } catch {
     loadError.value = t("cases.clusterDetail.loadFailed");
@@ -852,17 +1124,17 @@ async function runAttribution() {
     const response = await casesApi.attributeCluster(clusterId.value);
     let updated =
       response && typeof response === "object" && "cluster_id" in response
-        ? (response as CaseCluster)
-        : await casesApi.getCluster(clusterId.value);
+        ? (response as UxCaseCluster)
+        : await fetchCluster();
     try {
-      const fetched = await casesApi.getCluster(clusterId.value);
+      const fetched = await fetchCluster();
       if (fetched.root_cause_category || !updated.root_cause_category) updated = fetched;
     } catch {
       // Keep the attribution mutation response when refresh fails.
     }
     for (let attempt = 0; attempt < 3 && !updated.root_cause_category; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 400));
-      const fetched = await casesApi.getCluster(clusterId.value);
+      const fetched = await fetchCluster();
       if (fetched.root_cause_category) {
         updated = fetched;
         break;
@@ -890,9 +1162,9 @@ async function confirmStatusChange() {
   try {
     const updated = await casesApi.updateClusterStatus(clusterId.value, nextStatus.value);
     if (updated && typeof updated === "object" && "cluster_id" in updated) {
-      cluster.value = updated;
+      cluster.value = updated as UxCaseCluster;
     } else {
-      cluster.value = await casesApi.getCluster(clusterId.value);
+      cluster.value = await fetchCluster();
     }
     statusDialogVisible.value = false;
     await loadEvents();
@@ -927,7 +1199,7 @@ function createEvalRound() {
   });
 }
 
-function onMemberSelection(rows: CaseItem[]) {
+function onMemberSelection(rows: UxCaseItem[]) {
   selectedCaseIds.value = rows.map((row) => row.id);
 }
 
@@ -976,7 +1248,7 @@ async function confirmRecluster() {
   }
 }
 
-async function openMemberDetail(row: CaseItem, _column?: unknown, event?: MouseEvent) {
+async function openMemberDetail(row: UxCaseItem, _column?: unknown, event?: MouseEvent) {
   const target = event?.target as HTMLElement | null;
   if (target?.closest("input,button,a,.el-checkbox")) return;
   if (!row?.id) return;
@@ -985,7 +1257,7 @@ async function openMemberDetail(row: CaseItem, _column?: unknown, event?: MouseE
   memberDetailVisible.value = true;
   activeMemberLoading.value = true;
   try {
-    activeMember.value = await casesApi.getCase(row.id);
+    activeMember.value = await uxCasesApi.getCase(row.id, detailQuery());
   } catch {
     activeMemberError.value = t("cases.items.detailLoadFailed");
   } finally {
@@ -1025,6 +1297,12 @@ onMounted(loadAll);
         <div class="sl-inline sl-wrap">
           <StatusBadge :label="statusLabel(cluster.status)" :tone="statusTone(cluster.status)" />
           <StatusBadge
+            v-if="stageText"
+            :label="stageText"
+            :tone="stageTone(stageInfo)"
+            data-test="cluster-stage-badge"
+          />
+          <StatusBadge
             :label="severityLabel(cluster.severity)"
             :tone="cluster.severity === 'critical' || cluster.severity === 'high' ? 'danger' : 'warning'"
           />
@@ -1060,6 +1338,27 @@ onMounted(loadAll);
       </template>
     </PageHeader>
 
+    <section
+      class="sl-card sl-inline sl-wrap detail-window-bar"
+      data-test="cluster-detail-window-bar"
+    >
+      <span class="sl-field__label">{{ t("ux.cases.detail.windowLabel") }}</span>
+      <TimeRangeFilter
+        :model-value="days"
+        :presets="windowPresets"
+        :format-preset="presetLabel"
+        :format-window="windowLabel"
+        :aria-label="t('ux.cases.detail.windowAria')"
+        size="sm"
+        test-id="cluster-detail-window"
+        @update:model-value="setDays"
+      />
+      <TimeWindowBadge :label="detailWindowLabel" test-id="cluster-detail-window-badge" />
+      <span class="sl-field__hint">
+        {{ t("ux.cases.common.windowMeta", { window: detailWindowLabel }) }}
+      </span>
+    </section>
+
     <ErrorState
       v-if="loadError"
       :title="t('common.loadingFailed')"
@@ -1074,31 +1373,121 @@ onMounted(loadAll);
       </p>
 
       <div class="sl-grid cluster-kpis">
-        <MetricTile
-          :label="t('cases.clusterDetail.kpiCases')"
-          :value="cluster.case_count ?? 0"
-          tone="accent"
+        <div
+          class="cluster-kpi-clickable"
+          role="button"
+          tabindex="0"
           data-test="cluster-kpi-cases"
-        />
+          @click="scrollToMembers"
+          @keyup.enter="scrollToMembers"
+        >
+          <MetricTile
+            :label="t('ux.cases.detail.kpiCases')"
+            :value="cluster.case_count ?? 0"
+            :hint="t('ux.cases.detail.casesHint')"
+            tone="accent"
+          />
+          <span class="cluster-kpi-clickable__cta">{{ t("ux.cases.detail.viewMembers") }}</span>
+        </div>
         <MetricTile
-          :label="t('cases.clusterDetail.kpiAffectedPv')"
-          :value="formatPv(cluster.affected_pv ?? 0)"
+          :label="t('ux.cases.detail.kpiPv', { window: detailWindowLabel })"
+          :value="formatPv(displayPvValue)"
+          :window-label="`${detailWindowLabel} · ${pvSourceLabel(t, displayPvSource)}`"
+          :hint="
+            displayPvSource === 'stored'
+              ? t('ux.cases.clusters.pvFallbackHint')
+              : undefined
+          "
           tone="warning"
           data-test="cluster-kpi-pv"
         />
         <MetricTile
-          :label="t('cases.clusterDetail.kpiConfidence')"
+          :label="t('ux.cases.detail.kpiConfidence')"
           :value="typeof cluster.confidence === 'number' ? `${Math.round(cluster.confidence)}%` : '—'"
+          :hint="confidenceModelHint"
           tone="success"
           data-test="cluster-kpi-confidence"
         />
         <MetricTile
-          :label="t('cases.clusterDetail.kpiLinkedVersion')"
-          :value="cluster.linked_ruleset_version ?? t('cases.clusterDetail.notLinked')"
+          :label="t('ux.cases.detail.kpiLinkedVersion')"
+          :value="cluster.linked_ruleset_version ?? t('ux.cases.detail.notLinked')"
           tone="info"
           data-test="cluster-kpi-version"
         />
       </div>
+
+      <section class="cluster-aggregates sl-stack" data-test="cluster-aggregate-metrics">
+        <div class="agg-panel sl-stack" data-test="cluster-online-aggregate">
+          <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
+            <h2 class="agg-panel__title">{{ t("ux.cases.detail.aggregateOnlineTitle") }}</h2>
+            <TimeWindowBadge :label="detailWindowLabel" test-id="cluster-online-window" />
+          </div>
+          <div v-if="onlineAggregate?.known" class="agg-grid">
+            <div class="agg-metric">
+              <span class="sl-field__label">{{ t("ux.cases.detail.onlinePv") }}</span>
+              <strong data-test="cluster-online-pv">{{ formatPv(onlineAggregate.pv) }}</strong>
+            </div>
+            <div class="agg-metric">
+              <span class="sl-field__label">{{ t("ux.cases.detail.weightedCtr") }}</span>
+              <strong data-test="cluster-online-ctr">{{ formatPercent(onlineAggregate.ctr) }}</strong>
+            </div>
+            <div class="agg-metric">
+              <span class="sl-field__label">{{ t("ux.cases.detail.weightedCvr") }}</span>
+              <strong data-test="cluster-online-cvr">{{ formatPercent(onlineAggregate.cvr) }}</strong>
+            </div>
+            <div class="agg-metric">
+              <span class="sl-field__label">{{ t("ux.cases.detail.weightedZero") }}</span>
+              <strong data-test="cluster-online-zero">{{ formatPercent(onlineAggregate.zero_result_rate) }}</strong>
+            </div>
+          </div>
+          <p
+            v-else
+            class="sl-field__hint"
+            data-test="cluster-online-aggregate-unknown"
+          >
+            {{ t("ux.cases.detail.aggregateUnknown") }}
+          </p>
+        </div>
+
+        <div class="agg-panel sl-stack" data-test="cluster-offline-aggregate">
+          <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
+            <h2 class="agg-panel__title">{{ t("ux.cases.detail.aggregateOfflineTitle") }}</h2>
+            <StatusBadge
+              :label="
+                offlineAggregate?.known
+                  ? t('ux.cases.common.known')
+                  : t('ux.cases.common.unknown')
+              "
+              :tone="offlineAggregate?.known ? 'success' : 'neutral'"
+            />
+          </div>
+          <div v-if="offlineAggregate?.known" class="agg-grid">
+            <div class="agg-metric">
+              <span class="sl-field__label">{{ t("ux.cases.detail.avgNdcg") }}</span>
+              <strong data-test="cluster-offline-ndcg">{{ formatScore(offlineAggregate.avg_ndcg) }}</strong>
+            </div>
+            <div class="agg-metric">
+              <span class="sl-field__label">{{ t("ux.cases.detail.avgRelevance") }}</span>
+              <strong data-test="cluster-offline-relevance">{{ formatScore(offlineAggregate.avg_relevance_score) }}</strong>
+            </div>
+            <div class="agg-metric">
+              <span class="sl-field__label">{{ t("ux.cases.detail.lowScoreRate") }}</span>
+              <strong data-test="cluster-offline-low-rate">{{ formatPercent(offlineAggregate.low_score_rate) }}</strong>
+            </div>
+            <div class="agg-metric">
+              <span class="sl-field__label">{{ t("ux.cases.detail.lowScoreCount") }}</span>
+              <strong data-test="cluster-offline-low-count">{{ offlineAggregate.low_score_count }}</strong>
+            </div>
+          </div>
+          <p
+            v-else
+            class="sl-field__hint"
+            data-test="cluster-offline-aggregate-unknown"
+          >
+            {{ t("ux.cases.detail.aggregateUnknown") }}
+          </p>
+        </div>
+      </section>
 
       <AiInsightCard
         :title="t('cases.clusterDetail.attributionTitle')"
@@ -1108,6 +1497,16 @@ onMounted(loadAll);
         :loading="attributing"
         data-test="cluster-attribution-card"
       >
+        <div
+          class="sl-inline sl-wrap"
+          data-test="cluster-attribution-meta"
+          style="gap: 8px; align-items: center"
+        >
+          <span class="sl-field__hint">{{ attributionMetaLabel }}</span>
+          <span v-if="stageText" class="sl-field__hint">
+            {{ trackLabel(stageInfo?.track) }} · {{ stageText }}
+          </span>
+        </div>
         <div
           v-if="cluster.root_cause_category || cluster.linked_experiment_id || handoffResult"
           class="sl-stack"
@@ -1209,6 +1608,114 @@ onMounted(loadAll);
           </div>
         </div>
       </AiInsightCard>
+
+      <section
+        v-if="clusterProvenanceView"
+        class="sl-card sl-stack"
+        data-test="cluster-provenance"
+      >
+        <h2 class="sl-card__title">{{ t("ux.cases.detail.provenanceTitle") }}</h2>
+        <div class="cluster-provenance-grid">
+          <div class="prov-block sl-stack" data-test="cluster-provenance-source">
+            <span class="sl-field__label">{{ t("ux.cases.detail.provenanceSource") }}</span>
+            <span class="sl-field__hint">
+              {{ t("ux.cases.detail.sourceType", { type: clusterProvenanceView.sourceType }) }}
+            </span>
+            <RouterLink
+              v-if="clusterProvenanceView.experiment"
+              class="sl-link"
+              :to="clusterProvenanceView.experiment.href"
+              data-test="cluster-provenance-experiment"
+            >
+              {{
+                t("ux.cases.detail.sourceExperiment", {
+                  name:
+                    clusterProvenanceView.experiment.name ??
+                    clusterProvenanceView.experiment.experiment_id,
+                  arm: armLabel(t, clusterProvenanceView.experiment.arm),
+                })
+              }}
+            </RouterLink>
+            <RouterLink
+              v-else-if="clusterProvenanceView.round"
+              class="sl-link"
+              :to="clusterProvenanceView.round.href"
+              data-test="cluster-provenance-round"
+            >
+              {{
+                t("ux.cases.detail.sourceRound", {
+                  name: clusterProvenanceView.round.name ?? clusterProvenanceView.round.round_id,
+                })
+              }}
+            </RouterLink>
+            <span v-else class="sl-field__hint">{{ t("ux.cases.detail.sourceCluster") }}</span>
+          </div>
+          <div class="prov-block sl-stack" data-test="cluster-provenance-pipeline">
+            <span class="sl-field__label">{{ t("ux.cases.detail.provenancePipeline") }}</span>
+            <RouterLink
+              v-if="clusterProvenanceView.pipeline"
+              class="sl-link"
+              :to="clusterProvenanceView.pipeline.href"
+            >
+              {{
+                t("ux.cases.detail.pipelineValue", {
+                  name: clusterProvenanceView.pipeline.name ?? clusterProvenanceView.pipeline.slug ?? "default",
+                  slug: clusterProvenanceView.pipeline.slug ?? "default",
+                  version: clusterProvenanceView.pipeline.version ?? "—",
+                })
+              }}
+            </RouterLink>
+            <span v-else class="sl-field__hint">—</span>
+          </div>
+          <div class="prov-block sl-stack" data-test="cluster-provenance-ruleset">
+            <span class="sl-field__label">{{ t("ux.cases.detail.provenanceRuleset") }}</span>
+            <RouterLink
+              v-if="clusterProvenanceView.ruleset"
+              class="sl-link"
+              :to="clusterProvenanceView.ruleset.href"
+            >
+              {{
+                clusterProvenanceView.ruleset.name
+                  ? t("ux.cases.detail.rulesetValue", {
+                      name: clusterProvenanceView.ruleset.name,
+                      version: clusterProvenanceView.ruleset.version,
+                    })
+                  : t("ux.cases.detail.rulesetFallback", {
+                      version: clusterProvenanceView.ruleset.version,
+                    })
+              }}
+            </RouterLink>
+            <span v-else class="sl-field__hint">{{ t("ux.cases.detail.rulesetNone") }}</span>
+          </div>
+          <div class="prov-block sl-stack" data-test="cluster-provenance-disposition">
+            <span class="sl-field__label">{{ t("ux.cases.detail.provenanceDisposition") }}</span>
+            <div
+              v-if="clusterProvenanceView.links.length > 0"
+              class="sl-inline sl-wrap"
+              style="gap: 6px"
+            >
+              <RouterLink
+                v-for="(link, index) in clusterProvenanceView.links"
+                :key="`${link.kind}-${link.target_id}-${index}`"
+                class="sl-link"
+                :to="link.to"
+                :data-test="`cluster-provenance-link-${link.kind}`"
+              >
+                {{ link.label ?? link.target_id }}
+              </RouterLink>
+            </div>
+            <span v-else class="sl-field__hint">{{ t("ux.cases.detail.noLinks") }}</span>
+          </div>
+        </div>
+      </section>
+
+      <SimilarBadcaseDiscovery
+        :cluster-id="clusterId"
+        :project-id="cluster.project_id"
+        :days="days"
+        test-id="cluster-discover-similar"
+        @created="onExpandedCreated"
+      />
 
       <section class="sl-card sl-stack" data-test="cluster-routing-panel">
         <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
@@ -1501,14 +2008,14 @@ onMounted(loadAll);
           <div class="sl-inline sl-wrap verification-window-tools" style="align-items: center; gap: 10px">
             <span class="sl-field__label">{{ t("uxStandards.cases.verificationWindow") }}</span>
             <TimeRangeFilter
-              :model-value="verificationDays"
-              :presets="verificationPresets"
-              :format-preset="verificationPresetLabel"
-              :format-window="verificationWindowLabel"
+              :model-value="days"
+              :presets="windowPresets"
+              :format-preset="presetLabel"
+              :format-window="windowLabel"
               :aria-label="t('uxStandards.cases.verificationWindow')"
               size="sm"
               test-id="cluster-verification-window"
-              @update:model-value="setVerificationDays"
+              @update:model-value="setDays"
             />
             <StatusBadge
               v-if="cluster.status === 'closed'"
@@ -1736,9 +2243,19 @@ onMounted(loadAll);
         </div>
       </section>
 
-      <section class="sl-card sl-stack">
+      <section
+        ref="membersSectionRef"
+        class="sl-card sl-stack cluster-members-section"
+        :class="{ 'cluster-members-section--highlight': membersHighlighted }"
+        data-test="cluster-members-section"
+      >
         <div class="sl-inline cluster-section-head">
-          <h2 class="sl-card__title">{{ t("cases.clusterDetail.membersTitle") }}</h2>
+          <div class="sl-stack" style="gap: 2px">
+            <h2 class="sl-card__title">{{ t("ux.cases.detail.membersTitle") }}</h2>
+            <span class="sl-field__hint">
+              {{ t("ux.cases.detail.membersMetricsNote", { window: detailWindowLabel }) }}
+            </span>
+          </div>
           <div class="sl-inline">
             <ElButton
               :loading="splitting"
@@ -1765,36 +2282,56 @@ onMounted(loadAll);
             </ElButton>
           </div>
         </div>
-        <ElTable
-          ref="memberTableRef"
-          :data="members"
-          row-key="id"
-          :empty-text="t('cases.clusterDetail.membersEmpty')"
-          data-test="cluster-members-table"
-          style="width: 100%"
-          @selection-change="onMemberSelection"
-          @row-click="openMemberDetail"
-        >
-          <ElTableColumn type="selection" width="48" />
-          <ElTableColumn :label="t('cases.clusterDetail.colQuery')" prop="query" min-width="200" />
-          <ElTableColumn :label="t('cases.clusterDetail.colStatus')" width="110">
-            <template #default="{ row }">
-              <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusterDetail.colSeverity')" width="100">
-            <template #default="{ row }">{{ severityLabel(row.severity) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusterDetail.colSignal')" width="110">
-            <template #default="{ row }">{{ signalLabel(row.signal_type) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusterDetail.colPv')" width="110">
-            <template #default="{ row }">{{ formatPv(row.affected_pv) }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('cases.clusterDetail.colUpdatedAt')" width="170">
-            <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
-          </ElTableColumn>
-        </ElTable>
+        <div class="cases-table-scroll">
+          <ElTable
+            ref="memberTableRef"
+            :data="members"
+            row-key="id"
+            :empty-text="t('cases.clusterDetail.membersEmpty')"
+            data-test="cluster-members-table"
+            style="width: 100%"
+            @selection-change="onMemberSelection"
+            @row-click="openMemberDetail"
+          >
+            <ElTableColumn type="selection" width="48" />
+            <ElTableColumn :label="t('ux.cases.detail.colQuery')" prop="query" min-width="200" />
+            <ElTableColumn :label="t('cases.clusterDetail.colStatus')" width="104">
+              <template #default="{ row }">
+                <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('cases.clusterDetail.colSeverity')" width="96">
+              <template #default="{ row }">{{ severityLabel(row.severity) }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('cases.clusterDetail.colSignal')" width="100">
+              <template #default="{ row }">{{ signalLabel(row.signal_type) }}</template>
+            </ElTableColumn>
+            <ElTableColumn
+              :label="t('ux.cases.detail.colPv', { window: detailWindowLabel })"
+              width="150"
+            >
+              <template #default="{ row }">
+                <div class="sl-stack" style="gap: 2px">
+                  <strong>{{ formatPv(memberPv(row as UxCaseItem)) }}</strong>
+                  <span
+                    class="sl-window-badge"
+                    :class="{ 'sl-window-badge--snapshot': row.pv_source !== 'live' }"
+                  >
+                    {{ pvSourceLabel(t, row.pv_source) }}
+                  </span>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.detail.colOffline')" width="190">
+              <template #default="{ row }">
+                <span class="sl-field__hint">{{ memberOfflineText(row as UxCaseItem) }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('cases.clusterDetail.colUpdatedAt')" width="166">
+              <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
+            </ElTableColumn>
+          </ElTable>
+        </div>
       </section>
 
       <section class="sl-card sl-stack" data-test="cluster-events">
@@ -2247,8 +2784,12 @@ onMounted(loadAll);
       :loading="activeMemberLoading"
       :error="activeMemberError"
       :cluster-title-map="clusterTitleMap"
+      :days="days"
+      :project-id="cluster?.project_id"
       :has-prev="activeMemberIndex > 0"
       :has-next="activeMemberIndex >= 0 && activeMemberIndex < members.length - 1"
+      @update:days="setDays"
+      @created="onExpandedCreated"
       @prev="goPrevMember"
       @next="goNextMember"
     />
@@ -2271,9 +2812,96 @@ onMounted(loadAll);
 .cluster-event-raw {
   cursor: pointer;
 }
+.detail-window-bar {
+  align-items: center;
+  gap: 10px;
+}
+.cluster-kpi-clickable {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.cluster-kpi-clickable:hover,
+.cluster-kpi-clickable:focus-visible {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card, 0 6px 18px rgba(0, 0, 0, 0.08));
+  outline: none;
+}
+.cluster-kpi-clickable__cta {
+  margin-top: -10px;
+  padding: 0 18px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--link);
+}
+.cluster-aggregates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.agg-panel {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  gap: 10px;
+}
+.agg-panel__title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+.agg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.agg-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.cluster-provenance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.prov-block {
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+.cluster-members-section {
+  transition: box-shadow 0.25s ease, border-color 0.25s ease;
+}
+.cluster-members-section--highlight {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.cases-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
 .sl-wrap {
   flex-wrap: wrap;
   gap: 8px;
+}
+@media (max-width: 1100px) {
+  .cluster-aggregates,
+  .cluster-provenance-grid {
+    grid-template-columns: 1fr;
+  }
+  .agg-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media (max-width: 960px) {
   .cluster-kpis {

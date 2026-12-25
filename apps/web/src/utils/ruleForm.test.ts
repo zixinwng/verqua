@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  deserializeCategoryScope,
   deserializeConditions,
   deserializePins,
+  deserializeShopScope,
   parseConditionsJson,
   parseLegacyPins,
+  serializeCategoryScope,
   serializeConditionRows,
   serializePinRows,
+  splitTriggerTerms,
   toIsoDateTime,
   validateRuleTimeRange,
 } from "./ruleForm";
@@ -101,5 +105,48 @@ describe("rule form serialization helpers", () => {
     expect(parseConditionsJson("")).toEqual({});
     expect(parseConditionsJson("{bad")).toBeNull();
     expect(parseConditionsJson('{"device":"mobile"}')).toBeNull();
+  });
+});
+
+describe("rule scope and word-pack helpers", () => {
+  it("splits word-pack terms across separators and dedupes", () => {
+    expect(splitTriggerTerms("咖啡机, 咖啡壶\n咖啡豆，咖啡机；磨豆机、滤纸")).toEqual([
+      "咖啡机",
+      "咖啡壶",
+      "咖啡豆",
+      "磨豆机",
+      "滤纸",
+    ]);
+    expect(splitTriggerTerms("  , \n ")).toEqual([]);
+  });
+
+  it("round-trips hierarchical category scope fields", () => {
+    expect(
+      deserializeCategoryScope({
+        scope: "categories",
+        parent_category: " 配件 ",
+        sub_categories: ["保护膜", " ", "支架", 42],
+      }),
+    ).toEqual({ parentCategory: "配件", subCategories: ["保护膜", "支架"] });
+    expect(deserializeCategoryScope(null)).toEqual({ parentCategory: "", subCategories: [] });
+
+    expect(serializeCategoryScope("配件", ["保护膜", "保护膜", " 支架 "])).toEqual({
+      parent_category: "配件",
+      sub_categories: ["保护膜", "支架"],
+    });
+    expect(serializeCategoryScope("", ["保护膜"])).toEqual({ error: "parent_required" });
+    expect(serializeCategoryScope("配件", [])).toEqual({ error: "subs_required" });
+  });
+
+  it("hydrates shop values from authoring or compiled payloads", () => {
+    expect(
+      deserializeShopScope({ scope: "shops", values: ["shop_a", "shop_b"] }),
+    ).toEqual(["shop_a", "shop_b"]);
+    expect(deserializeShopScope({ scope: "shops", shops: ["shop_compiled"] })).toEqual([
+      "shop_compiled",
+    ]);
+    expect(deserializeShopScope({ scope: "items", values: ["sku_1"] })).toEqual([]);
+    expect(deserializeShopScope({ values: ["shop_vip"] })).toEqual(["shop_vip"]);
+    expect(deserializeShopScope(null)).toEqual([]);
   });
 });

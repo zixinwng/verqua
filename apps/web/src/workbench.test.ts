@@ -85,6 +85,349 @@ const diagnosis = {
   },
 };
 
+function buildRichDiagnosis(overrides: Record<string, unknown> = {}) {
+  const selection = {
+    mode: "online",
+    pipeline: {
+      profile_id: "rpp_demo_semantic",
+      profile_slug: "semantic-rerank",
+      profile_name: "语义重排管线",
+      version: "pl-semantic-rerank-v1",
+      status: "active",
+      source: "online",
+    },
+    ruleset: {
+      ruleset_id: "rs_demo_main",
+      ruleset_slug: "main",
+      ruleset_name: "主搜核心规则集",
+      version: "rp-main-search-main-v1",
+      status: "active",
+      source: "online",
+    },
+    applied_rulesets: [
+      {
+        ruleset_id: "rs_demo_main",
+        ruleset_slug: "main",
+        ruleset_version: "rp-main-search-main-v1",
+        binding_order: 0,
+      },
+    ],
+  };
+  const ruleDetails = [
+    {
+      rule_id: "rul_syn",
+      type: "synonym",
+      match_mode: "contains",
+      match_pattern: "耳机",
+      priority: 100,
+      payload: { direction: "two_way", terms: ["耳机", "耳麦"] },
+      group_name: "同义词与改写",
+      ruleset_id: "rs_demo_main",
+      ruleset_slug: "main",
+      ruleset_version: "rp-main-search-main-v1",
+    },
+    {
+      rule_id: "rul_boost",
+      type: "boost",
+      match_mode: "contains",
+      match_pattern: "耳机",
+      priority: 80,
+      payload: { scope: "categories", values: ["耳机"], mode: "multiply", weight: 1.5 },
+      group_name: "流量扶持与打压",
+      ruleset_id: "rs_demo_main",
+      ruleset_slug: "main",
+      ruleset_version: "rp-main-search-main-v1",
+    },
+  ];
+  const matchedRules = ruleDetails.map((rule) => ({
+    id: rule.rule_id,
+    type: rule.type,
+    match_mode: rule.match_mode,
+    match_pattern: rule.match_pattern,
+    priority: rule.priority,
+    payload: rule.payload,
+    group_name: rule.group_name,
+    ruleset_id: rule.ruleset_id,
+    ruleset_slug: rule.ruleset_slug,
+    ruleset_version: rule.ruleset_version,
+  }));
+  return {
+    project_id: "proj_demo_main",
+    query: "蓝牙耳机",
+    query_hash: "hash1",
+    env: "primary",
+    selection,
+    engine: {
+      connector: { id: "con_1", name: "Demo Search", type: "demo" },
+      ruleset_version: "rp-main-search-main-v1",
+      blocklist_version: "gb-v1",
+      matched_rules: matchedRules,
+      rule_details: ruleDetails,
+      applied_rules: [
+        {
+          rule_id: "rul_syn",
+          type: "synonym",
+          match: { mode: "contains", pattern: "耳机" },
+          priority: 100,
+          group_name: "同义词与改写",
+          ruleset_id: "rs_demo_main",
+          ruleset_slug: "main",
+          ruleset_version: "rp-main-search-main-v1",
+        },
+      ],
+      applied_rulesets: selection.applied_rulesets,
+      selection,
+      blocklist_blocked: true,
+      blocked_item_ids: ["sku_blocked"],
+      before_items: [
+        { item_id: "sku_1", title: "蓝牙耳机 Pro", score: 0.9, rank: 1, category: "耳机", price: 199 },
+        { item_id: "sku_2", title: "降噪耳机", score: 0.6, rank: 2, category: "耳机", price: 299 },
+        { item_id: "sku_blocked", title: "被拦截耳机", score: 0.5, rank: 3, category: "耳机", price: 59 },
+      ],
+      after_items: [
+        { item_id: "sku_2", title: "降噪耳机", score: 1.2, rank: 1, category: "耳机", price: 299 },
+        { item_id: "sku_new", title: "耳麦新品", score: 0.8, rank: 2, category: "耳机", price: 99 },
+      ],
+      effective_query: "蓝牙耳机 耳麦",
+      expanded_queries: ["耳麦"],
+      warnings: [],
+      serp_diff: {
+        query: "蓝牙耳机",
+        effective_query: "蓝牙耳机 耳麦",
+        expanded_queries: ["耳麦"],
+        items: [
+          {
+            item_id: "sku_2",
+            title: "降噪耳机",
+            category: "耳机",
+            brand: "",
+            shop_id: "",
+            price: 299,
+            image_url: "",
+            before_rank: 2,
+            after_rank: 1,
+            movement: "up",
+            rank_delta: 1,
+            before_score: 0.6,
+            after_score: 1.2,
+            score_delta: 0.6,
+            matched_rules: [
+              {
+                rule_id: "rul_boost",
+                type: "boost",
+                match_mode: "contains",
+                match_pattern: "耳机",
+                priority: 80,
+                scope: "item",
+              },
+              {
+                rule_id: "rul_syn",
+                type: "synonym",
+                match_mode: "contains",
+                match_pattern: "耳机",
+                priority: 100,
+                scope: "query",
+              },
+            ],
+          },
+          {
+            item_id: "sku_new",
+            title: "耳麦新品",
+            category: "耳机",
+            brand: "",
+            shop_id: "",
+            price: 99,
+            image_url: "",
+            before_rank: null,
+            after_rank: 2,
+            movement: "new",
+            rank_delta: null,
+            before_score: null,
+            after_score: 0.8,
+            score_delta: null,
+            matched_rules: [
+              {
+                rule_id: "rul_syn",
+                type: "synonym",
+                match_mode: "contains",
+                match_pattern: "耳机",
+                priority: 100,
+                scope: "query",
+              },
+            ],
+          },
+        ],
+        blocked_items: [
+          {
+            item_id: "sku_blocked",
+            title: "被拦截耳机",
+            category: "耳机",
+            brand: "",
+            shop_id: "",
+            price: 59,
+            image_url: "",
+            before_rank: 3,
+            after_rank: null,
+            movement: "blocked",
+            rank_delta: null,
+            before_score: 0.5,
+            after_score: null,
+            score_delta: null,
+            matched_rules: [],
+          },
+        ],
+        matched_rules: [
+          {
+            rule_id: "rul_syn",
+            type: "synonym",
+            match_mode: "contains",
+            match_pattern: "耳机",
+            priority: 100,
+            scope: "query",
+          },
+        ],
+        conflicts: { blocking: [], warnings: [], conflicts: [] },
+        warnings: [],
+        policy_blocked: false,
+      },
+    },
+    cases: { enabled: true, items: [], clusters: [] },
+    experiments: { enabled: true, items: [] },
+    eval: { enabled: true, queries: [], judgments: [] },
+    ...overrides,
+  };
+}
+
+const optionsFixture = {
+  project_id: "proj_demo_main",
+  online: {
+    pipeline: {
+      profile_id: "rpp_demo_semantic",
+      profile_slug: "semantic-rerank",
+      profile_name: "语义重排管线",
+      version: "pl-semantic-rerank-v1",
+      status: "active",
+    },
+    ruleset: {
+      ruleset_id: "rs_demo_main",
+      ruleset_slug: "main",
+      ruleset_name: "主搜核心规则集",
+      version: "rp-main-search-main-v1",
+      status: "active",
+    },
+  },
+  pipelines: [
+    {
+      profile_id: "rpp_demo_semantic",
+      profile_slug: "semantic-rerank",
+      profile_name: "语义重排管线",
+      active_version: "pl-semantic-rerank-v1",
+      draft_version: "pl-semantic-rerank-v4",
+      versions: [
+        {
+          version: "pl-semantic-rerank-v3",
+          status: "draft",
+          created_at: "2026-12-15T08:00:00.000Z",
+          is_active: false,
+        },
+        {
+          version: "pl-semantic-rerank-v2",
+          status: "pending_approval",
+          created_at: "2026-12-13T16:00:00.000Z",
+          is_active: false,
+        },
+        {
+          version: "pl-semantic-rerank-v1",
+          status: "active",
+          created_at: "2026-12-03T10:00:00.000Z",
+          is_active: true,
+        },
+      ],
+    },
+  ],
+  rulesets: [
+    {
+      ruleset_id: "rs_demo_main",
+      ruleset_slug: "main",
+      ruleset_name: "主搜核心规则集",
+      active_ruleset_version: "rp-main-search-main-v1",
+      versions: [
+        {
+          version: "rp-main-search-main-v2",
+          status: "pending_approval",
+          created_at: "2026-12-14T10:00:00.000Z",
+          is_active: false,
+        },
+        {
+          version: "rp-main-search-main-v1",
+          status: "active",
+          created_at: "2026-12-08T10:00:00.000Z",
+          is_active: true,
+        },
+      ],
+    },
+  ],
+};
+
+const aiDiagnosisResult = {
+  project_id: "proj_demo_main",
+  query: "蓝牙耳机",
+  query_hash: "hash1",
+  env: "primary",
+  selection: buildRichDiagnosis().engine.selection,
+  engine: buildRichDiagnosis().engine,
+  diagnosis: {
+    summary:
+      "查询「蓝牙耳机」干预后头部结果与查询相关性下降，根因倾向改写或同义词规则导致相关性漂移。",
+    root_cause: "relevance_drift",
+    root_cause_inclination: "rule",
+    issues: ["relevance_drift"],
+    evidence: ["干预前 3 条结果，干预后 2 条结果", "查询命中 2 条规则"],
+    suggested_tags: ["ai_diagnosed", "relevance_drift"],
+    suggested_signal_type: "low_relevance",
+    suggested_severity: "medium",
+    suggested_rule: {
+      type: "rewrite",
+      match: { mode: "contains", pattern: "蓝牙耳机" },
+      priority: 100,
+      payload: { target_query: "蓝牙耳机" },
+      reason: "结果相关性漂移，建议规范查询改写目标",
+    },
+  },
+  source: "heuristic",
+  fallback: true,
+  llm_available: false,
+  llm_error: "llm_not_configured",
+};
+
+const ruleSuggestionFixture = {
+  suggestion_id: "sug_wb_1",
+  source_cluster_id: null,
+  source_case_id: null,
+  source_query: "蓝牙耳机",
+  ruleset_id: "rs_demo_main",
+  provider: "rule-fallback",
+  model: "deterministic-v1",
+  rules: [
+    {
+      index: 0,
+      type: "rewrite",
+      match: { mode: "contains", pattern: "蓝牙耳机" },
+      priority: 100,
+      payload: { target_query: "蓝牙耳机" },
+      confidence: 0.4,
+      needs_review: true,
+      reason: "基于问题上下文的确定性降级建议",
+      source_case_id: null,
+    },
+  ],
+  warnings: [],
+  confidence_max: 0.4,
+  status: "pending",
+  created_by: "usr_1",
+  created_at: "2026-12-16T08:00:00.000Z",
+};
+
 describe("query workbench page", () => {
   it("renders diagnosis sections and supports archive and sandbox actions", async () => {
     let badcaseBody: Record<string, unknown> | null = null;
@@ -143,6 +486,325 @@ describe("query workbench page", () => {
     await wrapper.find('[data-test="workbench-run"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-test="workbench-error"]').text()).toContain("请输入");
+  });
+
+  it("renders structured interactive SERP comparison with rule attribution and version combination", async () => {
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/workbench/options")) {
+        return { body: optionsFixture };
+      }
+      if (url.startsWith("/api/platform/workbench/query")) {
+        return { body: buildRichDiagnosis() };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview/workbench");
+    await wrapper.find('[data-test="workbench-query"]').setValue("蓝牙耳机");
+    await wrapper.find('[data-test="workbench-run"]').trigger("click");
+    await flushPromises();
+
+    const combo = wrapper.find('[data-test="workbench-version-combo"]');
+    expect(combo.exists()).toBe(true);
+    expect(combo.text()).toContain("语义重排管线");
+    expect(combo.text()).toContain("pl-semantic-rerank-v1");
+    expect(combo.text()).toContain("主搜核心规则集");
+    expect(combo.text()).toContain("rp-main-search-main-v1");
+
+    const panel = wrapper.find('[data-test="serp-diff-panel"]');
+    expect(panel.exists()).toBe(true);
+    expect(panel.text()).toContain("裸引擎/干预前基线");
+    expect(panel.text()).toContain("策略干预后结果");
+    const afterRows = panel.findAll('[data-test="serp-after-item"]');
+    expect(afterRows[0]?.attributes("data-item-id")).toBe("sku_2");
+    expect(afterRows[0]?.text()).toContain("↑1");
+    expect(afterRows[0]?.text()).toContain("加权 ×1.5");
+    expect(afterRows[0]?.text()).toContain("同义词扩展");
+    expect(afterRows[1]?.text()).toContain("+新增");
+    const blockedRow = panel.find('[data-test="serp-blocked-item"]');
+    expect(blockedRow.text()).toContain("✕被拦截");
+    expect(blockedRow.text()).toContain("黑名单拦截");
+
+    const boostChip = panel.find('[data-test="serp-rule-chip-rul_boost"]');
+    expect(boostChip.exists()).toBe(true);
+    expect(boostChip.text()).toContain("加权 ×1.5");
+    await boostChip.trigger("mouseenter");
+    expect(afterRows[0]?.attributes("data-highlighted")).toBe("true");
+    expect(afterRows[1]?.attributes("data-highlighted")).toBeUndefined();
+    await boostChip.trigger("mouseleave");
+
+    await afterRows[0]?.trigger("mouseenter");
+    const detail = panel.find('[data-test="serp-item-rule-detail"]');
+    expect(detail.exists()).toBe(true);
+    expect(detail.text()).toContain("加权提升");
+    expect(detail.text()).toContain("加权 ×1.5");
+    expect(detail.text()).toContain("×1.5");
+    expect(detail.text()).toContain("main · rp-main-search-main-v1");
+    expect(detail.text()).toContain("rul_boost");
+    expect(detail.text()).toContain("排名 #2 → #1");
+  });
+
+  it("switches pipeline and ruleset versions and reruns comparison immediately", async () => {
+    const queryCalls: string[] = [];
+    installFetchMock((url) => {
+      if (url.startsWith("/api/platform/workbench/options")) {
+        return { body: optionsFixture };
+      }
+      if (url.startsWith("/api/platform/workbench/query")) {
+        queryCalls.push(url);
+        const parsed = new URL(url, "http://localhost");
+        const diagnosis = buildRichDiagnosis();
+        const selection = diagnosis.engine.selection;
+        if (parsed.searchParams.get("pipeline_profile_id") === "rpp_demo_semantic") {
+          selection.pipeline = {
+            profile_id: "rpp_demo_semantic",
+            profile_slug: "semantic-rerank",
+            profile_name: "语义重排管线",
+            version: "pl-semantic-rerank-v4",
+            status: "draft",
+            source: "draft",
+          } as never;
+        }
+        if (parsed.searchParams.get("pipeline_version") === "pl-semantic-rerank-v3") {
+          selection.pipeline = {
+            profile_id: "rpp_demo_semantic",
+            profile_slug: "semantic-rerank",
+            profile_name: "语义重排管线",
+            version: "pl-semantic-rerank-v3",
+            status: "draft",
+            source: "version",
+          } as never;
+        }
+        if (parsed.searchParams.get("ruleset_id") === "rs_demo_main" && parsed.searchParams.get("ruleset_mode") === "draft") {
+          selection.ruleset = {
+            ruleset_id: "rs_demo_main",
+            ruleset_slug: "main",
+            ruleset_name: "主搜核心规则集",
+            version: "draft:main",
+            status: "draft",
+            source: "draft",
+          } as never;
+        }
+        if (parsed.searchParams.get("ruleset_version") === "rp-main-search-main-v2") {
+          selection.ruleset = {
+            ruleset_id: "rs_demo_main",
+            ruleset_slug: "main",
+            ruleset_name: "主搜核心规则集",
+            version: "rp-main-search-main-v2",
+            status: "pending_approval",
+            source: "version",
+          } as never;
+        }
+        diagnosis.selection = selection;
+        return { body: diagnosis };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview/workbench");
+    await flushPromises();
+    expect(wrapper.find('[data-test="workbench-pipeline"]').text()).toContain("语义重排管线");
+    expect(wrapper.find('[data-test="workbench-pipeline"]').text()).toContain("pl-semantic-rerank-v3");
+    expect(wrapper.find('[data-test="workbench-ruleset"]').text()).toContain("rp-main-search-main-v2");
+
+    // Selecting a version before running does not trigger a query request.
+    await wrapper.find('[data-test="workbench-pipeline"]').setValue("pipeline:rpp_demo_semantic:draft");
+    await flushPromises();
+    expect(queryCalls).toHaveLength(0);
+
+    await wrapper.find('[data-test="workbench-query"]').setValue("蓝牙耳机");
+    await wrapper.find('[data-test="workbench-run"]').trigger("click");
+    await flushPromises();
+    expect(queryCalls).toHaveLength(1);
+    expect(queryCalls[0]).toContain("pipeline_profile_id=rpp_demo_semantic");
+    expect(queryCalls[0]).toContain("pipeline_mode=draft");
+    expect(wrapper.find('[data-test="workbench-combo-pipeline"]').text()).toContain(
+      "语义重排管线 · pl-semantic-rerank-v4（草稿）",
+    );
+
+    // Switching the ruleset version reruns immediately and updates the version combination.
+    await wrapper.find('[data-test="workbench-ruleset"]').setValue("ruleset:rs_demo_main:draft");
+    await flushPromises();
+    expect(queryCalls).toHaveLength(2);
+    expect(queryCalls[1]).toContain("ruleset_id=rs_demo_main");
+    expect(queryCalls[1]).toContain("ruleset_mode=draft");
+    expect(wrapper.find('[data-test="workbench-combo-ruleset"]').text()).toContain(
+      "主搜核心规则集 · draft:main（草稿）",
+    );
+
+    await wrapper.find('[data-test="workbench-pipeline"]').setValue("version:pl-semantic-rerank-v3");
+    await flushPromises();
+    expect(queryCalls).toHaveLength(3);
+    expect(queryCalls[2]).toContain("pipeline_version=pl-semantic-rerank-v3");
+    expect(wrapper.find('[data-test="workbench-combo-pipeline"]').text()).toContain(
+      "pl-semantic-rerank-v3",
+    );
+
+    await wrapper.find('[data-test="workbench-ruleset"]').setValue("release:rs_demo_main:rp-main-search-main-v2");
+    await flushPromises();
+    expect(queryCalls).toHaveLength(4);
+    expect(queryCalls[3]).toContain("ruleset_version=rp-main-search-main-v2");
+    expect(wrapper.find('[data-test="workbench-combo-ruleset"]').text()).toContain(
+      "rp-main-search-main-v2",
+    );
+    expect(wrapper.find('[data-test="workbench-combo-ruleset"]').text()).toContain("待审批");
+  });
+
+  it("runs AI diagnosis, archives badcase with AI tags and generates fix rules", async () => {
+    let badcaseBody: Record<string, unknown> | null = null;
+    let suggestionBody: Record<string, unknown> | null = null;
+    let aiBody: Record<string, unknown> | null = null;
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url.startsWith("/api/platform/workbench/options")) {
+        return { body: optionsFixture };
+      }
+      if (url.startsWith("/api/platform/workbench/query")) {
+        return { body: buildRichDiagnosis() };
+      }
+      if (url === "/api/platform/workbench/ai-diagnose" && method === "POST" && init.body) {
+        aiBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return { body: aiDiagnosisResult };
+      }
+      if (url === "/api/cases/ingest/badcases" && method === "POST" && init.body) {
+        badcaseBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return {
+          body: { ingested: 1, deduplicated: 0, cluster_ids: ["cluster_ai"], batch_id: "ing_ai" },
+        };
+      }
+      if (url === "/api/rules/ai/suggestions" && method === "POST" && init.body) {
+        suggestionBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return { body: ruleSuggestionFixture, status: 201 };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview/workbench");
+    await wrapper.find('[data-test="workbench-query"]').setValue("蓝牙耳机");
+    await wrapper.find('[data-test="workbench-run"]').trigger("click");
+    await flushPromises();
+
+    await wrapper.find('[data-test="workbench-ai-diagnose"]').trigger("click");
+    await flushPromises();
+    expect(aiBody).toMatchObject({
+      query: "蓝牙耳机",
+      project_id: "proj_demo_main",
+      env: "primary",
+    });
+    expect(wrapper.find('[data-test="workbench-ai-summary"]').text()).toContain("相关性下降");
+    expect(wrapper.find('[data-test="workbench-ai-result"]').text()).toContain("相关性偏差");
+    expect(wrapper.find('[data-test="workbench-ai-result"]').text()).toContain("根因倾向：规则干预");
+    expect(wrapper.find('[data-test="workbench-ai-fallback"]').text()).toContain("启发式诊断");
+    expect(wrapper.find('[data-test="workbench-ai-suggested-rule"]').text()).toContain("查询改写");
+    expect(wrapper.find('[data-test="workbench-ai-llm-link"]').attributes("href")).toBe("/admin/llm");
+
+    await wrapper.find('[data-test="workbench-ai-archive-badcase"]').trigger("click");
+    await flushPromises();
+    expect(badcaseBody).toMatchObject({
+      project_id: "proj_demo_main",
+      items: [
+        expect.objectContaining({
+          query: "蓝牙耳机",
+          signal_type: "low_relevance",
+          severity: "medium",
+          symptom_tags: expect.arrayContaining(["ai_diagnosed", "relevance_drift"]),
+          metadata: expect.objectContaining({
+            ai_workbench_diagnosis: expect.objectContaining({
+              root_cause: "relevance_drift",
+              root_cause_inclination: "rule",
+              issues: ["relevance_drift"],
+            }),
+          }),
+        }),
+      ],
+    });
+    const archivedItem = (badcaseBody as { items: Array<Record<string, unknown>> }).items[0]!;
+    expect((archivedItem.snapshot_items as unknown[]).length).toBeGreaterThan(0);
+    const archiveResult = wrapper.find('[data-test="workbench-ai-archive-result"]');
+    expect(archiveResult.exists()).toBe(true);
+    expect(archiveResult.text()).toContain("已归档 1 条 Badcase");
+    expect(wrapper.find('[data-test="workbench-ai-cases-link"]').attributes("href")).toBe(
+      "/cases/items",
+    );
+    expect(wrapper.find('[data-test="workbench-ai-cluster-link"]').attributes("href")).toBe(
+      "/cases/clusters/cluster_ai",
+    );
+
+    await wrapper.find('[data-test="workbench-ai-generate-rule"]').trigger("click");
+    await flushPromises();
+    expect(suggestionBody).toMatchObject({
+      project_id: "proj_demo_main",
+      query: "蓝牙耳机",
+      ruleset_id: "rs_demo_main",
+      anomalies: ["relevance_drift"],
+      cluster_context: expect.objectContaining({
+        query: "蓝牙耳机",
+        root_cause_category: "synonym",
+      }),
+    });
+    const suggestionResult = wrapper.find('[data-test="workbench-ai-suggestion-result"]');
+    expect(suggestionResult.exists()).toBe(true);
+    expect(wrapper.find('[data-test="workbench-ai-rule-0"]').text()).toContain("查询改写");
+    const sandboxLink = wrapper.find('[data-test="workbench-ai-go-sandbox"]').attributes("href");
+    expect(sandboxLink).toContain("/rules/sandbox?");
+    expect(sandboxLink).toContain("query=");
+    expect(sandboxLink).toContain("ruleset_id=rs_demo_main");
+    expect(wrapper.find('[data-test="workbench-ai-go-ruleset"]').attributes("href")).toBe(
+      "/rules/rulesets/rs_demo_main",
+    );
+    expect(wrapper.find('[data-test="workbench-ai-go-autopilot"]').attributes("href")).toBe(
+      "/overview/autopilot",
+    );
+  });
+
+  it("shows AI diagnosis errors and hides the fallback note for LLM results", async () => {
+    let failNext = true;
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url.startsWith("/api/platform/workbench/options")) {
+        return { body: optionsFixture };
+      }
+      if (url.startsWith("/api/platform/workbench/query")) {
+        return { body: buildRichDiagnosis() };
+      }
+      if (url === "/api/platform/workbench/ai-diagnose" && method === "POST") {
+        if (failNext) {
+          return { status: 502, body: { error: "engine_error", message: "engine unavailable" } };
+        }
+        return {
+          body: {
+            ...aiDiagnosisResult,
+            source: "llm",
+            fallback: false,
+            llm_available: true,
+            diagnosis: {
+              ...aiDiagnosisResult.diagnosis,
+              summary: "LLM 结论：同义词扩展导致头部结果相关性下降。",
+            },
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview/workbench");
+    await wrapper.find('[data-test="workbench-query"]').setValue("蓝牙耳机");
+    await wrapper.find('[data-test="workbench-run"]').trigger("click");
+    await flushPromises();
+
+    await wrapper.find('[data-test="workbench-ai-diagnose"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="workbench-ai-error"]').text()).toContain("AI 诊断失败");
+    expect(wrapper.find('[data-test="workbench-ai-error"]').text()).toContain("engine unavailable");
+
+    failNext = false;
+    await wrapper.find('[data-test="workbench-ai-diagnose"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="workbench-ai-summary"]').text()).toBe(
+      "LLM 结论：同义词扩展导致头部结果相关性下降。",
+    );
+    expect(wrapper.find('[data-test="workbench-ai-fallback"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="workbench-ai-result"]').text()).toContain("LLM 诊断");
   });
 });
 

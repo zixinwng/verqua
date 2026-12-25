@@ -364,6 +364,128 @@ describe("offline eval workbenches, exam & sampling wizard", () => {
     expect(zeroAlert?.textContent ?? "").toContain("项目查询库暂无查询");
   });
 
+  it("uses tab-aware query set actions and passes library filters into the sampling wizard", async () => {
+    const previewSpecs: Array<Record<string, unknown>> = [];
+    installFetchMock((url, init) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectItem] } };
+      if (url.startsWith("/api/platform/query-sets")) return { body: { items: [] } };
+      if (url.startsWith("/api/eval/projects/proj-1/queries")) {
+        return {
+          body: {
+            items: [
+              {
+                id: "q-1",
+                project_id: "proj-1",
+                text: "蓝牙音箱",
+                query_hash: "h1",
+                category: "数码",
+                query_type: "head",
+                daily_pv: 4000,
+                created_at: "2026-12-15T08:00:00.000Z",
+              },
+            ],
+            total: 1,
+            categories: ["数码"],
+            query_types: ["head"],
+          },
+        };
+      }
+      if (url === "/api/eval/projects/proj-1/query-sets/preview" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { spec: Record<string, unknown> };
+        previewSpecs.push(body.spec);
+        return {
+          body: {
+            stats: {
+              frameSize: 1,
+              excludedNullFrequency: 0,
+              strata: [{ key: "head", population: 1, quota: 1 }],
+            },
+            estimated_size: 1,
+            preview_items: [
+              {
+                query_id: "q-1",
+                query: "蓝牙音箱",
+                category: "数码",
+                daily_pv: 4000,
+                stratum: "head",
+                inclusion_prob: 1,
+              },
+            ],
+            spec: body.spec,
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/eval/query-sets");
+    await flushPromises();
+
+    // Sets tab: creation actions live in the page header.
+    expect(wrapper.find('[data-test="open-sampling-wizard"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="open-telemetry-query-set"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="open-manual-create"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="open-library-import"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-test="query-sets-page"] .sl-page-header__actions .el-button--primary')).toHaveLength(1);
+
+    // Library tab: header switches to import; toolbar offers contextual sampling only.
+    await wrapper.find("#tab-library").trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="open-sampling-wizard"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="open-telemetry-query-set"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="open-library-import"]').exists()).toBe(true);
+    expect(wrapper.findAll('[data-test="query-sets-page"] .sl-page-header__actions .el-button--primary')).toHaveLength(1);
+    expect(wrapper.find('[data-test="sample-filtered-library"]').exists()).toBe(true);
+    expect(
+      wrapper.findAll('[data-test="query-library-section"] .el-button--primary'),
+    ).toHaveLength(0);
+    expect(wrapper.find('[data-test="library-import-dialog"]').exists()).toBe(false);
+
+    await wrapper.find('[data-test="open-library-import"]').trigger("click");
+    await flushPromises();
+    expect(
+      wrapper.find('[data-test="library-import-dialog"]').exists() ||
+        Boolean(document.body.querySelector('[data-test="library-import-dialog"]')),
+    ).toBe(true);
+    await flushPromises();
+
+    const searchRoot = wrapper.find('[data-test="library-filter-search"]');
+    const searchInput = searchRoot.find("input").exists()
+      ? searchRoot.find("input")
+      : searchRoot;
+    await searchInput.setValue("耳机");
+    const categorySelect = wrapper.findComponent('[data-test="library-filter-category"]');
+    categorySelect.vm.$emit("update:modelValue", "数码");
+    const typeSelect = wrapper.findComponent('[data-test="library-filter-type"]');
+    typeSelect.vm.$emit("update:modelValue", "head");
+    const minPvRoot = wrapper.find('[data-test="library-filter-min-pv"]');
+    const minPvInput = minPvRoot.find("input").exists() ? minPvRoot.find("input") : minPvRoot;
+    await minPvInput.setValue("100");
+    await flushPromises();
+
+    await wrapper.find('[data-test="sample-filtered-library"]').trigger("click");
+    await flushPromises();
+    const findInDialog = (sel: string) =>
+      (wrapper.find(sel).exists()
+        ? wrapper.find(sel).element
+        : document.body.querySelector(sel)) as HTMLElement | null;
+    const nextBtn = () => findInDialog('[data-test="sampling-next-btn"]') as HTMLButtonElement | null;
+    expect(nextBtn()).not.toBeNull();
+    nextBtn()!.click();
+    await flushPromises();
+    nextBtn()!.click();
+    await flushPromises();
+
+    expect(previewSpecs).toHaveLength(1);
+    expect(previewSpecs[0]?.filters).toMatchObject({
+      q: "耳机",
+      category: ["数码"],
+      query_type: ["head"],
+      min_pv: 100,
+    });
+  });
+
   it("parses JSONL and preserves items arrays in parseQueryBatch", () => {
     const jsonl = [
       JSON.stringify({ query: "降噪耳机", category: "数码", daily_pv: 1200, items: [{ item_id: "s1", title: "耳机A", rank: 1 }] }),

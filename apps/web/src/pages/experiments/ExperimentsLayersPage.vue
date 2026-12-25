@@ -165,7 +165,7 @@ onMounted(async () => {
           test-id="experiment-layers-create-open"
           @click="openCreateDialog"
         >
-          {{ t("experiments.list.layerCreateAction") }}
+          {{ t("ux.experiments.layers.createAction") }}
         </AppButton>
       </template>
     </PageHeader>

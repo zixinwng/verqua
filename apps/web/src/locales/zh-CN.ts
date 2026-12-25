@@ -1,3 +1,11 @@
+import uxOverviewZh from "./ux/overview.zh-CN";
+import uxWorkbenchZh from "./ux/workbench.zh-CN";
+import uxAutopilotZh from "./ux/autopilot.zh-CN";
+import uxEvalZh from "./ux/eval.zh-CN";
+import uxCasesZh from "./ux/cases.zh-CN";
+import uxRulesZh from "./ux/rules.zh-CN";
+import uxExperimentsZh from "./ux/experiments.zh-CN";
+
 export default {
   common: {
     appName: "Verqua",
@@ -4753,5 +4761,14 @@ export default {
       verificationWindow: "验证统计窗口",
       snapshotBadge: "导入快照",
     },
+  },
+  ux: {
+    overview: uxOverviewZh,
+    workbench: uxWorkbenchZh,
+    autopilot: uxAutopilotZh,
+    eval: uxEvalZh,
+    cases: uxCasesZh,
+    rules: uxRulesZh,
+    experiments: uxExperimentsZh,
   },
 } as const;

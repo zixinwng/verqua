@@ -18,12 +18,13 @@ import { ApiError, evalApi } from "../api/client";
 import LocaleToggle from "../components/LocaleToggle.vue";
 import AppShell from "../ui-kit/AppShell.vue";
 import { useAuthStore } from "../stores/auth";
-import { useProjectStore } from "../stores/project";
+import { ALL_PROJECTS_VALUE, useProjectStore } from "../stores/project";
 import { useTenantStore } from "../stores/tenant";
 import {
   TOP_NAV,
   buildSidebarSections,
   canAccessAdmin,
+  canAccessArbitration,
   getLoopGuidance,
   isTopNavActive,
   resolveArea,
@@ -66,10 +67,28 @@ const visibleTopNav = computed(() =>
 const activeArea = computed(() => resolveArea(route.path));
 
 const workbenchBadge = ref(0);
+const pendingTasksBadge = ref(0);
+const pendingArbitrationsBadge = ref(0);
+const workbenchCanArbitrate = ref<boolean | null>(null);
+const canArbitrate = computed(
+  () =>
+    canAccessArbitration(
+      auth.role,
+      auth.projectRoles,
+      projectStore.activeProjectId || undefined,
+    ) || workbenchCanArbitrate.value === true,
+);
 const navSections = computed(() =>
-  buildSidebarSections(activeArea.value, (key) => t(key), {
-    evalWorkbench: workbenchBadge.value,
-  }),
+  buildSidebarSections(
+    activeArea.value,
+    (key) => t(key),
+    {
+      evalWorkbench: workbenchBadge.value,
+      evalTasks: pendingTasksBadge.value,
+      evalArbitration: pendingArbitrationsBadge.value,
+    },
+    { canArbitrate: canArbitrate.value },
+  ),
 );
 
 async function refreshWorkbenchBadge() {
@@ -79,14 +98,25 @@ async function refreshWorkbenchBadge() {
     !tenant.isModuleEnabled("eval")
   ) {
     workbenchBadge.value = 0;
+    pendingTasksBadge.value = 0;
+    pendingArbitrationsBadge.value = 0;
+    workbenchCanArbitrate.value = null;
     return;
   }
   try {
     const summary = await evalApi.getWorkbenchSummary(projectStore.activeProjectId);
     const total = Number(summary?.total_pending ?? 0);
     workbenchBadge.value = Number.isFinite(total) ? total : 0;
+    const tasks = Number(summary?.pending_tasks ?? 0);
+    const arbitrations = Number(summary?.pending_arbitrations ?? 0);
+    pendingTasksBadge.value = Number.isFinite(tasks) ? tasks : 0;
+    pendingArbitrationsBadge.value = Number.isFinite(arbitrations) ? arbitrations : 0;
+    workbenchCanArbitrate.value =
+      typeof summary?.can_arbitrate === "boolean" ? summary.can_arbitrate : null;
   } catch {
     workbenchBadge.value = 0;
+    pendingTasksBadge.value = 0;
+    pendingArbitrationsBadge.value = 0;
   }
 }
 
@@ -98,6 +128,35 @@ watch(
 );
 const loopGuidance = computed(() =>
   getLoopGuidance(activeArea.value, (module) => tenant.isModuleEnabled(module)),
+);
+
+const canViewAllProjects = computed(() => canAccessAdmin(auth.role));
+const projectSwitcherValue = computed(() =>
+  projectStore.isAllProjects && canViewAllProjects.value
+    ? ALL_PROJECTS_VALUE
+    : projectStore.activeProjectId,
+);
+
+function handleProjectSwitcherChange(event: Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  if (value === ALL_PROJECTS_VALUE) {
+    projectStore.setAllProjects();
+    return;
+  }
+  projectStore.setActiveProject(value);
+}
+
+watch(
+  [() => auth.role, () => projectStore.isAllProjects],
+  ([role, allProjects]) => {
+    if (!allProjects || !role || canAccessAdmin(role)) return;
+    const fallback =
+      projectStore.projects.find((project) => project.is_default) ??
+      projectStore.projects[0] ??
+      null;
+    projectStore.setActiveProject(projectStore.activeProjectId || fallback?.id || "");
+  },
+  { immediate: true },
 );
 
 const displayUser = computed(() => auth.user?.name || auth.user?.email || "");
@@ -268,12 +327,19 @@ onMounted(() => {
         >/</span>
         <select
           v-if="projectStore.projects.length > 0"
-          :value="projectStore.activeProjectId"
+          :value="projectSwitcherValue"
           class="sl-select sl-project-switcher"
           :aria-label="t('projectSwitcher.label')"
           data-test="project-switcher"
-          @change="projectStore.setActiveProject(($event.target as HTMLSelectElement).value)"
+          @change="handleProjectSwitcherChange"
         >
+          <option
+            v-if="canViewAllProjects"
+            :value="ALL_PROJECTS_VALUE"
+            data-test="project-switcher-all-option"
+          >
+            {{ t("ux.overview.projectSwitcher.allProjects") }}
+          </option>
           <option v-for="proj in projectStore.projects" :key="proj.id" :value="proj.id">
             {{ proj.name }} ({{ proj.slug }})
           </option>

@@ -121,17 +121,26 @@ export interface RoundInputQuery {
   items?: RoundInputItem[];
 }
 
+export interface EvalComparisonPipelineTarget {
+  profile: string;
+  version: string;
+  profile_id?: string;
+}
+
 export type EvalComparisonTarget =
   | {
       type: "ruleset";
       ruleset_id?: string;
       ruleset_version: string;
     }
-  | {
+  | ({
       type: "pipeline";
-      profile: string;
-      version: string;
-      profile_id?: string;
+    } & EvalComparisonPipelineTarget)
+  | {
+      type: "combined";
+      ruleset_id?: string;
+      ruleset_version: string;
+      pipeline: EvalComparisonPipelineTarget;
     };
 
 export interface EvalComparisonReplayInput {
@@ -474,6 +483,36 @@ function parseComparisonConfig(raw: string | null | undefined): Record<string, u
   return null;
 }
 
+function normalizePipelineTarget(raw: unknown): EvalComparisonPipelineTarget {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new EvalError(
+      400,
+      "invalid_request",
+      "comparison_target.pipeline requires profile and version",
+    );
+  }
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.profile !== "string" ||
+    record.profile.trim() === "" ||
+    typeof record.version !== "string" ||
+    record.version.trim() === ""
+  ) {
+    throw new EvalError(
+      400,
+      "invalid_request",
+      "comparison_target.pipeline requires profile and version",
+    );
+  }
+  return {
+    profile: record.profile.trim(),
+    version: record.version.trim(),
+    ...(typeof record.profile_id === "string" && record.profile_id.trim() !== ""
+      ? { profile_id: record.profile_id.trim() }
+      : {}),
+  };
+}
+
 function normalizeComparisonTarget(raw: unknown): EvalComparisonTarget | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "object" || Array.isArray(raw)) {
@@ -500,31 +539,35 @@ function normalizeComparisonTarget(raw: unknown): EvalComparisonTarget | null {
     };
   }
   if (record.type === "pipeline") {
+    return {
+      type: "pipeline",
+      ...normalizePipelineTarget(record),
+    };
+  }
+  if (record.type === "combined") {
     if (
-      typeof record.profile !== "string" ||
-      record.profile.trim() === "" ||
-      typeof record.version !== "string" ||
-      record.version.trim() === ""
+      typeof record.ruleset_version !== "string" ||
+      record.ruleset_version.trim() === ""
     ) {
       throw new EvalError(
         400,
         "invalid_request",
-        "comparison_target.pipeline requires profile and version",
+        "comparison_target.ruleset_version is required",
       );
     }
     return {
-      type: "pipeline",
-      profile: record.profile.trim(),
-      version: record.version.trim(),
-      ...(typeof record.profile_id === "string" && record.profile_id.trim() !== ""
-        ? { profile_id: record.profile_id.trim() }
+      type: "combined",
+      ruleset_version: record.ruleset_version.trim(),
+      ...(typeof record.ruleset_id === "string" && record.ruleset_id.trim() !== ""
+        ? { ruleset_id: record.ruleset_id.trim() }
         : {}),
+      pipeline: normalizePipelineTarget(record.pipeline),
     };
   }
   throw new EvalError(
     400,
     "invalid_request",
-    "comparison_target.type must be ruleset or pipeline",
+    "comparison_target.type must be ruleset, pipeline or combined",
   );
 }
 

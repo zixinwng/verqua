@@ -1,4 +1,4 @@
-import type { EnabledModule } from "./api/client";
+import type { EnabledModule, ProjectRole, ProjectRoleAssignment } from "./api/client";
 import type { NavSection } from "./ui-kit";
 
 export type ModuleArea = EnabledModule | "overview" | "admin";
@@ -18,6 +18,7 @@ export interface SidebarItemDefinition {
   icon?: string;
   aliases?: string[];
   badgeKey?: string;
+  requiresArbitration?: boolean;
 }
 
 export interface SidebarGroupDefinition {
@@ -50,6 +51,33 @@ export const TOP_NAV: readonly TopNavDefinition[] = [
 
 export function canAccessAdmin(role: string | null | undefined): boolean {
   return role === "owner" || role === "admin";
+}
+
+export function effectiveProjectRole(
+  role: string | null | undefined,
+  projectRoles: readonly ProjectRoleAssignment[] | null | undefined,
+  projectId?: string | null,
+): ProjectRole | null {
+  if (role === "owner" || role === "admin") return "project_admin";
+  const matched = projectId
+    ? projectRoles?.find((entry) => entry.project_id === projectId)
+    : undefined;
+  if (matched) return matched.role;
+  if (!projectId && projectRoles?.some((entry) => entry.role === "project_admin")) {
+    return "project_admin";
+  }
+  if (role === "editor") return "editor";
+  if (role === "annotator") return "annotator";
+  if (role === "viewer") return "viewer";
+  return null;
+}
+
+export function canAccessArbitration(
+  role: string | null | undefined,
+  projectRoles: readonly ProjectRoleAssignment[] | null | undefined,
+  projectId?: string | null,
+): boolean {
+  return effectiveProjectRole(role, projectRoles, projectId) === "project_admin";
 }
 
 export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
@@ -90,12 +118,20 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
             icon: "List",
           },
           {
-            id: "eval-workbench",
+            id: "eval-tasks",
             to: "/eval/tasks",
-            labelKey: "nav.sidebar.eval.workbench",
+            labelKey: "nav.sidebar.eval.tasks",
             icon: "EditPen",
-            aliases: ["/eval/arbitration", "/eval/exam"],
-            badgeKey: "evalWorkbench",
+            aliases: ["/eval/exam"],
+            badgeKey: "evalTasks",
+          },
+          {
+            id: "eval-arbitration",
+            to: "/eval/arbitration",
+            labelKey: "nav.sidebar.eval.arbitration",
+            icon: "Stamp",
+            badgeKey: "evalArbitration",
+            requiresArbitration: true,
           },
         ],
       },
@@ -149,16 +185,17 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         icon: "DataAnalysis",
       },
       {
-        id: "cases-items",
-        to: "/cases/items",
-        labelKey: "nav.sidebar.cases.items",
-        icon: "Collection",
-      },
-      {
         id: "cases-clusters",
         to: "/cases/clusters",
-        labelKey: "nav.sidebar.cases.clusters",
+        labelKey: "ux.cases.nav.clusters",
         icon: "Aim",
+      },
+      {
+        id: "cases-items",
+        to: "/cases/items",
+        labelKey: "ux.cases.nav.items",
+        icon: "Collection",
+        aliases: ["/cases/badcases"],
       },
     ],
   },
@@ -319,20 +356,24 @@ export function buildSidebarSections(
   area: ModuleArea,
   translate: (key: string) => string,
   badges: Record<string, number | string | null | undefined> = {},
+  options: { canArbitrate?: boolean } = {},
 ): NavSection[] {
   const def = SIDEBAR_NAV[area];
+  const canArbitrate = options.canArbitrate ?? true;
   const mapItems = (items: SidebarItemDefinition[]) =>
-    items.map((item) => ({
-      id: item.id,
-      to: item.to,
-      label: translate(item.labelKey),
-      icon: item.icon,
-      exact: item.to === "/overview",
-      ...(item.aliases ? { aliases: item.aliases } : {}),
-      ...(item.badgeKey && badges[item.badgeKey] !== undefined
-        ? { badge: badges[item.badgeKey] }
-        : {}),
-    }));
+    items
+      .filter((item) => !item.requiresArbitration || canArbitrate)
+      .map((item) => ({
+        id: item.id,
+        to: item.to,
+        label: translate(item.labelKey),
+        icon: item.icon,
+        exact: item.to === "/overview",
+        ...(item.aliases ? { aliases: item.aliases } : {}),
+        ...(item.badgeKey && badges[item.badgeKey] !== undefined
+          ? { badge: badges[item.badgeKey] }
+          : {}),
+      }));
   if (def.groups && def.groups.length > 0) {
     return def.groups.map((group) => ({
       id: group.id,

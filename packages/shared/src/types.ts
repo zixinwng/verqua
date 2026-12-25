@@ -96,7 +96,11 @@ export type MutableMatchFields = {
   item_ids?: string[];
   categories?: string[];
   brands?: string[];
+  shops?: string[];
   attr_match?: Record<string, string | number | Array<string | number>>;
+  /** Hierarchical category scope: parent (L1) plus selected subcategories. */
+  parent_category?: string;
+  sub_categories?: string[];
 };
 
 export interface BoostPayload extends MutableMatchFields {
