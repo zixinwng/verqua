@@ -5,6 +5,7 @@ export * from "./db/schema.shared.js";
 export * from "./keys.js";
 export * from "./ingest.js";
 export * from "./metrics.js";
+export * from "./ai-answer-metrics.js";
 export * from "./overview.js";
 export * from "./providers.js";
 export * from "./sources.js";

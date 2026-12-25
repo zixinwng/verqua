@@ -21,7 +21,7 @@ function validEvent(overrides: Partial<TelemetryEventV1> = {}): TelemetryEventV1
 }
 
 describe("telemetry contracts", () => {
-  it("exposes the six telemetry event names", () => {
+  it("exposes the telemetry event names including AI Answer events", () => {
     expect(TELEMETRY_EVENT_NAMES).toEqual([
       "search",
       "impression",
@@ -29,8 +29,15 @@ describe("telemetry contracts", () => {
       "conversion",
       "zero_result",
       "feedback",
+      "ai_answer_impression",
+      "ai_answer_expand",
+      "ai_answer_copy",
+      "ai_answer_citation_click",
+      "ai_answer_feedback",
+      "ai_answer_followup",
     ]);
     expect(isTelemetryEventName("click")).toBe(true);
+    expect(isTelemetryEventName("ai_answer_impression")).toBe(true);
     expect(isTelemetryEventName("purchase")).toBe(false);
   });
 

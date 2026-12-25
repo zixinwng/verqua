@@ -46,6 +46,7 @@ import {
   toDeliveredSuggestConfig,
 } from "./suggest/service.js";
 import { registerAiAnswerRoutes } from "./ai-answer/routes.js";
+import { registerAiAnswerEvalRoutes } from "./ai-answer/eval-routes.js";
 import {
   buildDeliveredAiAnswerConfig,
   computeAiAnswerDeliveryEtag,
@@ -924,6 +925,16 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
   });
 
   registerAiAnswerRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    encryptionKey: deps.encryptionKey,
+    adapterResolver,
+    ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+  });
+
+  registerAiAnswerEvalRoutes(app, {
     db: deps.db,
     sessionSecret: deps.sessionSecret,
     encryptionKey: deps.encryptionKey,

@@ -253,7 +253,233 @@ export interface ExperimentReport {
   analysis_params: unknown;
   query_set_id: string | null;
   linked_cluster_ids: string[];
+  ai_answer_report?: ExperimentAiAnswerReport;
   computed_at: string;
+}
+
+export interface ExperimentAiAnswerVariantReport {
+  variant_key: string;
+  is_control: boolean;
+  searches: number;
+  ai_impressions: number;
+  trigger_rate: number | null;
+  citation_clicks: number;
+  thumbs_up: number;
+  thumbs_down: number;
+  explicit_positive_rate: number | null;
+  session_resolution_rate: number | null;
+  query_reformulation_rate: number | null;
+  serp_ctr: number | null;
+  overall_cvr: number | null;
+  gmv: number;
+  avg_ttft_ms: number | null;
+  avg_cost_usd: number | null;
+}
+
+export interface ExperimentAiAnswerReport {
+  variants: ExperimentAiAnswerVariantReport[];
+  anti_siphoning: {
+    control_variant_key: string | null;
+    treatment_variant_key: string | null;
+    serp_ctr_delta: number | null;
+    overall_cvr_delta: number | null;
+    gmv_delta: number | null;
+    session_resolution_delta: number | null;
+    verdict:
+      | "net_positive_zero_click"
+      | "neutral"
+      | "siphoning_warning"
+      | "insufficient_data";
+  };
+}
+
+async function computeExperimentAiAnswerReport(
+  db: PlatformDatabase,
+  experimentId: string,
+  controlKey: string | null,
+): Promise<ExperimentAiAnswerReport | undefined> {
+  let rows: Array<{
+    event_name: string;
+    occurred_at: string;
+    unit_id: string;
+    session_id: string | null;
+    query: string | null;
+    query_hash: string | null;
+    dwell_ms: number | null;
+    latency_ms: number | null;
+    value: number | null;
+    variant_key: string | null;
+    props_json: string | null;
+  }> = [];
+  try {
+    rows = await db.all(
+      `SELECT event_name, occurred_at, unit_id, session_id, query, query_hash,
+              dwell_ms, latency_ms, value, variant_key, props_json
+       FROM tel_events
+       WHERE experiment_id = ?
+         AND event_name IN (
+           'search', 'click', 'conversion',
+           'ai_answer_impression', 'ai_answer_citation_click', 'ai_answer_feedback', 'ai_answer_copy'
+         )
+       ORDER BY occurred_at ASC`,
+      [experimentId],
+    );
+  } catch {
+    return undefined;
+  }
+
+  const hasAiEvent = rows.some((r) => r.event_name.startsWith("ai_answer_"));
+  if (!hasAiEvent) return undefined;
+
+  const parseP = (raw: string | null): Record<string, unknown> => {
+    if (!raw) return {};
+    try {
+      const p = JSON.parse(raw) as unknown;
+      return p && typeof p === "object" && !Array.isArray(p)
+        ? (p as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  };
+  const rate = (n: number, d: number) =>
+    d > 0 ? Math.round((n / d) * 10000) / 10000 : null;
+
+  const byVar = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const k = r.variant_key ?? "unknown";
+    const list = byVar.get(k);
+    if (list) list.push(r);
+    else byVar.set(k, [r]);
+  }
+
+  const variantReports: ExperimentAiAnswerVariantReport[] = [];
+  for (const [variantKey, list] of byVar.entries()) {
+    let searches = 0;
+    let clicks = 0;
+    let convs = 0;
+    let gmv = 0;
+    let imps = 0;
+    let citClicks = 0;
+    let up = 0;
+    let down = 0;
+    const ttfts: number[] = [];
+    const costs: number[] = [];
+
+    const sessions = new Map<string, { pos: boolean; neg: boolean; ref: boolean; impMs: number | null; impQ: string }>();
+    for (const ev of list) {
+      const p = parseP(ev.props_json);
+      const sKey = ev.session_id ? `s:${ev.session_id}` : `u:${ev.unit_id}:${ev.occurred_at.slice(0, 10)}`;
+      const st = sessions.get(sKey) ?? { pos: false, neg: false, ref: false, impMs: null, impQ: "" };
+      if (ev.event_name === "search") {
+        searches += 1;
+        if (st.impMs !== null) {
+          const delta = Date.parse(ev.occurred_at) - st.impMs;
+          const q = ev.query_hash ?? ev.query ?? "";
+          if (delta > 0 && delta <= 30_000 && q && q !== st.impQ) {
+            st.ref = true;
+            st.neg = true;
+          }
+        }
+      } else if (ev.event_name === "click") {
+        clicks += 1;
+      } else if (ev.event_name === "conversion") {
+        convs += 1;
+        if (typeof ev.value === "number" && Number.isFinite(ev.value)) gmv += ev.value;
+        st.pos = true;
+      } else if (ev.event_name === "ai_answer_impression" && p.abstained !== true) {
+        imps += 1;
+        if (st.impMs === null) {
+          st.impMs = Date.parse(ev.occurred_at);
+          st.impQ = ev.query_hash ?? ev.query ?? "";
+        }
+        if ((ev.dwell_ms ?? 0) >= 5000) st.pos = true;
+        if (typeof p.ttft_ms === "number") ttfts.push(p.ttft_ms);
+        else if (typeof ev.latency_ms === "number") ttfts.push(ev.latency_ms);
+        if (typeof p.cost_usd === "number") costs.push(p.cost_usd);
+      } else if (ev.event_name === "ai_answer_citation_click" || ev.event_name === "ai_answer_copy") {
+        if (ev.event_name === "ai_answer_citation_click") citClicks += 1;
+        st.pos = true;
+      } else if (ev.event_name === "ai_answer_feedback") {
+        const rating = p.rating ?? ev.value;
+        if (rating === "up" || rating === "positive" || rating === 1) {
+          up += 1;
+          st.pos = true;
+        } else if (rating === "down" || rating === "negative" || rating === -1 || rating === 0) {
+          down += 1;
+          st.neg = true;
+        }
+      }
+      sessions.set(sKey, st);
+    }
+
+    const aiSessions = Array.from(sessions.values()).filter((s) => s.impMs !== null);
+    const solved = aiSessions.filter((s) => s.pos && !s.neg).length;
+    const refCount = aiSessions.filter((s) => s.ref).length;
+
+    variantReports.push({
+      variant_key: variantKey,
+      is_control: variantKey === controlKey,
+      searches,
+      ai_impressions: imps,
+      trigger_rate: rate(imps, searches),
+      citation_clicks: citClicks,
+      thumbs_up: up,
+      thumbs_down: down,
+      explicit_positive_rate: rate(up, up + down),
+      session_resolution_rate: rate(solved, aiSessions.length),
+      query_reformulation_rate: rate(refCount, aiSessions.length),
+      serp_ctr: rate(clicks, searches),
+      overall_cvr: rate(convs, searches),
+      gmv: Math.round(gmv * 100) / 100,
+      avg_ttft_ms: ttfts.length ? Math.round((ttfts.reduce((a, b) => a + b, 0) / ttfts.length) * 10) / 10 : null,
+      avg_cost_usd: costs.length ? Math.round((costs.reduce((a, b) => a + b, 0) / costs.length) * 1_000_000) / 1_000_000 : null,
+    });
+  }
+
+  const control = variantReports.find((v) => v.is_control) ?? null;
+  const treatment = variantReports.find((v) => !v.is_control && v.ai_impressions > 0) ?? variantReports.find((v) => !v.is_control) ?? null;
+
+  const diff = (a: number | null | undefined, b: number | null | undefined) =>
+    typeof a === "number" && typeof b === "number"
+      ? Math.round((a - b) * 10000) / 10000
+      : null;
+
+  const serpCtrDelta = diff(treatment?.serp_ctr, control?.serp_ctr);
+  const cvrDelta = diff(treatment?.overall_cvr, control?.overall_cvr);
+  const gmvDelta = diff(treatment?.gmv, control?.gmv);
+  const resDelta = diff(treatment?.session_resolution_rate, control?.session_resolution_rate);
+
+  let verdict: ExperimentAiAnswerReport["anti_siphoning"]["verdict"] = "insufficient_data";
+  if (control && treatment && treatment.searches >= 1) {
+    const hasResolutionOrBizLift =
+      (cvrDelta ?? 0) > 0 ||
+      (gmvDelta ?? 0) > 0 ||
+      (resDelta !== null ? resDelta > 0 : (treatment.session_resolution_rate ?? 0) >= 0.5);
+    if (
+      (cvrDelta ?? 0) < -0.005 ||
+      ((serpCtrDelta ?? 0) < -0.05 && !hasResolutionOrBizLift)
+    ) {
+      verdict = "siphoning_warning";
+    } else if ((cvrDelta ?? 0) >= 0 && hasResolutionOrBizLift) {
+      verdict = "net_positive_zero_click";
+    } else {
+      verdict = "neutral";
+    }
+  }
+
+  return {
+    variants: variantReports,
+    anti_siphoning: {
+      control_variant_key: control?.variant_key ?? null,
+      treatment_variant_key: treatment?.variant_key ?? null,
+      serp_ctr_delta: serpCtrDelta,
+      overall_cvr_delta: cvrDelta,
+      gmv_delta: gmvDelta,
+      session_resolution_delta: resDelta,
+      verdict,
+    },
+  };
 }
 
 /* ------------------------- statistics helpers ------------------------- */
@@ -1195,6 +1421,12 @@ export async function computeExperimentReport(
     }
   }
 
+  const aiAnswerReport = await computeExperimentAiAnswerReport(
+    db,
+    experiment.id,
+    ctr.control_variant_key ?? conversionRate.control_variant_key ?? null,
+  );
+
   return {
     experiment_id: experiment.id,
     name: experiment.name,
@@ -1217,6 +1449,7 @@ export async function computeExperimentReport(
     analysis_params: analysisParams,
     query_set_id: experiment.query_set_id,
     linked_cluster_ids: parseJsonArray(experiment.linked_cluster_ids_json),
+    ...(aiAnswerReport ? { ai_answer_report: aiAnswerReport } : {}),
     computed_at: now.toISOString(),
   };
 }

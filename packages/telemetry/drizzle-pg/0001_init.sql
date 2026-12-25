@@ -48,6 +48,8 @@ CREATE INDEX IF NOT EXISTS "tel_events_tenant_project_query_idx" ON "tel_events"
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "tel_events_tenant_occurred_idx" ON "tel_events" ("tenant_id", "occurred_at");
 --> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_events_tenant_project_session_idx" ON "tel_events" ("tenant_id", "project_id", "session_id", "occurred_at");
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "tel_query_metrics_hourly" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,

@@ -23,6 +23,11 @@ import {
   revokeIngestKey,
 } from "./keys.js";
 import { queryQueryMetrics } from "./metrics.js";
+import {
+  getAiAnswerResolutionMetrics,
+  type AiAnswerResolutionInput,
+  type AiAnswerResolutionMetrics,
+} from "./ai-answer-metrics.js";
 import { getProjectMetricsSummary } from "./overview.js";
 import {
   isRecord,
@@ -128,6 +133,12 @@ export class TelemetryService {
 
   getQueryMetrics(input: QueryMetricsInput): Promise<QueryMetricsResult> {
     return queryQueryMetrics(this.runtime, input);
+  }
+
+  getAiAnswerResolutionMetrics(
+    input: AiAnswerResolutionInput,
+  ): Promise<AiAnswerResolutionMetrics> {
+    return getAiAnswerResolutionMetrics(this.runtime, input);
   }
 
   getProjectMetricsSummary(

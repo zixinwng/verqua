@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS "eval_rounds" (
   "mode" text NOT NULL DEFAULT 'human',
   "source_mode" text NOT NULL DEFAULT 'manual',
   "connector_id" text,
+  "eval_target" text NOT NULL DEFAULT 'search',
   "config" text NOT NULL DEFAULT '{}',
   "created_at" text NOT NULL,
   "completed_at" text
@@ -33,6 +34,8 @@ CREATE TABLE IF NOT EXISTS "eval_rounds" (
 CREATE INDEX IF NOT EXISTS "eval_rounds_project_id_idx" ON "eval_rounds" ("project_id");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "eval_rounds_tenant_id_idx" ON "eval_rounds" ("tenant_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_rounds_project_target_idx" ON "eval_rounds" ("project_id", "eval_target");
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "eval_queries" (
   "id" text PRIMARY KEY NOT NULL,
@@ -254,3 +257,51 @@ CREATE TABLE IF NOT EXISTS "eval_resample_tasks" (
 CREATE INDEX IF NOT EXISTS "eval_resample_tasks_round_status_idx" ON "eval_resample_tasks" ("round_id", "status");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "eval_resample_tasks_tenant_id_idx" ON "eval_resample_tasks" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "eval_ai_answer_items" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "round_id" text NOT NULL REFERENCES "eval_rounds"("id"),
+  "query_id" text NOT NULL REFERENCES "eval_queries"("id"),
+  "query_text" text NOT NULL,
+  "profile_id" text,
+  "prompt_version" text,
+  "triggered" integer NOT NULL DEFAULT 0,
+  "trigger_expected" integer,
+  "trigger_reason" text,
+  "abstained" integer NOT NULL DEFAULT 0,
+  "answer_text" text NOT NULL DEFAULT '',
+  "citations_json" text NOT NULL DEFAULT '[]',
+  "context_sources_json" text NOT NULL DEFAULT '[]',
+  "ttft_ms" real NOT NULL DEFAULT 0,
+  "total_ms" real NOT NULL DEFAULT 0,
+  "token_count" integer NOT NULL DEFAULT 0,
+  "estimated_cost_usd" real NOT NULL DEFAULT 0,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_ai_answer_items_round_id_idx" ON "eval_ai_answer_items" ("round_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_ai_answer_items_tenant_id_idx" ON "eval_ai_answer_items" ("tenant_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "eval_ai_answer_scores" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "round_id" text NOT NULL REFERENCES "eval_rounds"("id"),
+  "answer_item_id" text NOT NULL REFERENCES "eval_ai_answer_items"("id"),
+  "source" text NOT NULL DEFAULT 'llm',
+  "faithfulness" real NOT NULL,
+  "citation_accuracy" real NOT NULL,
+  "relevance_completeness" real NOT NULL,
+  "trigger_appropriateness" real NOT NULL,
+  "safety_tone" real NOT NULL,
+  "severe_hallucination" integer NOT NULL DEFAULT 0,
+  "overall_score" real NOT NULL,
+  "rationale" text,
+  "annotator_id" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_ai_answer_scores_round_id_idx" ON "eval_ai_answer_scores" ("round_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "eval_ai_answer_scores_item_id_idx" ON "eval_ai_answer_scores" ("answer_item_id");

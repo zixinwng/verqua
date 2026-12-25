@@ -467,11 +467,18 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     const tenant = c.get("tenant");
     const project = await getProject(deps.db, tenant.id, c.req.param("id"));
     if (!project) return c.json({ error: "project_not_found" }, 404);
-    const rows = await deps.db.all<EvalRoundRow>(
-      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
-       FROM eval_rounds WHERE project_id = ? AND tenant_id = ? ORDER BY created_at DESC, id DESC`,
-      [project.id, tenant.id],
-    );
+    const evalTarget = c.req.query("eval_target")?.trim();
+    const rows = evalTarget && evalTarget !== "all"
+      ? await deps.db.all<EvalRoundRow>(
+          `SELECT id, tenant_id, project_id, name, status, mode, source_mode, eval_target, connector_id, config, created_at, completed_at
+           FROM eval_rounds WHERE project_id = ? AND tenant_id = ? AND eval_target = ? ORDER BY created_at DESC, id DESC`,
+          [project.id, tenant.id, evalTarget],
+        )
+      : await deps.db.all<EvalRoundRow>(
+          `SELECT id, tenant_id, project_id, name, status, mode, source_mode, eval_target, connector_id, config, created_at, completed_at
+           FROM eval_rounds WHERE project_id = ? AND tenant_id = ? ORDER BY created_at DESC, id DESC`,
+          [project.id, tenant.id],
+        );
     return c.json({ items: await enrichRoundRows(deps.db, filterVisibleRounds(rows)) });
   });
 

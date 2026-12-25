@@ -212,6 +212,50 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps): Hono<PlatformE
     }),
   );
 
+  app.get(
+    "/metrics/ai-answer",
+    auth,
+    route(async (c) => {
+      const tenant = c.get("tenant");
+      const actor = c.get("auth");
+      const projectKey = c.req.query("project_id");
+      if (!projectKey) {
+        return c.json({ error: "invalid_request", field: "project_id" }, 400);
+      }
+      const project = await resolveTenantProject(db, tenant.id, projectKey);
+      if (!project) return c.json({ error: "project_not_found" }, 404);
+      if (actor.type === "user") {
+        const userId = actor.userId ?? actor.id;
+        const role = await resolveProjectRole(
+          db,
+          tenant.id,
+          project.id,
+          userId,
+          actor.role ?? null,
+        );
+        if (!role) return c.json({ error: "forbidden", reason: "insufficient_project_role" }, 403);
+      }
+      const daysRaw = c.req.query("days");
+      let days = 7;
+      if (daysRaw !== undefined) {
+        const parsed = Number(daysRaw);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 90) {
+          return c.json({ error: "invalid_request", field: "days" }, 400);
+        }
+        days = parsed;
+      }
+      const result = await service.getAiAnswerResolutionMetrics({
+        tenantId: tenant.id,
+        projectId: project.id,
+        days,
+        ...(c.req.query("from") ? { from: c.req.query("from")! } : {}),
+        ...(c.req.query("to") ? { to: c.req.query("to")! } : {}),
+        ...(c.req.query("experiment_id") ? { experimentId: c.req.query("experiment_id")! } : {}),
+      });
+      return c.json(result);
+    }),
+  );
+
   app.post(
     "/ingest-keys",
     auth,
