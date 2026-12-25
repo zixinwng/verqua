@@ -114,10 +114,11 @@ describe("AdminProjectsPage approval policy controls", () => {
     const dialog = wrapper.find('[data-test="admin-project-dialog"]');
     expect(dialog.exists()).toBe(true);
     const sections = dialog.findAll(".sl-form-section");
-    expect(sections).toHaveLength(3);
+    expect(sections).toHaveLength(4);
     expect(sections[0].text()).toContain("基础信息");
     expect(sections[1].text()).toContain("连接器绑定");
     expect(sections[2].text()).toContain("发布审批策略");
+    expect(sections[3].text()).toContain("AI 能力");
     expect(dialog.find(".sl-card").exists()).toBe(false);
     expect(dialog.findAll(".sl-form-grid--two").length).toBeGreaterThanOrEqual(2);
     expect(dialog.findAll('[data-test="admin-project-slug"]')).toHaveLength(1);

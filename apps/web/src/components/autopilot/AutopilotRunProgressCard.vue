@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ElButton } from "element-plus";
+import { ElButton, ElTooltip } from "element-plus";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AutopilotRun } from "../../api/client";
+import { useProjectStore } from "../../stores/project";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime } from "../../utils/format";
 import {
@@ -32,6 +33,13 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
+const autopilotAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("autopilot"));
+const autopilotDisabledTip = computed(() =>
+  !projectStore.activeProjectAiCapabilities.enabled
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", { capability: t("admin.projects.form.aiAutopilot") }),
+);
 
 const title = computed(() => autopilotRunTitle(props.run, props.clusterTitle));
 const clusterId = computed(() => autopilotRunClusterId(props.run));
@@ -123,7 +131,10 @@ const errorMessage = computed(() => {
 });
 
 const resumeDisabled = computed(
-  () => props.run.status === "completed" || props.run.status === "cancelled",
+  () =>
+    props.run.status === "completed" ||
+    props.run.status === "cancelled" ||
+    !autopilotAiEnabled.value,
 );
 
 const cancelDisabled = computed(
@@ -230,15 +241,23 @@ const cancelDisabled = computed(
         >
           {{ t("overview.autopilot.viewDetail") }}
         </ElButton>
-        <ElButton
-          size="small"
-          :loading="busy"
-          :disabled="resumeDisabled"
-          :data-test="`autopilot-resume-${run.run_id}`"
-          @click="emit('resume', run)"
+        <ElTooltip
+          :content="autopilotDisabledTip"
+          :disabled="autopilotAiEnabled"
+          placement="top"
         >
-          {{ busy ? t("overview.autopilot.resuming") : t("overview.autopilot.resumeAction") }}
-        </ElButton>
+          <span>
+            <ElButton
+              size="small"
+              :loading="busy"
+              :disabled="resumeDisabled"
+              :data-test="`autopilot-resume-${run.run_id}`"
+              @click="emit('resume', run)"
+            >
+              {{ busy ? t("overview.autopilot.resuming") : t("overview.autopilot.resumeAction") }}
+            </ElButton>
+          </span>
+        </ElTooltip>
         <ElButton
           size="small"
           type="danger"

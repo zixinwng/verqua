@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { MiddlewareHandler } from "hono";
 import {
+  checkProjectAiCapability,
   requireAuth,
   requireModule,
   requireScope,
@@ -219,6 +220,13 @@ function optionalStringArrayField(
   return picked.value as string[];
 }
 
+function extractProjectKey(body: Record<string, unknown>): string | undefined {
+  const raw = body.project_id ?? body.projectId;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function splitFilter(value: string | undefined): string[] {
   if (!value) return [];
   return value
@@ -236,6 +244,31 @@ export function createExperimentRoutes(
     requireAuth({ db: deps.db, sessionSecret: deps.sessionSecret, now: deps.now }),
   );
   app.use("*", requireModule("experiments"));
+
+  async function guardExperimentAi(
+    c: Context<PlatformEnv>,
+    tenantId: string,
+    projectId: string,
+  ): Promise<Response | null> {
+    const check = await checkProjectAiCapability(
+      deps.db,
+      tenantId,
+      projectId,
+      "experiment_assist",
+    );
+    if (!check.allowed) {
+      return c.json(
+        {
+          error: "ai_capability_disabled",
+          project_id: projectId,
+          capability: "experiment_assist",
+          master_disabled: check.master_disabled,
+        },
+        403,
+      );
+    }
+    return null;
+  }
 
   app.get("/layers", async (c) => {
     const tenant = c.get("tenant");
@@ -303,12 +336,25 @@ export function createExperimentRoutes(
     const tenant = c.get("tenant");
     const layerId = c.req.query("layer_id");
     const projectId = c.req.query("project_id");
-    const items = await listExperiments(
+    const statusParam = c.req.query("status")?.trim();
+    const rawItems = await listExperiments(
       deps.db,
       tenant.id,
       layerId !== undefined && layerId !== "" ? layerId : undefined,
       projectId !== undefined && projectId !== "" ? projectId : undefined,
     );
+    const allowedStatuses = statusParam
+      ? new Set(
+          statusParam
+            .split(",")
+            .map((entry) => entry.trim())
+            .filter(Boolean),
+        )
+      : null;
+    const items =
+      allowedStatuses && allowedStatuses.size > 0
+        ? rawItems.filter((item) => allowedStatuses.has(String(item.status)))
+        : rawItems;
     return c.json({ items, experiments: items });
   });
 
@@ -901,9 +947,19 @@ export function createExperimentRoutes(
   });
 
   app.post("/ai/plan", async (c) => {
+    const tenant = c.get("tenant");
     const body = await readJson(c);
     if (!body || typeof body.goal !== "string" || body.goal.trim() === "") {
       return c.json({ error: "invalid_request", detail: "goal is required" }, 400);
+    }
+    const projectKey = extractProjectKey(body);
+    const project = await resolveTenantProject(deps.db, tenant.id, projectKey);
+    if (projectKey && !project) {
+      return c.json({ error: "project_not_found" }, 404);
+    }
+    if (project) {
+      const denied = await guardExperimentAi(c, tenant.id, project.id);
+      if (denied) return denied;
     }
     const result = await planExperiment(
       {
@@ -923,12 +979,40 @@ export function createExperimentRoutes(
   });
 
   app.post("/ai/interpret", async (c) => {
+    const tenant = c.get("tenant");
     const body = await readJson(c);
     if (!body || !isRecord(body.deterministic)) {
       return c.json(
         { error: "invalid_request", detail: "deterministic conclusion is required" },
         400,
       );
+    }
+    const projectKey = extractProjectKey(body);
+    const experimentIdRaw = body.experiment_id ?? body.experimentId;
+    const experimentId =
+      typeof experimentIdRaw === "string" && experimentIdRaw.trim().length > 0
+        ? experimentIdRaw.trim()
+        : undefined;
+    let projectId: string | null = null;
+    if (projectKey) {
+      const project = await resolveTenantProject(deps.db, tenant.id, projectKey);
+      if (!project) {
+        return c.json({ error: "project_not_found" }, 404);
+      }
+      projectId = project.id;
+    } else if (experimentId) {
+      const row = await deps.db.get<{ project_id: string }>(
+        "SELECT project_id FROM exp_experiments WHERE id = ? AND tenant_id = ?",
+        [experimentId, tenant.id],
+      );
+      projectId = row?.project_id ?? null;
+    } else {
+      const project = await resolveTenantProject(deps.db, tenant.id);
+      projectId = project?.id ?? null;
+    }
+    if (projectId) {
+      const denied = await guardExperimentAi(c, tenant.id, projectId);
+      if (denied) return denied;
     }
     const deterministic = body.deterministic;
     const result = await interpretConclusion(

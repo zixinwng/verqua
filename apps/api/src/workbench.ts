@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import {
-  parseEnabledModules,
+  checkProjectAiCapability,
   ProjectAdapterError,
   requireAuth,
   resolveTenantProject,
@@ -2103,7 +2103,7 @@ export function registerWorkbenchRoutes(
     );
     if (!project) return c.json({ error: "project_not_found" }, 404);
 
-    const enabled = new Set(parseEnabledModules(tenant.enabled_modules));
+    const enabled = new Set(["eval", "cases", "rules", "experiments"]);
     const hash = queryHash(query);
     const now = deps.now ? deps.now() : new Date();
 
@@ -2373,6 +2373,18 @@ export function registerWorkbenchRoutes(
       typeof body.project_id === "string" ? body.project_id : undefined,
     );
     if (!project) return c.json({ error: "project_not_found" }, 404);
+    const aiCheck = await checkProjectAiCapability(db, tenant.id, project.id, "diagnosis");
+    if (!aiCheck.allowed) {
+      return c.json(
+        {
+          error: "ai_capability_disabled",
+          project_id: project.id,
+          capability: "diagnosis",
+          master_disabled: aiCheck.master_disabled,
+        },
+        403,
+      );
+    }
     const now = deps.now ? deps.now() : new Date();
 
     let engine: WorkbenchEnginePayload;

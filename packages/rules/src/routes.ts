@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import {
+  checkProjectAiCapability,
   requireAuth,
   requireModule,
   requireScope,
@@ -126,6 +127,61 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
     await assertProjectEditor(c, row.project_id);
     return row.project_id;
+  }
+
+  async function guardAutopilotCapability(
+    c: Context<PlatformEnv>,
+    projectId: string,
+  ): Promise<Response | null> {
+    const check = await checkProjectAiCapability(
+      deps.db,
+      tenantIdOf(c),
+      projectId,
+      "autopilot",
+    );
+    if (!check.allowed) {
+      return c.json(
+        {
+          error: "ai_capability_disabled",
+          project_id: projectId,
+          capability: "autopilot",
+          master_disabled: check.master_disabled,
+        },
+        403,
+      );
+    }
+    return null;
+  }
+
+  async function resolveRulesProjectIdForAi(
+    tenantId: string,
+    body: Record<string, unknown>,
+    opts: { includeSuggestion?: boolean } = {},
+  ): Promise<string | null> {
+    if (typeof body.project_id === "string" && body.project_id.trim()) {
+      const project = await resolveTenantProject(deps.db, tenantId, body.project_id);
+      return project?.id ?? null;
+    }
+    if (typeof body.ruleset_id === "string" && body.ruleset_id.trim()) {
+      const rs = await deps.db.get<{ project_id: string }>(
+        "SELECT project_id FROM rule_sets WHERE id = ? AND tenant_id = ?",
+        [body.ruleset_id, tenantId],
+      );
+      return rs?.project_id ?? null;
+    }
+    if (
+      opts.includeSuggestion &&
+      typeof body.suggestion_id === "string" &&
+      body.suggestion_id.trim()
+    ) {
+      const sug = await deps.db.get<{ project_id: string }>(
+        "SELECT project_id FROM rule_autopilot_runs WHERE id = ? AND tenant_id = ? AND kind = 'suggestion'",
+        [body.suggestion_id, tenantId],
+      );
+      return sug?.project_id ?? null;
+    }
+    const project = await resolveTenantProject(deps.db, tenantId, undefined);
+    return project?.id ?? null;
   }
 
   app.use(
@@ -351,7 +407,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
 
   app.get("/rulesets", async (c) => {
     const kindParam = c.req.query("kind");
-    const lifecycleParam = c.req.query("lifecycle_status");
+    const lifecycleParam = c.req.query("lifecycle_status") ?? c.req.query("status");
     const items = await service.listRulesets(tenantIdOf(c), {
       ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
       ...(kindParam === "main" || kindParam === "overlay" ? { kind: kindParam } : {}),
@@ -783,6 +839,11 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
 
   app.post("/ai/suggestions", async (c) => {
     const body = await readJson(c);
+    const resolvedProjectId = await resolveRulesProjectIdForAi(tenantIdOf(c), body);
+    if (resolvedProjectId) {
+      const blocked = await guardAutopilotCapability(c, resolvedProjectId);
+      if (blocked) return blocked;
+    }
     const suggestion = await service.generateSuggestion(tenantIdOf(c), {
       ...(typeof body.project_id === "string" ? { project_id: body.project_id } : {}),
       ...(typeof body.source_cluster_id === "string"
@@ -882,6 +943,8 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       c,
       typeof body.project_id === "string" ? body.project_id : undefined,
     );
+    const blocked = await guardAutopilotCapability(c, project.id);
+    if (blocked) return blocked;
     const clusterIds = Array.isArray(body.cluster_ids)
       ? body.cluster_ids.filter((value): value is string => typeof value === "string")
       : undefined;
@@ -898,7 +961,15 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     const body = await readJson(c);
     const projectId =
       typeof body.project_id === "string" ? body.project_id : undefined;
-    if (projectId) await assertProjectEditor(c, projectId);
+    const resolvedProjectId = projectId
+      ? (await assertProjectEditor(c, projectId)).id
+      : await resolveRulesProjectIdForAi(tenantIdOf(c), body, {
+          includeSuggestion: true,
+        });
+    if (resolvedProjectId) {
+      const blocked = await guardAutopilotCapability(c, resolvedProjectId);
+      if (blocked) return blocked;
+    }
     const run = await service.startAutopilot(tenantIdOf(c), {
       ...(projectId ? { project_id: projectId } : {}),
       ...(typeof body.ruleset_id === "string" ? { ruleset_id: body.ruleset_id } : {}),
@@ -948,6 +1019,14 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   });
 
   app.post("/autopilot/runs/:id/resume", async (c) => {
+    const runRow = await deps.db.get<{ project_id: string }>(
+      "SELECT project_id FROM rule_autopilot_runs WHERE id = ? AND tenant_id = ? AND kind = 'run'",
+      [c.req.param("id"), tenantIdOf(c)],
+    );
+    if (runRow) {
+      const blocked = await guardAutopilotCapability(c, runRow.project_id);
+      if (blocked) return blocked;
+    }
     const body = await c.req.json().catch(() => ({}));
     const forceGate =
       body && typeof body === "object" && (body as { force_gate?: unknown }).force_gate === true;
@@ -985,7 +1064,9 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   });
 
   app.post("/autopilot/runs/:id/tune", async (c) => {
-    await assertRunEditor(c);
+    const runProjectId = await assertRunEditor(c);
+    const blocked = await guardAutopilotCapability(c, runProjectId);
+    if (blocked) return blocked;
     const body = await readJson(c);
     const rules = Array.isArray(body.rules)
       ? body.rules

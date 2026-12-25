@@ -567,6 +567,7 @@ describe("Wave 6E experiments closed-loop flow", () => {
 
     expect(planBody).toEqual({
       goal: "验证同义词规则对搜索点击率的提升",
+      project_id: "proj_demo_main",
       ruleset_version: "rp-main-v1",
       primary_metric_id: "ctr",
     });

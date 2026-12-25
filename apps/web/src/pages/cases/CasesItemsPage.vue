@@ -7,6 +7,7 @@ import {
   ElPagination,
   ElTable,
   ElTableColumn,
+  ElTooltip,
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -22,6 +23,7 @@ import {
   type UxCaseItem,
   type UxCaseListPage,
 } from "../../api/ux/cases";
+import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
 import LlmFallbackBanner from "../../components/LlmFallbackBanner.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useTimeWindow } from "../../composables/useTimeWindow";
@@ -48,6 +50,13 @@ const { t } = useI18n();
 const route = useRoute();
 const projectStore = useProjectStore();
 const tenantStore = useTenantStore();
+const diagnosisAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("diagnosis"));
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
+const diagnosisDisabledTooltip = computed(() =>
+  masterAiDisabled.value
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", { capability: t("admin.projects.form.aiDiagnosis") }),
+);
 
 const STATUSES = [
   "new",
@@ -587,28 +596,43 @@ onMounted(async () => {
         <ElButton data-test="cases-scan-open" @click="openScanDialog">
           {{ t("cases.governance.scan.action") }}
         </ElButton>
-        <ElButton
-          :loading="organizing"
-          data-test="cases-organize-button"
-          @click="runOrganize"
-        >
-          {{ organizing ? t("cases.items.organizing") : t("cases.items.organizeAction") }}
-        </ElButton>
+        <ElTooltip :disabled="diagnosisAiEnabled" :content="diagnosisDisabledTooltip">
+          <span>
+            <ElButton
+              :loading="organizing"
+              :disabled="!diagnosisAiEnabled"
+              data-test="cases-organize-button"
+              @click="runOrganize"
+            >
+              {{ organizing ? t("cases.items.organizing") : t("cases.items.organizeAction") }}
+            </ElButton>
+          </span>
+        </ElTooltip>
         <ElButton data-test="badcase-import-button" @click="openImportDialog">
           {{ t("cases.items.importAction") }}
         </ElButton>
         <ElButton data-test="badcase-add-button" @click="openAddDialog">
           {{ t("cases.items.addAction") }}
         </ElButton>
-        <ElButton
-          type="primary"
-          data-test="badcase-smart-add-button"
-          @click="openSmartAddDialog"
-        >
-          {{ t("cases.items.smartAddAction") }}
-        </ElButton>
+        <ElTooltip :disabled="diagnosisAiEnabled" :content="diagnosisDisabledTooltip">
+          <span>
+            <ElButton
+              type="primary"
+              :disabled="!diagnosisAiEnabled"
+              data-test="badcase-smart-add-button"
+              @click="openSmartAddDialog"
+            >
+              {{ t("cases.items.smartAddAction") }}
+            </ElButton>
+          </span>
+        </ElTooltip>
       </template>
     </PageHeader>
+    <AiCapabilityNotice
+      v-if="!diagnosisAiEnabled"
+      capability="diagnosis"
+      :master-disabled="masterAiDisabled"
+    />
 
     <section class="sl-card sl-inline sl-wrap-end">
       <label class="sl-field" style="min-width: 210px">
@@ -981,18 +1005,23 @@ onMounted(async () => {
       </div>
       <template #footer>
         <ElButton @click="smartAddVisible = false">{{ t("common.cancel") }}</ElButton>
-        <ElButton
-          type="primary"
-          :loading="smartAddSubmitting"
-          data-test="smart-add-submit"
-          @click="submitSmartAdd"
-        >
-          {{
-            smartAddSubmitting
-              ? t("cases.items.smartAddSubmitting")
-              : t("cases.items.smartAddSubmit")
-          }}
-        </ElButton>
+        <ElTooltip :disabled="diagnosisAiEnabled" :content="diagnosisDisabledTooltip">
+          <span style="display: inline-flex; margin-left: 12px">
+            <ElButton
+              type="primary"
+              :loading="smartAddSubmitting"
+              :disabled="!diagnosisAiEnabled"
+              data-test="smart-add-submit"
+              @click="submitSmartAdd"
+            >
+              {{
+                smartAddSubmitting
+                  ? t("cases.items.smartAddSubmitting")
+                  : t("cases.items.smartAddSubmit")
+              }}
+            </ElButton>
+          </span>
+        </ElTooltip>
       </template>
     </ElDialog>
 

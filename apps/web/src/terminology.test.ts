@@ -89,7 +89,7 @@ describe("terminology guard (zh-CN single source)", () => {
       guardrails: "护栏告警与结题",
     });
     expect(zhCN.nav.sidebar.admin).toMatchObject({
-      modules: "模块开关",
+      organization: "组织设置",
       connectors: "连接器",
       llm: "LLM 提供方",
       tokens: "API Token",

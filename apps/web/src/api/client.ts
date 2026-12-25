@@ -168,13 +168,21 @@ export function setStoredToken(token: string | null): void {
 }
 
 export class ApiError extends Error {
+  public readonly capability?: string;
+  public readonly master_disabled?: boolean;
+  public readonly project_id?: string;
+
   constructor(
     public readonly status: number,
     public readonly code: string,
     message?: string,
+    extra?: { capability?: string; master_disabled?: boolean; project_id?: string },
   ) {
     super(message ?? `API error ${status}: ${code}`);
     this.name = "ApiError";
+    if (extra?.capability !== undefined) this.capability = extra.capability;
+    if (extra?.master_disabled !== undefined) this.master_disabled = extra.master_disabled;
+    if (extra?.project_id !== undefined) this.project_id = extra.project_id;
   }
 }
 
@@ -219,16 +227,31 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (!res.ok) {
     let code = "unknown_error";
     let message: string | undefined;
+    let extra: { capability?: string; master_disabled?: boolean; project_id?: string } | undefined;
     try {
-      const payload = (await res.json()) as { error?: string; message?: string; detail?: string };
+      const payload = (await res.json()) as {
+        error?: string;
+        message?: string;
+        detail?: string;
+        capability?: string;
+        master_disabled?: boolean;
+        project_id?: string;
+      };
       if (typeof payload.error === "string") code = payload.error;
       if (typeof payload.message === "string") message = payload.message;
       else if (typeof payload.detail === "string") message = payload.detail;
+      if (payload.capability !== undefined || payload.master_disabled !== undefined || payload.project_id !== undefined) {
+        extra = {
+          ...(typeof payload.capability === "string" ? { capability: payload.capability } : {}),
+          ...(typeof payload.master_disabled === "boolean" ? { master_disabled: payload.master_disabled } : {}),
+          ...(typeof payload.project_id === "string" ? { project_id: payload.project_id } : {}),
+        };
+      }
     } catch {
       // Non-JSON error body; keep fallback code.
     }
     if (res.status === 401) setStoredToken(null);
-    throw new ApiError(res.status, code, message);
+    throw new ApiError(res.status, code, message, extra);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -2368,6 +2391,7 @@ export const experimentsApi = {
   },
   planExperiment(body: {
     goal: string;
+    project_id?: string;
     ruleset_version?: string;
     primary_metric_id?: string;
   }) {
@@ -2377,6 +2401,8 @@ export const experimentsApi = {
     });
   },
   interpretConclusion(body: {
+    project_id?: string;
+    experiment_id?: string;
     deterministic: {
       type: string;
       variant_key?: string;

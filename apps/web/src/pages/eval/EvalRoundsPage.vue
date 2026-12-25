@@ -13,6 +13,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { evalApi, type EvalRound } from "../../api/client";
+import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
 import RoundCreateWizard from "../../components/eval/RoundCreateWizard.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
@@ -27,6 +28,8 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
+const evalAssistEnabled = computed(() => projectStore.isAiCapabilityEnabled("eval_assist"));
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
 
 const roundsState = useAsyncData(
   () =>
@@ -156,6 +159,13 @@ onMounted(loadAll);
         </ElButton>
       </template>
     </PageHeader>
+
+    <AiCapabilityNotice
+      v-if="!evalAssistEnabled"
+      capability="eval_assist"
+      :master-disabled="masterAiDisabled"
+      compact
+    />
 
     <div class="rounds-filter-bar">
       <ElRadioGroup v-model="typeFilter" size="small" data-test="rounds-type-filter">

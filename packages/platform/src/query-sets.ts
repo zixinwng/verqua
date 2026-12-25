@@ -416,8 +416,17 @@ export function mountQuerySetRoutes(
        FROM query_sets WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC`,
       params,
     );
+    const search = c.req.query("search")?.trim().toLowerCase() ?? "";
+    const filteredRows = search
+      ? rows.filter(
+          (row) =>
+            row.name.toLowerCase().includes(search) ||
+            row.slug.toLowerCase().includes(search) ||
+            (row.description ?? "").toLowerCase().includes(search),
+        )
+      : rows;
     const items = [];
-    for (const row of rows) {
+    for (const row of filteredRows) {
       const count = await db.get<{ total: number | string }>(
         "SELECT COUNT(*) AS total FROM query_set_items WHERE tenant_id = ? AND query_set_id = ?",
         [tenant.id, row.id],

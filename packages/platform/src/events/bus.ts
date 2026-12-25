@@ -98,14 +98,6 @@ export class DomainEventBus {
     if (this.options.getEnabledModules) {
       return this.options.getEnabledModules(tenantId);
     }
-    if (this.options.db) {
-      const row = await this.options.db.get<TenantRow>(
-        "SELECT id, slug, name, enabled_modules, settings, created_at, updated_at FROM tenants WHERE id = ?",
-        [tenantId],
-      );
-      if (row) return parseEnabledModules(row.enabled_modules);
-      return [];
-    }
     return ENABLED_MODULES;
   }
 

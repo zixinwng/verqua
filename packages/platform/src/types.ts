@@ -117,6 +117,28 @@ export interface ProjectApprovalPolicy {
   mode: ApprovalPolicyMode;
 }
 
+export const PROJECT_AI_CAPABILITY_KEYS = [
+  "autopilot",
+  "diagnosis",
+  "eval_assist",
+  "experiment_assist",
+] as const;
+export type ProjectAiCapabilityKey = (typeof PROJECT_AI_CAPABILITY_KEYS)[number];
+export interface ProjectAiCapabilities {
+  enabled: boolean;
+  autopilot: boolean;
+  diagnosis: boolean;
+  eval_assist: boolean;
+  experiment_assist: boolean;
+}
+export const DEFAULT_PROJECT_AI_CAPABILITIES: ProjectAiCapabilities = {
+  enabled: true,
+  autopilot: true,
+  diagnosis: true,
+  eval_assist: true,
+  experiment_assist: true,
+};
+
 export interface ProjectRow {
   id: string;
   tenant_id: string;
@@ -127,6 +149,7 @@ export interface ProjectRow {
   staging_connector_id: string | null;
   field_mapping_json: string;
   approval_policy_json: string;
+  ai_capabilities_json?: string | null;
   status: ProjectStatus;
   is_default: number | boolean;
   created_at: string;
@@ -143,6 +166,7 @@ export interface Project {
   staging_connector_id: string | null;
   field_mapping: Record<string, unknown>;
   approval_policy: ProjectApprovalPolicy;
+  ai_capabilities: ProjectAiCapabilities;
   status: ProjectStatus;
   is_default: boolean;
   created_at: string;
@@ -262,6 +286,26 @@ export interface ChangeRequestRow {
   idempotency_key: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AgentConversationRow {
+  id: string;
+  tenant_id: string;
+  project_id: string | null;
+  user_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentMessageRow {
+  id: string;
+  tenant_id: string;
+  conversation_id: string;
+  role: string;
+  parts_json: string;
+  usage_json: string | null;
+  created_at: string;
 }
 
 export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {

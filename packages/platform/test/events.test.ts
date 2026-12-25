@@ -149,7 +149,7 @@ describe("DomainEventBus", () => {
     expect(goodCalls).toBe(1);
   });
 
-  it("silently skips events targeting disabled tenant modules", async () => {
+  it("keeps core modules enabled on DB fallback while honoring explicit enabledModules override", async () => {
     await db.run("UPDATE tenants SET enabled_modules = ? WHERE id = ?", [
       JSON.stringify(["eval"]),
       TENANT_ID,
@@ -169,10 +169,23 @@ describe("DomainEventBus", () => {
     bus.subscribe("cases.cluster.handoff", () => {
       calls.push("cases");
     });
+    const deliveredFromDbFallback = await bus.publish({
+      type: "cases.cluster.handoff",
+      tenantId: TENANT_ID,
+      projectId: "prj_1",
+      payload: { cluster_id: "c1" },
+    });
+    expect(deliveredFromDbFallback.skipped).toBe(false);
+    expect(deliveredFromDbFallback.handled).toBe(1);
+    await bus.flush();
+    calls.length = 0;
+    fetchCalls.length = 0;
+
     const skipped = await bus.publish({
       type: "cases.cluster.handoff",
       tenantId: TENANT_ID,
       projectId: "prj_1",
+      enabledModules: ["eval"],
       payload: { cluster_id: "c1" },
     });
     expect(skipped).toMatchObject({
@@ -192,6 +205,7 @@ describe("DomainEventBus", () => {
       type: "eval.gate.completed",
       tenantId: TENANT_ID,
       projectId: "prj_1",
+      enabledModules: ["eval"],
       payload: { gate_id: "g1" },
     });
     expect(delivered.skipped).toBe(false);
@@ -199,13 +213,9 @@ describe("DomainEventBus", () => {
     expect(calls).toEqual(["eval"]);
   });
 
-  it("skips subscriber handlers whose module is disabled for the tenant", async () => {
-    await db.run("UPDATE tenants SET enabled_modules = ? WHERE id = ?", [
-      JSON.stringify(["eval"]),
-      TENANT_ID,
-    ]);
+  it("skips subscriber handlers whose module is disabled via getEnabledModules", async () => {
     const calls: string[] = [];
-    const bus = new DomainEventBus({ db });
+    const bus = new DomainEventBus({ db, getEnabledModules: async () => ["eval"] });
     bus.subscribe("eval.round.completed", () => calls.push("eval-subscriber"), "eval");
     bus.subscribe("eval.round.completed", () => calls.push("cases-subscriber"), "cases");
     const result = await bus.publish({

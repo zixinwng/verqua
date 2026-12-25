@@ -83,7 +83,7 @@ describe("cases autopilot triage brief consumer", () => {
     });
   });
 
-  it("skips when the cases module is disabled", async () => {
+  it("skips when getEnabledModules disables cases", async () => {
     const disabledDb = await setupCasesDb({ enabledModules: ["rules", "eval", "experiments"] });
     await disabledDb.run(
       `INSERT INTO case_clusters (
@@ -96,7 +96,10 @@ describe("cases autopilot triage brief consumer", () => {
          '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
       ["clu_disabled", TENANT_ID, PROJECT_ID],
     );
-    const disabledBus = new DomainEventBus({ db: disabledDb });
+    const disabledBus = new DomainEventBus({
+      db: disabledDb,
+      getEnabledModules: async () => ["rules", "eval", "experiments"],
+    });
     const disabledService = new CasesService({ db: disabledDb, eventBus: disabledBus });
     const result = await disabledBus.publish({
       type: AUTOPILOT_TRIAGE_BRIEF_EVENT,

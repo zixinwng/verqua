@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS "projects" (
   "staging_connector_id" text REFERENCES "connectors"("id"),
   "field_mapping_json" text NOT NULL DEFAULT '{}',
   "approval_policy_json" text NOT NULL DEFAULT '{}',
+  "ai_capabilities_json" text NOT NULL DEFAULT '{}',
   "status" text NOT NULL DEFAULT 'active',
   "is_default" integer NOT NULL DEFAULT 0,
   "created_at" text NOT NULL,
@@ -247,6 +248,30 @@ CREATE INDEX IF NOT EXISTS "change_requests_tenant_status_idx" ON "change_reques
 CREATE INDEX IF NOT EXISTS "change_requests_tenant_project_status_idx" ON "change_requests" ("tenant_id", "project_id", "status");
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "change_requests_tenant_idempotency_unique" ON "change_requests" ("tenant_id", "idempotency_key");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "agent_conversations" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text REFERENCES "projects"("id"),
+  "user_id" text NOT NULL REFERENCES "users"("id"),
+  "title" text NOT NULL,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "agent_conversations_tenant_user_updated_idx" ON "agent_conversations" ("tenant_id", "user_id", "updated_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "agent_messages" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "conversation_id" text NOT NULL REFERENCES "agent_conversations"("id") ON DELETE CASCADE,
+  "role" text NOT NULL,
+  "parts_json" text NOT NULL DEFAULT '[]',
+  "usage_json" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "agent_messages_conversation_created_idx" ON "agent_messages" ("conversation_id", "created_at");
 `;
 
 /** PostgreSQL baseline migration. Mirrors `packages/platform/drizzle-pg/0001_init.sql`. */
@@ -339,6 +364,7 @@ CREATE TABLE IF NOT EXISTS "projects" (
   "staging_connector_id" text REFERENCES "connectors"("id"),
   "field_mapping_json" text NOT NULL DEFAULT '{}',
   "approval_policy_json" text NOT NULL DEFAULT '{}',
+  "ai_capabilities_json" text NOT NULL DEFAULT '{}',
   "status" text NOT NULL DEFAULT 'active',
   "is_default" boolean NOT NULL DEFAULT false,
   "created_at" text NOT NULL,
@@ -490,6 +516,30 @@ CREATE INDEX IF NOT EXISTS "change_requests_tenant_status_idx" ON "change_reques
 CREATE INDEX IF NOT EXISTS "change_requests_tenant_project_status_idx" ON "change_requests" ("tenant_id", "project_id", "status");
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "change_requests_tenant_idempotency_unique" ON "change_requests" ("tenant_id", "idempotency_key");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "agent_conversations" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text REFERENCES "projects"("id"),
+  "user_id" text NOT NULL REFERENCES "users"("id"),
+  "title" text NOT NULL,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "agent_conversations_tenant_user_updated_idx" ON "agent_conversations" ("tenant_id", "user_id", "updated_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "agent_messages" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "conversation_id" text NOT NULL REFERENCES "agent_conversations"("id") ON DELETE CASCADE,
+  "role" text NOT NULL,
+  "parts_json" text NOT NULL DEFAULT '[]',
+  "usage_json" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "agent_messages_conversation_created_idx" ON "agent_messages" ("conversation_id", "created_at");
 `;
 
 export const BASELINE_SQL: Record<Dialect, string> = {
@@ -510,4 +560,19 @@ export function splitMigrationStatements(sql: string): string[] {
  */
 export async function applyMigrations(db: PlatformDatabase): Promise<void> {
   await db.exec(BASELINE_SQL[db.dialect]);
+  if (db.dialect === "sqlite") {
+    const columns = await db.all<{ name: string }>('PRAGMA table_info("projects")');
+    if (
+      columns.length > 0 &&
+      !columns.some((col) => col.name === "ai_capabilities_json")
+    ) {
+      await db.run(
+        `ALTER TABLE "projects" ADD COLUMN "ai_capabilities_json" text NOT NULL DEFAULT '{}'`,
+      );
+    }
+  } else {
+    await db.run(
+      `ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "ai_capabilities_json" text NOT NULL DEFAULT '{}'`,
+    );
+  }
 }

@@ -8,6 +8,7 @@ import {
   ElTableColumn,
   ElTimeline,
   ElTimelineItem,
+  ElTooltip,
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -30,8 +31,10 @@ import {
   type UxClusterProvenance,
   type UxExpandedBadcasesResult,
 } from "../../api/ux/cases";
+import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
 import SimilarBadcaseDiscovery from "../../components/cases/SimilarBadcaseDiscovery.vue";
 import { useAuthStore } from "../../stores/auth";
+import { useProjectStore } from "../../stores/project";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
@@ -58,6 +61,14 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const projectStore = useProjectStore();
+const diagnosisAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("diagnosis"));
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
+const diagnosisDisabledTooltip = computed(() =>
+  masterAiDisabled.value
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", { capability: t("admin.projects.form.aiDiagnosis") }),
+);
 
 const clusterId = computed(() => String(route.params.id ?? ""));
 
@@ -1300,19 +1311,24 @@ onMounted(loadAll);
           <ElButton data-test="cluster-change-status" @click="openStatusDialog">
             {{ t("cases.clusterDetail.changeStatusAction") }}
           </ElButton>
-          <ElButton
-            :loading="attributing"
-            data-test="cluster-run-attribution"
-            @click="runAttribution"
-          >
-            {{
-              attributing
-                ? t("cases.clusterDetail.attributionRunning")
-                : cluster?.root_cause_category
-                  ? t("cases.clusterDetail.attributionRerun")
-                  : t("cases.clusterDetail.attributionRun")
-            }}
-          </ElButton>
+          <ElTooltip :disabled="diagnosisAiEnabled" :content="diagnosisDisabledTooltip">
+            <span>
+              <ElButton
+                :loading="attributing"
+                :disabled="!diagnosisAiEnabled"
+                data-test="cluster-run-attribution"
+                @click="runAttribution"
+              >
+                {{
+                  attributing
+                    ? t("cases.clusterDetail.attributionRunning")
+                    : cluster?.root_cause_category
+                      ? t("cases.clusterDetail.attributionRerun")
+                      : t("cases.clusterDetail.attributionRun")
+                }}
+              </ElButton>
+            </span>
+          </ElTooltip>
           <ElButton
             :title="t('cases.clusterDetail.evalHint')"
             data-test="cluster-create-eval"
@@ -1323,6 +1339,11 @@ onMounted(loadAll);
         </div>
       </template>
     </PageHeader>
+    <AiCapabilityNotice
+      v-if="!diagnosisAiEnabled"
+      capability="diagnosis"
+      :master-disabled="masterAiDisabled"
+    />
 
     <section
       class="sl-card sl-inline sl-wrap detail-window-bar"

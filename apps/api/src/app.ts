@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { CasesError, CasesService, createCasesRoutes } from "@verqua/cases";
+import type { LanguageModel } from "ai";
+import { CasesService, createCasesRoutes } from "@verqua/cases";
 import { createEvalRoutes, createRound } from "@verqua/eval";
 import { ExperimentError, createExperimentRoutes } from "@verqua/experiments";
 import {
@@ -29,6 +30,7 @@ import { createCaseAutoDiagnoser } from "./auto-diagnosis.js";
 import { buildPipelineOverview } from "./pipeline-overview.js";
 import { registerOverviewRoutes } from "./overview-command-center.js";
 import { registerApprovalInboxRoutes } from "./approval-inbox.js";
+import { registerAssistantRoutes } from "./assistant/routes.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -45,6 +47,7 @@ export interface ApiAppDependencies {
   now?: () => Date;
   fetchImpl?: typeof fetch;
   llmClient?: LlmClient | null;
+  assistantModel?: LanguageModel | null;
   cascadeSecondaryClient?: LlmClient | null;
   calibrationKappaThreshold?: number;
   confidenceThreshold?: number;
@@ -372,22 +375,6 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     },
     evalRounds: {
       async createRound(input) {
-        const tenantRow = await deps.db.get<{ enabled_modules: string }>(
-          "SELECT enabled_modules FROM tenants WHERE id = ?",
-          [input.tenantId],
-        );
-        let modules: string[] = [];
-        try {
-          const parsed = tenantRow ? (JSON.parse(tenantRow.enabled_modules) as unknown) : [];
-          modules = Array.isArray(parsed)
-            ? parsed.filter((value): value is string => typeof value === "string")
-            : [];
-        } catch {
-          modules = [];
-        }
-        if (!modules.includes("eval")) {
-          throw new CasesError(403, "module_disabled", "Eval module is disabled for this tenant");
-        }
         const detail = await createRound(
           deps.db,
           input.tenantId,
@@ -726,6 +713,15 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     rulesService,
     changeRequests,
     ...(deps.now ? { now: deps.now } : {}),
+  });
+
+  registerAssistantRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    encryptionKey: deps.encryptionKey,
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+    ...(deps.assistantModel !== undefined ? { assistantModel: deps.assistantModel } : {}),
   });
 
   for (const prefix of ["/v1", "/api"] as const) {

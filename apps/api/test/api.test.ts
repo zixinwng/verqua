@@ -126,7 +126,7 @@ describe("apps/api unified host", () => {
     }
   });
 
-  it("blocks disabled-module routes with 403 module_disabled and skips bus dispatch", async () => {
+  it("keeps core-module routes and bus dispatch enabled regardless of legacy enabled_modules", async () => {
     const api = await createApi({
       sqlite: ":memory:",
       sessionSecret: TEST_SESSION_SECRET,
@@ -140,36 +140,25 @@ describe("apps/api unified host", () => {
       const casesRoute = await api.app.request("/v1/cases/clusters", {
         headers: { authorization: `Bearer ${seeded.token}` },
       });
-      expect(casesRoute.status).toBe(403);
-      expect(await casesRoute.json()).toEqual({
-        error: "module_disabled",
-        module: "cases",
-      });
+      expect(casesRoute.status).toBe(200);
 
       const evalRoute = await api.app.request("/v1/eval/rounds", {
         headers: { authorization: `Bearer ${seeded.token}` },
       });
       expect(evalRoute.status).toBe(200);
 
-      const skipped = await api.bus.publish({
+      const dispatched = await api.bus.publish({
         type: "cases.cluster.handoff",
         tenantId: TENANT_ID,
         projectId: "proj_1",
         source: "cases",
         payload: {
           event: "cluster.handoff",
-          cluster_id: "clu_disabled",
-          title: "disabled module event",
+          cluster_id: "clu_enabled",
+          title: "core module event",
         },
       });
-      expect(skipped.skipped).toBe(true);
-      expect(skipped.skippedReason).toBe("module_disabled");
-      expect(skipped.handled).toBe(0);
-      expect(
-        await api.services.rules.listSuggestions(TENANT_ID, {
-          source_cluster_id: "clu_disabled",
-        }),
-      ).toHaveLength(0);
+      expect(dispatched.skipped).toBe(false);
     } finally {
       await api.close();
     }

@@ -186,4 +186,43 @@ describe("platform query sets", () => {
     });
     expect(await other.json()).toEqual({ items: [] });
   });
+
+  it("filters query sets case-insensitively by search across name, slug, and description", async () => {
+    const firstRes = await ctx.app.request("/query-sets", {
+      method: "POST",
+      headers: ctx.headers,
+      body: JSON.stringify({
+        project_id: "proj_main",
+        name: "Electronics Head",
+        slug: "elec-head",
+        kind: "head",
+        description: "Top phone queries",
+      }),
+    });
+    expect(firstRes.status).toBe(201);
+    const secondRes = await ctx.app.request("/query-sets", {
+      method: "POST",
+      headers: ctx.headers,
+      body: JSON.stringify({
+        project_id: "proj_main",
+        name: "Apparel Tail",
+        slug: "apparel-tail",
+        kind: "tail",
+        description: "Seasonal coats",
+      }),
+    });
+    expect(secondRes.status).toBe(201);
+
+    const byName = await ctx.app.request("/query-sets?search=ELECTRONICS", {
+      headers: ctx.headers,
+    });
+    const byNameBody = (await byName.json()) as { items: Array<{ slug: string }> };
+    expect(byNameBody.items.map((item) => item.slug)).toEqual(["elec-head"]);
+
+    const byDesc = await ctx.app.request("/query-sets?search=coats", {
+      headers: ctx.headers,
+    });
+    const byDescBody = (await byDesc.json()) as { items: Array<{ slug: string }> };
+    expect(byDescBody.items.map((item) => item.slug)).toEqual(["apparel-tail"]);
+  });
 });

@@ -21,6 +21,7 @@ const EXEMPT_PAGES = new Set([
 ]);
 
 const AREA_SOURCES: Array<{ prefix: string; area: string }> = [
+  { prefix: "pages/AssistantHomePage.vue", area: "overview" },
   { prefix: "pages/OverviewPage.vue", area: "overview" },
   { prefix: "pages/eval/", area: "evaluation" },
   { prefix: "pages/experiments/", area: "evaluation" },
@@ -32,6 +33,7 @@ const AREA_SOURCES: Array<{ prefix: string; area: string }> = [
 ];
 
 const SIDEBAR_PAGE_FILES: Record<string, string> = {
+  "/assistant": "pages/AssistantHomePage.vue",
   "/overview": "pages/OverviewPage.vue",
   "/eval/rounds": "pages/eval/EvalRoundsPage.vue",
   "/eval/tasks": "pages/eval/EvalTasksPage.vue",
@@ -51,7 +53,7 @@ const SIDEBAR_PAGE_FILES: Record<string, string> = {
   "/rules/overview": "pages/rules/RulesStrategyOverviewPage.vue",
   "/rules/blocklist": "pages/rules/RulesBlocklistPage.vue",
   "/rules/pipelines": "pages/rules/RulesPipelinesPage.vue",
-  "/admin/modules": "pages/admin/AdminModulesPage.vue",
+  "/admin/organization": "pages/admin/AdminOrganizationPage.vue",
   "/admin/projects": "pages/admin/AdminProjectsPage.vue",
   "/admin/members": "pages/admin/AdminMembersPage.vue",
   "/admin/connectors": "pages/admin/AdminConnectorsPage.vue",
@@ -113,6 +115,7 @@ const LEGACY_PAGE_EYEBROW_KEYS: Record<string, string> = {
   "rules.blocklist.eyebrow": "nav.top.governance",
   "rules.releases.eyebrow": "nav.top.governance",
   "admin.projects.eyebrow": "nav.top.admin",
+  "admin.organization.eyebrow": "nav.top.admin",
   "admin.modules.eyebrow": "nav.top.admin",
   "admin.connectors.eyebrow": "nav.top.admin",
   "admin.llm.eyebrow": "nav.top.admin",

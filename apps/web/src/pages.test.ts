@@ -556,15 +556,15 @@ describe("core pages render", () => {
     expect(legacy.text()).toContain("生效查询: 蓝牙耳机 无线");
   });
 
-  it("renders module switches for all four business modules", async () => {
+  it("renders organization settings and redirects legacy /admin/modules", async () => {
     installFetchMock(fixtureHandler);
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/admin/modules");
 
-    expect(wrapper.find("h1").text()).toBe("模块开关");
-    for (const module of ["eval", "cases", "rules", "experiments"]) {
-      expect(wrapper.find(`[data-test="module-row-${module}"]`).exists()).toBe(true);
-    }
+    expect(ctx.router.currentRoute.value.path).toBe("/admin/organization");
+    expect(wrapper.find("h1").text()).toBe("组织设置");
+    expect(wrapper.find('[data-test="tenant-settings"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="org-ai-migration-notice"]').exists()).toBe(true);
   });
 
   it("logs in from the login page and stores session + tenant", async () => {
@@ -605,8 +605,8 @@ describe("core pages render", () => {
     );
     expect(ctx.auth.token).toBe("fresh-token");
     expect(ctx.auth.user?.email).toBe("tester@example.com");
-    expect(ctx.tenant.enabledModules).toEqual(["eval", "cases"]);
-    expect(ctx.router.currentRoute.value.path).toBe("/overview");
+    expect(ctx.tenant.enabledModules).toEqual(["eval", "cases", "rules", "experiments"]);
+    expect(ctx.router.currentRoute.value.path).toBe("/assistant");
     expect(wrapper.find('[data-test="topnav-governance"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="topnav-rules"]').exists()).toBe(false);
   });
@@ -676,7 +676,7 @@ describe("core pages render", () => {
     );
     expect(ctx.auth.token).toBe("demo-token");
     expect(ctx.tenant.tenantSlug).toBe("demo");
-    expect(ctx.router.currentRoute.value.path).toBe("/overview");
+    expect(ctx.router.currentRoute.value.path).toBe("/assistant");
   });
 
   it("logs in with the demo account shortcut from the login page", async () => {
@@ -722,6 +722,6 @@ describe("core pages render", () => {
         }),
       }),
     );
-    expect(ctx.router.currentRoute.value.path).toBe("/overview");
+    expect(ctx.router.currentRoute.value.path).toBe("/assistant");
   });
 });

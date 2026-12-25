@@ -310,7 +310,7 @@ describe("Autopilot experiment prefill", () => {
     const wrapper = await mountAt(ctx, PREFILL_PATH);
     await flushPromises();
 
-    expect(requestedUrls.some((url) => url.startsWith("/api/cases/clusters/clu-syn"))).toBe(false);
+    expect(requestedUrls.some((url) => url.startsWith("/api/cases/clusters/clu-syn"))).toBe(true);
     expect(wrapper.find('[data-test="experiment-cluster-context"]').text()).toContain("clu-syn");
   });
 });

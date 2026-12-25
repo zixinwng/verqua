@@ -379,14 +379,11 @@ describe("overview command center API", () => {
       );
       expect(res.status).toBe(200);
       const body = (await res.json()) as any;
-      expect(body.modules).toEqual({ eval: true, cases: false, rules: true, experiments: false });
+      expect(body.modules).toEqual({ eval: true, cases: true, rules: true, experiments: true });
       expect(body.active_experiments).toEqual([]);
       expect(body.health.guardrail_alerts).toEqual([]);
       const keys = body.inbox.items.map((item: any) => item.key);
-      expect(keys).not.toContain("alerts");
-      expect(keys).not.toContain("attributions");
       expect(keys).toContain("eval_arbitration");
-      expect(body.funnel.stages.map((s: any) => s.key)).not.toContain("closed_recent");
 
       const badDays = await api.app.request(`/api/overview?days=0`, {
         headers: { authorization: `Bearer ${seeded.token}` },

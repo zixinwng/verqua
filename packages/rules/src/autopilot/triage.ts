@@ -1,4 +1,4 @@
-import { parseEnabledModules, randomId, tryGenerateStructured } from "@verqua/platform";
+import { randomId, tryGenerateStructured } from "@verqua/platform";
 import {
   AUTOPILOT_TRIAGE_BRIEF_EVENT,
   type AutopilotTriageBrief,
@@ -30,16 +30,8 @@ function stringArray(value: unknown): string[] {
     : [];
 }
 
-async function casesModuleEnabled(
-  runtime: RulesRuntime,
-  tenantId: string,
-): Promise<boolean> {
-  const row = await runtime.db.get<{ enabled_modules: string }>(
-    "SELECT enabled_modules FROM tenants WHERE id = ?",
-    [tenantId],
-  );
-  if (!row) return true;
-  return parseEnabledModules(row.enabled_modules).includes("cases");
+function casesModuleEnabled(): boolean {
+  return true;
 }
 
 function representativeQueries(context: Record<string, unknown>): string[] {
@@ -251,7 +243,7 @@ export async function triageAutopilotRun(
     };
     let syncStatus: "synced" | "skipped" | "failed" = "skipped";
     let eventId: string | undefined;
-    if (runtime.eventBus && (await casesModuleEnabled(runtime, tenantId))) {
+    if (runtime.eventBus && casesModuleEnabled()) {
       const payload: AutopilotTriageBriefEventPayload = {
         brief,
         run_id: row.id,

@@ -194,8 +194,44 @@ describe("diagnostic workbench", () => {
         cases: { enabled: boolean; items: unknown[]; clusters: unknown[] };
         experiments: { enabled: boolean; items: unknown[] };
       };
-      expect(filteredBody.cases).toMatchObject({ enabled: false, items: [], clusters: [] });
-      expect(filteredBody.experiments).toMatchObject({ enabled: false, items: [] });
+      // Core modules remain enabled even when legacy enabled_modules omits them.
+      expect(filteredBody.cases.enabled).toBe(true);
+      expect(filteredBody.experiments.enabled).toBe(true);
+
+      // Guard POST /v1/platform/workbench/ai-diagnose by project diagnosis capability.
+      await api.db.run("UPDATE projects SET ai_capabilities_json = ? WHERE id = ?", [
+        JSON.stringify({ enabled: true, diagnosis: false }),
+        project.id,
+      ]);
+      const diagDenied = await api.app.request("/v1/platform/workbench/ai-diagnose", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ project_id: project.id, query: "蓝牙耳机" }),
+      });
+      expect(diagDenied.status).toBe(403);
+      expect(await diagDenied.json()).toEqual({
+        error: "ai_capability_disabled",
+        project_id: project.id,
+        capability: "diagnosis",
+        master_disabled: false,
+      });
+
+      await api.db.run("UPDATE projects SET ai_capabilities_json = ? WHERE id = ?", [
+        JSON.stringify({ enabled: false }),
+        project.id,
+      ]);
+      const masterDenied = await api.app.request("/v1/platform/workbench/ai-diagnose", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ project_id: project.id, query: "蓝牙耳机" }),
+      });
+      expect(masterDenied.status).toBe(403);
+      expect(await masterDenied.json()).toEqual({
+        error: "ai_capability_disabled",
+        project_id: project.id,
+        capability: "diagnosis",
+        master_disabled: true,
+      });
     } finally {
       await api.close();
     }

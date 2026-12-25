@@ -14,6 +14,7 @@ import {
 import type { RuleSuggestion } from "../../api/types";
 import { canAccessAdmin } from "../../navigation";
 import { useAuthStore } from "../../stores/auth";
+import { useProjectStore } from "../../stores/project";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { formatRulePayload } from "../../utils/ruleFormat";
@@ -29,6 +30,9 @@ const props = defineProps<{
 
 const { t, te } = useI18n();
 const auth = useAuthStore();
+const projectStore = useProjectStore();
+const diagnosisAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("diagnosis"));
+const autopilotAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("autopilot"));
 
 const running = ref(false);
 const errorText = ref("");
@@ -246,7 +250,12 @@ async function generateRule() {
       <button
         type="button"
         class="sl-button sl-button--primary"
-        :disabled="running || !canDiagnose"
+        :disabled="running || !canDiagnose || !diagnosisAiEnabled"
+        :title="
+          !diagnosisAiEnabled
+            ? t('aiCapability.disabledNotice', { capability: t('admin.projects.form.aiDiagnosis') })
+            : undefined
+        "
         data-test="workbench-ai-diagnose"
         @click="runAi"
       >
@@ -335,7 +344,12 @@ async function generateRule() {
           <button
             type="button"
             class="sl-button sl-button--secondary"
-            :disabled="generatingRule"
+            :disabled="generatingRule || !autopilotAiEnabled"
+            :title="
+              !autopilotAiEnabled
+                ? t('aiCapability.disabledNotice', { capability: t('admin.projects.form.aiAutopilot') })
+                : undefined
+            "
             data-test="workbench-ai-generate-rule"
             @click="generateRule"
           >

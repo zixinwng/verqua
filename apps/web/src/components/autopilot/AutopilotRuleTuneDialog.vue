@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ElButton, ElDialog } from "element-plus";
-import { reactive, watch } from "vue";
+import { ElButton, ElDialog, ElTooltip } from "element-plus";
+import { computed, reactive, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProjectStore } from "../../stores/project";
 
 interface StoredRule {
   index: number;
@@ -58,6 +59,13 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
+const autopilotAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("autopilot"));
+const autopilotDisabledTip = computed(() =>
+  !projectStore.activeProjectAiCapabilities.enabled
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", { capability: t("admin.projects.form.aiAutopilot") }),
+);
 const drafts = reactive<TuneDraft[]>([]);
 
 function csv(value: unknown): string {
@@ -169,6 +177,7 @@ function buildPayload(draft: TuneDraft): Record<string, unknown> {
 }
 
 function save() {
+  if (!autopilotAiEnabled.value) return;
   const payload: TuneRulePayload[] = drafts.map((draft) => ({
     index: draft.index,
     enabled: draft.enabled,
@@ -320,9 +329,23 @@ function ruleTypeLabel(type: string): string {
     </div>
     <template #footer>
       <ElButton @click="emit('update:visible', false)">{{ t("common.cancel") }}</ElButton>
-      <ElButton type="primary" :loading="saving" data-test="autopilot-tune-save" @click="save">
-        {{ saving ? t("overview.autopilot.tune.saving") : t("overview.autopilot.tune.save") }}
-      </ElButton>
+      <ElTooltip
+        :content="autopilotDisabledTip"
+        :disabled="autopilotAiEnabled"
+        placement="top"
+      >
+        <span>
+          <ElButton
+            type="primary"
+            :loading="saving"
+            :disabled="!autopilotAiEnabled"
+            data-test="autopilot-tune-save"
+            @click="save"
+          >
+            {{ saving ? t("overview.autopilot.tune.saving") : t("overview.autopilot.tune.save") }}
+          </ElButton>
+        </span>
+      </ElTooltip>
     </template>
   </ElDialog>
 </template>

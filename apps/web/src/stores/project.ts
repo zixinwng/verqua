@@ -1,8 +1,11 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import {
+  DEFAULT_PROJECT_AI_CAPABILITIES,
   platformApi,
   type CreateSearchProjectBody,
+  type ProjectAiCapabilities,
+  type ProjectAiCapabilityKey,
   type SearchProject,
   type UpdateSearchProjectBody,
 } from "../api/client";
@@ -76,6 +79,17 @@ export const useProjectStore = defineStore("project", () => {
       null
     );
   });
+
+  const activeProjectAiCapabilities = computed<ProjectAiCapabilities>(() => ({
+    ...DEFAULT_PROJECT_AI_CAPABILITIES,
+    ...(activeProject.value?.ai_capabilities ?? {}),
+  }));
+
+  function isAiCapabilityEnabled(key: ProjectAiCapabilityKey): boolean {
+    if (isAllProjects.value) return true;
+    const caps = activeProjectAiCapabilities.value;
+    return caps.enabled && caps[key];
+  }
 
   function setActiveProject(idOrSlug: string) {
     const matched = projects.value.find((p) => p.id === idOrSlug || p.slug === idOrSlug);
@@ -167,6 +181,8 @@ export const useProjectStore = defineStore("project", () => {
     allProjects,
     isAllProjects,
     activeProject,
+    activeProjectAiCapabilities,
+    isAiCapabilityEnabled,
     loaded,
     loading,
     error,

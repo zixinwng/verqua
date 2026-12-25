@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElDialog, ElMessage } from "element-plus";
+import { ElDialog, ElMessage, ElTooltip } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -18,6 +18,7 @@ import {
   type QuerySetDetailResponse,
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
+import AiCapabilityNotice from "../AiCapabilityNotice.vue";
 import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
 import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
@@ -165,6 +166,17 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const projectStore = useProjectStore();
 const tenantStore = useTenantStore();
+const experimentAssistEnabled = computed(() =>
+  projectStore.isAiCapabilityEnabled("experiment_assist"),
+);
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
+const experimentAssistDisabledTip = computed(() =>
+  masterAiDisabled.value
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", {
+        capability: t("admin.projects.form.aiExperimentAssist"),
+      }),
+);
 
 const ASSIGNMENT_UNITS = ["user", "session", "query", "request"] as const;
 
@@ -506,6 +518,7 @@ function formatAnalysisValue(value: unknown): string {
 }
 
 async function generatePlan() {
+  if (!experimentAssistEnabled.value) return;
   planError.value = "";
   const trimmedGoal = goal.value.trim();
   if (!trimmedGoal) {
@@ -514,8 +527,14 @@ async function generatePlan() {
   }
   planning.value = true;
   try {
-    const body: { goal: string; ruleset_version?: string; primary_metric_id?: string } = {
+    const body: {
+      goal: string;
+      project_id?: string;
+      ruleset_version?: string;
+      primary_metric_id?: string;
+    } = {
       goal: trimmedGoal,
+      project_id: projectStore.activeProjectId || undefined,
     };
     if (rulesetVersion.value.trim()) body.ruleset_version = rulesetVersion.value.trim();
     if (primaryMetric.value.trim()) body.primary_metric_id = primaryMetric.value.trim();
@@ -1001,7 +1020,7 @@ async function bootstrapDialog() {
   planAppliedHint.value = false;
   planResult.value = null;
   activeStep.value = 1;
-  mode.value = "ai";
+  mode.value = experimentAssistEnabled.value ? "ai" : "manual";
   name.value = "";
   description.value = "";
   goal.value = "";
@@ -1238,6 +1257,12 @@ onMounted(async () => {
             :description="t('ux.experiments.ai.hint')"
             test-id="experiment-section-ai"
           >
+            <AiCapabilityNotice
+              v-if="!experimentAssistEnabled"
+              capability="experiment_assist"
+              :master-disabled="masterAiDisabled"
+              compact
+            />
             <div class="sl-form-grid sl-form-grid--two">
               <label class="sl-field sl-form-field--full">
                 <span class="sl-field__label">{{ t("ux.experiments.ai.goalLabel") }}</span>
@@ -1262,18 +1287,27 @@ onMounted(async () => {
               />
             </div>
             <div class="sl-inline">
-              <AppButton
-                variant="primary"
-                :loading="planning"
-                test-id="experiment-plan-button"
-                @click="generatePlan"
+              <ElTooltip
+                :content="experimentAssistDisabledTip"
+                :disabled="experimentAssistEnabled"
+                placement="top"
               >
-                {{
-                  planning
-                    ? t("ux.experiments.ai.generating")
-                    : t("ux.experiments.ai.generateAction")
-                }}
-              </AppButton>
+                <span class="experiment-tooltip-trigger">
+                  <AppButton
+                    variant="primary"
+                    :loading="planning"
+                    :disabled="!experimentAssistEnabled"
+                    test-id="experiment-plan-button"
+                    @click="generatePlan"
+                  >
+                    {{
+                      planning
+                        ? t("ux.experiments.ai.generating")
+                        : t("ux.experiments.ai.generateAction")
+                    }}
+                  </AppButton>
+                </span>
+              </ElTooltip>
             </div>
             <p v-if="planError" class="sl-form-error" role="alert" data-test="experiment-plan-error">
               {{ planError }}
@@ -2040,6 +2074,10 @@ onMounted(async () => {
 
 .experiment-new-dialog__modes {
   align-self: flex-start;
+}
+
+.experiment-tooltip-trigger {
+  display: inline-flex;
 }
 
 .experiment-section-head-row {

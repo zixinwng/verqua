@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-import { pathToFileURL } from "node:url";
 import { createVerquaClient } from "@verqua/sdk";
 
 export const MCP_SERVER_NAME = "verqua-mcp";
@@ -23,13 +21,24 @@ export const MCP_TOOLS = [
   "start_autopilot_run",
   "get_autopilot_run",
   "list_change_requests",
+  "get_overview_summary",
+  "list_approval_inbox",
+  "list_eval_rounds",
+  "get_eval_round",
+  "create_eval_round",
+  "list_query_sets",
+  "list_rulesets",
+  "list_experiments",
 ] as const;
 
 export type McpToolName = (typeof MCP_TOOLS)[number];
 
+export type McpToolRiskLevel = "read" | "write_confirm" | "restricted";
+
 export interface McpToolDefinition {
   name: McpToolName;
   description: string;
+  riskLevel: McpToolRiskLevel;
   inputSchema: {
     type: "object";
     properties: Record<string, unknown>;
@@ -58,6 +67,7 @@ export class McpToolError extends Error {
 export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: "create_regression_gate",
+    riskLevel: "write_confirm",
     description:
       "Create an offline regression gate under an eval project (POST /v1/eval/projects/:id/gates).",
     inputSchema: {
@@ -78,6 +88,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "get_regression_gate",
+    riskLevel: "read",
     description: "Fetch a regression gate run by id (GET /v1/eval/gates/:id).",
     inputSchema: {
       type: "object",
@@ -87,6 +98,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "ingest_badcases",
+    riskLevel: "write_confirm",
     description:
       "Ingest badcase observations into the cases pool (POST /v1/cases/ingest/badcases).",
     inputSchema: {
@@ -105,6 +117,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "list_clusters",
+    riskLevel: "read",
     description:
       "List badcase clusters with optional project/status/attention filters (GET /v1/cases/clusters).",
     inputSchema: {
@@ -124,6 +137,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "handoff_cluster",
+    riskLevel: "write_confirm",
     description:
       "Hand a cluster off to RulePilot (POST /v1/cases/clusters/:id/handoff).",
     inputSchema: {
@@ -134,6 +148,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "suggest_rules",
+    riskLevel: "write_confirm",
     description:
       "Generate rule suggestions from a query/cluster (POST /v1/rules/ai/suggestions).",
     inputSchema: {
@@ -154,6 +169,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "preview_sandbox",
+    riskLevel: "read",
     description:
       "Run a deterministic sandbox preview using explicit rules, a ruleset, a pipeline version or a pipeline profile (POST /v1/rules/sandbox/preview).",
     inputSchema: {
@@ -189,6 +205,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "create_experiment",
+    riskLevel: "write_confirm",
     description:
       "Create an online experiment (POST /v1/experiments/experiments). Variants may bind approved ruleset versions via ruleset_version and pipeline profile/version/tunables overrides via algorithm_params.pipeline.",
     inputSchema: {
@@ -305,6 +322,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "conclude_experiment",
+    riskLevel: "restricted",
     description:
       "Confirm an experiment conclusion (POST /v1/experiments/experiments/:id/conclusions).",
     inputSchema: {
@@ -322,6 +340,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "list_projects",
+    riskLevel: "read",
     description:
       "List search projects in the tenant with optional status filter (GET /v1/platform/projects).",
     inputSchema: {
@@ -337,6 +356,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "auto_diagnose_query",
+    riskLevel: "write_confirm",
     description:
       "Diagnose a query using the live connector/rules snapshot and telemetry metrics, then create a badcase from the analysis (POST /v1/cases/auto-diagnose).",
     inputSchema: {
@@ -361,6 +381,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "get_query_metrics",
+    riskLevel: "read",
     description:
       "Read provenance-aware query metrics (PV, CTR, CVR, zero-result rate) for a project and time window (GET /v1/telemetry/metrics/queries).",
     inputSchema: {
@@ -405,6 +426,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "get_eligible_options",
+    riskLevel: "read",
     description:
       "List approved/active ruleset versions and pipeline profile versions eligible for experiments (GET /v1/rules/eligible-options).",
     inputSchema: {
@@ -419,6 +441,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "start_autopilot_run",
+    riskLevel: "write_confirm",
     description:
       "Start an Autopilot run that generates/accepts a suggestion, sandbox-verifies and optionally requests a release gate (POST /v1/rules/autopilot/runs). Production activation still requires human approval.",
     inputSchema: {
@@ -450,6 +473,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "get_autopilot_run",
+    riskLevel: "read",
     description:
       "Fetch an Autopilot run by id including its step timeline and linked suggestions (GET /v1/rules/autopilot/runs/:id).",
     inputSchema: {
@@ -462,6 +486,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "list_change_requests",
+    riskLevel: "read",
     description:
       "List production change requests with optional project/status/kind filters (GET /v1/platform/change-requests). Read-only; approvals require a human owner/admin or project admin.",
     inputSchema: {
@@ -479,6 +504,222 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
         kind: { type: "string", description: "Optional change request kind filter." },
         limit: { type: "number", description: "Optional page size." },
         offset: { type: "number", description: "Optional page offset." },
+      },
+    },
+  },
+  {
+    name: "get_overview_summary",
+    riskLevel: "read",
+    description:
+      "Read the overview command center summary for a project or all projects (GET /v1/overview).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug scope.",
+        },
+        scope: {
+          type: "string",
+          enum: ["project", "all"],
+          description: "Overview scope (defaults to project).",
+        },
+        days: {
+          type: "integer",
+          minimum: 1,
+          maximum: 90,
+          description: "Lookback window in days (1-90, defaults to 7).",
+        },
+      },
+    },
+  },
+  {
+    name: "list_approval_inbox",
+    riskLevel: "read",
+    description:
+      "List unified approval inbox items across guardrails, releases, change requests, and autopilot runs (GET /v1/inbox/items).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug scope.",
+        },
+        scope: {
+          type: "string",
+          enum: ["project", "all"],
+          description: "Inbox scope (defaults to project).",
+        },
+        category: {
+          type: "string",
+          enum: ["all", "guardrail", "release", "change_request", "autopilot"],
+          description: "Optional inbox category filter.",
+        },
+        state: {
+          type: "string",
+          enum: ["pending", "handled"],
+          description: "Optional inbox item state filter.",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 100,
+          description: "Optional page size (1-100).",
+        },
+        offset: {
+          type: "integer",
+          minimum: 0,
+          description: "Optional page offset.",
+        },
+      },
+    },
+  },
+  {
+    name: "list_eval_rounds",
+    riskLevel: "read",
+    description:
+      "List visible offline evaluation rounds under a project (GET /v1/eval/projects/:id/rounds).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Project id/slug scope.",
+        },
+      },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "get_eval_round",
+    riskLevel: "read",
+    description:
+      "Fetch an offline evaluation round detail by id (GET /v1/eval/rounds/:id).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        round_id: {
+          type: "string",
+          description: "Evaluation round id.",
+        },
+      },
+      required: ["round_id"],
+    },
+  },
+  {
+    name: "create_eval_round",
+    riskLevel: "write_confirm",
+    description:
+      "Create an offline evaluation round under a project (POST /v1/eval/projects/:id/rounds).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Project id/slug scope.",
+        },
+        name: {
+          type: "string",
+          description: "Evaluation round name.",
+        },
+        mode: {
+          type: "string",
+          enum: ["human", "fast_llm", "hybrid_async"],
+          description: "Evaluation mode.",
+        },
+        source_mode: {
+          type: "string",
+          enum: ["connector", "manual"],
+          description: "Query/item source mode.",
+        },
+        query_set_id: {
+          type: "string",
+          description: "Optional platform query set id.",
+        },
+        queries: {
+          type: "array",
+          description: "Optional inline query list for the round.",
+        },
+        env: {
+          type: "string",
+          enum: ["primary", "staging"],
+          description: "Optional target search environment.",
+        },
+        top_k: {
+          type: "integer",
+          description: "Optional top-K depth.",
+        },
+        reuse_gold_labels: {
+          type: "boolean",
+          description: "Whether to reuse gold standard labels.",
+        },
+        config: {
+          type: "object",
+          description: "Optional round configuration object.",
+        },
+      },
+      required: ["project_id", "name"],
+    },
+  },
+  {
+    name: "list_query_sets",
+    riskLevel: "read",
+    description:
+      "List platform query sets with optional project, kind, and search filters (GET /v1/platform/query-sets).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug filter.",
+        },
+        kind: {
+          type: "string",
+          enum: ["head", "torso", "tail", "zero_result", "regression", "custom"],
+          description: "Optional query set kind filter.",
+        },
+        search: {
+          type: "string",
+          description: "Optional search keyword filter.",
+        },
+      },
+    },
+  },
+  {
+    name: "list_rulesets",
+    riskLevel: "read",
+    description:
+      "List rulesets with optional project and status filters (GET /v1/rules/rulesets).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug filter.",
+        },
+        status: {
+          type: "string",
+          description: "Optional ruleset status filter.",
+        },
+      },
+    },
+  },
+  {
+    name: "list_experiments",
+    riskLevel: "read",
+    description:
+      "List online experiments with optional project and status filters (GET /v1/experiments/experiments).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug filter.",
+        },
+        status: {
+          type: "string",
+          description: "Optional experiment status filter.",
+        },
       },
     },
   },
@@ -656,6 +897,73 @@ export function createMcpServer(options: VerquaMcpOptions): McpServer {
           },
         });
       }
+      case "get_overview_summary": {
+        return client.request("GET", "/overview", {
+          query: {
+            project_id: optionalString(args, "project_id", "projectId"),
+            scope: optionalString(args, "scope"),
+            days: typeof args.days === "number" ? args.days : undefined,
+          },
+        });
+      }
+      case "list_approval_inbox": {
+        return client.request("GET", "/inbox/items", {
+          query: {
+            project_id: optionalString(args, "project_id", "projectId"),
+            scope: optionalString(args, "scope"),
+            category: optionalString(args, "category"),
+            state: optionalString(args, "state"),
+            limit: typeof args.limit === "number" ? args.limit : undefined,
+            offset: typeof args.offset === "number" ? args.offset : undefined,
+          },
+        });
+      }
+      case "list_eval_rounds": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        return client.request(
+          "GET",
+          `/eval/projects/${encodeURIComponent(projectId)}/rounds`,
+        );
+      }
+      case "get_eval_round": {
+        const roundId = requiredString(args, "round_id", "roundId", "id");
+        return client.request("GET", `/eval/rounds/${encodeURIComponent(roundId)}`);
+      }
+      case "create_eval_round": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        requiredString(args, "name");
+        const body = omit(args, "project_id", "projectId");
+        return client.request(
+          "POST",
+          `/eval/projects/${encodeURIComponent(projectId)}/rounds`,
+          { body },
+        );
+      }
+      case "list_query_sets": {
+        return client.request("GET", "/platform/query-sets", {
+          query: {
+            project_id: optionalString(args, "project_id", "projectId"),
+            kind: optionalString(args, "kind"),
+            search: optionalString(args, "search"),
+          },
+        });
+      }
+      case "list_rulesets": {
+        return client.request("GET", "/rules/rulesets", {
+          query: {
+            project_id: optionalString(args, "project_id", "projectId"),
+            status: optionalString(args, "status"),
+          },
+        });
+      }
+      case "list_experiments": {
+        return client.request("GET", "/experiments/experiments", {
+          query: {
+            project_id: optionalString(args, "project_id", "projectId"),
+            status: optionalString(args, "status"),
+          },
+        });
+      }
     }
     throw new McpToolError("unknown_tool", `Unknown tool: ${name}`);
   }
@@ -750,16 +1058,28 @@ export function createMcpServer(options: VerquaMcpOptions): McpServer {
   };
 }
 
+export interface StdioInput {
+  setEncoding?(encoding: "utf8"): unknown;
+  on(
+    event: "data",
+    listener: (chunk: string | { toString(encoding: "utf8"): string }) => void,
+  ): unknown;
+}
+
+export interface StdioOutput {
+  write(chunk: string): unknown;
+}
+
 /** Minimal stdio transport: newline-delimited JSON-RPC 2.0. */
 export function serveStdio(
   server: McpServer,
-  input: NodeJS.ReadableStream,
-  output: NodeJS.WritableStream,
+  input: StdioInput,
+  output: StdioOutput,
 ): void {
   let buffer = "";
   let chain: Promise<void> = Promise.resolve();
   input.setEncoding?.("utf8");
-  input.on("data", (chunk: string | Buffer) => {
+  input.on("data", (chunk) => {
     buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
     let newline = buffer.indexOf("\n");
     while (newline >= 0) {
@@ -785,20 +1105,4 @@ export function serveStdio(
       newline = buffer.indexOf("\n");
     }
   });
-}
-
-const entry = process.argv[1];
-if (entry && import.meta.url === pathToFileURL(entry).href) {
-  const server = createMcpServer({
-    baseUrl:
-      process.env.VERQUA_BASE_URL ??
-      process.env.VERQUA_API_URL ??
-      "http://127.0.0.1:8790",
-    ...(process.env.VERQUA_TOKEN !== undefined
-      ? { token: process.env.VERQUA_TOKEN }
-      : process.env.VERQUA_API_TOKEN !== undefined
-        ? { token: process.env.VERQUA_API_TOKEN }
-        : {}),
-  });
-  serveStdio(server, process.stdin, process.stdout);
 }

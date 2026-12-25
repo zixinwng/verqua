@@ -1,7 +1,9 @@
 import { Hono, type Context } from "hono";
 import {
+  checkProjectAiCapability,
   requireAuth,
   requireModule,
+  resolveTenantProject,
   type PlatformEnv,
   type PlatformVariables,
 } from "@verqua/platform";
@@ -77,6 +79,30 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     await next();
   };
 
+  const guardDiagnosisCapability = async (
+    c: Context<PlatformEnv>,
+    projectId: string,
+  ): Promise<Response | null> => {
+    const check = await checkProjectAiCapability(
+      deps.db,
+      tenantIdOf(c),
+      projectId,
+      "diagnosis",
+    );
+    if (!check.allowed) {
+      return c.json(
+        {
+          error: "ai_capability_disabled",
+          project_id: projectId,
+          capability: "diagnosis",
+          master_disabled: check.master_disabled,
+        },
+        403,
+      );
+    }
+    return null;
+  };
+
   app.onError((error, c) => {
     if (isCasesError(error)) {
       return c.json(
@@ -136,6 +162,17 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     if (envRaw !== undefined && envRaw !== "primary" && envRaw !== "staging") {
       throw new CasesError(422, "invalid_params", "env must be primary or staging");
     }
+    const project = await resolveTenantProject(
+      deps.db,
+      tenantIdOf(c),
+      typeof body.project_id === "string" && body.project_id.trim()
+        ? body.project_id.trim()
+        : undefined,
+    );
+    if (project) {
+      const denied = await guardDiagnosisCapability(c, project.id);
+      if (denied) return denied;
+    }
     const result = await service.autoDiagnoseBadcase(deps.autoDiagnosis, {
       tenantId: tenantIdOf(c),
       ...(typeof body.project_id === "string" && body.project_id.trim()
@@ -154,6 +191,22 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
       typeof body.project_id === "string" && body.project_id.trim()
         ? await resolveCasesProjectId(deps.db, tenantIdOf(c), body.project_id)
         : undefined;
+    let useAi: false | undefined = body.use_ai === false ? false : undefined;
+    if (useAi !== false) {
+      const aiProjectId =
+        projectKey ?? (await resolveTenantProject(deps.db, tenantIdOf(c)))?.id;
+      if (aiProjectId) {
+        const check = await checkProjectAiCapability(
+          deps.db,
+          tenantIdOf(c),
+          aiProjectId,
+          "diagnosis",
+        );
+        if (!check.allowed) {
+          useAi = false;
+        }
+      }
+    }
     const result = await service.organizeClusters(tenantIdOf(c), {
       ...(projectKey ? { projectId: projectKey } : {}),
       ...(typeof body.batch_id === "string" && body.batch_id.trim()
@@ -166,7 +219,7 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
             ),
           }
         : {}),
-      ...(body.use_ai === false ? { useAi: false } : {}),
+      ...(useAi === false ? { useAi: false } : {}),
     });
     return c.json(result);
   });
@@ -277,6 +330,20 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     if (envRaw !== undefined && envRaw !== null && envRaw !== "primary" && envRaw !== "staging") {
       throw new CasesError(422, "invalid_params", "env must be primary or staging");
     }
+    const caseRow = await deps.db.get<{ project_id: string }>(
+      "SELECT project_id FROM case_items WHERE id = ? AND tenant_id = ?",
+      [c.req.param("id"), tenantIdOf(c)],
+    );
+    let useAi = true;
+    if (caseRow) {
+      const check = await checkProjectAiCapability(
+        deps.db,
+        tenantIdOf(c),
+        caseRow.project_id,
+        "diagnosis",
+      );
+      if (!check.allowed) useAi = false;
+    }
     const result = await service.discoverSimilarBadcases(
       tenantIdOf(c),
       {
@@ -284,6 +351,7 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
         ...(envRaw === "primary" || envRaw === "staging" ? { env: envRaw } : {}),
         ...(typeof bodyRecord.limit === "number" ? { limit: bodyRecord.limit } : {}),
         ...(typeof bodyRecord.days === "number" ? { days: bodyRecord.days } : {}),
+        ...(!useAi ? { useAi: false } : {}),
       },
       {
         ...(deps.autoDiagnosis ? { diagnoser: deps.autoDiagnosis } : {}),
@@ -314,6 +382,20 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     if (envRaw !== undefined && envRaw !== null && envRaw !== "primary" && envRaw !== "staging") {
       throw new CasesError(422, "invalid_params", "env must be primary or staging");
     }
+    const clusterRow = await deps.db.get<{ project_id: string }>(
+      "SELECT project_id FROM case_clusters WHERE id = ? AND tenant_id = ?",
+      [c.req.param("id"), tenantIdOf(c)],
+    );
+    let useAi = true;
+    if (clusterRow) {
+      const check = await checkProjectAiCapability(
+        deps.db,
+        tenantIdOf(c),
+        clusterRow.project_id,
+        "diagnosis",
+      );
+      if (!check.allowed) useAi = false;
+    }
     const result = await service.discoverSimilarBadcases(
       tenantIdOf(c),
       {
@@ -321,6 +403,7 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
         ...(envRaw === "primary" || envRaw === "staging" ? { env: envRaw } : {}),
         ...(typeof bodyRecord.limit === "number" ? { limit: bodyRecord.limit } : {}),
         ...(typeof bodyRecord.days === "number" ? { days: bodyRecord.days } : {}),
+        ...(!useAi ? { useAi: false } : {}),
       },
       {
         ...(deps.autoDiagnosis ? { diagnoser: deps.autoDiagnosis } : {}),
@@ -457,6 +540,14 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
   });
 
   app.post("/clusters/:id/attribute", async (c) => {
+    const clusterRow = await deps.db.get<{ project_id: string }>(
+      "SELECT project_id FROM case_clusters WHERE id = ? AND tenant_id = ?",
+      [c.req.param("id"), tenantIdOf(c)],
+    );
+    if (clusterRow) {
+      const denied = await guardDiagnosisCapability(c, clusterRow.project_id);
+      if (denied) return denied;
+    }
     const body = await c.req.json().catch(() => ({}));
     const forceRule =
       typeof body === "object" &&

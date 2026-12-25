@@ -15,6 +15,7 @@ import {
   ElTableColumn,
   ElTabs,
   ElTag,
+  ElTooltip,
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -34,6 +35,7 @@ import {
   type StandardBankCandidate,
   type StandardCandidateSource,
 } from "../../api/ux/eval";
+import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
 import { useProjectStore } from "../../stores/project";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
@@ -44,6 +46,15 @@ const { t } = useI18n();
 const projectStore = useProjectStore();
 
 const projectId = computed(() => projectStore.activeProjectId);
+const evalAssistEnabled = computed(() => projectStore.isAiCapabilityEnabled("eval_assist"));
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
+const evalAssistDisabledTip = computed(() =>
+  masterAiDisabled.value
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", {
+        capability: t("admin.projects.form.aiEvalAssist"),
+      }),
+);
 const gradingLevels = ref(4);
 const activeTopTab = ref<"bank" | "calibration">("bank");
 const activeScope = ref<"standard" | "reuse">("standard");
@@ -583,7 +594,7 @@ async function deleteLabel(label: EvalGoldLabel) {
 }
 
 async function runCalibration() {
-  if (!projectId.value) return;
+  if (!projectId.value || !evalAssistEnabled.value) return;
   calibrating.value = true;
   try {
     const payload: Record<string, unknown> = {
@@ -807,6 +818,11 @@ watch(projectId, () => {
 
       <ElTabPane :label="t('ux.eval.standardBank.topTabCalibration')" name="calibration">
         <div class="sl-stack">
+          <AiCapabilityNotice
+            v-if="!evalAssistEnabled"
+            capability="eval_assist"
+            :master-disabled="masterAiDisabled"
+          />
           <p class="sl-field__hint">{{ t("ux.eval.calibration.latestHint") }}</p>
           <section class="sl-card sl-stack">
             <div class="cal-toolbar">
@@ -840,19 +856,27 @@ watch(projectId, () => {
                   />
                 </div>
               </div>
-              <ElButton
-                type="primary"
-                :loading="calibrating"
-                :disabled="!projectId"
-                data-test="run-calibration"
-                @click="runCalibration"
+              <ElTooltip
+                :content="evalAssistDisabledTip"
+                :disabled="evalAssistEnabled"
+                placement="top"
               >
-                {{
-                  calibrating
-                    ? t("ux.eval.calibration.running")
-                    : t("ux.eval.calibration.runAction")
-                }}
-              </ElButton>
+                <span class="cal-tooltip-trigger">
+                  <ElButton
+                    type="primary"
+                    :loading="calibrating"
+                    :disabled="!projectId || !evalAssistEnabled"
+                    data-test="run-calibration"
+                    @click="runCalibration"
+                  >
+                    {{
+                      calibrating
+                        ? t("ux.eval.calibration.running")
+                        : t("ux.eval.calibration.runAction")
+                    }}
+                  </ElButton>
+                </span>
+              </ElTooltip>
             </div>
 
             <div v-if="latestRun" class="sl-stack" data-test="calibration-result">
@@ -1356,6 +1380,9 @@ watch(projectId, () => {
   align-items: flex-end;
   gap: 12px;
   flex-wrap: wrap;
+}
+.cal-tooltip-trigger {
+  display: inline-flex;
 }
 .cal-kpi-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));

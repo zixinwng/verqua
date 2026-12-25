@@ -9,6 +9,7 @@ import {
   ElTabs,
   ElTable,
   ElTableColumn,
+  ElTooltip,
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -19,6 +20,7 @@ import {
   type MergeSuggestionPage,
 } from "../../api/client";
 import { uxCasesApi, type UxCaseCluster, type UxClusterListPage } from "../../api/ux/cases";
+import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useTimeWindow } from "../../composables/useTimeWindow";
@@ -51,6 +53,13 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
+const diagnosisAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("diagnosis"));
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
+const diagnosisDisabledTooltip = computed(() =>
+  masterAiDisabled.value
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", { capability: t("admin.projects.form.aiDiagnosis") }),
+);
 
 const QUEUES = [
   "all",
@@ -427,18 +436,23 @@ onMounted(() => {
       :subtitle="t('cases.clusters.subtitle')"
     >
       <template #actions>
-        <ElButton
-          type="primary"
-          :loading="organizing"
-          data-test="clusters-organize-pending"
-          @click="organizePending"
-        >
-          {{
-            organizing
-              ? t("ux.cases.clusters.pendingOrganizing")
-              : t("ux.cases.clusters.pendingOrganize", { count: pendingUnclustered })
-          }}
-        </ElButton>
+        <ElTooltip :disabled="diagnosisAiEnabled" :content="diagnosisDisabledTooltip">
+          <span>
+            <ElButton
+              type="primary"
+              :loading="organizing"
+              :disabled="!diagnosisAiEnabled"
+              data-test="clusters-organize-pending"
+              @click="organizePending"
+            >
+              {{
+                organizing
+                  ? t("ux.cases.clusters.pendingOrganizing")
+                  : t("ux.cases.clusters.pendingOrganize", { count: pendingUnclustered })
+              }}
+            </ElButton>
+          </span>
+        </ElTooltip>
         <ElButton
           v-if="filters.queue === 'merge_suggestion'"
           :loading="refreshingSuggestions"
@@ -461,6 +475,11 @@ onMounted(() => {
         </ElButton>
       </template>
     </PageHeader>
+    <AiCapabilityNotice
+      v-if="!diagnosisAiEnabled"
+      capability="diagnosis"
+      :master-disabled="masterAiDisabled"
+    />
 
     <div class="sl-inline sl-wrap clusters-meta" data-test="clusters-window-meta">
       <TimeRangeFilter

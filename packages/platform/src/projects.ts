@@ -1,15 +1,24 @@
 import type { PlatformDatabase } from "./db/database.js";
 import {
   APPROVAL_POLICY_MODES,
+  DEFAULT_PROJECT_AI_CAPABILITIES,
+  PROJECT_AI_CAPABILITY_KEYS,
   safeJsonParse,
   type ApprovalPolicyMode,
   type Project,
+  type ProjectAiCapabilities,
+  type ProjectAiCapabilityKey,
   type ProjectApprovalPolicy,
   type ProjectRow,
 } from "./types.js";
 
 const PROJECT_COLUMNS = `id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-  field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at`;
+  field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at`;
+
+const ALLOWED_AI_CAPABILITY_FIELDS = new Set<string>([
+  "enabled",
+  ...PROJECT_AI_CAPABILITY_KEYS,
+]);
 
 export function normalizeProjectApprovalPolicy(raw: unknown): ProjectApprovalPolicy {
   let value: unknown = raw;
@@ -40,6 +49,90 @@ export function parseProjectApprovalPolicyInput(raw: unknown): ProjectApprovalPo
   return { mode: mode as ApprovalPolicyMode };
 }
 
+export function normalizeProjectAiCapabilities(raw: unknown): ProjectAiCapabilities {
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    value = safeJsonParse<unknown>(raw, {});
+  }
+  const obj =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  return {
+    enabled: typeof obj.enabled === "boolean" ? obj.enabled : DEFAULT_PROJECT_AI_CAPABILITIES.enabled,
+    autopilot:
+      typeof obj.autopilot === "boolean"
+        ? obj.autopilot
+        : DEFAULT_PROJECT_AI_CAPABILITIES.autopilot,
+    diagnosis:
+      typeof obj.diagnosis === "boolean"
+        ? obj.diagnosis
+        : DEFAULT_PROJECT_AI_CAPABILITIES.diagnosis,
+    eval_assist:
+      typeof obj.eval_assist === "boolean"
+        ? obj.eval_assist
+        : DEFAULT_PROJECT_AI_CAPABILITIES.eval_assist,
+    experiment_assist:
+      typeof obj.experiment_assist === "boolean"
+        ? obj.experiment_assist
+        : DEFAULT_PROJECT_AI_CAPABILITIES.experiment_assist,
+  };
+}
+
+export function parseProjectAiCapabilitiesInput(
+  raw: unknown,
+  base: ProjectAiCapabilities = DEFAULT_PROJECT_AI_CAPABILITIES,
+): ProjectAiCapabilities | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const input = raw as Record<string, unknown>;
+  const next: ProjectAiCapabilities = { ...base };
+  for (const [key, val] of Object.entries(input)) {
+    if (!ALLOWED_AI_CAPABILITY_FIELDS.has(key)) return null;
+    if (typeof val !== "boolean") return null;
+    next[key as keyof ProjectAiCapabilities] = val;
+  }
+  return next;
+}
+
+export function isProjectAiCapabilityEnabled(
+  capabilities: ProjectAiCapabilities,
+  key: ProjectAiCapabilityKey,
+): boolean {
+  return capabilities.enabled && capabilities[key];
+}
+
+export async function getProjectAiCapabilities(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId: string,
+): Promise<ProjectAiCapabilities> {
+  const row = await db.get<{ ai_capabilities_json: string | null }>(
+    "SELECT ai_capabilities_json FROM projects WHERE id = ? AND tenant_id = ?",
+    [projectId, tenantId],
+  );
+  return normalizeProjectAiCapabilities(row?.ai_capabilities_json ?? "{}");
+}
+
+export async function checkProjectAiCapability(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId: string,
+  capability: ProjectAiCapabilityKey,
+): Promise<
+  | { allowed: true; capabilities: ProjectAiCapabilities }
+  | { allowed: false; capabilities: ProjectAiCapabilities; master_disabled: boolean }
+> {
+  const capabilities = await getProjectAiCapabilities(db, tenantId, projectId);
+  if (isProjectAiCapabilityEnabled(capabilities, capability)) {
+    return { allowed: true, capabilities };
+  }
+  return {
+    allowed: false,
+    capabilities,
+    master_disabled: !capabilities.enabled,
+  };
+}
+
 export async function getProjectApprovalPolicy(
   db: PlatformDatabase,
   tenantId: string,
@@ -63,6 +156,7 @@ export function serializeProject(row: ProjectRow): Project {
     staging_connector_id: row.staging_connector_id ?? null,
     field_mapping: safeJsonParse<Record<string, unknown>>(row.field_mapping_json, {}),
     approval_policy: normalizeProjectApprovalPolicy(row.approval_policy_json),
+    ai_capabilities: normalizeProjectAiCapabilities(row.ai_capabilities_json ?? "{}"),
     status: row.status,
     is_default: Boolean(row.is_default),
     created_at: row.created_at,

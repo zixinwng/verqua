@@ -42,7 +42,7 @@ describe("experiment HTTP routes", () => {
     app = createExperimentRoutes(deps);
   });
 
-  it("rejects unauthenticated and module-disabled requests", async () => {
+  it("rejects unauthenticated requests and keeps experiments enabled regardless of legacy enabled_modules", async () => {
     expect((await app.request("/layers")).status).toBe(401);
 
     const disabled = await createExperimentTestDb();
@@ -58,11 +58,7 @@ describe("experiment HTTP routes", () => {
     const res = await disabledApp.request("/layers", {
       headers: { authorization: `Bearer ${seeded.token}` },
     });
-    expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({
-      error: "module_disabled",
-      module: "experiments",
-    });
+    expect(res.status).toBe(200);
   });
 
   it("manages layers/experiments, serves assignment config and accepts scoped API tokens", async () => {
@@ -637,5 +633,54 @@ describe("experiment HTTP routes", () => {
       await app.request("/alerts?project_id=missing", { headers: auth(token) }),
     )) as { items: unknown[] };
     expect(unknownAlerts.items).toEqual([]);
+  });
+
+  it("filters GET /experiments by status (single or comma-separated)", async () => {
+    const layerRes = await app.request("/layers", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ name: "status-layer" }),
+    });
+    expect(layerRes.status).toBe(201);
+    const layer = (await jsonBody(layerRes)) as { id: string };
+
+    const makeExp = async (name: string, status: string, start: number, end: number) => {
+      const res = await app.request("/experiments", {
+        method: "POST",
+        headers: auth(token),
+        body: JSON.stringify({
+          layer_id: layer.id,
+          name,
+          status,
+          range_start: start,
+          range_end: end,
+          variants: [
+            { variant_key: "control", is_control: true, weight: 50 },
+            { variant_key: "treatment", is_control: false, weight: 50 },
+          ],
+        }),
+      });
+      expect(res.status).toBe(201);
+      return ((await jsonBody(res)) as { id: string }).id;
+    };
+
+    const runningId = await makeExp("Exp Running", "running", 0, 1000);
+    const pausedId = await makeExp("Exp Paused", "paused", 1000, 2000);
+    const draftId = await makeExp("Exp Draft", "draft", 2000, 3000);
+
+    const onlyRunning = (await jsonBody(
+      await app.request(`/experiments?layer_id=${layer.id}&status=running`, {
+        headers: auth(token),
+      }),
+    )) as { items: Array<{ id: string }> };
+    expect(onlyRunning.items.map((e) => e.id)).toEqual([runningId]);
+
+    const runningOrPaused = (await jsonBody(
+      await app.request(`/experiments?layer_id=${layer.id}&status=running,paused`, {
+        headers: auth(token),
+      }),
+    )) as { items: Array<{ id: string }> };
+    expect(runningOrPaused.items.map((e) => e.id).sort()).toEqual([runningId, pausedId].sort());
+    expect(runningOrPaused.items.some((e) => e.id === draftId)).toBe(false);
   });
 });

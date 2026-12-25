@@ -13,6 +13,7 @@ import {
   type WorkbenchSelectionInfo,
   type WorkbenchSideSelectionParams,
 } from "../api/ux/workbench";
+import AiCapabilityNotice from "../components/AiCapabilityNotice.vue";
 import SerpDiffPanel from "../components/rules/SerpDiffPanel.vue";
 import WorkbenchAiSection from "../components/workbench/WorkbenchAiSection.vue";
 import { useProjectStore } from "../stores/project";
@@ -24,6 +25,8 @@ import { buildWorkbenchRuleDetails } from "../utils/workbenchRules";
 
 const { t, te } = useI18n();
 const projectStore = useProjectStore();
+const diagnosisAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("diagnosis"));
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
 
 const query = ref("");
 const env = ref<"primary" | "staging">("primary");
@@ -413,6 +416,11 @@ onMounted(() => {
       :eyebrow="t('nav.top.governance')"
       :title="t('workbench.title')"
       :subtitle="t('workbench.subtitle')"
+    />
+    <AiCapabilityNotice
+      v-if="!diagnosisAiEnabled"
+      capability="diagnosis"
+      :master-disabled="masterAiDisabled"
     />
 
     <section class="sl-card sl-stack">

@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS "projects" (
   "staging_connector_id" text REFERENCES "connectors"("id"),
   "field_mapping_json" text NOT NULL DEFAULT '{}',
   "approval_policy_json" text NOT NULL DEFAULT '{}',
+  "ai_capabilities_json" text NOT NULL DEFAULT '{}',
   "status" text NOT NULL DEFAULT 'active',
   "is_default" boolean NOT NULL DEFAULT false,
   "created_at" text NOT NULL,
@@ -238,3 +239,27 @@ CREATE INDEX IF NOT EXISTS "change_requests_tenant_status_idx" ON "change_reques
 CREATE INDEX IF NOT EXISTS "change_requests_tenant_project_status_idx" ON "change_requests" ("tenant_id", "project_id", "status");
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "change_requests_tenant_idempotency_unique" ON "change_requests" ("tenant_id", "idempotency_key");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "agent_conversations" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text REFERENCES "projects"("id"),
+  "user_id" text NOT NULL REFERENCES "users"("id"),
+  "title" text NOT NULL,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "agent_conversations_tenant_user_updated_idx" ON "agent_conversations" ("tenant_id", "user_id", "updated_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "agent_messages" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "conversation_id" text NOT NULL REFERENCES "agent_conversations"("id") ON DELETE CASCADE,
+  "role" text NOT NULL,
+  "parts_json" text NOT NULL DEFAULT '[]',
+  "usage_json" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "agent_messages_conversation_created_idx" ON "agent_messages" ("conversation_id", "created_at");

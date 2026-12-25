@@ -1,6 +1,5 @@
 import type { Context, Hono } from "hono";
 import {
-  parseEnabledModules,
   requireAuth,
   resolveProjectRole,
   resolveTenantProject,
@@ -244,12 +243,11 @@ export async function buildOverviewCommandCenter(
             [input.tenantId],
           )
         ).map((row) => row.id);
-  const enabled = new Set(parseEnabledModules(input.enabledModulesRaw ?? null));
   const modules = {
-    eval: enabled.has("eval"),
-    cases: enabled.has("cases"),
-    rules: enabled.has("rules"),
-    experiments: enabled.has("experiments"),
+    eval: true,
+    cases: true,
+    rules: true,
+    experiments: true,
   };
   const degraded: string[] = [];
   const window = projectMetricsDayWindow(input.days, now, 0);

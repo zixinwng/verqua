@@ -69,7 +69,6 @@ const visibleTopNav = computed(() =>
 const isInboxRoute = computed(
   () => route.path === "/inbox" || route.path.startsWith("/inbox/"),
 );
-const isOverviewRoute = computed(() => route.path === "/overview");
 const activeArea = computed(() => resolveArea(route.path));
 
 const workbenchBadge = ref(0);
@@ -442,17 +441,17 @@ onMounted(() => {
   <AppShell
     :nav-sections="navSections"
     :active-path="route.path"
-    :hide-sidebar="isInboxRoute || isOverviewRoute"
+    :hide-sidebar="isInboxRoute"
     :menu-aria-label="t('nav.openMenu')"
     :close-menu-aria-label="t('nav.closeMenu')"
     :skip-to-content-label="t('nav.skipToContent')"
     :nav-aria-label="t('nav.sidebarNav')"
-    :content-width="isInboxRoute || isOverviewRoute ? 'full' : 'wide'"
+    :content-width="isInboxRoute ? 'full' : 'wide'"
     @navigate="navigate"
   >
     <template #brand>
       <div class="sl-header__brand">
-        <a class="sl-brand" href="/overview" data-test="brand-link" @click.prevent="navigate('/overview')">
+        <a class="sl-brand" href="/assistant" data-test="brand-link" @click.prevent="navigate('/assistant')">
           <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
           <span>{{ t("layout.brand") }}</span>
         </a>

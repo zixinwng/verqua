@@ -10,6 +10,7 @@ import {
   ElTabPane,
   ElTabs,
   ElTag,
+  ElTooltip,
 } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -29,6 +30,8 @@ import {
   type BlindPairsResponse,
   type QcSummary,
 } from "../../api/client";
+import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
+import { useProjectStore } from "../../stores/project";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import CascadeFunnel from "../../ui-kit/CascadeFunnel.vue";
 import CoverageBar from "../../ui-kit/CoverageBar.vue";
@@ -60,7 +63,17 @@ type QueryWithItems = EvalQuery & { items: EvalItem[] };
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const projectStore = useProjectStore();
 const roundId = computed(() => String(route.params.id ?? ""));
+const evalAssistEnabled = computed(() => projectStore.isAiCapabilityEnabled("eval_assist"));
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
+const evalAssistDisabledTip = computed(() =>
+  masterAiDisabled.value
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", {
+        capability: t("admin.projects.form.aiEvalAssist"),
+      }),
+);
 
 const detail = ref<EvalRoundDetail | null>(null);
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
@@ -369,6 +382,7 @@ async function runPrimaryAction() {
     return;
   }
   if (action === "preannotate") {
+    if (!evalAssistEnabled.value) return;
     await runPreannotate();
     return;
   }
@@ -587,6 +601,7 @@ async function refreshLowScore() {
 }
 
 async function refreshInsights() {
+  if (!evalAssistEnabled.value) return;
   insightsLoading.value = true;
   insightsError.value = "";
   try {
@@ -599,6 +614,7 @@ async function refreshInsights() {
 }
 
 async function runPreannotate() {
+  if (!evalAssistEnabled.value) return;
   preannotating.value = true;
   try {
     const result = await evalApi.preannotateRound(roundId.value);
@@ -1043,14 +1059,23 @@ onBeforeUnmount(stopPolling);
           <ElButton size="small" text @click="router.push('/eval/rounds')">
             {{ t("eval.roundDetail.backList") }}
           </ElButton>
-          <ElButton
-            type="primary"
-            :loading="primaryActionLoading"
-            data-test="round-primary-action"
-            @click="runPrimaryAction"
+          <ElTooltip
+            :content="evalAssistDisabledTip"
+            :disabled="evalAssistEnabled || primaryActionKey !== 'preannotate'"
+            placement="top"
           >
-            {{ primaryActionLabel }}
-          </ElButton>
+            <span class="rd-tooltip-trigger">
+              <ElButton
+                type="primary"
+                :loading="primaryActionLoading"
+                :disabled="!evalAssistEnabled && primaryActionKey === 'preannotate'"
+                data-test="round-primary-action"
+                @click="runPrimaryAction"
+              >
+                {{ primaryActionLabel }}
+              </ElButton>
+            </span>
+          </ElTooltip>
           <div class="rd-more">
             <ElButton
               size="small"
@@ -1105,15 +1130,24 @@ onBeforeUnmount(stopPolling);
               >
                 {{ t("eval.roundsExt.resampleBtn") }}
               </ElButton>
-              <ElButton
-                size="small"
-                text
-                :loading="preannotating"
-                data-test="round-preannotate"
-                @click="moreActionsOpen = false; runPreannotate()"
+              <ElTooltip
+                :content="evalAssistDisabledTip"
+                :disabled="evalAssistEnabled"
+                placement="left"
               >
-                {{ preannotating ? t("eval.roundDetail.preannotating") : t("eval.roundDetail.preannotate") }}
-              </ElButton>
+                <span class="rd-more__tooltip-wrap">
+                  <ElButton
+                    size="small"
+                    text
+                    :loading="preannotating"
+                    :disabled="!evalAssistEnabled"
+                    data-test="round-preannotate"
+                    @click="moreActionsOpen = false; runPreannotate()"
+                  >
+                    {{ preannotating ? t("eval.roundDetail.preannotating") : t("eval.roundDetail.preannotate") }}
+                  </ElButton>
+                </span>
+              </ElTooltip>
               <ElButton
                 size="small"
                 text
@@ -1153,6 +1187,12 @@ onBeforeUnmount(stopPolling);
           </li>
         </ol>
         <p class="sl-field__hint" data-test="round-next-hint">{{ roundStateHint }}</p>
+        <AiCapabilityNotice
+          v-if="!evalAssistEnabled && primaryActionKey === 'preannotate'"
+          capability="eval_assist"
+          :master-disabled="masterAiDisabled"
+          compact
+        />
       </section>
 
       <div
@@ -1255,19 +1295,34 @@ onBeforeUnmount(stopPolling);
             <section class="sl-card sl-stack">
               <div class="sl-inline" style="justify-content: space-between">
                 <h2 class="sl-card__title">{{ t("eval.roundDetail.insights.title") }}</h2>
-                <ElButton
-                  size="small"
-                  :loading="insightsLoading"
-                  data-test="ai-insights-regenerate"
-                  @click="refreshInsights"
+                <ElTooltip
+                  :content="evalAssistDisabledTip"
+                  :disabled="evalAssistEnabled"
+                  placement="top"
                 >
-                  {{
-                    insightsLoading
-                      ? t("eval.roundDetail.insights.regenerating")
-                      : t("eval.roundDetail.insights.regenerate")
-                  }}
-                </ElButton>
+                  <span class="rd-tooltip-trigger">
+                    <ElButton
+                      size="small"
+                      :loading="insightsLoading"
+                      :disabled="!evalAssistEnabled"
+                      data-test="ai-insights-regenerate"
+                      @click="refreshInsights"
+                    >
+                      {{
+                        insightsLoading
+                          ? t("eval.roundDetail.insights.regenerating")
+                          : t("eval.roundDetail.insights.regenerate")
+                      }}
+                    </ElButton>
+                  </span>
+                </ElTooltip>
               </div>
+              <AiCapabilityNotice
+                v-if="!evalAssistEnabled"
+                capability="eval_assist"
+                :master-disabled="masterAiDisabled"
+                compact
+              />
               <p v-if="insightsError" class="sl-form-error" role="alert">{{ insightsError }}</p>
               <AiInsightCard
                 v-if="insights"
@@ -1981,6 +2036,14 @@ onBeforeUnmount(stopPolling);
 }
 .rd-more {
   position: relative;
+}
+.rd-tooltip-trigger {
+  display: inline-flex;
+}
+.rd-more__tooltip-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
 }
 .rd-more__menu {
   position: absolute;

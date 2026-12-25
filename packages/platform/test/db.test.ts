@@ -38,6 +38,8 @@ describe("dual-dialect migrations", () => {
       "outbound_webhooks",
       "webhook_deliveries",
       "change_requests",
+      "agent_conversations",
+      "agent_messages",
     ];
     for (const sql of [SQLITE_BASELINE_SQL, PG_BASELINE_SQL]) {
       for (const table of expected) {
@@ -67,6 +69,8 @@ describe("dual-dialect migrations", () => {
         "outbound_webhooks",
         "webhook_deliveries",
         "change_requests",
+        "agent_conversations",
+        "agent_messages",
       ]),
     );
 
@@ -85,6 +89,45 @@ describe("dual-dialect migrations", () => {
       "experiments",
     ]);
     expect(tenant!.settings).toBe("{}");
+    await db.close();
+  });
+
+  it("idempotently adds ai_capabilities_json to pre-existing SQLite projects table", async () => {
+    const db = await createSqliteDatabase();
+    await db.exec(`
+      CREATE TABLE "tenants" (
+        "id" text PRIMARY KEY NOT NULL,
+        "slug" text NOT NULL,
+        "name" text NOT NULL,
+        "enabled_modules" text NOT NULL DEFAULT '["eval","cases","rules","experiments"]',
+        "settings" text NOT NULL DEFAULT '{}',
+        "created_at" text NOT NULL,
+        "updated_at" text NOT NULL
+      );
+      CREATE TABLE "projects" (
+        "id" text PRIMARY KEY NOT NULL,
+        "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+        "slug" text NOT NULL,
+        "name" text NOT NULL,
+        "description" text,
+        "primary_connector_id" text,
+        "staging_connector_id" text,
+        "field_mapping_json" text NOT NULL DEFAULT '{}',
+        "approval_policy_json" text NOT NULL DEFAULT '{}',
+        "status" text NOT NULL DEFAULT 'active',
+        "is_default" integer NOT NULL DEFAULT 0,
+        "created_at" text NOT NULL,
+        "updated_at" text NOT NULL
+      );
+    `);
+    await applyMigrations(db);
+    await applyMigrations(db);
+    const columns = await db.all<{ name: string; dflt_value: string | null }>(
+      'PRAGMA table_info("projects")',
+    );
+    const col = columns.find((c) => c.name === "ai_capabilities_json");
+    expect(col).toBeDefined();
+    expect(col?.dflt_value).toBe("'{}'");
     await db.close();
   });
 
@@ -187,6 +230,47 @@ describe("dual-dialect migrations", () => {
       ["chr1"],
     );
     expect(changeRequest).toEqual({ status: "pending", idempotency_key: "idem-1" });
+
+    await db.run(
+      `INSERT INTO agent_conversations
+        (id, tenant_id, project_id, user_id, title, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ["conv1", "t1", null, "u1", "Search quality check", at, at],
+    );
+    await db.run(
+      `INSERT INTO agent_messages
+        (id, tenant_id, conversation_id, role, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      ["msg1", "t1", "conv1", "user", at],
+    );
+    await db.run(
+      `INSERT INTO agent_messages
+        (id, tenant_id, conversation_id, role, parts_json, usage_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        "msg2",
+        "t1",
+        "conv1",
+        "assistant",
+        '[{"type":"text","text":"ok"}]',
+        '{"total_tokens":42}',
+        at,
+      ],
+    );
+    const conv = await db.get<{ title: string; project_id: string | null }>(
+      "SELECT title, project_id FROM agent_conversations WHERE id = ?",
+      ["conv1"],
+    );
+    expect(conv).toEqual({ title: "Search quality check", project_id: null });
+    const msg1 = await db.get<{ parts_json: string; usage_json: string | null }>(
+      "SELECT parts_json, usage_json FROM agent_messages WHERE id = ?",
+      ["msg1"],
+    );
+    expect(msg1).toEqual({ parts_json: "[]", usage_json: null });
+    await db.run("DELETE FROM agent_conversations WHERE id = ?", ["conv1"]);
+    expect(
+      (await db.all("SELECT id FROM agent_messages WHERE conversation_id = ?", ["conv1"])).length,
+    ).toBe(0);
 
     await db.transaction(async (tx) => {
       await tx.run("UPDATE tenants SET name = ? WHERE id = ?", ["Acme 2", "t1"]);

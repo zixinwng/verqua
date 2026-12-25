@@ -131,6 +131,7 @@ export const projects = pgTable(
     stagingConnectorId: text("staging_connector_id").references(() => connectors.id),
     fieldMappingJson: text("field_mapping_json").notNull().default("{}"),
     approvalPolicyJson: text("approval_policy_json").notNull().default("{}"),
+    aiCapabilitiesJson: text("ai_capabilities_json").notNull().default("{}"),
     status: text("status").notNull().default("active"),
     isDefault: boolean("is_default").notNull().default(false),
     createdAt: text("created_at").notNull(),
@@ -338,6 +339,51 @@ export const changeRequests = pgTable(
     uniqueIndex("change_requests_tenant_idempotency_unique").on(
       t.tenantId,
       t.idempotencyKey,
+    ),
+  ],
+);
+
+export const agentConversations = pgTable(
+  "agent_conversations",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    projectId: text("project_id").references(() => projects.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    title: text("title").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("agent_conversations_tenant_user_updated_idx").on(
+      t.tenantId,
+      t.userId,
+      t.updatedAt,
+    ),
+  ],
+);
+
+export const agentMessages = pgTable(
+  "agent_messages",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => agentConversations.id, { onDelete: "cascade" }),
+    role: text("role").notNull(),
+    partsJson: text("parts_json").notNull().default("[]"),
+    usageJson: text("usage_json"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("agent_messages_conversation_created_idx").on(
+      t.conversationId,
+      t.createdAt,
     ),
   ],
 );

@@ -185,18 +185,11 @@ describe("platform HTTP routes", () => {
       "/modules",
       patchJson({ enabled_modules: ["eval", "rules"] }, ownerToken),
     );
-    expect(modules.status).toBe(200);
-    expect(((await modules.json()) as { enabled_modules: string[] }).enabled_modules).toEqual([
-      "eval",
-      "rules",
-    ]);
-
-    const invalid = await ctx.app.request(
-      "/modules",
-      patchJson({ enabled_modules: ["eval", "bogus"] }, ownerToken),
-    );
-    expect(invalid.status).toBe(400);
-    expect(await invalid.json()).toEqual({ error: "invalid_modules", module: "bogus" });
+    expect(modules.status).toBe(410);
+    expect(await modules.json()).toEqual({
+      error: "module_switches_deprecated",
+      replacement: "/v1/platform/projects/:id",
+    });
 
     const viewerToken = await login(ctx.app, "viewer@example.com", "owner-pass");
     const forbidden = await ctx.app.request(
@@ -979,5 +972,83 @@ describe("platform HTTP routes", () => {
       deleteAuth(ownerToken),
     );
     expect(delConnOk.status).toBe(200);
+  });
+
+  it("manages project ai_capabilities defaults, partial PATCH, validation, and audit logs", async () => {
+    const createRes = await ctx.app.request(
+      "/projects",
+      postJson({ name: "AI Project", slug: "ai-proj" }, ownerToken),
+    );
+    expect(createRes.status).toBe(201);
+    const created = (
+      (await createRes.json()) as {
+        item: {
+          id: string;
+          ai_capabilities: Record<string, boolean>;
+        };
+      }
+    ).item;
+    expect(created.ai_capabilities).toEqual({
+      enabled: true,
+      autopilot: true,
+      diagnosis: true,
+      eval_assist: true,
+      experiment_assist: true,
+    });
+
+    const invalidCreate = await ctx.app.request(
+      "/projects",
+      postJson(
+        { name: "Bad AI", slug: "bad-ai", ai_capabilities: { unknown_key: false } },
+        ownerToken,
+      ),
+    );
+    expect(invalidCreate.status).toBe(400);
+    expect(await invalidCreate.json()).toEqual({
+      error: "invalid_request",
+      field: "ai_capabilities",
+    });
+
+    const invalidType = await ctx.app.request(
+      `/projects/${created.id}`,
+      patchJson({ ai_capabilities: { autopilot: "no" } }, ownerToken),
+    );
+    expect(invalidType.status).toBe(400);
+    expect(await invalidType.json()).toEqual({
+      error: "invalid_request",
+      field: "ai_capabilities",
+    });
+
+    const patchRes = await ctx.app.request(
+      `/projects/${created.id}`,
+      patchJson({ ai_capabilities: { autopilot: false } }, ownerToken),
+    );
+    expect(patchRes.status).toBe(200);
+    const patched = (
+      (await patchRes.json()) as { item: { ai_capabilities: Record<string, boolean> } }
+    ).item;
+    expect(patched.ai_capabilities).toEqual({
+      enabled: true,
+      autopilot: false,
+      diagnosis: true,
+      eval_assist: true,
+      experiment_assist: true,
+    });
+
+    const audits = await ctx.app.request(
+      "/audit-logs?action=project.ai_capabilities_updated",
+      { headers: autorized(ownerToken) },
+    );
+    expect(audits.status).toBe(200);
+    const auditBody = (await audits.json()) as {
+      items: Array<{ action: string; resource_id: string; detail: { before: unknown; after: unknown } }>;
+    };
+    expect(auditBody.items).toHaveLength(1);
+    expect(auditBody.items[0]!.resource_id).toBe(created.id);
+    expect(auditBody.items[0]!.detail).toMatchObject({
+      project_id: created.id,
+      before: { enabled: true, autopilot: true, diagnosis: true, eval_assist: true, experiment_assist: true },
+      after: { enabled: true, autopilot: false, diagnosis: true, eval_assist: true, experiment_assist: true },
+    });
   });
 });

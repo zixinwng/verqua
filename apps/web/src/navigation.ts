@@ -39,7 +39,7 @@ export interface SidebarDefinition {
 }
 
 export const TOP_NAV: readonly TopNavDefinition[] = [
-  { id: "overview", to: "/overview", labelKey: "nav.top.overview" },
+  { id: "overview", to: "/assistant", labelKey: "nav.top.overview" },
   {
     id: "evaluation",
     to: "/eval/rounds",
@@ -47,7 +47,7 @@ export const TOP_NAV: readonly TopNavDefinition[] = [
     modules: ["eval", "experiments"],
   },
   { id: "governance", to: "/overview/autopilot", labelKey: "nav.top.governance" },
-  { id: "admin", to: "/admin/modules", labelKey: "nav.top.admin", adminOnly: true },
+  { id: "admin", to: "/admin/organization", labelKey: "nav.top.admin", adminOnly: true },
 ] as const;
 
 export function canAccessAdmin(role: string | null | undefined): boolean {
@@ -117,6 +117,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
   overview: {
     headingKey: "nav.sidebar.overview.heading",
     items: [
+      {
+        id: "overview-assistant",
+        to: "/assistant",
+        labelKey: "nav.sidebar.overview.assistant",
+        icon: "ChatDotRound",
+      },
       {
         id: "overview-health",
         to: "/overview",
@@ -329,10 +335,10 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         labelKey: "nav.sidebar.admin.groups.org",
         items: [
           {
-            id: "admin-modules",
-            to: "/admin/modules",
-            labelKey: "nav.sidebar.admin.modules",
-            icon: "Operation",
+            id: "admin-organization",
+            to: "/admin/organization",
+            labelKey: "nav.sidebar.admin.organization",
+            icon: "Setting",
           },
           {
             id: "admin-projects",
@@ -408,7 +414,9 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
 
 export function resolveArea(path: string): ModuleArea {
   if (path.startsWith("/eval") || path.startsWith("/experiments")) return "evaluation";
-  if (path === "/overview") return "overview";
+  if (path === "/overview" || path === "/assistant" || path.startsWith("/assistant/")) {
+    return "overview";
+  }
   if (
     path.startsWith("/overview/autopilot") ||
     path.startsWith("/overview/workbench") ||
@@ -423,7 +431,9 @@ export function resolveArea(path: string): ModuleArea {
 
 export function isTopNavActive(item: TopNavDefinition, path: string): boolean {
   if (path === "/inbox" || path.startsWith("/inbox/")) return false;
-  if (item.id === "overview") return path === "/overview";
+  if (item.id === "overview") {
+    return path === "/overview" || path === "/assistant" || path.startsWith("/assistant/");
+  }
   if (item.id === "governance") {
     return (
       path === "/overview/autopilot" ||

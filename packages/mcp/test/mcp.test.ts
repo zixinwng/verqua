@@ -1,9 +1,13 @@
+import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   MCP_TOOLS,
+  TOOL_DEFINITIONS,
   createMcpServer,
   serveStdio,
+  type McpToolRiskLevel,
 } from "../src/index.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -420,5 +424,171 @@ describe("verqua-mcp server", () => {
     expect(responses[0]).toMatchObject({ id: 1 });
     expect(responses[1]).toMatchObject({ id: 2 });
     expect(responses[2]).toMatchObject({ error: { code: -32700 } });
+  });
+
+  it("assigns riskLevel metadata across all 24 tools (15 read, 8 write_confirm, 1 restricted)", () => {
+    expect(MCP_TOOLS).toHaveLength(24);
+    expect(TOOL_DEFINITIONS).toHaveLength(24);
+    expect(TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual([...MCP_TOOLS]);
+
+    const expected: Record<McpToolRiskLevel, string[]> = {
+      read: [
+        "list_projects",
+        "list_change_requests",
+        "get_query_metrics",
+        "list_clusters",
+        "get_regression_gate",
+        "get_eligible_options",
+        "get_autopilot_run",
+        "preview_sandbox",
+        "get_overview_summary",
+        "list_approval_inbox",
+        "list_eval_rounds",
+        "get_eval_round",
+        "list_query_sets",
+        "list_rulesets",
+        "list_experiments",
+      ],
+      write_confirm: [
+        "create_eval_round",
+        "create_regression_gate",
+        "ingest_badcases",
+        "handoff_cluster",
+        "suggest_rules",
+        "auto_diagnose_query",
+        "start_autopilot_run",
+        "create_experiment",
+      ],
+      restricted: ["conclude_experiment"],
+    };
+
+    const actual: Record<McpToolRiskLevel, string[]> = {
+      read: [],
+      write_confirm: [],
+      restricted: [],
+    };
+    for (const def of TOOL_DEFINITIONS) {
+      expect(["read", "write_confirm", "restricted"]).toContain(def.riskLevel);
+      actual[def.riskLevel].push(def.name);
+    }
+
+    expect(actual.read).toHaveLength(15);
+    expect(actual.write_confirm).toHaveLength(8);
+    expect(actual.restricted).toHaveLength(1);
+    expect(actual.read.sort()).toEqual(expected.read.sort());
+    expect(actual.write_confirm.sort()).toEqual(expected.write_confirm.sort());
+    expect(actual.restricted.sort()).toEqual(expected.restricted.sort());
+  });
+
+  it("exposes and dispatches the 8 new overview, inbox, eval, ruleset, and experiment tools", async () => {
+    const { server, calls } = makeServer((url) => ({ ok: true, url }));
+
+    await server.callTool("get_overview_summary", {
+      project_id: "prj_1",
+      scope: "all",
+      days: 14,
+    });
+    await server.callTool("list_approval_inbox", {
+      project_id: "prj_1",
+      scope: "project",
+      category: "release",
+      state: "pending",
+      limit: 20,
+      offset: 5,
+    });
+    await server.callTool("list_eval_rounds", { project_id: "prj_1" });
+    await server.callTool("get_eval_round", { round_id: "rnd_1" });
+    await server.callTool("create_eval_round", {
+      project_id: "prj_1",
+      name: "Weekly Eval",
+      mode: "hybrid_async",
+      source_mode: "connector",
+      query_set_id: "qset_1",
+      queries: ["iphone"],
+      env: "staging",
+      top_k: 10,
+      reuse_gold_labels: true,
+      config: { note: "test" },
+    });
+    await server.callTool("list_query_sets", {
+      project_id: "prj_1",
+      kind: "regression",
+      search: "iphone",
+    });
+    await server.callTool("list_rulesets", {
+      project_id: "prj_1",
+      status: "active",
+    });
+    await server.callTool("list_experiments", {
+      project_id: "prj_1",
+      status: "running",
+    });
+
+    expect(calls[0]).toMatchObject({
+      url: "https://api.verqua.test/v1/overview?project_id=prj_1&scope=all&days=14",
+      method: "GET",
+    });
+    expect(calls[1]).toMatchObject({
+      url: "https://api.verqua.test/v1/inbox/items?project_id=prj_1&scope=project&category=release&state=pending&limit=20&offset=5",
+      method: "GET",
+    });
+    expect(calls[2]).toMatchObject({
+      url: "https://api.verqua.test/v1/eval/projects/prj_1/rounds",
+      method: "GET",
+    });
+    expect(calls[3]).toMatchObject({
+      url: "https://api.verqua.test/v1/eval/rounds/rnd_1",
+      method: "GET",
+    });
+    expect(calls[4]).toMatchObject({
+      url: "https://api.verqua.test/v1/eval/projects/prj_1/rounds",
+      method: "POST",
+      body: {
+        name: "Weekly Eval",
+        mode: "hybrid_async",
+        source_mode: "connector",
+        query_set_id: "qset_1",
+        queries: ["iphone"],
+        env: "staging",
+        top_k: 10,
+        reuse_gold_labels: true,
+        config: { note: "test" },
+      },
+    });
+    expect(calls[4]!.body).not.toHaveProperty("project_id");
+    expect(calls[5]).toMatchObject({
+      url: "https://api.verqua.test/v1/platform/query-sets?project_id=prj_1&kind=regression&search=iphone",
+      method: "GET",
+    });
+    expect(calls[6]).toMatchObject({
+      url: "https://api.verqua.test/v1/rules/rulesets?project_id=prj_1&status=active",
+      method: "GET",
+    });
+    expect(calls[7]).toMatchObject({
+      url: "https://api.verqua.test/v1/experiments/experiments?project_id=prj_1&status=running",
+      method: "GET",
+    });
+
+    await expect(server.callTool("list_eval_rounds", {})).rejects.toMatchObject({
+      code: "invalid_request",
+    });
+    await expect(server.callTool("get_eval_round", {})).rejects.toMatchObject({
+      code: "invalid_request",
+    });
+    await expect(
+      server.callTool("create_eval_round", { project_id: "prj_1" }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(
+      server.callTool("create_eval_round", { name: "Weekly Eval" }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("keeps packages/mcp/src/index.ts free of node:* imports and process references", () => {
+    const indexPath = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+    const source = readFileSync(indexPath, "utf8");
+    expect(source).not.toMatch(/["']node:/);
+    expect(source).not.toMatch(/\bprocess\./);
+    expect(source).not.toMatch(/\bprocess\b/);
+    expect(source).not.toMatch(/^#!/);
   });
 });

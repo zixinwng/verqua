@@ -313,17 +313,17 @@ describe("approval inbox BFF API", () => {
       const annBody = (await annRes.json()) as { total_pending: number };
       expect(annBody.total_pending).toBe(0);
 
-      // Disable rules module -> autopilot silently skipped
+      // Legacy enabled_modules no longer hides core rules/autopilot inbox items.
       await api.db.run("UPDATE tenants SET enabled_modules = ? WHERE id = ?", [
         JSON.stringify(["eval", "cases"]),
         seeded.tenantId,
       ]);
-      const disabledRes = await api.app.request(`/api/inbox/summary?project_id=${project.id}`, {
+      const stillVisibleRes = await api.app.request(`/api/inbox/summary?project_id=${project.id}`, {
         headers: { authorization: `Bearer ${editorToken}` },
       });
-      expect(disabledRes.status).toBe(200);
-      const disabledBody = (await disabledRes.json()) as { total_pending: number };
-      expect(disabledBody.total_pending).toBe(0);
+      expect(stillVisibleRes.status).toBe(200);
+      const stillVisibleBody = (await stillVisibleRes.json()) as { total_pending: number };
+      expect(stillVisibleBody.total_pending).toBe(1);
     } finally {
       await api.close();
     }

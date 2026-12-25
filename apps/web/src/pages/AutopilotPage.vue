@@ -3,6 +3,7 @@ import {
   ElButton,
   ElDialog,
   ElMessage,
+  ElTooltip,
 } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -23,6 +24,7 @@ import AutopilotRuleTuneDialog, {
 } from "../components/autopilot/AutopilotRuleTuneDialog.vue";
 import AutopilotRunProgressCard from "../components/autopilot/AutopilotRunProgressCard.vue";
 import AutopilotSuggestionCard from "../components/autopilot/AutopilotSuggestionCard.vue";
+import AiCapabilityNotice from "../components/AiCapabilityNotice.vue";
 import LlmFallbackBanner from "../components/LlmFallbackBanner.vue";
 import SerpDiffPanel from "../components/rules/SerpDiffPanel.vue";
 import { useAsyncData } from "../composables/useAsyncData";
@@ -61,6 +63,13 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
+const autopilotAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("autopilot"));
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
+const autopilotDisabledTooltip = computed(() =>
+  masterAiDisabled.value
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", { capability: t("admin.projects.form.aiAutopilot") }),
+);
 
 const projectQuery = () =>
   projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {};
@@ -1113,19 +1122,37 @@ onBeforeUnmount(stopPolling);
         <ElButton data-test="autopilot-settings-open" @click="settingsVisible = true">
           {{ t("ux.autopilot.header.settings") }}
         </ElButton>
-        <ElButton data-test="autopilot-start" @click="openStart">
-          {{ t("ux.autopilot.header.manualRun") }}
-        </ElButton>
-        <ElButton
-          type="primary"
-          :loading="patrolling"
-          data-test="autopilot-scan-all"
-          @click="scanAll"
-        >
-          {{ patrolling ? t("ux.autopilot.header.scanning") : t("ux.autopilot.header.scanAll") }}
-        </ElButton>
+        <ElTooltip :disabled="autopilotAiEnabled" :content="autopilotDisabledTooltip">
+          <span>
+            <ElButton
+              :disabled="!autopilotAiEnabled"
+              data-test="autopilot-start"
+              @click="openStart"
+            >
+              {{ t("ux.autopilot.header.manualRun") }}
+            </ElButton>
+          </span>
+        </ElTooltip>
+        <ElTooltip :disabled="autopilotAiEnabled" :content="autopilotDisabledTooltip">
+          <span>
+            <ElButton
+              type="primary"
+              :loading="patrolling"
+              :disabled="!autopilotAiEnabled"
+              data-test="autopilot-scan-all"
+              @click="scanAll"
+            >
+              {{ patrolling ? t("ux.autopilot.header.scanning") : t("ux.autopilot.header.scanAll") }}
+            </ElButton>
+          </span>
+        </ElTooltip>
       </template>
     </PageHeader>
+    <AiCapabilityNotice
+      v-if="!autopilotAiEnabled"
+      capability="autopilot"
+      :master-disabled="masterAiDisabled"
+    />
     <LlmFallbackBanner />
 
     <section class="sl-card autopilot-patrol-bar" data-test="autopilot-patrol-bar">
@@ -1321,14 +1348,19 @@ onBeforeUnmount(stopPolling);
                     >
                       {{ t("ux.autopilot.pending.guideCases") }}
                     </router-link>
-                    <ElButton
-                      size="small"
-                      :loading="patrolling"
-                      data-test="autopilot-guide-repatrol"
-                      @click="scanAll"
-                    >
-                      {{ t("ux.autopilot.pending.guideRepatrol") }}
-                    </ElButton>
+                    <ElTooltip :disabled="autopilotAiEnabled" :content="autopilotDisabledTooltip">
+                      <span>
+                        <ElButton
+                          size="small"
+                          :loading="patrolling"
+                          :disabled="!autopilotAiEnabled"
+                          data-test="autopilot-guide-repatrol"
+                          @click="scanAll"
+                        >
+                          {{ t("ux.autopilot.pending.guideRepatrol") }}
+                        </ElButton>
+                      </span>
+                    </ElTooltip>
                   </div>
                   <span class="sl-field__hint">{{ t("ux.autopilot.pending.guideRepatrolHint") }}</span>
                 </div>
@@ -1491,14 +1523,19 @@ onBeforeUnmount(stopPolling);
       </div>
       <template #footer>
         <ElButton @click="startVisible = false">{{ t("common.cancel") }}</ElButton>
-        <ElButton
-          type="primary"
-          :loading="starting"
-          data-test="autopilot-form-submit"
-          @click="submitStart"
-        >
-          {{ starting ? t("overview.autopilot.starting") : t("overview.autopilot.startSubmit") }}
-        </ElButton>
+        <ElTooltip :disabled="autopilotAiEnabled" :content="autopilotDisabledTooltip">
+          <span style="display: inline-flex; margin-left: 12px">
+            <ElButton
+              type="primary"
+              :loading="starting"
+              :disabled="!autopilotAiEnabled"
+              data-test="autopilot-form-submit"
+              @click="submitStart"
+            >
+              {{ starting ? t("overview.autopilot.starting") : t("overview.autopilot.startSubmit") }}
+            </ElButton>
+          </span>
+        </ElTooltip>
       </template>
     </ElDialog>
 

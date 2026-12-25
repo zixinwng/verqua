@@ -308,12 +308,12 @@ describe("role-aware post-login landing", () => {
     expect(ctx.router.currentRoute.value.path).toBe("/eval/tasks");
   });
 
-  it("keeps /overview when annotator eval is disabled or for other roles", async () => {
+  it("lands on /assistant when annotator eval is disabled or for other roles", async () => {
     installFetchMock(loginHandler({ role: "annotator", enabledModules: ["cases"] }));
     const disabledCtx = createTestApp({ authenticated: false });
     const disabledWrapper = await mountAt(disabledCtx, "/login");
     await submitLoginForm(disabledWrapper);
-    expect(disabledCtx.router.currentRoute.value.path).toBe("/overview");
+    expect(disabledCtx.router.currentRoute.value.path).toBe("/assistant");
 
     installFetchMock(
       loginHandler({
@@ -326,7 +326,7 @@ describe("role-aware post-login landing", () => {
     const editorCtx = createTestApp({ authenticated: false });
     const editorWrapper = await mountAt(editorCtx, "/login");
     await submitLoginForm(editorWrapper);
-    expect(editorCtx.router.currentRoute.value.path).toBe("/overview");
+    expect(editorCtx.router.currentRoute.value.path).toBe("/assistant");
   });
 
   it("honors an explicit internal redirect for annotators", async () => {
@@ -413,9 +413,9 @@ describe("resolveLandingPath", () => {
     expect(typeof resolveLandingPath).toBe("function");
     const resolve = resolveLandingPath!;
     expect(resolve({ role: "annotator", evalEnabled: true })).toBe("/eval/tasks");
-    expect(resolve({ role: "annotator", evalEnabled: false })).toBe("/overview");
-    expect(resolve({ role: "admin", evalEnabled: true })).toBe("/overview");
-    expect(resolve({ role: "viewer", evalEnabled: true })).toBe("/overview");
+    expect(resolve({ role: "annotator", evalEnabled: false })).toBe("/assistant");
+    expect(resolve({ role: "admin", evalEnabled: true })).toBe("/assistant");
+    expect(resolve({ role: "viewer", evalEnabled: true })).toBe("/assistant");
     expect(
       resolve({ role: "annotator", evalEnabled: true, redirect: "/cases/items?import=1" }),
     ).toBe("/cases/items?import=1");

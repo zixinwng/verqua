@@ -1,6 +1,5 @@
 import type { Context, Hono } from "hono";
 import {
-  parseEnabledModules,
   requireAuth,
   resolveProjectRole,
   resolveTenantProject,
@@ -194,10 +193,9 @@ export async function buildApprovalInbox(
   const isTenantAdmin =
     isHumanUser && (input.actorRole === "owner" || input.actorRole === "admin");
 
-  const enabled = new Set(parseEnabledModules(input.enabledModulesRaw ?? null));
   const modules = {
-    rules: enabled.has("rules"),
-    experiments: enabled.has("experiments"),
+    rules: true,
+    experiments: true,
   };
 
   // Load tenant projects with policy metadata

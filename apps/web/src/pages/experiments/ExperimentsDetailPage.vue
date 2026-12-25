@@ -7,6 +7,7 @@ import {
   ElSelect,
   ElTable,
   ElTableColumn,
+  ElTooltip,
 } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -28,6 +29,7 @@ import {
   type ExperimentReport,
   type ExperimentSignificance,
 } from "../../api/client";
+import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
 import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
 import AppButton from "../../ui-kit/AppButton.vue";
@@ -50,6 +52,17 @@ const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
 const tenantStore = useTenantStore();
+const experimentAssistEnabled = computed(() =>
+  projectStore.isAiCapabilityEnabled("experiment_assist"),
+);
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
+const experimentAssistDisabledTip = computed(() =>
+  masterAiDisabled.value
+    ? t("aiCapability.disabledMasterNotice")
+    : t("aiCapability.disabledNotice", {
+        capability: t("admin.projects.form.aiExperimentAssist"),
+      }),
+);
 
 const experimentId = computed(() => String(route.params.id ?? ""));
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
@@ -639,6 +652,8 @@ function buildInterpretBody(current: ExperimentReport) {
   );
   const underpowered = totalExposures < 30;
   return {
+    project_id: projectStore.activeProjectId || undefined,
+    experiment_id: experimentId.value,
     deterministic: {
       type: suggested.type,
       ...(suggested.variant_key ? { variant_key: suggested.variant_key } : {}),
@@ -651,6 +666,7 @@ function buildInterpretBody(current: ExperimentReport) {
 }
 
 async function runInterpret() {
+  if (!experimentAssistEnabled.value) return;
   const current = report.value;
   if (!current) return;
   interpreting.value = true;
@@ -2053,6 +2069,12 @@ onMounted(loadAll);
       </section>
 
       <section v-show="activeTab === 'interpret'" class="sl-card sl-stack" data-test="experiment-ai-interpret">
+        <AiCapabilityNotice
+          v-if="!experimentAssistEnabled"
+          capability="experiment_assist"
+          :master-disabled="masterAiDisabled"
+          compact
+        />
         <AiInsightCard
           :title="t('experiments.detail.aiTitle')"
           :summary="aiSummary"
@@ -2105,19 +2127,28 @@ onMounted(loadAll);
           </template>
         </AiInsightCard>
         <div class="sl-inline">
-          <AppButton
-            variant="secondary"
-            size="sm"
-            :loading="interpreting"
-            test-id="experiment-ai-interpret-run"
-            @click="runInterpret"
+          <ElTooltip
+            :content="experimentAssistDisabledTip"
+            :disabled="experimentAssistEnabled"
+            placement="top"
           >
-            {{
-              interpreting
-                ? t("experiments.detail.aiInterpreting")
-                : t("experiments.detail.aiInterpretAction")
-            }}
-          </AppButton>
+            <span class="experiment-tooltip-trigger">
+              <AppButton
+                variant="secondary"
+                size="sm"
+                :loading="interpreting"
+                :disabled="!experimentAssistEnabled"
+                test-id="experiment-ai-interpret-run"
+                @click="runInterpret"
+              >
+                {{
+                  interpreting
+                    ? t("experiments.detail.aiInterpreting")
+                    : t("experiments.detail.aiInterpretAction")
+                }}
+              </AppButton>
+            </span>
+          </ElTooltip>
           <span class="sl-field__hint">{{ t("experiments.detail.sendEvalHint") }}</span>
         </div>
       </section>
@@ -2420,6 +2451,10 @@ onMounted(loadAll);
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+}
+
+.experiment-tooltip-trigger {
+  display: inline-flex;
 }
 
 .experiment-lift-cell__value {

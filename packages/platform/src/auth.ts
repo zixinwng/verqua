@@ -145,14 +145,10 @@ export function requireScope(scope: string): MiddlewareHandler<PlatformEnv> {
   });
 }
 
-export function requireModule(module: EnabledModule): MiddlewareHandler<PlatformEnv> {
+export function requireModule(_module: EnabledModule): MiddlewareHandler<PlatformEnv> {
   return createMiddleware<PlatformEnv>(async (c, next) => {
     const tenant = c.get("tenant");
     if (!tenant) return c.json({ error: "unauthorized" }, 401);
-    const enabled = parseEnabledModules(tenant.enabled_modules);
-    if (!enabled.includes(module)) {
-      return c.json({ error: "module_disabled", module }, 403);
-    }
     await next();
   });
 }

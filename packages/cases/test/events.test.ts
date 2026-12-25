@@ -236,7 +236,7 @@ describe("cases internal event bus integration", () => {
     expect((received[0] as { representative_queries: unknown[] }).representative_queries).toHaveLength(1);
   });
 
-  it("skips module events when the tenant has cases disabled", async () => {
+  it("skips module events when enabledModules override disables cases", async () => {
     const disabledDb = await setupCasesDb({ enabledModules: ["eval", "rules", "experiments"] });
     const disabledBus = new DomainEventBus({ db: disabledDb });
     const disabledService = new CasesService({ db: disabledDb, eventBus: disabledBus });
@@ -244,6 +244,7 @@ describe("cases internal event bus integration", () => {
       type: "cases.cluster.handoff",
       tenantId: TENANT_ID,
       projectId: PROJECT_ID,
+      enabledModules: ["eval", "rules", "experiments"],
       payload: {
         event: "cluster.handoff",
         cluster_id: "clu_x",

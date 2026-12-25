@@ -109,7 +109,7 @@ describe("cases batch eval bridge", () => {
         JSON.stringify(["cases", "rules", "experiments"]),
         seeded.tenantId,
       ]);
-      const disabledRes = await api.app.request("/api/cases/cases/batch/eval", {
+      const stillEnabledRes = await api.app.request("/api/cases/cases/batch/eval", {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -117,8 +117,8 @@ describe("cases batch eval bridge", () => {
           case_ids: casesBody.items.map((item) => item.id),
         }),
       });
-      expect(disabledRes.status).toBe(403);
-      expect(await disabledRes.json()).toMatchObject({ error: "module_disabled" });
+      // Legacy tenant enabled_modules no longer blocks core loop cases -> eval.
+      expect(stillEnabledRes.status).toBe(200);
     } finally {
       await api.close();
     }

@@ -81,7 +81,7 @@ describe("Wave 6A cross-module API seams", () => {
     }
   });
 
-  it("skips the Cases subscriber when the cases module is disabled", async () => {
+  it("keeps the Cases subscriber active regardless of legacy enabled_modules", async () => {
     const api = await createApi({
       sqlite: ":memory:",
       sessionSecret: TEST_SESSION_SECRET,
@@ -97,7 +97,7 @@ describe("Wave 6A cross-module API seams", () => {
         roundId,
       );
       expect(completed.event?.skipped).toBe(false);
-      expect(await api.services.cases.listCases(seeded.tenantId)).toHaveLength(0);
+      expect(await api.services.cases.listCases(seeded.tenantId)).toHaveLength(1);
     } finally {
       await api.close();
     }

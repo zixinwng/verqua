@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import {
   QUERY_SET_KINDS,
+  checkProjectAiCapability,
   createSampledQuerySet,
   requireAuth,
   requireModule,
@@ -361,6 +362,31 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     return role === "project_admin";
   };
 
+  const requireEvalAssist = async (
+    c: Context<PlatformEnv>,
+    tenantId: string,
+    projectId: string,
+  ): Promise<Response | null> => {
+    const check = await checkProjectAiCapability(
+      deps.db,
+      tenantId,
+      projectId,
+      "eval_assist",
+    );
+    if (!check.allowed) {
+      return c.json(
+        {
+          error: "ai_capability_disabled",
+          project_id: projectId,
+          capability: "eval_assist",
+          master_disabled: check.master_disabled,
+        },
+        403,
+      );
+    }
+    return null;
+  };
+
   if (deps.registerEvents !== false && deps.bus) {
     registerEvalEventHandlers(deps.bus, deps);
   }
@@ -451,6 +477,20 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     const tenant = c.get("tenant");
     const body = await readJson(c);
     if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+    const aiModes = new Set([
+      "fast_llm",
+      "hybrid_async",
+      "llm_cascade",
+      "llm_panel",
+      "llm_human",
+    ]);
+    if (typeof body.mode === "string" && aiModes.has(body.mode)) {
+      const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+      if (project) {
+        const denied = await requireEvalAssist(c, tenant.id, project.id);
+        if (denied) return denied;
+      }
+    }
     try {
       const sourceMode =
         body.source_mode === "connector" || body.source_mode === "manual"
@@ -600,6 +640,8 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     const tenant = c.get("tenant");
     const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
     if (!round) return c.json({ error: "not_found" }, 404);
+    const denied = await requireEvalAssist(c, tenant.id, round.project_id);
+    if (denied) return denied;
     const body = (await readJson(c)) ?? {};
     const llmConfigId =
       typeof body.llm_config_id === "string"
@@ -677,6 +719,8 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     const tenant = c.get("tenant");
     const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
     if (!round) return c.json({ error: "not_found" }, 404);
+    const denied = await requireEvalAssist(c, tenant.id, round.project_id);
+    if (denied) return denied;
     const body = (await readJson(c)) ?? {};
     const llmConfigId =
       typeof body.llm_config_id === "string"
@@ -1546,6 +1590,8 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     const tenant = c.get("tenant");
     const project = await getProject(deps.db, tenant.id, c.req.param("id"));
     if (!project) return c.json({ error: "project_not_found" }, 404);
+    const denied = await requireEvalAssist(c, tenant.id, project.id);
+    if (denied) return denied;
     const body = (await readJson(c)) ?? {};
     const llmConfigId =
       typeof body.llm_config_id === "string"

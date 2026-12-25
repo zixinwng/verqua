@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Model Context Protocol stdio server exposing Verqua capabilities.",
   "bin": {
-    "verqua-mcp": "./dist/index.js"
+    "verqua-mcp": "./dist/cli.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

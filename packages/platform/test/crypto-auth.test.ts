@@ -211,7 +211,7 @@ describe("auth middleware and RBAC", () => {
     ).toBe(403);
   });
 
-  it("returns deterministic 403 module_disabled for requireModule", async () => {
+  it("keeps requireModule as a backward-compatible passthrough middleware", async () => {
     const app = makeApp();
     const now = new Date("2026-12-15T00:00:00.000Z");
     const token = signSessionToken(
@@ -223,11 +223,10 @@ describe("auth middleware and RBAC", () => {
       headers: { authorization: `Bearer ${token}` },
     });
     expect(enabled.status).toBe(200);
-    const disabled = await app.request("/cases", {
+    const casesRes = await app.request("/cases", {
       headers: { authorization: `Bearer ${token}` },
     });
-    expect(disabled.status).toBe(403);
-    expect(await disabled.json()).toEqual({ error: "module_disabled", module: "cases" });
+    expect(casesRes.status).toBe(200);
   });
 
   it("authenticates scoped API tokens and enforces scopes/expiry/revocation", async () => {

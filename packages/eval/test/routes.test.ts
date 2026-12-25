@@ -44,7 +44,7 @@ describe("eval HTTP routes", () => {
     });
   });
 
-  it("rejects unauthenticated and module-disabled requests with 401/403", async () => {
+  it("rejects unauthenticated requests with 401 and keeps eval enabled regardless of legacy enabled_modules", async () => {
     expect((await app.request("/rounds")).status).toBe(401);
 
     const disabled = await createEvalTestDb();
@@ -57,8 +57,7 @@ describe("eval HTTP routes", () => {
     const res = await disabledApp.request("/rounds", {
       headers: { authorization: `Bearer ${seededDisabled.token}` },
     });
-    expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: "module_disabled", module: "eval" });
+    expect(res.status).toBe(200);
   });
 
   it("removes legacy /projects CRUD routes", async () => {

@@ -89,6 +89,7 @@ export interface DiscoverSimilarInput {
   env?: "primary" | "staging";
   limit?: number;
   days?: number;
+  useAi?: boolean;
   metricsReader?: MetricsReader;
   now?: Date;
 }
@@ -492,7 +493,10 @@ export async function discoverSimilarBadcases(
   }
   const seedNormalized = new Set(seeds.map((seed) => normalizeQuery(seed)));
 
-  const llm = await expandWithLlm(runtime.llmClient ?? null, seeds, cluster);
+  const llm =
+    input.useAi === false
+      ? { queries: [], error: "ai_capability_disabled" }
+      : await expandWithLlm(runtime.llmClient ?? null, seeds, cluster);
   let expansionSource: "llm" | "heuristic" = "llm";
   let fallback = false;
   let llmError = llm.error;

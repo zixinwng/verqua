@@ -36,6 +36,7 @@ import {
   type QuerySetProfile,
   type QuerySetProfileStratumKey,
 } from "../../api/ux/eval";
+import AiCapabilityNotice from "../AiCapabilityNotice.vue";
 import TelemetryQuerySetDialog from "./TelemetryQuerySetDialog.vue";
 import { useProjectStore } from "../../stores/project";
 import { parseQueryBatch } from "../../utils/evalMetrics";
@@ -64,6 +65,8 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const router = useRouter();
 const projectStore = useProjectStore();
+const evalAssistEnabled = computed(() => projectStore.isAiCapabilityEnabled("eval_assist"));
+const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
 
 const MODES = ["llm_cascade", "llm_panel", "llm_human", "human"] as const;
 const STEP_KEYS = ["stepBasic", "stepMode", "stepReview"] as const;
@@ -88,9 +91,9 @@ const projectId = computed(() => projectStore.activeProjectId);
 const name = ref("");
 const queryInputTab = ref<"query_set" | "manual">("query_set");
 const rawQueries = ref("");
-const mode = ref<(typeof MODES)[number]>("llm_cascade");
+const mode = ref<(typeof MODES)[number]>(evalAssistEnabled.value ? "llm_cascade" : "human");
 const llmProviderId = ref("");
-const preannotate = ref(true);
+const preannotate = ref(evalAssistEnabled.value);
 const reuseGoldLabels = ref(true);
 const sourceMode = ref<"connector" | "manual">("connector");
 const env = ref<"primary" | "staging">("primary");
@@ -404,13 +407,22 @@ function onImportFile(event: Event) {
   input.value = "";
 }
 
+function isAiMode(item: (typeof MODES)[number]): boolean {
+  return item !== "human";
+}
+
+function selectMode(item: (typeof MODES)[number]) {
+  if (!evalAssistEnabled.value && isAiMode(item)) return;
+  mode.value = item;
+}
+
 function resetForm() {
   step.value = 0;
   name.value = props.defaultName || "";
   rawQueries.value = "";
-  mode.value = "llm_cascade";
+  mode.value = evalAssistEnabled.value ? "llm_cascade" : "human";
   llmProviderId.value = "";
-  preannotate.value = true;
+  preannotate.value = evalAssistEnabled.value && mode.value !== "human";
   reuseGoldLabels.value = true;
   sourceMode.value = "connector";
   env.value = "primary";
@@ -427,8 +439,19 @@ function resetForm() {
 }
 
 watch(mode, (val) => {
-  preannotate.value = val !== "human";
+  preannotate.value = evalAssistEnabled.value && val !== "human";
 });
+
+watch(
+  evalAssistEnabled,
+  (enabled) => {
+    if (!enabled && isAiMode(mode.value)) {
+      mode.value = "human";
+      preannotate.value = false;
+    }
+  },
+  { immediate: true },
+);
 
 watch(
   () => props.modelValue,
@@ -549,7 +572,7 @@ async function submit() {
             })),
     });
     const roundId = detail.round.id;
-    if (preannotate.value && mode.value !== "human") {
+    if (evalAssistEnabled.value && preannotate.value && mode.value !== "human") {
       try {
         await evalApi.preannotateRound(
           roundId,
@@ -846,15 +869,25 @@ async function submit() {
       </template>
 
       <template v-else-if="step === 1">
+        <AiCapabilityNotice
+          v-if="!evalAssistEnabled"
+          capability="eval_assist"
+          :master-disabled="masterAiDisabled"
+          compact
+        />
         <div class="rw-mode-grid" data-test="wizard-mode-cards">
           <button
             v-for="item in MODES"
             :key="item"
             type="button"
             class="rw-mode-card"
-            :class="{ 'is-active': mode === item }"
+            :class="{
+              'is-active': mode === item,
+              'is-disabled': !evalAssistEnabled && isAiMode(item),
+            }"
+            :disabled="!evalAssistEnabled && isAiMode(item)"
             :data-test="`wizard-mode-${item}`"
-            @click="mode = item"
+            @click="selectMode(item)"
           >
             <div class="rw-mode-title" :data-test="`wizard-mode-title-${item}`">{{ modeLabel(item) }}</div>
             <div class="rw-mode-scenario" :data-test="`wizard-mode-scenario-${item}`">
@@ -1001,7 +1034,11 @@ async function submit() {
         <p class="sl-card__description">{{ t("eval.roundWizard.submitHint") }}</p>
         <div class="rw-switch-row">
           <span>{{ t("eval.roundWizard.preannotate") }}</span>
-          <ElSwitch v-model="preannotate" :disabled="mode === 'human'" data-test="wizard-preannotate" />
+          <ElSwitch
+            v-model="preannotate"
+            :disabled="mode === 'human' || !evalAssistEnabled"
+            data-test="wizard-preannotate"
+          />
         </div>
       </template>
 
@@ -1231,6 +1268,15 @@ async function submit() {
 }
 .rw-mode-card.is-active .rw-mode-title {
   color: var(--accent-on-tint);
+}
+.rw-mode-card.is-disabled,
+.rw-mode-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.rw-mode-card:disabled:hover {
+  border-color: var(--line-strong);
+  background: var(--surface);
 }
 .rw-mode-title {
   font-weight: 600;

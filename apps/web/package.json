@@ -12,16 +12,21 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ai-sdk/vue": "^4.0.210",
     "@element-plus/icons-vue": "^2.3.2",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "ai": "^7.1.20",
+    "dompurify": "^3.5.2",
     "element-plus": "^2.14.9",
+    "marked": "^18.4.4",
     "pinia": "^3.0.3",
     "vue": "^3.5.22",
     "vue-i18n": "^11.1.8",
     "vue-router": "^4.6.4"
   },
   "devDependencies": {
+    "@types/dompurify": "^3.2.0",
     "@vitejs/plugin-vue": "^6.0.1",
     "@vue/test-utils": "^2.4.6",
     "jsdom": "^26.1.0",

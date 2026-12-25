@@ -1,17 +1,27 @@
 <script setup lang="ts">
 import {
+  ElAlert,
   ElButton,
   ElDialog,
   ElMessage,
+  ElSwitch,
   ElTable,
   ElTableColumn,
+  ElTag,
+  ElTooltip,
 } from "element-plus";
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { RouterLink } from "vue-router";
 import {
+  DEFAULT_PROJECT_AI_CAPABILITIES,
+  PROJECT_AI_CAPABILITY_KEYS,
   platformApi,
   type ApprovalPolicyMode,
   type Connector,
+  type LlmProvider,
+  type ProjectAiCapabilities,
+  type ProjectAiCapabilityKey,
   type SearchProject,
 } from "../../api/client";
 import { useProjectStore } from "../../stores/project";
@@ -30,6 +40,7 @@ const loading = ref(false);
 const loadError = ref("");
 const projects = ref<SearchProject[]>([]);
 const connectors = ref<Connector[]>([]);
+const llmProviders = ref<LlmProvider[]>([]);
 
 const dialogVisible = ref(false);
 const editingId = ref<string | null>(null);
@@ -45,7 +56,81 @@ const form = reactive({
   status: "active" as "active" | "archived",
   is_default: false,
   approval_policy: "dual_review" as ApprovalPolicyMode,
+  ai_capabilities: { ...DEFAULT_PROJECT_AI_CAPABILITIES } as ProjectAiCapabilities,
 });
+
+const hasLlmProvider = computed(() => llmProviders.value.length > 0);
+
+function normalizeAiCaps(caps?: Partial<ProjectAiCapabilities>): ProjectAiCapabilities {
+  return {
+    ...DEFAULT_PROJECT_AI_CAPABILITIES,
+    ...(caps ?? {}),
+  };
+}
+
+function aiCapLabel(key: ProjectAiCapabilityKey): string {
+  switch (key) {
+    case "autopilot":
+      return t("admin.projects.form.aiAutopilot");
+    case "diagnosis":
+      return t("admin.projects.form.aiDiagnosis");
+    case "eval_assist":
+      return t("admin.projects.form.aiEvalAssist");
+    case "experiment_assist":
+      return t("admin.projects.form.aiExperimentAssist");
+  }
+}
+
+function aiCapHint(key: ProjectAiCapabilityKey): string {
+  switch (key) {
+    case "autopilot":
+      return t("admin.projects.form.aiAutopilotHint");
+    case "diagnosis":
+      return t("admin.projects.form.aiDiagnosisHint");
+    case "eval_assist":
+      return t("admin.projects.form.aiEvalAssistHint");
+    case "experiment_assist":
+      return t("admin.projects.form.aiExperimentAssistHint");
+  }
+}
+
+function aiStatusMeta(row: SearchProject): {
+  type: "success" | "warning" | "info";
+  label: string;
+  tooltip: string;
+} {
+  const caps = normalizeAiCaps(row.ai_capabilities);
+  const total = PROJECT_AI_CAPABILITY_KEYS.length;
+  if (!caps.enabled) {
+    return {
+      type: "info",
+      label: t("admin.projects.aiStatus.disabled"),
+      tooltip: t("aiCapability.disabledMasterNotice"),
+    };
+  }
+  const enabledKeys = PROJECT_AI_CAPABILITY_KEYS.filter((k) => caps[k]);
+  const disabledKeys = PROJECT_AI_CAPABILITY_KEYS.filter((k) => !caps[k]);
+  const count = enabledKeys.length;
+  if (count === total) {
+    return {
+      type: "success",
+      label: t("admin.projects.aiStatus.allEnabled", { enabled: count, total }),
+      tooltip: enabledKeys.map(aiCapLabel).join(" · "),
+    };
+  }
+  if (count === 0) {
+    return {
+      type: "info",
+      label: t("admin.projects.aiStatus.disabled"),
+      tooltip: disabledKeys.map(aiCapLabel).join(" · "),
+    };
+  }
+  return {
+    type: "warning",
+    label: t("admin.projects.aiStatus.partial", { enabled: count, total }),
+    tooltip: `${t("common.enabled")}: ${enabledKeys.map(aiCapLabel).join(", ")} | ${t("common.disabled")}: ${disabledKeys.map(aiCapLabel).join(", ")}`,
+  };
+}
 
 const POLICY_MODES: ApprovalPolicyMode[] = ["dual_review", "self_review", "gate_auto_admit"];
 
@@ -74,12 +159,14 @@ async function loadAll() {
   loading.value = true;
   loadError.value = "";
   try {
-    const [projList, connList] = await Promise.all([
+    const [projList, connList, providerList] = await Promise.all([
       platformApi.listProjects(),
       platformApi.listConnectors(),
+      platformApi.listLlmProviders().catch(() => [] as LlmProvider[]),
     ]);
     projects.value = projList;
     connectors.value = connList;
+    llmProviders.value = providerList;
   } catch {
     loadError.value = t("admin.projects.loadFailed");
   } finally {
@@ -97,6 +184,7 @@ function openCreate() {
   form.status = "active";
   form.is_default = projects.value.length === 0;
   form.approval_policy = "dual_review";
+  form.ai_capabilities = { ...DEFAULT_PROJECT_AI_CAPABILITIES };
   formError.value = "";
   dialogVisible.value = true;
 }
@@ -111,6 +199,7 @@ function openEdit(row: SearchProject) {
   form.status = row.status;
   form.is_default = row.is_default;
   form.approval_policy = row.approval_policy?.mode ?? "dual_review";
+  form.ai_capabilities = normalizeAiCaps(row.ai_capabilities);
   formError.value = "";
   dialogVisible.value = true;
 }
@@ -136,6 +225,7 @@ async function saveProject() {
         status: form.status,
         is_default: form.is_default,
         approval_policy: { mode: form.approval_policy },
+        ai_capabilities: { ...form.ai_capabilities },
       });
       ElMessage.success(t("admin.projects.updated"));
     } else {
@@ -148,6 +238,7 @@ async function saveProject() {
         status: form.status,
         is_default: form.is_default,
         approval_policy: { mode: form.approval_policy },
+        ai_capabilities: { ...form.ai_capabilities },
       });
       ElMessage.success(t("admin.projects.created"));
     }
@@ -228,6 +319,19 @@ onMounted(loadAll);
             </span>
           </template>
         </ElTableColumn>
+        <ElTableColumn :label="t('admin.projects.columns.aiCapabilities')" min-width="150">
+          <template #default="{ row }">
+            <ElTooltip :content="aiStatusMeta(row as SearchProject).tooltip" placement="top">
+              <ElTag
+                :type="aiStatusMeta(row as SearchProject).type"
+                size="small"
+                :data-test="`admin-projects-ai-${row.slug}`"
+              >
+                {{ aiStatusMeta(row as SearchProject).label }}
+              </ElTag>
+            </ElTooltip>
+          </template>
+        </ElTableColumn>
         <ElTableColumn :label="t('admin.projects.colActions')" width="110">
           <template #default="{ row }">
             <ElButton
@@ -245,7 +349,7 @@ onMounted(loadAll);
     <ElDialog
       v-model="dialogVisible"
       :title="editingId ? t('admin.projects.editTitle') : t('admin.projects.createTitle')"
-      width="560px"
+      width="620px"
     >
       <div class="sl-stack" data-test="admin-project-dialog">
         <FormSection
@@ -337,6 +441,57 @@ onMounted(loadAll);
           </label>
         </FormSection>
 
+        <FormSection
+          :title="t('admin.projects.form.aiSection')"
+          :description="t('admin.projects.form.aiEnabledHint')"
+          test-id="admin-project-section-ai"
+        >
+          <div class="ai-cap-master-row">
+            <div>
+              <div class="ai-cap-row__title">{{ t("admin.projects.form.aiEnabled") }}</div>
+              <div class="ai-cap-row__desc">{{ t("admin.projects.form.aiEnabledHint") }}</div>
+            </div>
+            <ElSwitch
+              v-model="form.ai_capabilities.enabled"
+              data-test="admin-project-ai-enabled"
+            />
+          </div>
+          <div
+            class="ai-cap-list"
+            :class="{ 'is-disabled': !form.ai_capabilities.enabled }"
+          >
+            <div
+              v-for="capKey in PROJECT_AI_CAPABILITY_KEYS"
+              :key="capKey"
+              class="ai-cap-row"
+            >
+              <div>
+                <div class="ai-cap-row__title">{{ aiCapLabel(capKey) }}</div>
+                <div class="ai-cap-row__desc">{{ aiCapHint(capKey) }}</div>
+              </div>
+              <ElSwitch
+                v-model="form.ai_capabilities[capKey]"
+                :disabled="!form.ai_capabilities.enabled"
+                :data-test="`admin-project-ai-${capKey}`"
+              />
+            </div>
+          </div>
+          <ElAlert
+            v-if="!hasLlmProvider"
+            type="info"
+            :closable="false"
+            show-icon
+            data-test="admin-project-ai-no-llm"
+          >
+            <template #title>
+              <span>{{ t("admin.projects.form.aiNoLlmWarning") }}</span>
+              <RouterLink to="/admin/llm" class="ai-cap-llm-link">
+                {{ t("nav.sidebar.admin.llm") }}
+              </RouterLink>
+            </template>
+          </ElAlert>
+        </FormSection>
+
         <p v-if="formError" class="sl-form-error" role="alert">{{ formError }}</p>
         <div class="sl-toolbar">
           <ElButton
@@ -353,3 +508,57 @@ onMounted(loadAll);
     </ElDialog>
   </div>
 </template>
+
+<style scoped>
+.ai-cap-master-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.ai-cap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.ai-cap-list.is-disabled {
+  opacity: 0.55;
+}
+
+.ai-cap-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ai-cap-row:last-child {
+  border-bottom: 0;
+}
+
+.ai-cap-row__title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.ai-cap-row__desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.ai-cap-llm-link {
+  margin-left: 8px;
+  color: var(--accent);
+  text-decoration: underline;
+}
+</style>

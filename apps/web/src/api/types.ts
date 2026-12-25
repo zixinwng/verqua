@@ -128,6 +128,31 @@ export interface ProjectApprovalPolicy {
   mode: ApprovalPolicyMode;
 }
 
+export const PROJECT_AI_CAPABILITY_KEYS = [
+  "autopilot",
+  "diagnosis",
+  "eval_assist",
+  "experiment_assist",
+] as const;
+
+export type ProjectAiCapabilityKey = (typeof PROJECT_AI_CAPABILITY_KEYS)[number];
+
+export interface ProjectAiCapabilities {
+  enabled: boolean;
+  autopilot: boolean;
+  diagnosis: boolean;
+  eval_assist: boolean;
+  experiment_assist: boolean;
+}
+
+export const DEFAULT_PROJECT_AI_CAPABILITIES: ProjectAiCapabilities = {
+  enabled: true,
+  autopilot: true,
+  diagnosis: true,
+  eval_assist: true,
+  experiment_assist: true,
+};
+
 export interface SearchProject {
   id: string;
   tenant_id: string;
@@ -138,6 +163,7 @@ export interface SearchProject {
   staging_connector_id: string | null;
   field_mapping: Record<string, unknown>;
   approval_policy?: ProjectApprovalPolicy;
+  ai_capabilities?: ProjectAiCapabilities;
   status: "active" | "archived";
   is_default: boolean;
   created_at: string;
@@ -152,6 +178,7 @@ export interface CreateSearchProjectBody {
   staging_connector_id?: string | null;
   field_mapping?: Record<string, unknown>;
   approval_policy?: ProjectApprovalPolicy;
+  ai_capabilities?: Partial<ProjectAiCapabilities>;
   status?: "active" | "archived";
   is_default?: boolean;
 }
@@ -163,6 +190,7 @@ export interface UpdateSearchProjectBody {
   staging_connector_id?: string | null;
   field_mapping?: Record<string, unknown>;
   approval_policy?: ProjectApprovalPolicy;
+  ai_capabilities?: Partial<ProjectAiCapabilities>;
   status?: "active" | "archived";
   is_default?: boolean;
 }

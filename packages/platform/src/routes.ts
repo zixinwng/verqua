@@ -13,7 +13,9 @@ import { hashPassword, validatePasswordStrength, verifyPassword } from "./passwo
 import { signSessionToken, SESSION_TTL_SECONDS } from "./session.js";
 import { generateApiToken, parseTokenScopes } from "./tokens.js";
 import {
+  normalizeProjectAiCapabilities,
   normalizeProjectApprovalPolicy,
+  parseProjectAiCapabilitiesInput,
   parseProjectApprovalPolicyInput,
   resolveTenantProject,
   serializeProject,
@@ -399,35 +401,13 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
   });
 
   app.patch("/modules", auth, requireRole("admin"), async (c) => {
-    const body = await readJsonObject(c);
-    if (!body || !Array.isArray(body.enabled_modules)) {
-      return c.json({ error: "invalid_request" }, 400);
-    }
-    const requested = body.enabled_modules;
-    const valid = new Set<string>(ENABLED_MODULES);
-    const modules: EnabledModule[] = [];
-    for (const item of requested) {
-      if (typeof item !== "string" || !valid.has(item)) {
-        return c.json({ error: "invalid_modules", module: item }, 400);
-      }
-      if (!modules.includes(item as EnabledModule)) {
-        modules.push(item as EnabledModule);
-      }
-    }
-    const tenant = c.get("tenant");
-    await db.run("UPDATE tenants SET enabled_modules = ?, updated_at = ? WHERE id = ?", [
-      JSON.stringify(modules),
-      now().toISOString(),
-      tenant.id,
-    ]);
-    const updated = await db.get<TenantRow>(
-      "SELECT id, slug, name, enabled_modules, settings, created_at, updated_at FROM tenants WHERE id = ?",
-      [tenant.id],
+    return c.json(
+      {
+        error: "module_switches_deprecated",
+        replacement: "/v1/platform/projects/:id",
+      },
+      410,
     );
-    await audit(c, "tenant.modules_updated", "tenant", tenant.id, {
-      enabled_modules: modules,
-    });
-    return c.json(serializeTenant(updated!));
   });
 
   /* ---------------------------------------------------------------- */
@@ -762,7 +742,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     }
     const rows = await db.all<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
        FROM projects
        WHERE ${where.join(" AND ")}
        ORDER BY is_default DESC, created_at ASC, id ASC`,
@@ -789,6 +769,14 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
         return c.json({ error: "invalid_request", field: "approval_policy" }, 400);
       }
       createPolicyJson = JSON.stringify(parsedPolicy);
+    }
+    let createAiCapabilitiesJson = "{}";
+    if (body.ai_capabilities !== undefined) {
+      const parsedAi = parseProjectAiCapabilitiesInput(body.ai_capabilities);
+      if (!parsedAi) {
+        return c.json({ error: "invalid_request", field: "ai_capabilities" }, 400);
+      }
+      createAiCapabilitiesJson = JSON.stringify(parsedAi);
     }
     const status: ProjectStatus =
       body.status === undefined
@@ -839,8 +827,8 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     await db.run(
       `INSERT INTO projects
         (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-         field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         tenant.id,
@@ -851,6 +839,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
         stagingConnectorId,
         JSON.stringify(body.field_mapping ?? {}),
         createPolicyJson,
+        createAiCapabilitiesJson,
         status,
         isDefault,
         at,
@@ -859,7 +848,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     );
     const created = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
        FROM projects WHERE id = ?`,
       [id],
     );
@@ -881,7 +870,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     const id = c.req.param("id");
     const existing = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
        FROM projects WHERE id = ? AND tenant_id = ?`,
       [id, tenant.id],
     );
@@ -970,6 +959,22 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       sets.push("approval_policy_json = ?");
       params.push(JSON.stringify(parsedPolicy));
     }
+    const previousAiCapabilities = normalizeProjectAiCapabilities(
+      existing.ai_capabilities_json ?? "{}",
+    );
+    let nextAiCapabilities: ReturnType<typeof normalizeProjectAiCapabilities> | null = null;
+    if (body.ai_capabilities !== undefined) {
+      const parsedAi = parseProjectAiCapabilitiesInput(
+        body.ai_capabilities,
+        previousAiCapabilities,
+      );
+      if (!parsedAi) {
+        return c.json({ error: "invalid_request", field: "ai_capabilities" }, 400);
+      }
+      nextAiCapabilities = parsedAi;
+      sets.push("ai_capabilities_json = ?");
+      params.push(JSON.stringify(parsedAi));
+    }
     if (body.status !== undefined) {
       if (body.status !== "active" && body.status !== "archived") {
         return c.json({ error: "invalid_request", field: "status" }, 400);
@@ -1004,7 +1009,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     );
     const updated = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
        FROM projects WHERE id = ?`,
       [id],
     );
@@ -1026,6 +1031,26 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
         now: now(),
       });
     }
+    if (
+      nextAiCapabilities !== null &&
+      JSON.stringify(nextAiCapabilities) !== JSON.stringify(previousAiCapabilities)
+    ) {
+      const actor = c.get("auth");
+      await appendAudit(db, {
+        tenantId: tenant.id,
+        actorId: actor.userId ?? actor.id,
+        actorType: actor.type,
+        action: "project.ai_capabilities_updated",
+        resourceType: "project",
+        resourceId: id,
+        detail: {
+          project_id: id,
+          before: previousAiCapabilities,
+          after: nextAiCapabilities,
+        },
+        now: now(),
+      });
+    }
     return c.json({ item: serializeProject(updated!) });
   });
 
@@ -1034,7 +1059,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     const id = c.req.param("id");
     const existing = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
        FROM projects WHERE id = ? AND tenant_id = ?`,
       [id, tenant.id],
     );

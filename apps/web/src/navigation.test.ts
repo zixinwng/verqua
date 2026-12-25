@@ -51,7 +51,10 @@ describe("governance navigation model", () => {
       "governance",
       "admin",
     ]);
-    expect(SIDEBAR_NAV.overview.items?.map((entry) => entry.id)).toEqual(["overview-health"]);
+    expect(SIDEBAR_NAV.overview.items?.map((entry) => entry.id)).toEqual([
+      "overview-assistant",
+      "overview-health",
+    ]);
     expect(SIDEBAR_NAV.governance.groups?.map((group) => group.id)).toEqual([
       "gov-diagnose",
       "gov-cases",
@@ -107,7 +110,7 @@ describe("governance navigation model", () => {
 });
 
 describe("two-level navigation (top nav + sidebar)", () => {
-  it("renders four top-level entries and hides the overview sidebar for an all-module tenant", async () => {
+  it("renders four top-level entries and shows the two-item overview sidebar", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/overview");
@@ -120,9 +123,11 @@ describe("two-level navigation (top nav + sidebar)", () => {
       "系统设置",
     ]);
     expect(wrapper.find('[data-test="topnav-overview"]').classes()).toContain("is-active");
-    expect(wrapper.find(".sl-aside").exists()).toBe(false);
-    expect(wrapper.find('[data-test="nav-drawer-toggle"]').exists()).toBe(false);
-    expect(wrapper.findAll(".sl-nav__link")).toHaveLength(0);
+    expect(wrapper.find(".sl-aside").exists()).toBe(true);
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
+      "AI 助手",
+      "健康度总览",
+    ]);
   });
 
   it("shows pending count badges on actionable governance items and hides zero values", async () => {
@@ -391,9 +396,9 @@ describe("two-level navigation (top nav + sidebar)", () => {
       ["/cases/overview", governanceExpanded],
       ["/rules/overview", governanceWithFoundations],
       [
-        "/admin/modules",
+        "/admin/organization",
         [
-          "模块开关",
+          "组织设置",
           "搜索项目",
           "成员与权限",
           "连接器",
@@ -450,7 +455,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/eval/rounds");
-    for (const path of ["/eval/rounds", "/experiments/list", "/cases/clusters", "/admin/modules"]) {
+    for (const path of ["/eval/rounds", "/experiments/list", "/cases/clusters", "/admin/organization"]) {
       await ctx.router.push(path);
       await flushPromises();
       expect(wrapper.find('[data-test="sidebar-loop-guidance"]').exists(), path).toBe(false);
@@ -486,7 +491,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
       "/rules/overview",
       "/rules/pipelines",
       "/experiments/list",
-      "/admin/modules",
+      "/admin/organization",
     ];
     for (const path of paths) {
       await ctx.router.push(path);

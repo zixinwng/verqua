@@ -382,7 +382,7 @@ describe("autopilot cockpit backend", () => {
     });
   });
 
-  it("marks brief sync skipped when the cases module is disabled", async () => {
+  it("keeps brief sync active regardless of legacy enabled_modules", async () => {
     const disabledDb = await setupRulesDb({ enabledModules: ["rules", "eval", "experiments"] });
     const disabledBus = new DomainEventBus({ db: disabledDb });
     const rules = new RulesService({ db: disabledDb, eventBus: disabledBus, autopilotPorts: ports() });
@@ -401,7 +401,7 @@ describe("autopilot cockpit backend", () => {
     expect(brief.status).toBe("model_brief_created");
     expect(brief.triage).toMatchObject({
       track: "engineering",
-      brief_sync: { status: "skipped" },
+      brief_sync: { status: "synced" },
     });
   });
 

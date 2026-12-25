@@ -26,7 +26,7 @@ describe("cases HTTP routes", () => {
     });
   });
 
-  it("requires authentication and the cases module switch", async () => {
+  it("requires authentication and keeps cases enabled regardless of legacy enabled_modules", async () => {
     const unauth = await app.request("/clusters");
     expect(unauth.status).toBe(401);
 
@@ -35,11 +35,10 @@ describe("cases HTTP routes", () => {
       db: disabledDb,
       sessionSecret: TEST_SESSION_SECRET,
     });
-    const disabled = await disabledApp.request("/clusters", {
+    const stillEnabled = await disabledApp.request("/clusters", {
       headers: { authorization: `Bearer ${ownerToken()}` },
     });
-    expect(disabled.status).toBe(403);
-    expect(await disabled.json()).toMatchObject({ error: "module_disabled", module: "cases" });
+    expect(stillEnabled.status).toBe(200);
   });
 
   it("accepts scoped cases:ingest tokens and rejects tokens without the scope", async () => {

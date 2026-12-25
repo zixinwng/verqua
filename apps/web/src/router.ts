@@ -15,6 +15,7 @@ import { useTenantStore } from "./stores/tenant";
 import AppLayout from "./layout/AppLayout.vue";
 import LandingPage from "./pages/LandingPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
+import AssistantHomePage from "./pages/AssistantHomePage.vue";
 import OverviewPage from "./pages/OverviewPage.vue";
 import OverviewWorkbenchPage from "./pages/OverviewWorkbenchPage.vue";
 import AutopilotPage from "./pages/AutopilotPage.vue";
@@ -45,7 +46,7 @@ import ExperimentsListPage from "./pages/experiments/ExperimentsListPage.vue";
 import ExperimentsLayersPage from "./pages/experiments/ExperimentsLayersPage.vue";
 import ExperimentsDetailPage from "./pages/experiments/ExperimentsDetailPage.vue";
 import ExperimentsGuardrailsPage from "./pages/experiments/ExperimentsGuardrailsPage.vue";
-import AdminModulesPage from "./pages/admin/AdminModulesPage.vue";
+import AdminOrganizationPage from "./pages/admin/AdminOrganizationPage.vue";
 import AdminProjectsPage from "./pages/admin/AdminProjectsPage.vue";
 import AdminConnectorsPage from "./pages/admin/AdminConnectorsPage.vue";
 import AdminLlmPage from "./pages/admin/AdminLlmPage.vue";
@@ -55,7 +56,6 @@ import AdminAuditPage from "./pages/admin/AdminAuditPage.vue";
 import AdminTelemetryPage from "./pages/admin/AdminTelemetryPage.vue";
 import AdminMembersPage from "./pages/admin/AdminMembersPage.vue";
 import AdminGatewaysPage from "./pages/admin/AdminGatewaysPage.vue";
-import ModuleDisabledPage from "./pages/ModuleDisabledPage.vue";
 import NotFoundPage from "./pages/NotFoundPage.vue";
 
 declare module "vue-router" {
@@ -76,6 +76,12 @@ export function buildRoutes(): RouteRecordRaw[] {
       path: "/",
       component: AppLayout,
       children: [
+        { path: "assistant", name: "assistant", component: AssistantHomePage },
+        {
+          path: "assistant/:conversationId",
+          name: "assistant-conversation",
+          component: AssistantHomePage,
+        },
         { path: "overview", name: "overview", component: OverviewPage },
         { path: "inbox", name: "inbox", component: InboxPage },
         {
@@ -284,10 +290,15 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { module: "experiments" },
         },
         {
+          path: "admin/organization",
+          name: "admin-organization",
+          component: AdminOrganizationPage,
+          meta: { admin: true },
+        },
+        {
           path: "admin/modules",
           name: "admin-modules",
-          component: AdminModulesPage,
-          meta: { admin: true },
+          redirect: "/admin/organization",
         },
         {
           path: "admin/projects",
@@ -354,7 +365,7 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "module-disabled/:module",
           name: "module-disabled",
-          component: ModuleDisabledPage,
+          redirect: "/overview",
         },
       ],
     },
@@ -386,20 +397,9 @@ export function createRequireAuthGuard(): NavigationGuard {
   };
 }
 
+/** Core quality loop modules are always enabled; kept as a no-op export for compatibility. */
 export function createModuleGuard(): NavigationGuard {
-  return (to) => {
-    const moduleKey = to.meta.module;
-    if (!moduleKey) return true;
-    const tenant = useTenantStore();
-    if (tenant.isModuleEnabled(moduleKey)) return true;
-    if (to.name === "module-disabled" && to.params.module === moduleKey) return true;
-    return {
-      name: "module-disabled",
-      params: { module: moduleKey },
-      query: { from: to.fullPath },
-      replace: true,
-    };
-  };
+  return () => true;
 }
 
 export function createAdminGuard(): NavigationGuard {
@@ -427,7 +427,6 @@ export function createArbitrationGuard(): NavigationGuard {
 
 export function installGuards(router: Router): void {
   router.beforeEach(createRequireAuthGuard());
-  router.beforeEach(createModuleGuard());
   router.beforeEach(createArbitrationGuard());
   router.beforeEach(createAdminGuard());
 }
@@ -456,7 +455,7 @@ export function resolveLandingPath(options: LandingPathOptions): string {
   if (options.role === "annotator" && options.evalEnabled) {
     return "/eval/tasks";
   }
-  return "/overview";
+  return "/assistant";
 }
 
 export function moduleLabelKey(module: string): string {

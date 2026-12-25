@@ -384,12 +384,11 @@ describe("rules Delivery API", () => {
 
     const disabledDb = await setupRulesDb({ enabledModules: ["eval", "cases", "experiments"] });
     const disabledApp = createRulesRoutes({ db: disabledDb, sessionSecret: TEST_SESSION_SECRET });
-    const disabled = await disabledApp.request(
+    const stillEnabled = await disabledApp.request(
       "/delivery/rulesets/active",
       { headers: { authorization: `Bearer ${userToken}` } },
     );
-    expect(disabled.status).toBe(403);
-    expect(await disabled.json()).toMatchObject({ error: "module_disabled", module: "rules" });
+    expect(stillEnabled.status).not.toBe(403);
   });
 
   it("rejects gate requests when blocking conflicts exist and exposes CRUD/sandbox routes", async () => {
