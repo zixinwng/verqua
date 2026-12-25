@@ -45,6 +45,11 @@ import {
   getSuggestConfigRow,
   toDeliveredSuggestConfig,
 } from "./suggest/service.js";
+import { registerAiAnswerRoutes } from "./ai-answer/routes.js";
+import {
+  buildDeliveredAiAnswerConfig,
+  computeAiAnswerDeliveryEtag,
+} from "./ai-answer/service.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -558,6 +563,30 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       const etag = await computeSuggestDeliveryEtag(config);
       return { config, etag };
     },
+    deliveryAiAnswerConfig: async (tenantId, projectId) => {
+      let targetProjectId = projectId;
+      if (!targetProjectId) {
+        const defaultProj = await deps.db.get<{ id: string }>(
+          `SELECT id FROM projects WHERE tenant_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1`,
+          [tenantId],
+        );
+        targetProjectId = defaultProj?.id;
+      }
+      if (!targetProjectId) {
+        const config = { enabled: false };
+        const etag = await computeAiAnswerDeliveryEtag(config);
+        return { config, etag };
+      }
+      const config = await buildDeliveredAiAnswerConfig(
+        deps.db,
+        deps.encryptionKey,
+        tenantId,
+        targetProjectId,
+        { now: deps.now ? deps.now() : new Date() },
+      );
+      const etag = await computeAiAnswerDeliveryEtag(config);
+      return { config, etag };
+    },
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });
@@ -855,6 +884,16 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
           }
         : null;
     },
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+  });
+
+  registerAiAnswerRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    encryptionKey: deps.encryptionKey,
+    adapterResolver,
+    ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.now ? { now: deps.now } : {}),
   });

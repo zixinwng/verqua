@@ -108,6 +108,8 @@ export interface SearchMeta {
   pipeline_id: string;
   pipeline_version: string;
   stage_traces: import("./pipeline/types.js").StageTrace[];
+  /** Present only when the project opts into `search_ai_answer`. */
+  ai_answer?: import("./ai-answer/types.js").AiAnswerTicket;
 }
 
 export interface SearchResponse extends SharedSearchResponse {

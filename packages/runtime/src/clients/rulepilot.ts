@@ -2,6 +2,7 @@ import { SearchError } from "../errors.js";
 import { validatePipelineDefinition } from "../pipeline/definition.js";
 import type { DeliveredRankingEndpoint, PipelineDefinition } from "../pipeline/types.js";
 import type { DeliveredSuggestConfig } from "../suggest/types.js";
+import type { DeliveredAiAnswerConfig } from "../ai-answer/types.js";
 import { fetchWithTimeout, joinUrl, readJson, unrefTimer } from "../http.js";
 import {
   isValidBlocklistVersion,
@@ -54,6 +55,8 @@ export interface RulePilotClient {
   getCachedRankingEndpoints(): DeliveredRankingEndpoint[] | null;
   getActiveSuggestConfig(forceRefresh?: boolean): Promise<DeliveredSuggestConfig | null>;
   getCachedSuggestConfig(): DeliveredSuggestConfig | null;
+  getActiveAiAnswerConfig(forceRefresh?: boolean): Promise<DeliveredAiAnswerConfig | null>;
+  getCachedAiAnswerConfig(): DeliveredAiAnswerConfig | null;
   getCachedPipelines(): Record<string, PipelineDefinition> | null;
   getCachedExperimentPipelines(): Record<string, PipelineDefinition> | null;
   getCachedActiveRulesetVersion(): string | null;
@@ -85,6 +88,11 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   let suggestConfigEtag: string | null = null;
   let suggestConfigExpiresAt = 0;
   let suggestConfigInFlight: Promise<DeliveredSuggestConfig | null> | null = null;
+  let aiAnswerConfig: DeliveredAiAnswerConfig | null = null;
+  let aiAnswerConfigLoaded = false;
+  let aiAnswerConfigEtag: string | null = null;
+  let aiAnswerConfigExpiresAt = 0;
+  let aiAnswerConfigInFlight: Promise<DeliveredAiAnswerConfig | null> | null = null;
   const activePointerBySelector = new Map<
     string,
     { version: string; etag: string | null; expiresAt: number }
@@ -590,6 +598,64 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     return suggestConfigInFlight;
   }
 
+  async function fetchActiveAiAnswerConfig(): Promise<DeliveredAiAnswerConfig | null> {
+    try {
+      const headers: Record<string, string> = {
+        authorization: `Bearer ${deliveryToken}`,
+        accept: "application/json",
+      };
+      if (aiAnswerConfigEtag) headers["if-none-match"] = aiAnswerConfigEtag;
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        joinUrl(baseUrl, `${apiBasePath}/ai-answer`) + query,
+        { method: "GET", headers },
+        requestTimeoutMs,
+      );
+      if (response.status === 304 && aiAnswerConfigLoaded) {
+        aiAnswerConfigExpiresAt = now() + activeTtlMs;
+        return aiAnswerConfig;
+      }
+      if (!response.ok) {
+        if (response.status === 404) {
+          aiAnswerConfigLoaded = true;
+          aiAnswerConfigExpiresAt = now() + activeTtlMs;
+          return aiAnswerConfig;
+        }
+        throw new SearchError(
+          "AI_ANSWER_CONFIG_UNAVAILABLE",
+          `ai-answer config ${response.status}`,
+        );
+      }
+      const payload = (await readJson(response, "AI_ANSWER_CONFIG_INVALID")) as {
+        config?: DeliveredAiAnswerConfig | null;
+      };
+      aiAnswerConfig = payload.config ?? null;
+      aiAnswerConfigLoaded = true;
+      aiAnswerConfigEtag = response.headers.get("etag");
+      aiAnswerConfigExpiresAt = now() + activeTtlMs;
+      return aiAnswerConfig;
+    } catch (error) {
+      logger?.warn?.("rulepilot.ai_answer_config_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return aiAnswerConfig;
+    }
+  }
+
+  function getActiveAiAnswerConfig(
+    forceRefresh = false,
+  ): Promise<DeliveredAiAnswerConfig | null> {
+    if (!forceRefresh && aiAnswerConfigLoaded && now() < aiAnswerConfigExpiresAt) {
+      return Promise.resolve(aiAnswerConfig);
+    }
+    if (aiAnswerConfigInFlight) return aiAnswerConfigInFlight;
+    aiAnswerConfigInFlight = fetchActiveAiAnswerConfig().finally(() => {
+      aiAnswerConfigInFlight = null;
+    });
+    return aiAnswerConfigInFlight;
+  }
+
   function start(): void {
     if (stopped || blocklistPollMs <= 0) return;
     void getBlocklist();
@@ -621,6 +687,8 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     getCachedRankingEndpoints: () => rankingEndpoints,
     getActiveSuggestConfig,
     getCachedSuggestConfig: () => suggestConfig,
+    getActiveAiAnswerConfig,
+    getCachedAiAnswerConfig: () => aiAnswerConfig,
     getCachedPipelines: () => pipelineProfiles,
     getCachedExperimentPipelines: () => pipelineExperimentVersions,
     getCachedActiveRulesetVersion: () => activePointer?.version ?? null,

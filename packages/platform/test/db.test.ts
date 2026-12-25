@@ -46,6 +46,10 @@ describe("dual-dialect migrations", () => {
       "ranking_training_jobs",
       "suggest_configs",
       "suggest_dictionary_entries",
+      "ai_answer_knowledge_sources",
+      "ai_answer_profiles",
+      "ai_answer_versions",
+      "ai_answer_usage_daily",
     ];
     for (const sql of [SQLITE_BASELINE_SQL, PG_BASELINE_SQL]) {
       for (const table of expected) {
@@ -83,6 +87,10 @@ describe("dual-dialect migrations", () => {
         "ranking_training_jobs",
         "suggest_configs",
         "suggest_dictionary_entries",
+        "ai_answer_knowledge_sources",
+        "ai_answer_profiles",
+        "ai_answer_versions",
+        "ai_answer_usage_daily",
       ]),
     );
 

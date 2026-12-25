@@ -9,6 +9,7 @@ import {
   type PlatformEnv,
 } from "@verqua/platform";
 import type {
+  DeliveredAiAnswerConfig,
   DeliveredRankingEndpoint,
   DeliveredSuggestConfig,
   ProviderRegistry,
@@ -79,6 +80,11 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
     tenantId: string,
     projectId?: string,
   ) => Promise<{ config: DeliveredSuggestConfig | null; etag: string }>;
+  /** Optional active AI Answer config delivery payload for gateway hot-sync. */
+  deliveryAiAnswerConfig?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<{ config: DeliveredAiAnswerConfig | null; etag: string }>;
 }
 
 async function readJson(c: Context<PlatformEnv>): Promise<Record<string, unknown>> {
@@ -1338,6 +1344,23 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       return c.json({ config: null });
     }
     const response = await deps.deliverySuggestConfig(
+      tenantIdOf(c),
+      c.req.query("project_id"),
+    );
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=30");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json({ config: response.config });
+  });
+
+  app.get("/delivery/ai-answer", async (c) => {
+    if (!deps.deliveryAiAnswerConfig) {
+      return c.json({ config: { enabled: false } });
+    }
+    const response = await deps.deliveryAiAnswerConfig(
       tenantIdOf(c),
       c.req.query("project_id"),
     );

@@ -140,6 +140,7 @@ export {
   type SuggestTransformConfig,
   type SuggestWeights,
 } from "./suggest/index.js";
+export * from "./ai-answer/index.js";
 export type {
   SandboxCompiledRule,
   SandboxCompiledRulesetEnvelope,

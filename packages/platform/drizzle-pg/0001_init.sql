@@ -402,3 +402,105 @@ CREATE TABLE IF NOT EXISTS "suggest_dictionary_entries" (
 CREATE UNIQUE INDEX IF NOT EXISTS "suggest_dictionary_entries_project_term_unique" ON "suggest_dictionary_entries" ("project_id", "term");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "suggest_dictionary_entries_tenant_project_idx" ON "suggest_dictionary_entries" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "ai_answer_knowledge_sources" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "slug" text NOT NULL,
+  "name" text NOT NULL,
+  "source_type" text NOT NULL,
+  "provider_preset" text NOT NULL DEFAULT 'verqua_kb_v1',
+  "endpoint_url" text,
+  "encrypted_auth_header" text,
+  "config_json" text NOT NULL DEFAULT '{}',
+  "enabled" boolean NOT NULL DEFAULT true,
+  "last_health_status" text,
+  "last_latency_ms" real,
+  "last_checked_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "ai_answer_knowledge_sources_project_slug_unique" ON "ai_answer_knowledge_sources" ("project_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ai_answer_knowledge_sources_tenant_project_idx" ON "ai_answer_knowledge_sources" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "ai_answer_profiles" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "slug" text NOT NULL,
+  "name" text NOT NULL,
+  "description" text,
+  "mode" text NOT NULL DEFAULT 'builtin_rag',
+  "external_endpoint_url" text,
+  "external_protocol" text NOT NULL DEFAULT 'verqua_ai_answer_v1_sse',
+  "encrypted_external_auth" text,
+  "active_version_id" text,
+  "active_version" text,
+  "trigger_policy_json" text NOT NULL DEFAULT '{}',
+  "guardrails_json" text NOT NULL DEFAULT '{}',
+  "enabled" boolean NOT NULL DEFAULT true,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "ai_answer_profiles_project_slug_unique" ON "ai_answer_profiles" ("project_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ai_answer_profiles_tenant_project_idx" ON "ai_answer_profiles" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "ai_answer_versions" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "profile_id" text NOT NULL REFERENCES "ai_answer_profiles"("id") ON DELETE CASCADE,
+  "version" text NOT NULL,
+  "seq" integer NOT NULL,
+  "status" text NOT NULL DEFAULT 'draft',
+  "system_prompt" text NOT NULL DEFAULT '',
+  "user_template" text NOT NULL DEFAULT '',
+  "context_strategy_json" text NOT NULL DEFAULT '{}',
+  "model_config_json" text NOT NULL DEFAULT '{}',
+  "trigger_policy_snapshot_json" text NOT NULL DEFAULT '{}',
+  "guardrails_snapshot_json" text NOT NULL DEFAULT '{}',
+  "gate_run_id" text,
+  "gate_status" text,
+  "submitted_by" text,
+  "submitted_at" text,
+  "approved_by" text,
+  "approved_at" text,
+  "rejected_by" text,
+  "rejected_at" text,
+  "review_note" text,
+  "published_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "ai_answer_versions_project_version_unique" ON "ai_answer_versions" ("project_id", "version");
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "ai_answer_versions_profile_seq_unique" ON "ai_answer_versions" ("profile_id", "seq");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ai_answer_versions_tenant_project_status_idx" ON "ai_answer_versions" ("tenant_id", "project_id", "status");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "ai_answer_usage_daily" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "profile_id" text NOT NULL,
+  "day_utc" text NOT NULL,
+  "requests" integer NOT NULL DEFAULT 0,
+  "triggered" integer NOT NULL DEFAULT 0,
+  "abstained" integer NOT NULL DEFAULT 0,
+  "tokens_used" integer NOT NULL DEFAULT 0,
+  "cost_usd" real NOT NULL DEFAULT 0,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "ai_answer_usage_daily_identity_unique" ON "ai_answer_usage_daily" ("project_id", "profile_id", "day_utc");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ai_answer_usage_daily_tenant_project_day_idx" ON "ai_answer_usage_daily" ("tenant_id", "project_id", "day_utc");

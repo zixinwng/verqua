@@ -122,6 +122,7 @@ export const PROJECT_AI_CAPABILITY_KEYS = [
   "diagnosis",
   "eval_assist",
   "experiment_assist",
+  "search_ai_answer",
 ] as const;
 export type ProjectAiCapabilityKey = (typeof PROJECT_AI_CAPABILITY_KEYS)[number];
 export interface ProjectAiCapabilities {
@@ -130,6 +131,7 @@ export interface ProjectAiCapabilities {
   diagnosis: boolean;
   eval_assist: boolean;
   experiment_assist: boolean;
+  search_ai_answer: boolean;
 }
 export const DEFAULT_PROJECT_AI_CAPABILITIES: ProjectAiCapabilities = {
   enabled: true,
@@ -137,6 +139,7 @@ export const DEFAULT_PROJECT_AI_CAPABILITIES: ProjectAiCapabilities = {
   diagnosis: true,
   eval_assist: true,
   experiment_assist: true,
+  search_ai_answer: false,
 };
 
 export interface ProjectRow {
@@ -410,6 +413,90 @@ export interface SuggestDictionaryEntryRow {
   enabled: number | boolean;
   created_by: string | null;
   created_at: string;
+  updated_at: string;
+}
+
+export interface AiAnswerKnowledgeSourceRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  slug: string;
+  name: string;
+  source_type: string;
+  provider_preset: string;
+  endpoint_url: string | null;
+  encrypted_auth_header: string | null;
+  config_json: string;
+  enabled: number | boolean;
+  last_health_status: string | null;
+  last_latency_ms: number | null;
+  last_checked_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiAnswerProfileRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  mode: string;
+  external_endpoint_url: string | null;
+  external_protocol: string;
+  encrypted_external_auth: string | null;
+  active_version_id: string | null;
+  active_version: string | null;
+  trigger_policy_json: string;
+  guardrails_json: string;
+  enabled: number | boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiAnswerVersionRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  profile_id: string;
+  version: string;
+  seq: number;
+  status: string;
+  system_prompt: string;
+  user_template: string;
+  context_strategy_json: string;
+  model_config_json: string;
+  trigger_policy_snapshot_json: string;
+  guardrails_snapshot_json: string;
+  gate_run_id: string | null;
+  gate_status: string | null;
+  submitted_by: string | null;
+  submitted_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  rejected_by: string | null;
+  rejected_at: string | null;
+  review_note: string | null;
+  published_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiAnswerUsageDailyRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  profile_id: string;
+  day_utc: string;
+  requests: number;
+  triggered: number;
+  abstained: number;
+  tokens_used: number;
+  cost_usd: number;
   updated_at: string;
 }
 

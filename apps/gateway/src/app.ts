@@ -1,11 +1,14 @@
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import {
+  formatSseEvent,
   generateTraceId,
   SearchError,
+  type AiAnswerRequest,
   type RuntimeLogger,
   type RuntimeSearchRequest,
   type SearchAdapter,
+  type SearchItem,
   type SearchLabRuntime,
   type SearchMeta,
   type SearchResponse,
@@ -388,6 +391,143 @@ export function createApp(deps: GatewayAppDependencies): Hono {
   app.post("/v1/suggest", (context) => handleSuggest(context));
   app.post("/v1/projects/:projectSlug/suggest", (context) =>
     handleSuggest(context, context.req.param("projectSlug")),
+  );
+
+  function parseAiAnswerBody(body: unknown): AiAnswerRequest | string {
+    if (!isRecord(body)) return "request body must be a JSON object";
+    if (body.answer_token !== undefined && typeof body.answer_token !== "string") {
+      return "answer_token must be a string";
+    }
+    if (body.query !== undefined && typeof body.query !== "string") {
+      return "query must be a string";
+    }
+    if (!body.answer_token && (!body.query || !(body.query as string).trim())) {
+      return "either answer_token or non-empty query is required";
+    }
+    return {
+      ...(typeof body.answer_token === "string" ? { answer_token: body.answer_token } : {}),
+      ...(typeof body.query === "string" ? { query: body.query } : {}),
+      ...(typeof body.trace_id === "string" ? { trace_id: body.trace_id } : {}),
+      ...(typeof body.profile_slug === "string" ? { profile_slug: body.profile_slug } : {}),
+      ...(typeof body.prompt_version === "string" ? { prompt_version: body.prompt_version } : {}),
+      ...(Array.isArray(body.serp_items) ? { serp_items: body.serp_items as SearchItem[] } : {}),
+      ...(isRecord(body.user_context)
+        ? { user_context: body.user_context as AiAnswerRequest["user_context"] }
+        : {}),
+    };
+  }
+
+  async function handleAiAnswerJson(context: Context, projectSlug?: string) {
+    const target = resolveProjectTarget(projectSlug);
+    if (!target) {
+      return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
+    }
+    let body: unknown;
+    try {
+      body = await context.req.json();
+    } catch {
+      return context.json(errorBody("INVALID_REQUEST", "request body must be valid JSON"), 400);
+    }
+    const parsed = parseAiAnswerBody(body);
+    if (typeof parsed === "string") {
+      return context.json(errorBody("INVALID_REQUEST", parsed), 400);
+    }
+    try {
+      const result = await target.runtime.generateAiAnswer(parsed);
+      return context.json(result, 200);
+    } catch (error) {
+      return context.json(
+        {
+          eligible: false,
+          trigger_reason: "fail_open_error",
+          abstained: true,
+          abstain_reason: error instanceof Error ? error.message : String(error),
+          answer_text: "",
+          citations: [],
+          invalid_citations: [],
+          sources_used: [],
+          mode: "builtin_rag",
+          profile_slug: null,
+          prompt_version: null,
+          ttft_ms: 0,
+          total_ms: 0,
+          token_count: 0,
+          estimated_cost_usd: 0,
+          warnings: ["fail_open"],
+        },
+        200,
+      );
+    }
+  }
+
+  async function handleAiAnswerStream(context: Context, projectSlug?: string) {
+    const target = resolveProjectTarget(projectSlug);
+    if (!target) {
+      return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
+    }
+    let body: unknown;
+    try {
+      body = await context.req.json();
+    } catch {
+      return context.json(errorBody("INVALID_REQUEST", "request body must be valid JSON"), 400);
+    }
+    const parsed = parseAiAnswerBody(body);
+    if (typeof parsed === "string") {
+      return context.json(errorBody("INVALID_REQUEST", parsed), 400);
+    }
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          for await (const event of target.runtime.streamAiAnswer(parsed)) {
+            controller.enqueue(encoder.encode(formatSseEvent(event)));
+          }
+        } catch (error) {
+          controller.enqueue(
+            encoder.encode(
+              formatSseEvent({
+                type: "abstain",
+                reason: error instanceof Error ? error.message : "fail_open_error",
+              }),
+            ),
+          );
+          controller.enqueue(
+            encoder.encode(
+              formatSseEvent({
+                type: "done",
+                abstained: true,
+                abstain_reason: "fail_open_error",
+                ttft_ms: 0,
+                total_ms: 0,
+                token_count: 0,
+                estimated_cost_usd: 0,
+                citations_count: 0,
+                sources_used: [],
+              }),
+            ),
+          );
+        } finally {
+          controller.close();
+        }
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+      },
+    });
+  }
+
+  app.post("/v1/ai-answer", (context) => handleAiAnswerJson(context));
+  app.post("/v1/projects/:projectSlug/ai-answer", (context) =>
+    handleAiAnswerJson(context, context.req.param("projectSlug")),
+  );
+  app.post("/v1/ai-answer/stream", (context) => handleAiAnswerStream(context));
+  app.post("/v1/projects/:projectSlug/ai-answer/stream", (context) =>
+    handleAiAnswerStream(context, context.req.param("projectSlug")),
   );
 
   async function userEvent(
