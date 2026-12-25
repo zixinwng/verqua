@@ -109,6 +109,7 @@ const importFileInput = ref<HTMLInputElement | null>(null);
 const telemetryVisible = ref(false);
 const clusterTitle = ref("");
 const eligibleOptions = ref<EligibleOptionsResponse>({ pipelines: [], rulesets: [] });
+const evalTargetMode = ref<"single_target" | "compare_baseline">("single_target");
 const comparisonRulesetVersion = ref("");
 const comparisonPipelineKey = ref("");
 const querySetProfile = ref<QuerySetProfile | null>(null);
@@ -126,21 +127,71 @@ const selectedProvider = computed(
   () => providers.value.find((provider) => provider.id === llmProviderId.value) ?? null,
 );
 
+const livePipelineLabel = computed(() => {
+  const pipe = eligibleOptions.value.default_pipeline;
+  if (!pipe) return t("ux.eval.comparison.liveConfigNone");
+  return `${pipe.name} · ${pipe.slug}@${pipe.version}`;
+});
+
+const liveRulesetLabel = computed(() => {
+  const version = eligibleOptions.value.main_active_version;
+  if (!version) return t("ux.eval.comparison.liveConfigNone");
+  const matched = eligibleOptions.value.rulesets.find(
+    (entry) => entry.ruleset_version === version,
+  );
+  return matched ? `${matched.ruleset_name} · ${version}` : version;
+});
+
 const comparisonRulesetOptions = computed(() =>
-  eligibleOptions.value.rulesets.map((entry) => ({
-    value: entry.ruleset_version,
-    label: `${entry.ruleset_name} · ${entry.ruleset_version}`,
-  })),
+  eligibleOptions.value.rulesets.map((entry) => {
+    const isLive =
+      Boolean(eligibleOptions.value.main_active_version) &&
+      entry.ruleset_version === eligibleOptions.value.main_active_version;
+    const base = `${entry.ruleset_name} · ${entry.ruleset_version}`;
+    return {
+      value: entry.ruleset_version,
+      label: isLive ? `${base} · ${t("ux.eval.comparison.liveBadge")}` : base,
+      isLive,
+    };
+  }),
 );
 
-const comparisonPipelineOptions = computed(() =>
-  eligibleOptions.value.pipelines.map((entry) => ({
-    value: `${entry.slug}::${entry.version}`,
-    label: entry.is_system_preset
+const comparisonPipelineOptions = computed(() => {
+  const def = eligibleOptions.value.default_pipeline;
+  return eligibleOptions.value.pipelines.map((entry) => {
+    const isLive = Boolean(
+      def && entry.slug === def.slug && entry.version === def.version,
+    );
+    const base = entry.is_system_preset
       ? `${entry.name} · ${entry.version}`
-      : `${entry.name} · ${entry.slug}@${entry.version}`,
-  })),
-);
+      : `${entry.name} · ${entry.slug}@${entry.version}`;
+    return {
+      value: `${entry.slug}::${entry.version}`,
+      label: isLive ? `${base} · ${t("ux.eval.comparison.liveBadge")}` : base,
+      isLive,
+    };
+  });
+});
+
+const reviewEffectivePipeline = computed(() => {
+  if (selectedPipelineKey.value) {
+    const matched = comparisonPipelineOptions.value.find(
+      (opt) => opt.value === selectedPipelineKey.value,
+    );
+    return matched?.label ?? selectedPipelineKey.value;
+  }
+  return `${livePipelineLabel.value} (${t("ux.eval.comparison.reviewFollowLive")})`;
+});
+
+const reviewEffectiveRuleset = computed(() => {
+  if (selectedRulesetVersion.value) {
+    const matched = comparisonRulesetOptions.value.find(
+      (opt) => opt.value === selectedRulesetVersion.value,
+    );
+    return matched?.label ?? selectedRulesetVersion.value;
+  }
+  return `${liveRulesetLabel.value} (${t("ux.eval.comparison.reviewFollowLive")})`;
+});
 
 const selectedRulesetVersion = computed(() => (comparisonRulesetVersion.value ?? "").trim());
 const selectedPipelineKey = computed(() => (comparisonPipelineKey.value ?? "").trim());
@@ -430,6 +481,7 @@ function resetForm() {
   selectedQuerySetId.value = "";
   selectedQuerySetDetail.value = null;
   querySetProfile.value = null;
+  evalTargetMode.value = "single_target";
   comparisonRulesetVersion.value = "";
   comparisonPipelineKey.value = "";
   clusterTitle.value = "";
@@ -481,6 +533,7 @@ watch(projectId, () => {
 
 watch(sourceMode, (mode) => {
   if (mode !== "connector") {
+    evalTargetMode.value = "single_target";
     comparisonRulesetVersion.value = "";
     comparisonPipelineKey.value = "";
   }
@@ -511,14 +564,19 @@ function validateStepOne(): boolean {
       error.value = t("eval.roundWizard.queriesEmpty");
       return false;
     }
-    return true;
-  }
-  if (parseResult.value.error) {
+  } else if (parseResult.value.error) {
     error.value = t("eval.roundWizard.parseError");
     return false;
-  }
-  if (parseResult.value.queries.length === 0) {
+  } else if (parseResult.value.queries.length === 0) {
     error.value = t("eval.roundWizard.queriesEmpty");
+    return false;
+  }
+  if (
+    sourceMode.value === "connector" &&
+    evalTargetMode.value === "compare_baseline" &&
+    !buildComparisonTarget()
+  ) {
+    error.value = t("ux.eval.comparison.compareTargetRequired");
     return false;
   }
   return true;
@@ -546,14 +604,20 @@ async function submit() {
     const config: Record<string, unknown> = {};
     if (llmProviderId.value) config.llm_config_id = llmProviderId.value;
     const useQuerySet = queryInputTab.value === "query_set" && Boolean(selectedQuerySetId.value);
-    const comparisonTarget = buildComparisonTarget();
+    const targetOverride = buildComparisonTarget();
+    const isCompareMode =
+      sourceMode.value === "connector" && evalTargetMode.value === "compare_baseline";
     const detail = await evalApi.createRound(projectId.value, {
       name: name.value.trim(),
       mode: mode.value,
       source_mode: sourceMode.value,
       reuse_gold_labels: reuseGoldLabels.value,
       ...(sourceMode.value === "connector" ? { env: env.value, top_k: topK.value } : {}),
-      ...(comparisonTarget ? { comparison_target: comparisonTarget } : {}),
+      ...(targetOverride
+        ? isCompareMode
+          ? { comparison_target: targetOverride }
+          : { execution_target: targetOverride }
+        : {}),
       ...(useQuerySet ? { query_set_id: selectedQuerySetId.value } : {}),
       config,
       queries: useQuerySet
@@ -630,6 +694,116 @@ async function submit() {
             <ElInputNumber v-model="topK" :min="1" :max="50" style="width: 100%" data-test="wizard-connector-topk" />
           </div>
         </div>
+
+        <section
+          v-if="sourceMode === 'connector'"
+          class="sl-card sl-stack rw-target-card"
+          data-test="wizard-comparison-section"
+        >
+          <div>
+            <h3 class="sl-card__title">{{ t("ux.eval.comparison.title") }}</h3>
+            <p class="sl-card__description">{{ t("ux.eval.comparison.hint") }}</p>
+          </div>
+
+          <div class="rw-live-config" data-test="wizard-live-config">
+            <span class="rw-live-config__title">{{ t("ux.eval.comparison.liveConfigTitle") }}</span>
+            <div class="rw-live-config__items">
+              <span class="sl-field__hint">
+                {{ t("ux.eval.comparison.liveConfigPipeline") }}:
+                <strong>{{ livePipelineLabel }}</strong>
+              </span>
+              <span class="sl-field__hint">
+                {{ t("ux.eval.comparison.liveConfigRuleset") }}:
+                <strong>{{ liveRulesetLabel }}</strong>
+              </span>
+            </div>
+          </div>
+
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("ux.eval.comparison.evalModeLabel") }}</span>
+            <ElRadioGroup v-model="evalTargetMode" data-test="wizard-eval-mode">
+              <ElRadioButton value="single_target">
+                {{ t("ux.eval.comparison.evalModeSingle") }}
+              </ElRadioButton>
+              <ElRadioButton value="compare_baseline">
+                {{ t("ux.eval.comparison.evalModeCompare") }}
+              </ElRadioButton>
+            </ElRadioGroup>
+            <span class="sl-field__hint">
+              {{
+                evalTargetMode === "compare_baseline"
+                  ? t("ux.eval.comparison.evalModeCompareHint")
+                  : t("ux.eval.comparison.evalModeSingleHint")
+              }}
+            </span>
+          </div>
+
+          <div
+            v-if="evalTargetMode === 'compare_baseline'"
+            class="rw-baseline-box"
+            data-test="wizard-comparison-baseline"
+          >
+            <strong>{{ t("ux.eval.comparison.baselineTitle") }}</strong>
+            <span class="sl-field__hint">
+              {{ t("ux.eval.comparison.baselineDesc", { env: envLabel }) }}
+            </span>
+          </div>
+
+          <div class="rw-two-col">
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("ux.eval.comparison.pipelineLabel") }}</span>
+              <ElSelect
+                v-model="comparisonPipelineKey"
+                clearable
+                filterable
+                :placeholder="t('ux.eval.comparison.pipelinePlaceholder')"
+                style="width: 100%"
+                data-test="wizard-comparison-pipeline"
+              >
+                <ElOption
+                  v-for="opt in comparisonPipelineOptions"
+                  :key="opt.value"
+                  :value="opt.value"
+                  :label="opt.label"
+                />
+              </ElSelect>
+              <span v-if="comparisonPipelineOptions.length === 0" class="sl-field__hint">
+                {{ t("ux.eval.comparison.pipelineNoOptions") }}
+              </span>
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t("ux.eval.comparison.rulesetLabel") }}</span>
+              <ElSelect
+                v-model="comparisonRulesetVersion"
+                clearable
+                filterable
+                :placeholder="t('ux.eval.comparison.rulesetPlaceholder')"
+                style="width: 100%"
+                data-test="wizard-comparison-ruleset"
+              >
+                <ElOption
+                  v-for="opt in comparisonRulesetOptions"
+                  :key="opt.value"
+                  :value="opt.value"
+                  :label="opt.label"
+                />
+              </ElSelect>
+              <span v-if="comparisonRulesetOptions.length === 0" class="sl-field__hint">
+                {{ t("ux.eval.comparison.rulesetNoOptions") }}
+              </span>
+            </div>
+          </div>
+
+          <div
+            v-if="comparisonJoint"
+            class="rw-comparison-joint"
+            role="status"
+            data-test="wizard-comparison-joint-hint"
+          >
+            <ElTag size="small" type="warning">{{ t("ux.eval.comparison.jointBadge") }}</ElTag>
+            <span>{{ t("ux.eval.comparison.jointHint") }}</span>
+          </div>
+        </section>
 
         <div class="sl-field">
           <span class="sl-field__label">{{ t("eval.roundWizard.name") }}</span>
@@ -925,76 +1099,6 @@ async function submit() {
           </ElSelect>
         </div>
 
-        <section
-          v-if="sourceMode === 'connector'"
-          class="sl-card sl-stack"
-          data-test="wizard-comparison-section"
-        >
-          <div>
-            <h3 class="sl-card__title">{{ t("ux.eval.comparison.title") }}</h3>
-            <p class="sl-card__description">{{ t("ux.eval.comparison.hint") }}</p>
-          </div>
-          <div class="rw-baseline-box" data-test="wizard-comparison-baseline">
-            <strong>{{ t("ux.eval.comparison.baselineTitle") }}</strong>
-            <span class="sl-field__hint">
-              {{ t("ux.eval.comparison.baselineDesc", { env: envLabel }) }}
-            </span>
-          </div>
-          <div class="rw-two-col">
-            <div class="sl-field">
-              <span class="sl-field__label">{{ t("ux.eval.comparison.rulesetLabel") }}</span>
-              <ElSelect
-                v-model="comparisonRulesetVersion"
-                clearable
-                filterable
-                :placeholder="t('ux.eval.comparison.rulesetPlaceholder')"
-                style="width: 100%"
-                data-test="wizard-comparison-ruleset"
-              >
-                <ElOption
-                  v-for="opt in comparisonRulesetOptions"
-                  :key="opt.value"
-                  :value="opt.value"
-                  :label="opt.label"
-                />
-              </ElSelect>
-              <span v-if="comparisonRulesetOptions.length === 0" class="sl-field__hint">
-                {{ t("ux.eval.comparison.rulesetNoOptions") }}
-              </span>
-            </div>
-            <div class="sl-field">
-              <span class="sl-field__label">{{ t("ux.eval.comparison.pipelineLabel") }}</span>
-              <ElSelect
-                v-model="comparisonPipelineKey"
-                clearable
-                filterable
-                :placeholder="t('ux.eval.comparison.pipelinePlaceholder')"
-                style="width: 100%"
-                data-test="wizard-comparison-pipeline"
-              >
-                <ElOption
-                  v-for="opt in comparisonPipelineOptions"
-                  :key="opt.value"
-                  :value="opt.value"
-                  :label="opt.label"
-                />
-              </ElSelect>
-              <span v-if="comparisonPipelineOptions.length === 0" class="sl-field__hint">
-                {{ t("ux.eval.comparison.pipelineNoOptions") }}
-              </span>
-            </div>
-          </div>
-          <div
-            v-if="comparisonJoint"
-            class="rw-comparison-joint"
-            role="status"
-            data-test="wizard-comparison-joint-hint"
-          >
-            <ElTag size="small" type="warning">{{ t("ux.eval.comparison.jointBadge") }}</ElTag>
-            <span>{{ t("ux.eval.comparison.jointHint") }}</span>
-          </div>
-        </section>
-
         <div class="rw-switch-row">
           <div>
             <div class="rw-switch-label">{{ t("eval.roundsExt.reuseGoldLabel") }}</div>
@@ -1017,12 +1121,35 @@ async function submit() {
                 selectedProvider ? `${selectedProvider.name} · ${selectedProvider.model}` : "—"
               }}
             </span>
-            <span class="sl-field__hint" data-test="wizard-review-baseline">
-              {{ t("ux.eval.comparison.reviewBaseline") }}
-            </span>
-            <span v-if="comparisonSummary" data-test="wizard-review-comparison">
-              {{ t("ux.eval.comparison.reviewLabel") }}: {{ comparisonSummary }}
-            </span>
+            <template v-if="sourceMode === 'connector'">
+              <span data-test="wizard-review-source">
+                {{ t("ux.eval.comparison.reviewSourceEnv") }}: {{ envLabel }} · Top {{ topK }}
+              </span>
+              <span data-test="wizard-review-eval-mode">
+                {{ t("ux.eval.comparison.reviewEvalMode") }}:
+                {{
+                  evalTargetMode === "compare_baseline"
+                    ? t("ux.eval.comparison.evalModeCompare")
+                    : t("ux.eval.comparison.evalModeSingle")
+                }}
+              </span>
+              <span data-test="wizard-review-pipeline">
+                {{ t("ux.eval.comparison.reviewPipeline") }}: {{ reviewEffectivePipeline }}
+              </span>
+              <span data-test="wizard-review-ruleset">
+                {{ t("ux.eval.comparison.reviewRuleset") }}: {{ reviewEffectiveRuleset }}
+              </span>
+              <span
+                v-if="evalTargetMode === 'compare_baseline'"
+                class="sl-field__hint"
+                data-test="wizard-review-baseline"
+              >
+                {{ t("ux.eval.comparison.reviewBaseline") }}
+              </span>
+              <span v-if="comparisonSummary" data-test="wizard-review-comparison">
+                {{ t("ux.eval.comparison.reviewLabel") }}: {{ comparisonSummary }}
+              </span>
+            </template>
           </div>
           <div class="rw-chip-list">
             <ElTag v-for="(q, idx) in effectivePreviewQueries" :key="`${q}-${idx}`" size="small">
@@ -1217,6 +1344,28 @@ async function submit() {
   font-size: 11.5px;
   color: var(--text-muted);
   padding-top: 2px;
+}
+.rw-target-card {
+  padding: 12px 14px;
+}
+.rw-live-config {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-muted);
+}
+.rw-live-config__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.rw-live-config__items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
 }
 .rw-baseline-box {
   display: flex;

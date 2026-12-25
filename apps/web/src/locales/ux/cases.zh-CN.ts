@@ -173,6 +173,12 @@ export default {
     colOffline: "离线指标",
     memberOfflineValue: "NDCG {ndcg} · 低分 {low}",
     memberOfflineUnknown: "暂无离线评测",
+    tabs: {
+      overview: "概览与归因",
+      samples: "代表样本与 Badcase",
+      routing: "处置与溯源",
+      events: "操作日志",
+    },
   },
   items: {
     windowAria: "Badcase 明细统计窗口",

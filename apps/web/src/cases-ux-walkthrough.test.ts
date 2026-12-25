@@ -820,7 +820,13 @@ describe("UX-CA cases walkthrough frontend", () => {
     expect(wrapper.find('[data-test="cluster-members-section"]').text()).toContain("NDCG 0.82");
     expect(wrapper.find('[data-test="cluster-verification-window"]').exists()).toBe(false);
 
+    const clusterTabs = wrapper.find('[data-test="cluster-detail-tabs"]');
+    expect(clusterTabs.exists()).toBe(true);
+    expect(clusterTabs.classes()).toContain("el-tabs");
+
     await wrapper.find('[data-test="cluster-kpi-cases"]').trigger("click");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.query.tab).toBe("samples");
     expect(scrollMock).toHaveBeenCalled();
     expect(wrapper.find('[data-test="cluster-members-section"]').classes()).toContain(
       "cluster-members-section--highlight",

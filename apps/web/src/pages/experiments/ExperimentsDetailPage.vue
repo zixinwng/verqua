@@ -5,8 +5,10 @@ import {
   ElMessage,
   ElOption,
   ElSelect,
+  ElTabPane,
   ElTable,
   ElTableColumn,
+  ElTabs,
   ElTooltip,
 } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
@@ -151,7 +153,33 @@ const closurePipelineStatus = ref<string | null>(null);
 const closureClusters = ref<CaseCluster[]>([]);
 const closureBusy = ref(false);
 const closureMessage = ref("");
-const activeTab = ref<"report" | "alerts" | "interpret">("report");
+const EXPERIMENT_TABS = ["report", "config", "alerts", "interpret"] as const;
+type ExperimentDetailTab = (typeof EXPERIMENT_TABS)[number];
+
+function parseExperimentTab(value: unknown): ExperimentDetailTab {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return EXPERIMENT_TABS.includes(raw as ExperimentDetailTab)
+    ? (raw as ExperimentDetailTab)
+    : "report";
+}
+
+const activeTab = ref<ExperimentDetailTab>(parseExperimentTab(route.query.tab));
+
+watch(
+  () => route.query.tab,
+  (next) => {
+    const parsed = parseExperimentTab(next);
+    if (activeTab.value !== parsed) activeTab.value = parsed;
+  },
+);
+
+watch(activeTab, (next) => {
+  const current = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab;
+  if (current === next || (next === "report" && !current)) return;
+  void router.replace({
+    query: { ...route.query, tab: next },
+  });
+});
 
 interface VariantComparisonRow {
   variant_key: string;
@@ -1495,14 +1523,13 @@ onMounted(loadAll);
       <template #meta>
         <div v-if="experiment" class="sl-inline" style="flex-wrap: wrap; gap: 12px">
           <span class="sl-field__hint">
-            {{ t("experiments.detail.rangeLabel") }}: {{ experiment.range_start }}-{{ experiment.range_end }}
+            {{ t("experiments.detail.rangeLabel") }}: {{ trafficRangeLabel }}
           </span>
           <span class="sl-field__hint">
             {{ t("experiments.detail.assignmentUnitLabel") }}: {{ unitLabel(experiment.assignment_unit) }}
           </span>
           <span class="sl-field__hint">
-            {{ t("experiments.detail.guardrailLabel") }}:
-            {{ experiment.guardrail_zero_result_max ?? "—" }}
+            {{ t("experiments.detail.configLayer") }}: {{ layerLabel }}
           </span>
         </div>
       </template>
@@ -1589,224 +1616,33 @@ onMounted(loadAll);
     />
 
     <template v-else>
-      <section
-        v-if="experiment"
-        class="sl-card sl-stack"
-        data-test="experiment-config-panel"
+      <div
+        v-if="report && srmBreached"
+        class="sl-banner sl-banner--danger"
+        role="alert"
+        data-test="experiment-srm-banner"
       >
-        <div class="sl-section-head">
-          <div class="sl-stack" style="gap: 2px">
-            <h2 class="sl-card__title">{{ t("experiments.detail.configTitle") }}</h2>
-            <p class="sl-card__description">{{ t("experiments.detail.configDescription") }}</p>
-          </div>
-          <StatusBadge
-            :label="
-              t('experiments.detail.configConfigVersion', {
-                version: experiment.config_version,
-              })
-            "
-            tone="neutral"
-          />
-        </div>
-        <p class="sl-field__hint" data-test="experiment-config-description">
-          {{ experiment.description || t("experiments.detail.configNoDescription") }}
-        </p>
-        <div class="sl-form-grid" data-test="experiment-config-overview">
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.configLayer") }}</span>
-            <span data-test="experiment-config-layer">{{ layerLabel }}</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.rangeLabel") }}</span>
-            <span data-test="experiment-config-traffic">{{ trafficRangeLabel }}</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.assignmentUnitLabel") }}</span>
-            <span>{{ unitLabel(experiment.assignment_unit) }}</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.configUnallocated") }}</span>
-            <span>{{ unallocatedLabel }}</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.configQuerySet") }}</span>
-            <span class="mono-text">{{ experiment.query_set_id || "—" }}</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.configLinkedClusters") }}</span>
-            <div
-              v-if="(experiment.linked_cluster_ids ?? []).length > 0"
-              class="sl-inline sl-wrap"
-            >
-              <RouterLink
-                v-for="clusterId in experiment.linked_cluster_ids ?? []"
-                :key="clusterId"
-                :to="`/cases/clusters/${clusterId}`"
-                class="mono-text"
-              >
-                {{ clusterId }}
-              </RouterLink>
-            </div>
-            <span v-else>—</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.configCreatedAt") }}</span>
-            <span>{{ formatTime(experiment.created_at) }}</span>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.configStartedAt") }}</span>
-            <span>{{ experiment.started_at ? formatTime(experiment.started_at) : "—" }}</span>
-          </div>
-        </div>
+        {{ t("p2.experimentDetail.srmBreached") }}
+        <span v-if="report.srm">
+          (χ² = {{ report.srm.chi2.toFixed(3) }}, p = {{ report.srm.p_value.toExponential(3) }})
+        </span>
+      </div>
 
-        <div class="sl-stack" data-test="experiment-config-guardrails">
-          <span class="sl-field__label">{{ t("experiments.detail.configGuardrailTitle") }}</span>
-          <div class="sl-inline sl-wrap">
+      <section
+        v-if="lastConclusion"
+        class="sl-card experiment-compact-banner sl-stack"
+        data-test="experiment-conclusion-result"
+      >
+        <div class="sl-inline sl-wrap" style="justify-content: space-between; gap: 8px">
+          <div class="sl-inline sl-wrap" style="gap: 8px">
+            <strong class="experiment-compact-banner__title">{{ t("experiments.detail.currentConclusionTitle") }}</strong>
             <StatusBadge
-              v-for="entry in guardrailConfigItems"
-              :key="entry.key"
-              :label="`${entry.label}: ${entry.value}`"
-              tone="info"
-              :data-test="`experiment-config-guardrail-${entry.key}`"
+              :label="decisionLabel(lastConclusion.decision)"
+              :tone="decisionTone(lastConclusion.decision)"
             />
+            <span v-if="lastConclusion.variant_key" class="mono-text">{{ lastConclusion.variant_key }}</span>
+            <span>{{ lastConclusion.reason }}</span>
           </div>
-        </div>
-
-        <div
-          v-if="analysisConfigRows.length > 0"
-          class="sl-stack"
-          data-test="experiment-config-analysis"
-        >
-          <span class="sl-field__label">{{ t("experiments.detail.configAnalysisTitle") }}</span>
-          <div class="sl-inline sl-wrap">
-            <StatusBadge
-              v-for="entry in analysisConfigRows"
-              :key="entry.key"
-              :label="`${entry.label}: ${entry.value}`"
-              tone="neutral"
-            />
-          </div>
-        </div>
-
-        <div class="sl-stack" data-test="experiment-config-variants">
-          <span class="sl-field__label">{{ t("experiments.detail.configVariantsTitle") }}</span>
-          <p
-            v-if="variantConfigRows.length === 0"
-            class="sl-card__description"
-          >
-            {{ t("experiments.detail.configVariantsEmpty") }}
-          </p>
-          <ElTable
-            v-else
-            :data="variantConfigRows"
-            style="width: 100%"
-            data-test="experiment-config-variants-table"
-          >
-            <ElTableColumn :label="t('experiments.detail.colVariant')" min-width="150">
-              <template #default="{ row }">
-                <strong>{{ row.variant_key }}</strong>
-                <div class="sl-field__hint">{{ row.name }}</div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('experiments.detail.colRole')" width="100">
-              <template #default="{ row }">
-                <StatusBadge
-                  :label="
-                    row.is_control
-                      ? t('experiments.detail.controlRole')
-                      : t('experiments.detail.treatmentRole')
-                  "
-                  :tone="row.is_control ? 'info' : 'accent'"
-                />
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('experiments.detail.configColTraffic')" width="150">
-              <template #default="{ row }">
-                <span class="mono-text">{{ row.traffic_label }}</span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('experiments.detail.colRuleset')" min-width="140">
-              <template #default="{ row }">
-                <span class="mono-text">{{ row.ruleset_version || "—" }}</span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('experiments.detail.configColOverlay')" min-width="140">
-              <template #default="{ row }">
-                <span class="mono-text">{{ row.overlay_version || "—" }}</span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('experiments.detail.configColPipeline')" min-width="230">
-              <template #default="{ row }">
-                <div
-                  class="sl-stack"
-                  style="gap: 2px"
-                  :data-test="`experiment-config-variant-pipeline-${row.variant_key}`"
-                >
-                  <StatusBadge
-                    :label="row.pipeline.label"
-                    :tone="row.pipeline.configured ? 'accent' : 'neutral'"
-                  />
-                  <span v-if="row.pipeline.profile_name" class="sl-field__hint">
-                    {{ row.pipeline.profile_name }}
-                  </span>
-                  <RouterLink
-                    v-if="row.pipeline.profile_id"
-                    class="sl-field__hint"
-                    :to="`/rules/pipelines/${row.pipeline.profile_id}`"
-                  >
-                    {{ t("experiments.detail.configViewPipeline") }}
-                  </RouterLink>
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('experiments.detail.configColTunables')" min-width="180">
-              <template #default="{ row }">
-                <div
-                  v-if="row.pipeline.tunables.length > 0"
-                  class="sl-inline sl-wrap"
-                >
-                  <StatusBadge
-                    v-for="tunable in row.pipeline.tunables"
-                    :key="tunable"
-                    :label="tunable"
-                    tone="info"
-                  />
-                </div>
-                <span v-else>—</span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('experiments.detail.configColPayload')" min-width="180">
-              <template #default="{ row }">
-                <span
-                  v-if="row.payload_label !== '—'"
-                  class="mono-text"
-                  :data-test="`experiment-config-variant-payload-${row.variant_key}`"
-                >
-                  {{ row.payload_label }}
-                </span>
-                <span v-else>—</span>
-              </template>
-            </ElTableColumn>
-          </ElTable>
-        </div>
-
-        <AdvancedJsonDisclosure
-          test-id="experiment-config-raw"
-          :title="t('experiments.detail.configRawTitle')"
-        >
-          <pre class="sl-textarea">{{ configJson }}</pre>
-        </AdvancedJsonDisclosure>
-      </section>
-
-      <section v-if="lastConclusion" class="sl-card sl-stack" data-test="experiment-conclusion-result">
-        <h2 class="sl-card__title">{{ t("experiments.detail.currentConclusionTitle") }}</h2>
-        <div class="sl-inline" style="flex-wrap: wrap">
-          <StatusBadge
-            :label="decisionLabel(lastConclusion.decision)"
-            :tone="decisionTone(lastConclusion.decision)"
-          />
-          <span v-if="lastConclusion.variant_key">{{ lastConclusion.variant_key }}</span>
-          <span>{{ lastConclusion.reason }}</span>
           <span class="sl-field__hint">
             {{
               lastEventPublished
@@ -1815,43 +1651,33 @@ onMounted(loadAll);
             }}
           </span>
         </div>
-        <span class="sl-field__hint">{{ t("experiments.detail.conclusionSubmitted") }}</span>
-      </section>
 
-      <section
-        v-if="closureInfo && lastConclusion && (lastConclusion.decision === 'rollout' || lastConclusion.decision === 'rollback')"
-        class="sl-card sl-stack"
-        data-test="experiment-closure-panel"
-      >
-        <h2 class="sl-card__title">{{ t("experiments.detail.closureTitle") }}</h2>
         <div
-          v-if="lastConclusion.decision === 'rollout' && closureOverlayVersion"
-          class="sl-surface-muted sl-inline"
-          style="justify-content: space-between; flex-wrap: wrap"
-          data-test="closure-overlay-rollout-banner"
+          v-if="closureInfo && (lastConclusion.decision === 'rollout' || lastConclusion.decision === 'rollback')"
+          class="sl-stack experiment-closure-inline"
+          data-test="experiment-closure-panel"
         >
-          <span>{{ t("ux.rules.experiments.overlayRolloutBanner", { version: closureOverlayVersion }) }}</span>
-          <RouterLink class="sl-button sl-button--secondary sl-button--sm" to="/rules/releases">
-            {{ t("ux.rules.experiments.overlayRolloutLink") }}
-          </RouterLink>
-        </div>
-        <p class="sl-card__description">{{ t("experiments.detail.closureHint") }}</p>
-        <div class="sl-form-grid">
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.closureVariant") }}</span>
-            <span>{{ closureInfo.variant_key ?? "—" }}</span>
+          <div
+            v-if="lastConclusion.decision === 'rollout' && closureOverlayVersion"
+            class="sl-surface-muted sl-inline"
+            style="justify-content: space-between; flex-wrap: wrap"
+            data-test="closure-overlay-rollout-banner"
+          >
+            <span>{{ t("ux.rules.experiments.overlayRolloutBanner", { version: closureOverlayVersion }) }}</span>
+            <RouterLink class="sl-button sl-button--secondary sl-button--sm" to="/rules/releases">
+              {{ t("ux.rules.experiments.overlayRolloutLink") }}
+            </RouterLink>
           </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.closureRuleset") }}</span>
-            <div class="sl-inline" style="flex-wrap: wrap">
-              <span>{{ closureInfo.ruleset_version ?? "—" }}</span>
+          <div class="sl-inline sl-wrap" style="gap: 12px">
+            <div v-if="closureInfo.ruleset_version" class="sl-inline sl-wrap" style="gap: 6px">
+              <span class="sl-field__hint">{{ t("experiments.detail.closureRuleset") }}:</span>
+              <span class="mono-text">{{ closureInfo.ruleset_version }}</span>
               <StatusBadge
-                v-if="closureInfo.ruleset_version"
                 :label="guardrailHealthLabel(closureRulesetStatus)"
                 :tone="closureRulesetStatus === 'active' ? 'success' : closureRulesetStatus === 'published_experiment' ? 'warning' : 'info'"
               />
               <AppButton
-                v-if="closureInfo.ruleset_version && closureRulesetStatus === 'published_experiment'"
+                v-if="closureRulesetStatus === 'published_experiment'"
                 variant="primary"
                 size="sm"
                 :loading="closureBusy"
@@ -1861,15 +1687,6 @@ onMounted(loadAll);
                 {{ t("experiments.detail.closureActivateAction") }}
               </AppButton>
               <RouterLink
-                v-if="closureInfo.ruleset_version && closureRulesetStatus !== 'active' && closureRulesetStatus !== 'published_experiment'"
-                class="sl-button sl-button--secondary sl-button--sm"
-                to="/rules/releases"
-                data-test="closure-ruleset-link"
-              >
-                {{ t("experiments.detail.closureGoReleases") }}
-              </RouterLink>
-              <RouterLink
-                v-if="closureInfo.ruleset_version && closureRulesetStatus === 'published_experiment'"
                 class="sl-button sl-button--secondary sl-button--sm"
                 to="/rules/releases"
                 data-test="closure-ruleset-link"
@@ -1877,18 +1694,15 @@ onMounted(loadAll);
                 {{ t("experiments.detail.closureGoReleases") }}
               </RouterLink>
             </div>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.closurePipeline") }}</span>
-            <div class="sl-inline" style="flex-wrap: wrap">
-              <span>{{ closureInfo.pipeline_version ?? "—" }}</span>
+            <div v-if="closureInfo.pipeline_version" class="sl-inline sl-wrap" style="gap: 6px">
+              <span class="sl-field__hint">{{ t("experiments.detail.closurePipeline") }}:</span>
+              <span class="mono-text">{{ closureInfo.pipeline_version }}</span>
               <StatusBadge
-                v-if="closureInfo.pipeline_version"
                 :label="guardrailHealthLabel(closurePipelineStatus)"
                 :tone="closurePipelineStatus === 'active' ? 'success' : closurePipelineStatus === 'published_experiment' ? 'warning' : 'info'"
               />
               <AppButton
-                v-if="closureInfo.pipeline_version && closurePipelineStatus === 'published_experiment'"
+                v-if="closurePipelineStatus === 'published_experiment'"
                 variant="primary"
                 size="sm"
                 :loading="closureBusy"
@@ -1898,15 +1712,6 @@ onMounted(loadAll);
                 {{ t("experiments.detail.closureActivateAction") }}
               </AppButton>
               <RouterLink
-                v-if="closureInfo.pipeline_version && closurePipelineStatus !== 'active' && closurePipelineStatus !== 'published_experiment'"
-                class="sl-button sl-button--secondary sl-button--sm"
-                to="/rules/releases"
-                data-test="closure-pipeline-link"
-              >
-                {{ t("experiments.detail.closureGoReleases") }}
-              </RouterLink>
-              <RouterLink
-                v-if="closureInfo.pipeline_version && closurePipelineStatus === 'published_experiment'"
                 class="sl-button sl-button--secondary sl-button--sm"
                 to="/rules/releases"
                 data-test="closure-pipeline-link"
@@ -1914,10 +1719,8 @@ onMounted(loadAll);
                 {{ t("experiments.detail.closureGoReleases") }}
               </RouterLink>
             </div>
-          </div>
-          <div class="sl-field">
-            <span class="sl-field__label">{{ t("experiments.detail.closureClusters") }}</span>
-            <div class="sl-inline" style="flex-wrap: wrap">
+            <div v-if="closureInfo.cluster_ids.length > 0" class="sl-inline sl-wrap" style="gap: 6px">
+              <span class="sl-field__hint">{{ t("experiments.detail.closureClusters") }}:</span>
               <template v-if="closureClusters.length > 0">
                 <StatusBadge
                   v-for="cluster in closureClusters"
@@ -1938,7 +1741,6 @@ onMounted(loadAll);
                 tone="info"
               />
               <AppButton
-                v-if="closureInfo.cluster_ids.length > 0"
                 variant="secondary"
                 size="sm"
                 :loading="closureBusy"
@@ -1949,99 +1751,42 @@ onMounted(loadAll);
               </AppButton>
             </div>
           </div>
-        </div>
-        <p v-if="closureMessage" class="sl-field__hint" data-test="closure-message">
-          {{ closureMessage }}
-        </p>
-      </section>
-
-      <section class="sl-card sl-stack" data-test="experiment-lifecycle-events">
-        <h2 class="sl-card__title">{{ t("experiments.detail.lifecycleTitle") }}</h2>
-        <p v-if="lifecycleEvents.length === 0" class="sl-card__description">
-          {{ t("experiments.detail.lifecycleEmpty") }}
-        </p>
-        <div v-else class="sl-stack">
-          <div
-            v-for="event in lifecycleEvents"
-            :key="event.id"
-            class="sl-inline"
-            style="flex-wrap: wrap; gap: 8px"
-            :data-test="`experiment-lifecycle-event-${event.event_type}`"
-          >
-            <StatusBadge :label="lifecycleEventLabel(event)" tone="info" />
-            <span>{{ formatTime(event.created_at) }}</span>
-            <span v-if="event.range_start !== null && event.range_end !== null" class="sl-field__hint">
-              {{ event.range_start }}-{{ event.range_end }}
-            </span>
-            <span v-if="event.reason" class="sl-field__hint">{{ event.reason }}</span>
-            <span v-if="event.actor_id" class="sl-field__hint">{{ event.actor_id }}</span>
-          </div>
+          <p v-if="closureMessage" class="sl-field__hint" data-test="closure-message">
+            {{ closureMessage }}
+          </p>
         </div>
       </section>
 
-      <div class="sl-toolbar" data-test="experiment-detail-tabs">
-        <AppButton
-          :variant="activeTab === 'report' ? 'primary' : 'secondary'"
-          size="sm"
-          test-id="experiment-tab-report"
-          @click="activeTab = 'report'"
-        >
-          {{ t("loop.experimentTabs.report") }}
-        </AppButton>
-        <AppButton
-          :variant="activeTab === 'alerts' ? 'primary' : 'secondary'"
-          size="sm"
-          test-id="experiment-tab-alerts"
-          @click="activeTab = 'alerts'"
-        >
-          {{ t("loop.experimentTabs.alerts", { count: alerts.length }) }}
-        </AppButton>
-        <AppButton
-          :variant="activeTab === 'interpret' ? 'primary' : 'secondary'"
-          size="sm"
-          test-id="experiment-tab-interpret"
-          @click="activeTab = 'interpret'"
-        >
-          {{ t("loop.experimentTabs.interpret") }}
-        </AppButton>
-      </div>
+      <ElTabs v-model="activeTab" data-test="experiment-detail-tabs">
+        <ElTabPane name="report">
+          <template #label>
+            <span data-test="experiment-tab-report">{{ t("loop.experimentTabs.report") }}</span>
+          </template>
+          <section class="sl-stack" data-test="experiment-report">
+            <div class="sl-section-head">
+              <div class="sl-stack" style="gap: 2px">
+                <h2 class="sl-card__title">{{ t("experiments.detail.reportTitle") }}</h2>
+                <span
+                  v-if="experiment"
+                  class="sl-field__hint"
+                  data-test="experiment-report-period"
+                >
+                  {{ reportPeriodLabel }}
+                </span>
+              </div>
+              <span v-if="report" class="sl-field__hint">
+                {{ t("experiments.detail.reportComputedAt", { time: formatTime(report.computed_at) }) }}
+              </span>
+            </div>
 
-      <section v-show="activeTab === 'report'" class="sl-stack" data-test="experiment-report">
-        <div class="sl-section-head">
-          <div class="sl-stack" style="gap: 2px">
-            <h2 class="sl-card__title">{{ t("experiments.detail.reportTitle") }}</h2>
-            <span
-              v-if="experiment"
-              class="sl-field__hint"
-              data-test="experiment-report-period"
-            >
-              {{ reportPeriodLabel }}
-            </span>
-          </div>
-          <span v-if="report" class="sl-field__hint">
-            {{ t("experiments.detail.reportComputedAt", { time: formatTime(report.computed_at) }) }}
-          </span>
-        </div>
-
-        <ErrorState
-          v-if="reportError"
-          :title="t('common.loadingFailed')"
-          :description="reportError"
-          :retry-label="t('common.retry')"
-          @retry="loadAll"
-        />
-        <template v-else-if="report">
-          <div
-            v-if="srmBreached"
-            class="sl-banner sl-banner--danger"
-            role="alert"
-            data-test="experiment-srm-banner"
-          >
-            {{ t("p2.experimentDetail.srmBreached") }}
-            <span v-if="report.srm">
-              (χ² = {{ report.srm.chi2.toFixed(3) }}, p = {{ report.srm.p_value.toExponential(3) }})
-            </span>
-          </div>
+            <ErrorState
+              v-if="reportError"
+              :title="t('common.loadingFailed')"
+              :description="reportError"
+              :retry-label="t('common.retry')"
+              @retry="loadAll"
+            />
+            <template v-else-if="report">
           <div class="sl-form-grid">
             <MetricTile
               data-test="experiment-kpi-impressions"
@@ -2481,9 +2226,254 @@ onMounted(loadAll);
             <p class="sl-card__description">{{ report.suggested_conclusion.reason }}</p>
           </section>
         </template>
-      </section>
+          </section>
+        </ElTabPane>
 
-      <section v-show="activeTab === 'alerts'" class="sl-card sl-stack" data-test="experiment-alerts">
+        <ElTabPane name="config">
+          <template #label>
+            <span data-test="experiment-tab-config">{{ t("loop.experimentTabs.config") }}</span>
+          </template>
+          <div class="sl-stack">
+            <section
+              v-if="experiment"
+              class="sl-card sl-stack"
+              data-test="experiment-config-panel"
+            >
+              <div class="sl-section-head">
+                <div class="sl-stack" style="gap: 2px">
+                  <h2 class="sl-card__title">{{ t("experiments.detail.configTitle") }}</h2>
+                  <p class="sl-card__description">{{ t("experiments.detail.configDescription") }}</p>
+                </div>
+                <StatusBadge
+                  :label="
+                    t('experiments.detail.configConfigVersion', {
+                      version: experiment.config_version,
+                    })
+                  "
+                  tone="neutral"
+                />
+              </div>
+              <p class="sl-field__hint" data-test="experiment-config-description">
+                {{ experiment.description || t("experiments.detail.configNoDescription") }}
+              </p>
+              <div class="sl-form-grid" data-test="experiment-config-overview">
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.detail.configLayer") }}</span>
+                  <span data-test="experiment-config-layer">{{ layerLabel }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.detail.rangeLabel") }}</span>
+                  <span data-test="experiment-config-traffic">{{ trafficRangeLabel }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.detail.assignmentUnitLabel") }}</span>
+                  <span>{{ unitLabel(experiment.assignment_unit) }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.detail.configUnallocated") }}</span>
+                  <span>{{ unallocatedLabel }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.detail.configQuerySet") }}</span>
+                  <span class="mono-text">{{ experiment.query_set_id || "—" }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.detail.configLinkedClusters") }}</span>
+                  <div
+                    v-if="(experiment.linked_cluster_ids ?? []).length > 0"
+                    class="sl-inline sl-wrap"
+                  >
+                    <RouterLink
+                      v-for="clusterId in experiment.linked_cluster_ids ?? []"
+                      :key="clusterId"
+                      :to="`/cases/clusters/${clusterId}`"
+                      class="mono-text"
+                    >
+                      {{ clusterId }}
+                    </RouterLink>
+                  </div>
+                  <span v-else>—</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.detail.configCreatedAt") }}</span>
+                  <span>{{ formatTime(experiment.created_at) }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("experiments.detail.configStartedAt") }}</span>
+                  <span>{{ experiment.started_at ? formatTime(experiment.started_at) : "—" }}</span>
+                </div>
+              </div>
+
+              <div class="sl-stack" data-test="experiment-config-guardrails">
+                <span class="sl-field__label">{{ t("experiments.detail.configGuardrailTitle") }}</span>
+                <div class="sl-inline sl-wrap">
+                  <StatusBadge
+                    v-for="entry in guardrailConfigItems"
+                    :key="entry.key"
+                    :label="`${entry.label}: ${entry.value}`"
+                    tone="info"
+                    :data-test="`experiment-config-guardrail-${entry.key}`"
+                  />
+                </div>
+              </div>
+
+              <div
+                v-if="analysisConfigRows.length > 0"
+                class="sl-stack"
+                data-test="experiment-config-analysis"
+              >
+                <span class="sl-field__label">{{ t("experiments.detail.configAnalysisTitle") }}</span>
+                <div class="sl-inline sl-wrap">
+                  <StatusBadge
+                    v-for="entry in analysisConfigRows"
+                    :key="entry.key"
+                    :label="`${entry.label}: ${entry.value}`"
+                    tone="neutral"
+                  />
+                </div>
+              </div>
+
+              <div class="sl-stack" data-test="experiment-config-variants">
+                <span class="sl-field__label">{{ t("experiments.detail.configVariantsTitle") }}</span>
+                <p
+                  v-if="variantConfigRows.length === 0"
+                  class="sl-card__description"
+                >
+                  {{ t("experiments.detail.configVariantsEmpty") }}
+                </p>
+                <ElTable
+                  v-else
+                  :data="variantConfigRows"
+                  style="width: 100%"
+                  data-test="experiment-config-variants-table"
+                >
+                  <ElTableColumn :label="t('experiments.detail.colVariant')" min-width="150">
+                    <template #default="{ row }">
+                      <strong>{{ row.variant_key }}</strong>
+                      <div class="sl-field__hint">{{ row.name }}</div>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.colRole')" width="100">
+                    <template #default="{ row }">
+                      <StatusBadge
+                        :label="
+                          row.is_control
+                            ? t('experiments.detail.controlRole')
+                            : t('experiments.detail.treatmentRole')
+                        "
+                        :tone="row.is_control ? 'info' : 'accent'"
+                      />
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.configColTraffic')" width="150">
+                    <template #default="{ row }">
+                      <span class="mono-text">{{ row.traffic_label }}</span>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.colRuleset')" min-width="140">
+                    <template #default="{ row }">
+                      <span class="mono-text">{{ row.ruleset_version || "—" }}</span>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.configColOverlay')" min-width="140">
+                    <template #default="{ row }">
+                      <span class="mono-text">{{ row.overlay_version || "—" }}</span>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.configColPipeline')" min-width="230">
+                    <template #default="{ row }">
+                      <div
+                        class="sl-stack"
+                        style="gap: 2px"
+                        :data-test="`experiment-config-variant-pipeline-${row.variant_key}`"
+                      >
+                        <StatusBadge
+                          :label="row.pipeline.label"
+                          :tone="row.pipeline.configured ? 'accent' : 'neutral'"
+                        />
+                        <span v-if="row.pipeline.profile_name" class="sl-field__hint">
+                          {{ row.pipeline.profile_name }}
+                        </span>
+                        <RouterLink
+                          v-if="row.pipeline.profile_id"
+                          class="sl-field__hint"
+                          :to="`/rules/pipelines/${row.pipeline.profile_id}`"
+                        >
+                          {{ t("experiments.detail.configViewPipeline") }}
+                        </RouterLink>
+                      </div>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.configColTunables')" min-width="180">
+                    <template #default="{ row }">
+                      <div
+                        v-if="row.pipeline.tunables.length > 0"
+                        class="sl-inline sl-wrap"
+                      >
+                        <StatusBadge
+                          v-for="tunable in row.pipeline.tunables"
+                          :key="tunable"
+                          :label="tunable"
+                          tone="info"
+                        />
+                      </div>
+                      <span v-else>—</span>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.configColPayload')" min-width="180">
+                    <template #default="{ row }">
+                      <span
+                        v-if="row.payload_label !== '—'"
+                        class="mono-text"
+                        :data-test="`experiment-config-variant-payload-${row.variant_key}`"
+                      >
+                        {{ row.payload_label }}
+                      </span>
+                      <span v-else>—</span>
+                    </template>
+                  </ElTableColumn>
+                </ElTable>
+              </div>
+
+              <AdvancedJsonDisclosure
+                test-id="experiment-config-raw"
+                :title="t('experiments.detail.configRawTitle')"
+              >
+                <pre class="sl-textarea">{{ configJson }}</pre>
+              </AdvancedJsonDisclosure>
+            </section>
+
+            <section class="sl-card sl-stack" data-test="experiment-lifecycle-events">
+              <h2 class="sl-card__title">{{ t("experiments.detail.lifecycleTitle") }}</h2>
+              <p v-if="lifecycleEvents.length === 0" class="sl-card__description">
+                {{ t("experiments.detail.lifecycleEmpty") }}
+              </p>
+              <div v-else class="sl-stack">
+                <div
+                  v-for="event in lifecycleEvents"
+                  :key="event.id"
+                  class="sl-inline"
+                  style="flex-wrap: wrap; gap: 8px"
+                  :data-test="`experiment-lifecycle-event-${event.event_type}`"
+                >
+                  <StatusBadge :label="lifecycleEventLabel(event)" tone="info" />
+                  <span>{{ formatTime(event.created_at) }}</span>
+                  <span v-if="event.range_start !== null && event.range_end !== null" class="sl-field__hint">
+                    {{ event.range_start }}-{{ event.range_end }}
+                  </span>
+                  <span v-if="event.reason" class="sl-field__hint">{{ event.reason }}</span>
+                  <span v-if="event.actor_id" class="sl-field__hint">{{ event.actor_id }}</span>
+                </div>
+              </div>
+            </section>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane name="alerts">
+          <template #label>
+            <span data-test="experiment-tab-alerts">{{ t("loop.experimentTabs.alerts", { count: alerts.length }) }}</span>
+          </template>
+          <section class="sl-card sl-stack" data-test="experiment-alerts">
         <h2 class="sl-card__title">{{ t("experiments.detail.alertsTitle") }}</h2>
         <span v-if="alertsError" class="sl-form-error">{{ alertsError }}</span>
         <ElTable
@@ -2519,8 +2509,13 @@ onMounted(loadAll);
         </ElTable>
         <p v-else class="sl-card__description">{{ t("experiments.detail.alertsEmpty") }}</p>
       </section>
+        </ElTabPane>
 
-      <section v-show="activeTab === 'interpret'" class="sl-card sl-stack" data-test="experiment-ai-interpret">
+        <ElTabPane name="interpret">
+          <template #label>
+            <span data-test="experiment-tab-interpret">{{ t("loop.experimentTabs.interpret") }}</span>
+          </template>
+          <section class="sl-card sl-stack" data-test="experiment-ai-interpret">
         <AiCapabilityNotice
           v-if="!experimentAssistEnabled"
           capability="experiment_assist"
@@ -2604,6 +2599,8 @@ onMounted(loadAll);
           <span class="sl-field__hint">{{ t("experiments.detail.sendEvalHint") }}</span>
         </div>
       </section>
+        </ElTabPane>
+      </ElTabs>
     </template>
 
     <ElDialog
@@ -3030,5 +3027,20 @@ onMounted(loadAll);
 .mono-text {
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.experiment-compact-banner {
+  padding: 12px 16px;
+}
+
+.experiment-compact-banner__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.experiment-closure-inline {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
 }
 </style>

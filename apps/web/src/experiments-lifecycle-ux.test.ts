@@ -666,6 +666,20 @@ describe("experiments lifecycle UX", () => {
     const wrapper = await mountAt(ctx, "/experiments/exp-1");
     await flushPromises();
 
+    // Standard ElTabs with 4 panes, defaulting to report tab.
+    const tabs = wrapper.find('[data-test="experiment-detail-tabs"]');
+    expect(tabs.exists()).toBe(true);
+    expect(tabs.classes()).toContain("el-tabs");
+    expect(wrapper.find('[data-test="experiment-tab-report"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="experiment-tab-config"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="experiment-tab-alerts"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="experiment-tab-interpret"]').exists()).toBe(true);
+
+    // Switching to config updates ?tab=config and surfaces config + lifecycle events.
+    await click(wrapper, "experiment-tab-config");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.query.tab).toBe("config");
+
     const configPanel = wrapper.find('[data-test="experiment-config-panel"]');
     expect(configPanel.exists()).toBe(true);
     expect(configPanel.find('[data-test="experiment-config-layer"]').text()).toContain(

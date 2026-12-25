@@ -1,66 +1,10 @@
 <script setup lang="ts">
-import {
-  Aim,
-  Brush,
-  CircleCheck,
-  Collection,
-  Connection,
-  Cpu,
-  DataAnalysis,
-  Document,
-  EditPen,
-  FolderOpened,
-  Key,
-  Link,
-  List,
-  MagicStick,
-  Monitor,
-  Odometer,
-  Operation,
-  ScaleToOriginal,
-  Search,
-  SetUp,
-  Setting,
-  Stamp,
-  TrendCharts,
-  Upload,
-  User,
-  Warning,
-} from "@element-plus/icons-vue";
 import { ElIcon } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type Component } from "vue";
 import DemoStatusChip from "./DemoStatusChip.vue";
 import { COMMON_UI_COPY, DEMO_NOTICE_COPY } from "./copy";
+import { NAV_ICONS } from "./navIcons";
 import type { NavItem, NavSection } from "./types";
-
-const NAV_ICONS: Record<string, Component> = {
-  Aim,
-  Brush,
-  CircleCheck,
-  Collection,
-  Connection,
-  Cpu,
-  DataAnalysis,
-  Document,
-  EditPen,
-  FolderOpened,
-  Key,
-  Link,
-  List,
-  MagicStick,
-  Monitor,
-  Odometer,
-  Operation,
-  ScaleToOriginal,
-  Search,
-  SetUp,
-  Setting,
-  Stamp,
-  TrendCharts,
-  Upload,
-  User,
-  Warning,
-};
 
 function navIcon(name?: string): Component | undefined {
   return name ? NAV_ICONS[name] : undefined;

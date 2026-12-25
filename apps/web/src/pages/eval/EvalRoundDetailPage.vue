@@ -21,15 +21,19 @@ import {
   type EvalItem,
   type EvalJudgment,
   type EvalLowScoreResult,
+  type EvalMatchedRuleSummary,
   type EvalProject,
   type EvalPushToCasesResult,
   type EvalQuery,
+  type EvalQueryTrace,
   type EvalRound,
   type EvalRoundComparison,
   type EvalRoundDetail,
+  type EvalRuleHit,
   type BlindPairsResponse,
   type QcSummary,
 } from "../../api/client";
+import { formatRulePayload } from "../../utils/ruleFormat";
 import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
 import { useProjectStore } from "../../stores/project";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
@@ -60,7 +64,7 @@ import {
 
 type QueryWithItems = EvalQuery & { items: EvalItem[] };
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
@@ -84,7 +88,33 @@ const judgments = ref<EvalJudgment[]>([]);
 const loadError = ref("");
 const project = ref<EvalProject | null>(null);
 const projectRounds = ref<EvalRound[]>([]);
-const activeTab = ref("overview");
+const ROUND_TABS = ["overview", "config", "insights", "compare", "blind", "qc"] as const;
+type RoundDetailTab = (typeof ROUND_TABS)[number];
+
+function parseRoundTab(value: unknown): RoundDetailTab {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return ROUND_TABS.includes(raw as RoundDetailTab) ? (raw as RoundDetailTab) : "overview";
+}
+
+const activeTab = ref<RoundDetailTab>(parseRoundTab(route.query.tab));
+const workflowGuideOpen = ref(false);
+const selectedRuleFilterId = ref<string | null>(null);
+
+watch(
+  () => route.query.tab,
+  (next) => {
+    const parsed = parseRoundTab(next);
+    if (activeTab.value !== parsed) activeTab.value = parsed;
+  },
+);
+
+watch(activeTab, (next) => {
+  const current = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab;
+  if (current === next || (next === "overview" && !current)) return;
+  void router.replace({
+    query: { ...route.query, tab: next },
+  });
+});
 const preannotating = ref(false);
 const completing = ref(false);
 
@@ -240,6 +270,149 @@ const comparisonTargetLabel = computed(() => {
     version: target.version,
   });
 });
+
+const parsedRoundConfig = computed<Record<string, unknown>>(() => {
+  try {
+    const raw = JSON.parse(detail.value?.round.config ?? "{}") as unknown;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return raw as Record<string, unknown>;
+    }
+  } catch {
+    // ignore malformed legacy config
+  }
+  return {};
+});
+
+const executionSnapshot = computed(() => detail.value?.execution_snapshot ?? null);
+
+const queryTracesMap = computed<Record<string, EvalQueryTrace>>(
+  () => detail.value?.query_traces ?? {},
+);
+
+const matchedRulesSummary = computed<EvalMatchedRuleSummary[]>(
+  () => detail.value?.matched_rules_summary ?? [],
+);
+
+const hasRecordedTrace = computed(
+  () =>
+    Object.keys(queryTracesMap.value).length > 0 ||
+    matchedRulesSummary.value.length > 0 ||
+    (detail.value?.queries ?? []).some((q) =>
+      q.items.some((item) => parseItemTrace(item).matched_rules.length > 0),
+    ),
+);
+
+function parseItemTrace(item: EvalItem): {
+  score: number | null;
+  matched_rules: EvalRuleHit[];
+} {
+  if (!item.attrs) return { score: null, matched_rules: [] };
+  try {
+    const parsed = JSON.parse(item.attrs) as {
+      _eval_trace?: { score?: unknown; matched_rules?: unknown };
+    };
+    const trace = parsed?._eval_trace;
+    if (!trace || typeof trace !== "object") return { score: null, matched_rules: [] };
+    const score = typeof trace.score === "number" && Number.isFinite(trace.score)
+      ? trace.score
+      : null;
+    const matched_rules = Array.isArray(trace.matched_rules)
+      ? (trace.matched_rules as EvalRuleHit[])
+      : [];
+    return { score, matched_rules };
+  } catch {
+    return { score: null, matched_rules: [] };
+  }
+}
+
+function ruleHitTypeLabel(type: string): string {
+  const key = `rules.ruleTypes.${type}`;
+  return te(key) ? t(key) : type;
+}
+
+function formatRuleHitLabel(hit: {
+  rule_id: string;
+  type: string;
+  match_pattern?: string;
+  payload?: Record<string, unknown> | null;
+}): string {
+  if (hit.payload && typeof hit.payload === "object") {
+    const summary = formatRulePayload(
+      { type: hit.type, payload: hit.payload },
+      (key, params) => t(key, params ?? {}),
+    );
+    if (summary && summary !== "—") return summary;
+  }
+  const typeLabel = ruleHitTypeLabel(hit.type);
+  return hit.match_pattern ? `${typeLabel} · ${hit.match_pattern}` : typeLabel;
+}
+
+function sourceBadgeLabel(source?: string | null): string {
+  if (!source) return "";
+  const key = `ux.eval.roundDetail.sourceBadges.${source}`;
+  return te(key) ? t(key) : source;
+}
+
+const configReuseSummary = computed<{ reused: number; fresh: number } | null>(() => {
+  const raw = parsedRoundConfig.value.reuse_summary;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const record = raw as { reused?: unknown; fresh?: unknown };
+    if (typeof record.reused === "number" && typeof record.fresh === "number") {
+      return { reused: record.reused, fresh: record.fresh };
+    }
+  }
+  return null;
+});
+
+const selectedRuleFilter = computed(() =>
+  selectedRuleFilterId.value
+    ? matchedRulesSummary.value.find((r) => r.rule_id === selectedRuleFilterId.value) ?? null
+    : null,
+);
+
+function toggleRuleFilter(row: unknown) {
+  const ruleId = (row as { rule_id?: string }).rule_id;
+  if (!ruleId) return;
+  selectedRuleFilterId.value = selectedRuleFilterId.value === ruleId ? null : ruleId;
+}
+
+const filteredQueryHitRows = computed(() => {
+  const list = detail.value?.queries ?? [];
+  const filterRuleId = selectedRuleFilterId.value;
+  return list
+    .map((query) => {
+      const trace = queryTracesMap.value[query.id] ?? null;
+      const items = query.items
+        .slice()
+        .sort((a, b) => a.rank - b.rank)
+        .map((item) => {
+          const itemTrace = parseItemTrace(item);
+          return {
+            item,
+            score: itemTrace.score,
+            matched_rules: itemTrace.matched_rules,
+            grade: itemResolved(item).grade,
+          };
+        });
+      const matchesFilter =
+        !filterRuleId ||
+        Boolean(trace?.matched_rules.some((hit) => hit.rule_id === filterRuleId)) ||
+        items.some((entry) =>
+          entry.matched_rules.some((hit) => hit.rule_id === filterRuleId),
+        );
+      return {
+        query,
+        trace,
+        items,
+        matchesFilter,
+      };
+    })
+    .filter((entry) => entry.matchesFilter);
+});
+
+const drilldownQueryTrace = computed<EvalQueryTrace | null>(() =>
+  drilldownQueryId.value ? (queryTracesMap.value[drilldownQueryId.value] ?? null) : null,
+);
 
 const availableBaselines = computed(() => {
   const list = projectRounds.value.filter((round) => round.id !== roundId.value);
@@ -1172,7 +1345,97 @@ onBeforeUnmount(stopPolling);
     />
 
     <template v-else-if="detail">
-      <section class="sl-card sl-stack rd-state" data-test="round-state-stepper">
+      <section
+        class="sl-card rd-summary-bar"
+        data-test="round-execution-summary"
+      >
+        <div class="sl-inline sl-wrap" style="gap: 8px">
+          <template v-if="executionSnapshot">
+            <StatusBadge
+              :label="t(`ux.eval.roundDetail.summaryEvalMode.${executionSnapshot.eval_mode}`)"
+              :tone="executionSnapshot.eval_mode === 'compare_baseline' ? 'accent' : 'info'"
+            />
+            <span class="sl-field__hint" data-test="round-summary-source">
+              <template v-if="executionSnapshot.source_mode === 'connector'">
+                {{ t("ux.eval.roundDetail.summarySourceConnector") }}:
+                {{ executionSnapshot.connector_name || executionSnapshot.connector_id || "—" }}
+                · {{ executionSnapshot.env || "primary" }}
+                · {{ t("ux.eval.roundDetail.summaryTopK", { k: executionSnapshot.top_k ?? 10 }) }}
+              </template>
+              <template v-else>
+                {{ t("ux.eval.roundDetail.summarySourceManual") }}
+              </template>
+            </span>
+            <span
+              v-if="executionSnapshot.pipeline"
+              class="rd-summary-chip"
+              data-test="round-summary-pipeline"
+            >
+              <span class="sl-field__hint">{{ t("ux.eval.roundDetail.summaryPipeline") }}:</span>
+              <RouterLink
+                v-if="executionSnapshot.pipeline.profile_id"
+                :to="`/rules/pipelines/${executionSnapshot.pipeline.profile_id}`"
+                class="mono-text"
+              >
+                {{ executionSnapshot.pipeline.name || executionSnapshot.pipeline.profile }} @ {{ executionSnapshot.pipeline.version }}
+              </RouterLink>
+              <span v-else class="mono-text">
+                {{ executionSnapshot.pipeline.name || executionSnapshot.pipeline.profile }} @ {{ executionSnapshot.pipeline.version }}
+              </span>
+            </span>
+            <span
+              v-if="executionSnapshot.ruleset"
+              class="rd-summary-chip"
+              data-test="round-summary-ruleset"
+            >
+              <span class="sl-field__hint">{{ t("ux.eval.roundDetail.summaryRuleset") }}:</span>
+              <RouterLink
+                v-if="executionSnapshot.ruleset.ruleset_id"
+                :to="`/rules/rulesets/${executionSnapshot.ruleset.ruleset_id}`"
+                class="mono-text"
+              >
+                {{ executionSnapshot.ruleset.name || executionSnapshot.ruleset.version }} @ {{ executionSnapshot.ruleset.version }}
+              </RouterLink>
+              <span v-else class="mono-text">
+                {{ executionSnapshot.ruleset.name || executionSnapshot.ruleset.version }} @ {{ executionSnapshot.ruleset.version }}
+              </span>
+            </span>
+          </template>
+          <span v-else class="sl-field__hint" data-test="round-summary-legacy">
+            {{ t("ux.eval.roundDetail.configLegacyNotice") }}
+          </span>
+        </div>
+        <div class="sl-inline sl-wrap" style="gap: 8px">
+          <div
+            v-if="comparisonTargetLabel"
+            class="sl-inline sl-wrap"
+            style="gap: 6px"
+            data-test="round-comparison-target"
+          >
+            <span class="sl-field__hint">{{ t("eval.roundDetail.comparisonCard", { target: comparisonTargetLabel }) }}</span>
+            <RouterLink
+              v-if="comparisonInfo?.baseline_round_id"
+              :to="`/eval/rounds/${comparisonInfo.baseline_round_id}`"
+              data-test="round-comparison-baseline-link"
+            >
+              {{ t("eval.roundDetail.openBaselineRound") }}
+            </RouterLink>
+          </div>
+          <ElButton
+            size="small"
+            text
+            data-test="round-workflow-guide-toggle"
+            :aria-expanded="workflowGuideOpen"
+            @click="workflowGuideOpen = !workflowGuideOpen"
+          >
+            {{ t("ux.eval.roundDetail.workflowGuideToggle") }} {{ workflowGuideOpen ? "▾" : "▸" }}
+          </ElButton>
+        </div>
+      </section>
+
+      <WorkflowGuide v-if="workflowGuideOpen" :stages="evalStages" :hint="evalStageHint" />
+
+      <section class="sl-card sl-stack rd-state rd-state--compact" data-test="round-state-stepper">
         <ol class="rd-stages">
           <li
             v-for="(key, idx) in STAGE_KEYS"
@@ -1195,26 +1458,9 @@ onBeforeUnmount(stopPolling);
         />
       </section>
 
-      <div
-        v-if="comparisonTargetLabel"
-        class="sl-banner sl-banner--info sl-stack"
-        data-test="round-comparison-target"
-      >
-        <span>{{ t("eval.roundDetail.comparisonCard", { target: comparisonTargetLabel }) }}</span>
-        <RouterLink
-          v-if="comparisonInfo?.baseline_round_id"
-          :to="`/eval/rounds/${comparisonInfo.baseline_round_id}`"
-          data-test="round-comparison-baseline-link"
-        >
-          {{ t("eval.roundDetail.openBaselineRound") }}
-        </RouterLink>
-      </div>
-
       <div v-if="activeStatus" class="sl-banner sl-banner--info" data-test="round-active-hint">
         {{ t("eval.roundDetail.activeHint") }}
       </div>
-
-      <WorkflowGuide :stages="evalStages" :hint="evalStageHint" />
 
       <ElTabs v-model="activeTab" data-test="round-detail-tabs">
         <ElTabPane :label="t('eval.roundDetail.tabs.overview')" name="overview">
@@ -1286,6 +1532,249 @@ onBeforeUnmount(stopPolling);
                 :title="t('eval.roundDetail.cascadeTitle')"
                 :stages="cascadeStages"
               />
+            </section>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane :label="t('ux.eval.roundDetail.tabConfig')" name="config">
+          <div class="sl-stack" data-test="round-config-panel">
+            <section class="sl-card sl-stack">
+              <h2 class="sl-card__title">{{ t("ux.eval.roundDetail.configTitle") }}</h2>
+              <div
+                v-if="!executionSnapshot"
+                class="sl-banner sl-banner--info"
+                data-test="round-legacy-trace-hint"
+              >
+                {{ t("ux.eval.roundDetail.configLegacyNotice") }}
+              </div>
+              <div v-else class="sl-form-grid">
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.eval.roundDetail.configEvalMode") }}</span>
+                  <StatusBadge
+                    :label="t(`ux.eval.roundDetail.summaryEvalMode.${executionSnapshot.eval_mode}`)"
+                    :tone="executionSnapshot.eval_mode === 'compare_baseline' ? 'accent' : 'info'"
+                  />
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.eval.roundDetail.configConnector") }}</span>
+                  <span>
+                    {{
+                      executionSnapshot.source_mode === "connector"
+                        ? executionSnapshot.connector_name || executionSnapshot.connector_id || "—"
+                        : t("ux.eval.roundDetail.summarySourceManual")
+                    }}
+                  </span>
+                </div>
+                <div v-if="executionSnapshot.source_mode === 'connector'" class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.eval.roundDetail.configEnv") }}</span>
+                  <span>{{ executionSnapshot.env || "primary" }}</span>
+                </div>
+                <div v-if="executionSnapshot.source_mode === 'connector'" class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.eval.roundDetail.configTopK") }}</span>
+                  <span>{{ executionSnapshot.top_k ?? 10 }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.eval.roundDetail.configMode") }}</span>
+                  <span>{{ modeLabel(detail.round.mode) }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.eval.roundDetail.configQuerySet") }}</span>
+                  <span>{{ executionSnapshot.query_set_name || executionSnapshot.query_set_id || "—" }}</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.eval.roundDetail.configPipeline") }}</span>
+                  <div v-if="executionSnapshot.pipeline" class="sl-inline sl-wrap" style="gap: 6px">
+                    <RouterLink
+                      v-if="executionSnapshot.pipeline.profile_id"
+                      :to="`/rules/pipelines/${executionSnapshot.pipeline.profile_id}`"
+                      class="mono-text"
+                    >
+                      {{ executionSnapshot.pipeline.name || executionSnapshot.pipeline.profile }} @ {{ executionSnapshot.pipeline.version }}
+                    </RouterLink>
+                    <span v-else class="mono-text">
+                      {{ executionSnapshot.pipeline.name || executionSnapshot.pipeline.profile }} @ {{ executionSnapshot.pipeline.version }}
+                    </span>
+                    <StatusBadge
+                      :label="sourceBadgeLabel(executionSnapshot.pipeline.source)"
+                      :tone="executionSnapshot.pipeline.source === 'override' ? 'accent' : 'neutral'"
+                    />
+                  </div>
+                  <span v-else>—</span>
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.eval.roundDetail.configRuleset") }}</span>
+                  <div v-if="executionSnapshot.ruleset" class="sl-inline sl-wrap" style="gap: 6px">
+                    <RouterLink
+                      v-if="executionSnapshot.ruleset.ruleset_id"
+                      :to="`/rules/rulesets/${executionSnapshot.ruleset.ruleset_id}`"
+                      class="mono-text"
+                    >
+                      {{ executionSnapshot.ruleset.name || executionSnapshot.ruleset.version }} @ {{ executionSnapshot.ruleset.version }}
+                    </RouterLink>
+                    <span v-else class="mono-text">
+                      {{ executionSnapshot.ruleset.name || executionSnapshot.ruleset.version }} @ {{ executionSnapshot.ruleset.version }}
+                    </span>
+                    <StatusBadge
+                      :label="sourceBadgeLabel(executionSnapshot.ruleset.source)"
+                      :tone="executionSnapshot.ruleset.source === 'override' ? 'accent' : 'neutral'"
+                    />
+                  </div>
+                  <span v-else>—</span>
+                </div>
+                <div v-if="configReuseSummary" class="sl-field">
+                  <span class="sl-field__label">{{ t("ux.eval.roundDetail.configReuse") }}</span>
+                  <span>
+                    {{
+                      t("ux.eval.roundDetail.configReuseValue", {
+                        reused: configReuseSummary.reused,
+                        fresh: configReuseSummary.fresh,
+                      })
+                    }}
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <section class="sl-card sl-stack">
+              <div class="sl-inline sl-wrap" style="justify-content: space-between; gap: 8px">
+                <div>
+                  <h2 class="sl-card__title">{{ t("ux.eval.roundDetail.hitsSummaryTitle") }}</h2>
+                  <p class="sl-card__description">{{ t("ux.eval.roundDetail.hitsSummaryHint") }}</p>
+                </div>
+                <ElButton
+                  v-if="selectedRuleFilter"
+                  size="small"
+                  data-test="round-rule-filter-clear"
+                  @click="selectedRuleFilterId = null"
+                >
+                  {{
+                    t("ux.eval.roundDetail.hitsClearFilter", {
+                      rule: formatRuleHitLabel(selectedRuleFilter),
+                    })
+                  }}
+                </ElButton>
+              </div>
+              <div
+                v-if="!hasRecordedTrace"
+                class="sl-field__hint"
+                data-test="round-matched-rules-empty"
+              >
+                {{ t("ux.eval.roundDetail.hitsEmpty") }}
+              </div>
+              <ElTable
+                v-else
+                :data="matchedRulesSummary"
+                row-key="rule_id"
+                data-test="round-matched-rules-table"
+                style="width: 100%"
+                @row-click="toggleRuleFilter"
+              >
+                <ElTableColumn :label="t('ux.eval.roundDetail.hitsColRule')" min-width="220">
+                  <template #default="{ row }">
+                    <div class="sl-stack" style="gap: 2px">
+                      <strong>{{ formatRuleHitLabel(row as EvalMatchedRuleSummary) }}</strong>
+                      <span class="sl-field__hint mono-text">{{ row.rule_id }}</span>
+                    </div>
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn :label="t('ux.eval.roundDetail.hitsColType')" width="120">
+                  <template #default="{ row }">
+                    <StatusBadge :label="ruleHitTypeLabel(row.type)" tone="info" />
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn :label="t('ux.eval.roundDetail.hitsColRuleset')" min-width="180">
+                  <template #default="{ row }">
+                    <span class="mono-text">
+                      {{ [row.ruleset_name, row.ruleset_version].filter(Boolean).join(" · ") || "—" }}
+                    </span>
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn
+                  :label="t('ux.eval.roundDetail.hitsColQueries')"
+                  prop="query_count"
+                  width="120"
+                />
+                <ElTableColumn
+                  :label="t('ux.eval.roundDetail.hitsColItems')"
+                  prop="item_count"
+                  width="120"
+                />
+              </ElTable>
+            </section>
+
+            <section v-if="hasRecordedTrace" class="sl-card sl-stack" data-test="round-query-hits-list">
+              <h2 class="sl-card__title">{{ t("ux.eval.roundDetail.queryHitsTitle") }}</h2>
+              <p v-if="filteredQueryHitRows.length === 0" class="sl-field__hint">
+                {{ t("ux.eval.roundDetail.queryHitsEmpty") }}
+              </p>
+              <div
+                v-for="entry in filteredQueryHitRows"
+                :key="entry.query.id"
+                class="sl-surface-muted sl-stack"
+                :data-test="`round-query-hit-${entry.query.id}`"
+              >
+                <div class="sl-inline sl-wrap" style="justify-content: space-between; gap: 8px">
+                  <div class="sl-inline sl-wrap" style="gap: 8px">
+                    <strong>{{ entry.query.text }}</strong>
+                    <span
+                      v-if="entry.trace && entry.trace.effective_query !== entry.query.text"
+                      class="sl-field__hint"
+                    >
+                      {{ t("ux.eval.roundDetail.queryHitsEffective", { query: entry.trace.effective_query }) }}
+                    </span>
+                    <span
+                      v-if="entry.trace && entry.trace.expanded_queries.length > 0"
+                      class="sl-field__hint"
+                    >
+                      {{ t("ux.eval.roundDetail.queryHitsExpanded", { queries: entry.trace.expanded_queries.join(", ") }) }}
+                    </span>
+                  </div>
+                  <div class="sl-inline sl-wrap" style="gap: 4px">
+                    <StatusBadge
+                      v-for="hit in (entry.trace?.matched_rules ?? []).slice(0, 6)"
+                      :key="`${entry.query.id}-${hit.rule_id}`"
+                      :label="formatRuleHitLabel(hit)"
+                      :title="hit.rule_id"
+                      tone="info"
+                    />
+                    <span
+                      v-if="!entry.trace || entry.trace.matched_rules.length === 0"
+                      class="sl-field__hint"
+                    >
+                      {{ t("ux.eval.roundDetail.queryHitsNoRules") }}
+                    </span>
+                  </div>
+                </div>
+                <div v-if="entry.items.length > 0" class="rd-hit-items">
+                  <div
+                    v-for="itemEntry in entry.items"
+                    :key="itemEntry.item.id"
+                    class="rd-hit-item"
+                  >
+                    <span class="mono-text rd-hit-item__rank">
+                      {{ t("ux.eval.roundDetail.queryHitsRank", { rank: itemEntry.item.rank }) }}
+                    </span>
+                    <span class="rd-hit-item__title">{{ itemEntry.item.title }}</span>
+                    <span v-if="itemEntry.score !== null" class="sl-field__hint mono-text">
+                      {{ t("ux.eval.roundDetail.queryHitsScore", { score: itemEntry.score.toFixed(3) }) }}
+                    </span>
+                    <StatusBadge
+                      v-if="itemEntry.grade !== null"
+                      :label="t('ux.eval.roundDetail.queryHitsGrade', { grade: itemEntry.grade })"
+                      :tone="itemEntry.grade >= 2 ? 'success' : 'warning'"
+                    />
+                    <div v-if="itemEntry.matched_rules.length > 0" class="sl-inline sl-wrap" style="gap: 4px">
+                      <StatusBadge
+                        v-for="hit in itemEntry.matched_rules.slice(0, 4)"
+                        :key="`${itemEntry.item.id}-${hit.rule_id}`"
+                        :label="formatRuleHitLabel(hit)"
+                        :title="hit.rule_id"
+                        tone="accent"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
             </section>
           </div>
         </ElTabPane>
@@ -1903,6 +2392,24 @@ onBeforeUnmount(stopPolling);
       data-test="judgment-dialog"
     >
       <div class="sl-stack judgment-dialog__body" data-test="judgment-drawer">
+        <div
+          v-if="drilldownQueryTrace && (drilldownQueryTrace.effective_query !== drilldownQueryTrace.query || drilldownQueryTrace.expanded_queries.length > 0)"
+          class="sl-surface-muted sl-inline sl-wrap"
+          style="gap: 8px"
+        >
+          <span
+            v-if="drilldownQueryTrace.effective_query !== drilldownQueryTrace.query"
+            class="sl-field__hint"
+          >
+            {{ t("ux.eval.roundDetail.queryHitsEffective", { query: drilldownQueryTrace.effective_query }) }}
+          </span>
+          <span
+            v-if="drilldownQueryTrace.expanded_queries.length > 0"
+            class="sl-field__hint"
+          >
+            {{ t("ux.eval.roundDetail.queryHitsExpanded", { queries: drilldownQueryTrace.expanded_queries.join(", ") }) }}
+          </span>
+        </div>
         <p v-if="drilldownItems.length === 0" class="sl-field__hint">
           {{ t("eval.roundDetail.drilldown.empty") }}
         </p>
@@ -1919,6 +2426,21 @@ onBeforeUnmount(stopPolling);
               :tone="(itemResolved(item).grade ?? 0) >= 2 ? 'success' : 'warning'"
             />
           </header>
+          <div
+            v-if="parseItemTrace(item).matched_rules.length > 0"
+            class="sl-inline sl-wrap"
+            style="gap: 4px"
+            :data-test="`drilldown-item-rules-${item.id}`"
+          >
+            <span class="sl-field__hint">{{ t("ux.eval.roundDetail.drilldownRulesLabel") }}:</span>
+            <StatusBadge
+              v-for="hit in parseItemTrace(item).matched_rules"
+              :key="`${item.id}-hit-${hit.rule_id}`"
+              :label="formatRuleHitLabel(hit)"
+              :title="hit.rule_id"
+              tone="accent"
+            />
+          </div>
           <div class="sl-stack" style="gap: 4px">
             <span>
               {{ t("eval.roundDetail.drilldown.rank") }}: {{ item.rank }}
@@ -2029,6 +2551,46 @@ onBeforeUnmount(stopPolling);
 </template>
 
 <style scoped>
+.rd-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+}
+.rd-summary-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rd-state--compact {
+  padding: 10px 14px;
+  gap: 8px;
+}
+.rd-hit-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rd-hit-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.rd-hit-item__rank {
+  min-width: 28px;
+  color: var(--text-muted);
+}
+.rd-hit-item__title {
+  font-weight: 500;
+}
+.mono-text {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
 .rd-header-actions {
   gap: 8px;
   flex-wrap: wrap;

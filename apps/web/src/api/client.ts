@@ -745,6 +745,7 @@ export interface CreateEvalRoundBody {
   top_k?: number;
   query_set_id?: string | null;
   reuse_gold_labels?: boolean;
+  execution_target?: EvalComparisonTarget | null;
   comparison_target?: EvalComparisonTarget | null;
   config?: Record<string, unknown>;
   status?: EvalRound["status"];

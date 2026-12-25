@@ -483,9 +483,20 @@ describe("SerpDiffPanel", () => {
     ).toBe("true");
     await boostChip.trigger("click");
 
-    // Hovering an item reveals its hit rules with summary and version.
+    // Hovering an item highlights across columns and rule chips WITHOUT inserting detail panel.
     const boostRow = wrapper.find('[data-test="serp-after-item"][data-item-id="sku_boost"]');
     await boostRow.trigger("mouseenter");
+    expect(wrapper.find('[data-test="serp-item-rule-detail"]').exists()).toBe(false);
+    expect(
+      wrapper.find('[data-test="serp-before-item"][data-item-id="sku_boost"]').classes(),
+    ).toContain("is-item-active");
+    expect(
+      wrapper.find('[data-test="serp-rule-chip-rul_boost"]').classes(),
+    ).toContain("is-highlighted");
+    await boostRow.trigger("mouseleave");
+
+    // Clicking pins the detail panel directly below the comparison grid.
+    await boostRow.trigger("click");
     const detail = wrapper.find('[data-test="serp-item-rule-detail"]');
     expect(detail.exists()).toBe(true);
     expect(detail.attributes("data-item-id")).toBe("sku_boost");
@@ -495,11 +506,27 @@ describe("SerpDiffPanel", () => {
     expect(detail.text()).toContain("main · rp-main-v1");
     expect(detail.text()).toContain("rul_boost");
     expect(detail.text()).toContain("排名 #2 → #1");
+    const gridEl = wrapper.find(".serp-diff-panel__grid").element;
+    expect(
+      gridEl.compareDocumentPosition(detail.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
-    // Hovering the pinned row highlights its rule chip in reverse.
-    await boostRow.trigger("mouseleave");
+    // Close button dismisses pinned detail; Enter pins again; Escape dismisses.
+    await wrapper.find('[data-test="serp-item-detail-close"]').trigger("click");
+    expect(wrapper.find('[data-test="serp-item-rule-detail"]').exists()).toBe(false);
+    await boostRow.trigger("keydown.enter");
+    expect(wrapper.find('[data-test="serp-item-rule-detail"]').exists()).toBe(true);
+    await boostRow.trigger("keydown.escape");
+    expect(wrapper.find('[data-test="serp-item-rule-detail"]').exists()).toBe(false);
+    await boostRow.trigger("click");
+    expect(wrapper.find('[data-test="serp-item-rule-detail"]').exists()).toBe(true);
+    await boostRow.trigger("click");
+    expect(wrapper.find('[data-test="serp-item-rule-detail"]').exists()).toBe(false);
+
+    // Hovering the pinned row highlights its rule chip in reverse without opening detail.
     const pinRow = wrapper.find('[data-test="serp-after-item"][data-item-id="sku_pin"]');
     await pinRow.trigger("mouseenter");
+    expect(wrapper.find('[data-test="serp-item-rule-detail"]').exists()).toBe(false);
     expect(
       wrapper.find('[data-test="serp-rule-chip-rul_pin"]').classes(),
     ).toContain("is-highlighted");

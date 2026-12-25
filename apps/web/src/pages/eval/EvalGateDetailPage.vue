@@ -107,6 +107,56 @@ const sourceQuerySetId = computed(() =>
     : "",
 );
 
+const thresholdTierLabel = computed(() => {
+  const th = (activeGate.value?.thresholds ?? {}) as Record<string, number>;
+  const ndcg = th.max_ndcg_drop;
+  const single = th.max_single_query_drop;
+  const zero = th.max_zero_result_rate_increase;
+  const improved = th.min_improved_target_queries_ratio;
+  if (ndcg === 0.05 && single === 0.2 && zero === 0.1 && improved === 0.4) {
+    return t("ux.eval.gates.presets.loose");
+  }
+  if (ndcg === 0.01 && single === 0.05 && zero === 0.02 && improved === 0.8) {
+    return t("ux.eval.gates.presets.strict");
+  }
+  if (
+    (ndcg === undefined || ndcg === 0.02) &&
+    (single === undefined || single === 0.1) &&
+    (zero === undefined || zero === 0.05) &&
+    (improved === undefined || improved === 0.6)
+  ) {
+    return t("ux.eval.gates.presets.standard");
+  }
+  return t("ux.eval.gates.presets.custom");
+});
+
+const sourceEnv = computed(() =>
+  typeof activeGate.value?.source_ref?.env === "string"
+    ? activeGate.value.source_ref.env
+    : "",
+);
+
+const sourceQuerySetLabel = computed(() => {
+  const ref = activeGate.value?.source_ref;
+  if (!ref) return "";
+  if (typeof ref.query_set_name === "string" && ref.query_set_name) return ref.query_set_name;
+  if (typeof ref.query_set_id === "string" && ref.query_set_id) return ref.query_set_id;
+  return "";
+});
+
+const sourcePipelineVersion = computed(() =>
+  typeof activeGate.value?.source_ref?.pipeline_version === "string"
+    ? activeGate.value.source_ref.pipeline_version
+    : "",
+);
+
+const gateModeLabel = computed(() => {
+  const mode = activeGate.value?.mode;
+  if (mode === "fast_llm") return t("ux.eval.gateDetail.modeLabels.fast_llm");
+  if (mode === "hybrid_async") return t("ux.eval.gateDetail.modeLabels.hybrid_async");
+  return mode || "—";
+});
+
 const sourceClusterId = computed(() => {
   const clusters = activeGate.value?.source_ref?.cluster_ids;
   return Array.isArray(clusters) && typeof clusters[0] === "string" ? clusters[0] : "";
@@ -403,6 +453,70 @@ onBeforeUnmount(stopPolling);
       >
         {{ detailError }}
       </p>
+
+      <section class="sl-card sl-stack gate-config-card" data-test="gate-run-config">
+        <h2 class="sl-section-head__title">{{ t("ux.eval.gateDetail.configTitle") }}</h2>
+        <div class="gate-config-grid">
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("ux.eval.gateDetail.configSource") }}</span>
+            <RouterLink
+              v-if="sourceRulesetVersion"
+              :to="{ path: '/rules/releases', query: { tab: 'rulesets', version: sourceRulesetVersion } }"
+              class="mono-text sl-link"
+              data-test="gate-config-source-link"
+            >
+              {{ sourceRulesetVersion }}
+            </RouterLink>
+            <RouterLink
+              v-else-if="sourcePipelineVersion"
+              :to="{ path: '/rules/releases', query: { tab: 'pipelines' } }"
+              class="mono-text sl-link"
+              data-test="gate-config-source-link"
+            >
+              {{ sourcePipelineVersion }}
+            </RouterLink>
+            <span v-else class="sl-field__hint">{{ sourceSummary(activeGate.source_ref) }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("ux.eval.gateDetail.configBaseline") }}</span>
+            <RouterLink
+              v-if="activeGate.baseline_round_id"
+              :to="`/eval/rounds/${activeGate.baseline_round_id}`"
+              class="mono-text sl-link"
+            >
+              {{ activeGate.baseline_round_id }}
+            </RouterLink>
+            <span v-else class="sl-field__hint">{{ t("ux.eval.gateDetail.configNotRecorded") }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("ux.eval.gateDetail.configCandidate") }}</span>
+            <RouterLink
+              v-if="activeGate.candidate_round_id"
+              :to="`/eval/rounds/${activeGate.candidate_round_id}`"
+              class="mono-text sl-link"
+            >
+              {{ activeGate.candidate_round_id }}
+            </RouterLink>
+            <span v-else class="sl-field__hint">{{ t("ux.eval.gateDetail.configNotRecorded") }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("ux.eval.gateDetail.configQuerySet") }}</span>
+            <span>{{ sourceQuerySetLabel || t("ux.eval.gateDetail.configNotRecorded") }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("ux.eval.gateDetail.configEnv") }}</span>
+            <span class="mono-text">{{ sourceEnv || "primary" }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("ux.eval.gateDetail.configMode") }}</span>
+            <span>{{ gateModeLabel }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("ux.eval.gateDetail.configPreset") }}</span>
+            <StatusBadge :label="thresholdTierLabel" tone="info" />
+          </div>
+        </div>
+      </section>
 
       <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
         <ElButton
@@ -704,6 +818,19 @@ onBeforeUnmount(stopPolling);
 </template>
 
 <style scoped>
+.gate-config-card {
+  padding: 12px 16px;
+  gap: 8px;
+}
+.gate-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 16px;
+}
+.mono-text {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
 .gate-diff-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

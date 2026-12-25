@@ -220,6 +220,23 @@ describe("ranking models console & closed-loop UI", () => {
     expect(trainerAlert.text()).toContain("docker run ghcr.io/verqua/verqua-trainer:latest");
     expect(wrapper.find('[data-test="model-training-jobs-table"]').text()).toContain("排队中");
 
+    // 4 standard ElTabs, model config summary, and bindings tab with endpoints & pipelines.
+    const tabs = wrapper.find('[data-test="ranking-model-detail-tabs"]');
+    expect(tabs.exists()).toBe(true);
+    expect(tabs.classes()).toContain("el-tabs");
+    const configSummary = wrapper.find('[data-test="model-config-summary"]');
+    expect(configSummary.text()).toContain("gmv-ranker");
+    expect(configSummary.text()).toContain("lightgbm");
+    await wrapper.find('[data-test="ranking-model-tab-bindings"]').trigger("click");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.query.tab).toBe("bindings");
+    expect(wrapper.find('[data-test="model-bound-endpoints"]').text()).toContain("DeepFM Service");
+    expect(wrapper.find('[data-test="model-bound-endpoints"]').text()).toContain("deepfm-v1");
+    expect(wrapper.find('[data-test="model-bound-pipelines"]').text()).toContain("GMV 精排 + 语义重排管线");
+    expect(
+      wrapper.find('[data-test="model-bound-pipeline-link-rpp_demo_ltr_gmv"]').attributes("href"),
+    ).toBe("/rules/pipelines/rpp_demo_ltr_gmv");
+
     await wrapper.find('[data-test="model-version-activate-rmv_2"]').trigger("click");
     await flushPromises();
     expect(patchCalls).toHaveLength(1);
