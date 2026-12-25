@@ -146,11 +146,22 @@ export interface RankingEndpointTestResponse {
   checked_at: string;
 }
 
+export interface RankingBoundPipeline {
+  profile_id: string;
+  profile_slug: string;
+  profile_name: string;
+  pipeline_version: string;
+  status: string;
+  endpoint_slugs: string[];
+}
+
 export interface RankingModelDetailResponse {
   item: RankingModel;
   versions: RankingModelVersion[];
   training_jobs: RankingTrainingJob[];
   bound_endpoints: RankingEndpoint[];
+  bound_pipelines?: RankingBoundPipeline[];
+  trainer_configured?: boolean;
 }
 
 function seg(value: string): string {
@@ -263,6 +274,32 @@ export const rankingApi = {
       { method: "DELETE" },
     );
   },
+  async updateModel(
+    modelId: string,
+    body: Partial<{
+      name: string;
+      description: string | null;
+      objective_preset: RankingObjectivePreset;
+      active_version_id: string | null;
+    }>,
+  ) {
+    const res = await apiRequest<{ item: RankingModel }>(
+      `/api/platform/ranking/models/${seg(modelId)}`,
+      { method: "PATCH", body },
+    );
+    return res.item;
+  },
+  async downloadArtifact(versionId: string): Promise<Blob> {
+    const token =
+      typeof window !== "undefined" ? window.localStorage.getItem("verqua.token") : null;
+    const response = await fetch(`/api/platform/ranking/versions/${seg(versionId)}/artifact`, {
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!response.ok) throw new Error(`Artifact download failed: HTTP ${response.status}`);
+    return await response.blob();
+  },
   async uploadVersion(
     modelId: string,
     body: {
@@ -351,6 +388,19 @@ export const rankingApi = {
       `/api/platform/projects/${seg(projectId)}/ranking/training-jobs`,
     );
     return res.items ?? [];
+  },
+  async getTrainerStatus(projectId: string): Promise<boolean | null> {
+    try {
+      const res = await apiRequest<{
+        items: RankingTrainingJob[];
+        trainer_configured?: boolean;
+      }>(`/api/platform/projects/${seg(projectId)}/ranking/training-jobs`);
+      return typeof res.trainer_configured === "boolean"
+        ? res.trainer_configured
+        : null;
+    } catch {
+      return null;
+    }
   },
   async startTrainingJob(
     projectId: string,

@@ -16,6 +16,7 @@ import {
   createNamedRng,
   dayStartAgo,
   DAY_MS,
+  hashSeed,
   HOUR_MS,
   hourStartAgo,
   isWeekendUtc,
@@ -491,6 +492,39 @@ const CLICK_RANK_WEIGHTS = [
   { value: 8, weight: 3 },
 ];
 
+const DEMO_PRODUCT_BY_ID = new Map(
+  getDemoCatalog().map((product) => [product.item_id, product] as const),
+);
+
+function demoItemFeatureProps(
+  itemId: string,
+  fallbackPrice?: number | null,
+): Record<string, unknown> {
+  const product = DEMO_PRODUCT_BY_ID.get(itemId);
+  const hash = hashSeed(`${itemId}:demo-features`);
+  const price =
+    product?.price ??
+    (typeof fallbackPrice === "number" && Number.isFinite(fallbackPrice)
+      ? fallbackPrice
+      : 99);
+  const sales30d = 120 + (hash % 3800);
+  const ctr7d = Number((0.04 + (((hash >>> 8) % 1000) / 1000) * 0.13).toFixed(4));
+  const cvr7d = Number((0.012 + (((hash >>> 18) % 1000) / 1000) * 0.038).toFixed(4));
+  const rating = Number((4.2 + ((hash >>> 5) % 7) * 0.1).toFixed(1));
+  const baseScore = Number((1.5 + (((hash >>> 12) % 1000) / 1000) * 3).toFixed(2));
+  return {
+    price,
+    category: product?.category ?? "综合",
+    brand: product?.brand ?? "Verqua",
+    sales_30d: sales30d,
+    ctr_7d: ctr7d,
+    cvr_7d: cvr7d,
+    rating,
+    in_stock: true,
+    base_score: baseScore,
+  };
+}
+
 async function buildRawEventRows(ctx: DemoSeedContext): Promise<Array<Array<unknown>>> {
   const rng = createNamedRng("telemetry-events-v2");
   const clickItems = await buildClickItemMap();
@@ -555,7 +589,7 @@ async function buildRawEventRows(ctx: DemoSeedContext): Promise<Array<Array<unkn
 
   for (let dayOffset = 13; dayOffset >= 0; dayOffset -= 1) {
     const dayStart = dayStartAgo(ctx.anchor, dayOffset);
-    for (let sessionSlot = 0; sessionSlot < 60; sessionSlot += 1) {
+    for (let sessionSlot = 0; sessionSlot < 78; sessionSlot += 1) {
       const isShop = sessionSlot < 12;
       const projectId = isShop ? DEMO_SHOP_PROJECT_ID : DEMO_PROJECT_ID;
       const profiles = isShop ? shopProfiles : mainProfiles;
@@ -675,27 +709,45 @@ async function buildRawEventRows(ctx: DemoSeedContext): Promise<Array<Array<unkn
       }
 
       const items = clickItems.get(selected.query) ?? [];
-      const topItem = items[0] ?? { item_id: DEMO_CATALOG_PRODUCTS[0]!.item_id, price: 99 };
-      pushEvent({
-        projectId,
-        eventName: "impression",
-        occurredAt,
-        unitId,
-        sessionId,
-        query: selected.query,
-        traceId,
-        resultCount,
-        rank: 1,
-        itemId: topItem.item_id,
-        dwellMs: null,
-        latencyMs: null,
-        value: null,
-        experimentId,
-        variantKey,
-        rulesetVersion,
-        props: { position: 1, result_count: resultCount },
-        context,
-      });
+      const topThree: Array<{ item_id: string; price: number }> = [];
+      for (const item of items) {
+        if (topThree.length >= 3) break;
+        if (!topThree.some((entry) => entry.item_id === item.item_id)) topThree.push(item);
+      }
+      for (const product of DEMO_CATALOG_PRODUCTS) {
+        if (topThree.length >= 3) break;
+        if (!topThree.some((entry) => entry.item_id === product.item_id)) {
+          topThree.push({ item_id: product.item_id, price: product.price });
+        }
+      }
+      const topItem = topThree[0] ?? { item_id: DEMO_CATALOG_PRODUCTS[0]!.item_id, price: 99 };
+      for (let index = 0; index < topThree.length; index += 1) {
+        const entry = topThree[index]!;
+        pushEvent({
+          projectId,
+          eventName: "impression",
+          occurredAt,
+          unitId,
+          sessionId,
+          query: selected.query,
+          traceId,
+          resultCount,
+          rank: index + 1,
+          itemId: entry.item_id,
+          dwellMs: null,
+          latencyMs: null,
+          value: null,
+          experimentId,
+          variantKey,
+          rulesetVersion,
+          props: {
+            position: index + 1,
+            result_count: resultCount,
+            ...demoItemFeatureProps(entry.item_id, entry.price),
+          },
+          context,
+        });
+      }
 
       const clicked = rng() < rates.ctr;
       if (clicked) {
@@ -719,7 +771,12 @@ async function buildRawEventRows(ctx: DemoSeedContext): Promise<Array<Array<unkn
           experimentId,
           variantKey,
           rulesetVersion,
-          props: { rank, item_id: item.item_id, dwell_ms: dwellMs },
+          props: {
+            rank,
+            item_id: item.item_id,
+            dwell_ms: dwellMs,
+            ...demoItemFeatureProps(item.item_id, item.price),
+          },
           context,
         });
         const conditionalConversion = Math.min(1, rates.cvr / Math.max(rates.ctr, 0.001));
@@ -741,7 +798,11 @@ async function buildRawEventRows(ctx: DemoSeedContext): Promise<Array<Array<unkn
             experimentId,
             variantKey,
             rulesetVersion,
-            props: { value: item.price, item_id: item.item_id },
+            props: {
+              value: item.price,
+              item_id: item.item_id,
+              ...demoItemFeatureProps(item.item_id, item.price),
+            },
             context,
           });
         }

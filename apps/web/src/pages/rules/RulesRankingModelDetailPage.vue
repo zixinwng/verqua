@@ -1,22 +1,27 @@
 <script setup lang="ts">
-import { ElButton, ElProgress, ElTable, ElTableColumn } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { ElAlert, ElButton, ElMessage, ElProgress, ElTable, ElTableColumn } from "element-plus";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import {
   rankingApi,
+  type RankingBoundPipeline,
   type RankingEndpoint,
   type RankingModel,
   type RankingModelVersion,
   type RankingTrainingJob,
 } from "../../api/ranking";
 import RankingDeployWizardDialog from "../../components/ranking/RankingDeployWizardDialog.vue";
+import RankingEndpointOrOnnxDialog from "../../components/ranking/RankingEndpointOrOnnxDialog.vue";
 import RankingTrainWizardDialog from "../../components/ranking/RankingTrainWizardDialog.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
-import type { BreadcrumbItem } from "../../ui-kit/types";
+import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
 import { formatTime } from "../../utils/format";
+
+const TRAINER_DOCKER_COMMAND = "docker run ghcr.io/verqua/verqua-trainer:latest";
+const ACTIVE_JOB_STATUSES = new Set(["queued", "exporting", "training", "evaluating"]);
 
 const { t } = useI18n();
 const route = useRoute();
@@ -28,9 +33,15 @@ const model = ref<RankingModel | null>(null);
 const versions = ref<RankingModelVersion[]>([]);
 const jobs = ref<RankingTrainingJob[]>([]);
 const boundEndpoints = ref<RankingEndpoint[]>([]);
+const boundPipelines = ref<RankingBoundPipeline[]>([]);
+const trainerConfigured = ref<boolean | null>(null);
 
 const trainDialogOpen = ref(false);
 const deployDialogOpen = ref(false);
+const bindDialogOpen = ref(false);
+const activatingId = ref("");
+const downloadingId = ref("");
+let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
   { label: t("nav.sidebar.rules.models"), to: "/rules/models" },
@@ -55,39 +66,142 @@ const featureImportances = computed(() => {
 const maxImportance = computed(() =>
   Math.max(...featureImportances.value.map((f) => Number(f.importance) || 0), 0.001),
 );
+const hasActiveJobs = computed(() =>
+  jobs.value.some((job) => ACTIVE_JOB_STATUSES.has(job.status)),
+);
 
-async function loadDetail() {
+async function loadDetail(options: { silent?: boolean } = {}) {
   if (!modelId.value) return;
-  loading.value = true;
+  if (!options.silent) loading.value = true;
   try {
     const res = await rankingApi.getModelDetail(modelId.value);
     model.value = res.item;
     versions.value = res.versions;
     jobs.value = res.training_jobs;
     boundEndpoints.value = res.bound_endpoints;
+    boundPipelines.value = res.bound_pipelines ?? [];
+    trainerConfigured.value =
+      typeof res.trainer_configured === "boolean" ? res.trainer_configured : null;
   } finally {
-    loading.value = false;
+    if (!options.silent) loading.value = false;
   }
 }
 
-onMounted(() => {
-  void loadDetail();
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function syncPolling(active: boolean) {
+  if (active && !pollTimer) {
+    pollTimer = setInterval(() => {
+      void loadDetail({ silent: true });
+    }, 5000);
+  } else if (!active) {
+    stopPolling();
+  }
+}
+
+watch(hasActiveJobs, (active) => syncPolling(active));
+
+onMounted(async () => {
+  await loadDetail();
+  syncPolling(hasActiveJobs.value);
 });
 
+onBeforeUnmount(stopPolling);
+
 function launchExperiment() {
-  router.push({
-    path: "/experiments/list",
-    query: {
-      create: "1",
-      model_id: modelId.value,
-      model_slug: model.value?.slug ?? "",
-    },
-  });
+  const preferredPipeline = boundPipelines.value[0];
+  const params: Record<string, string> = {
+    create: "1",
+    model_id: modelId.value,
+  };
+  if (model.value?.project_id) params.project_id = model.value.project_id;
+  if (model.value?.name) params.model_name = model.value.name;
+  if (model.value?.slug) params.model_slug = model.value.slug;
+  const endpoint = boundEndpoints.value[0];
+  if (endpoint?.slug) params.endpoint_slug = endpoint.slug;
+  if (preferredPipeline) {
+    params.pipeline_profile = preferredPipeline.profile_slug;
+    params.pipeline_version = preferredPipeline.pipeline_version;
+  }
+  void router.push({ path: "/experiments/list", query: params });
 }
 
 async function cancelJob(jobId: string) {
   await rankingApi.cancelTrainingJob(jobId);
   await loadDetail();
+}
+
+async function activateVersion(versionId: string) {
+  if (!model.value || versionId === model.value.active_version_id) return;
+  activatingId.value = versionId;
+  try {
+    await rankingApi.updateModel(model.value.id, { active_version_id: versionId });
+    ElMessage.success(t("rankingModels.detail.activated"));
+    await loadDetail();
+  } catch (err) {
+    ElMessage.error(
+      err instanceof Error ? err.message : t("rankingModels.detail.activateFailed"),
+    );
+  } finally {
+    activatingId.value = "";
+  }
+}
+
+function artifactExtension(format: string): string {
+  if (format === "onnx") return "onnx";
+  if (format === "lightgbm_txt") return "txt";
+  if (format === "catboost_cbm") return "cbm";
+  return "json";
+}
+
+async function downloadArtifact(version: RankingModelVersion) {
+  downloadingId.value = version.id;
+  try {
+    const blob = await rankingApi.downloadArtifact(version.id);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const filename = `${model.value?.slug ?? model.value?.id ?? "model"}-${version.version}.${artifactExtension(version.artifact_format)}`;
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+    ElMessage.success(t("rankingModels.detail.artifactDownloaded"));
+  } catch (err) {
+    ElMessage.error(
+      err instanceof Error ? err.message : t("rankingModels.detail.artifactDownloadFailed"),
+    );
+  } finally {
+    downloadingId.value = "";
+  }
+}
+
+function jobStatusLabel(status: string): string {
+  if (!status) return "—";
+  const key = `rankingModels.jobStatuses.${status}`;
+  const translated = t(key);
+  return translated === key ? status : translated;
+}
+
+function jobStatusTone(status: string): StatusTone {
+  if (status === "succeeded") return "success";
+  if (status === "failed") return "danger";
+  if (status === "cancelled") return "neutral";
+  if (ACTIVE_JOB_STATUSES.has(status)) return "warning";
+  return "info";
+}
+
+async function copyCommand(command: string) {
+  try {
+    await navigator.clipboard.writeText(command);
+    ElMessage.success(t("rankingModels.actions.copied"));
+  } catch {
+    ElMessage.info(command);
+  }
 }
 </script>
 
@@ -104,9 +218,18 @@ async function cancelJob(jobId: string) {
         <div class="sl-inline sl-wrap">
           <ElButton
             v-if="boundEndpoints.length > 0"
+            data-test="model-deploy-wizard-btn"
             @click="deployDialogOpen = true"
           >
             {{ t("rankingModels.actions.deployWizard") }}
+          </ElButton>
+          <ElButton
+            v-else
+            data-test="model-bind-endpoint-btn"
+            :disabled="!model"
+            @click="bindDialogOpen = true"
+          >
+            {{ t("rankingModels.detail.bindEndpoint") }}
           </ElButton>
           <ElButton
             data-test="model-launch-experiment-btn"
@@ -150,6 +273,11 @@ async function cancelJob(jobId: string) {
         :value="metrics.auc_ctr !== undefined ? Number(metrics.auc_ctr).toFixed(4) : '—'"
       />
       <MetricTile
+        :label="t('rankingModels.detail.aucCvr')"
+        :value="metrics.auc_cvr !== undefined ? Number(metrics.auc_cvr).toFixed(4) : '—'"
+        data-test="model-auc-cvr"
+      />
+      <MetricTile
         :label="t('rankingModels.detail.gmvLift')"
         :value="
           metrics.expected_gmv_lift !== undefined
@@ -184,15 +312,27 @@ async function cancelJob(jobId: string) {
 
     <section class="sl-card">
       <h3>{{ t("rankingModels.detail.versionsTitle") }}</h3>
-      <ElTable :data="versions" v-loading="loading">
-        <ElTableColumn :label="t('rankingModels.detail.versionCol')" prop="version" width="120" />
+      <ElTable :data="versions" v-loading="loading" data-test="model-versions-table">
+        <ElTableColumn :label="t('rankingModels.detail.versionCol')" width="170">
+          <template #default="{ row }">
+            <div class="sl-inline sl-wrap">
+              <span class="mono-text">{{ row.version }}</span>
+              <StatusBadge
+                v-if="row.id === model?.active_version_id"
+                :label="t('rankingModels.detail.activeVersionBadge')"
+                tone="success"
+                data-test="model-version-active-badge"
+              />
+            </div>
+          </template>
+        </ElTableColumn>
         <ElTableColumn :label="t('rankingModels.detail.formatCol')" prop="artifact_format" width="140" />
-        <ElTableColumn :label="t('rankingModels.detail.shaCol')" min-width="200">
+        <ElTableColumn :label="t('rankingModels.detail.shaCol')" min-width="180">
           <template #default="{ row }">
             <span class="mono-text">{{ row.artifact_sha256 ? row.artifact_sha256.slice(0, 16) : "—" }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('rankingModels.detail.ndcg10')" width="130">
+        <ElTableColumn :label="t('rankingModels.detail.ndcg10')" width="110">
           <template #default="{ row }">
             {{ row.metrics?.ndcg_10 !== undefined ? Number(row.metrics.ndcg_10).toFixed(4) : "—" }}
           </template>
@@ -202,18 +342,66 @@ async function cancelJob(jobId: string) {
             {{ formatTime(row.created_at) }}
           </template>
         </ElTableColumn>
+        <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="210">
+          <template #default="{ row }">
+            <div class="sl-inline sl-wrap">
+              <ElButton
+                v-if="row.id !== model?.active_version_id"
+                size="small"
+                text
+                type="primary"
+                :loading="activatingId === row.id"
+                :data-test="`model-version-activate-${row.id}`"
+                @click="activateVersion(row.id)"
+              >
+                {{ t("rankingModels.detail.setActiveVersion") }}
+              </ElButton>
+              <ElButton
+                v-if="row.has_artifact_blob"
+                size="small"
+                text
+                :loading="downloadingId === row.id"
+                :data-test="`model-version-download-${row.id}`"
+                @click="downloadArtifact(row as RankingModelVersion)"
+              >
+                {{ t("rankingModels.detail.downloadArtifact") }}
+              </ElButton>
+            </div>
+          </template>
+        </ElTableColumn>
       </ElTable>
     </section>
 
-    <section class="sl-card">
+    <section class="sl-card sl-stack">
       <h3>{{ t("rankingModels.detail.jobsTitle") }}</h3>
-      <ElTable :data="jobs">
+      <ElAlert
+        v-if="trainerConfigured === false"
+        type="info"
+        :title="t('rankingModels.trainer.notConfiguredTitle')"
+        show-icon
+        :closable="false"
+        data-test="model-trainer-alert"
+      >
+        <p class="trainer-alert__text">{{ t("rankingModels.trainer.notConfiguredDescription") }}</p>
+        <div class="sl-inline sl-wrap trainer-alert__command">
+          <span>{{ t("rankingModels.trainer.dockerCommandLabel") }}</span>
+          <code class="command-code">{{ TRAINER_DOCKER_COMMAND }}</code>
+          <ElButton
+            size="small"
+            data-test="model-trainer-copy-command"
+            @click="copyCommand(TRAINER_DOCKER_COMMAND)"
+          >
+            {{ t("rankingModels.trainer.copyCommand") }}
+          </ElButton>
+        </div>
+      </ElAlert>
+      <ElTable :data="jobs" data-test="model-training-jobs-table">
         <ElTableColumn prop="id" label="ID" width="170" />
         <ElTableColumn :label="t('rankingModels.detail.jobStatus')" width="130">
           <template #default="{ row }">
             <StatusBadge
-              :label="row.status"
-              :tone="row.status === 'succeeded' ? 'success' : row.status === 'failed' ? 'danger' : 'info'"
+              :label="jobStatusLabel(row.status)"
+              :tone="jobStatusTone(row.status)"
             />
           </template>
         </ElTableColumn>
@@ -222,9 +410,12 @@ async function cancelJob(jobId: string) {
             <ElProgress :percentage="row.progress_pct" :stroke-width="8" />
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('rankingModels.detail.jobLogs')" min-width="240">
+        <ElTableColumn :label="t('rankingModels.detail.jobLogs')" min-width="260">
           <template #default="{ row }">
-            <span class="mono-text">{{ row.logs_tail || row.error_message || "—" }}</span>
+            <span class="mono-text">{{ row.logs_tail || "—" }}</span>
+            <div v-if="row.error_message" class="job-error">
+              {{ t("rankingModels.detail.jobErrorLabel") }}: {{ row.error_message }}
+            </div>
           </template>
         </ElTableColumn>
         <ElTableColumn width="110">
@@ -249,12 +440,20 @@ async function cancelJob(jobId: string) {
       :project-id="model.project_id"
       :initial-model-id="model.id"
       :initial-model-name="model.name"
-      @started="loadDetail"
+      :trainer-configured="trainerConfigured"
+      @started="() => loadDetail()"
     />
     <RankingDeployWizardDialog
       v-model="deployDialogOpen"
       :endpoint="boundEndpoints[0] ?? null"
       @tested="loadDetail"
+    />
+    <RankingEndpointOrOnnxDialog
+      v-model="bindDialogOpen"
+      :project-id="model?.project_id ?? ''"
+      :initial-model-id="model?.id"
+      initial-tab="endpoint"
+      @saved="loadDetail"
     />
   </div>
 </template>
@@ -294,6 +493,25 @@ async function cancelJob(jobId: string) {
   font-family: var(--font-mono);
 }
 .mono-text {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.job-error {
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 12px;
+}
+.trainer-alert__text {
+  margin: 0 0 8px;
+}
+.trainer-alert__command {
+  gap: 8px;
+}
+.command-code {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
   font-family: var(--font-mono);
   font-size: 12px;
 }

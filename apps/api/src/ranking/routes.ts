@@ -101,6 +101,78 @@ export function registerRankingRoutes(
     ...(deps.now ? { now: deps.now } : {}),
   });
   const now = () => (deps.now ? deps.now() : new Date());
+  const isTrainerConfigured = () =>
+    Boolean((deps.trainerUrl ?? process.env.VERQUA_TRAINER_URL)?.trim());
+
+  interface BoundPipelineSummary {
+    profile_id: string;
+    profile_slug: string;
+    profile_name: string;
+    pipeline_version: string;
+    status: string;
+    endpoint_slugs: string[];
+  }
+
+  async function listBoundPipelines(
+    tenantId: string,
+    projectId: string,
+    endpointSlugs: string[],
+  ): Promise<BoundPipelineSummary[]> {
+    if (endpointSlugs.length === 0) return [];
+    const wanted = new Set(endpointSlugs);
+    try {
+      const profiles = await deps.db.all<{ id: string; slug: string; name: string }>(
+        "SELECT id, slug, name FROM rule_pipeline_profiles WHERE tenant_id = ? AND project_id = ?",
+        [tenantId, projectId],
+      );
+      const profileById = new Map(profiles.map((row) => [row.id, row]));
+      const versions = await deps.db.all<{
+        profile_id: string;
+        slug: string;
+        pipeline_version: string;
+        definition_json: string;
+        status: string;
+      }>(
+        `SELECT profile_id, slug, pipeline_version, definition_json, status
+         FROM rule_pipeline_versions
+         WHERE tenant_id = ? AND project_id = ? AND status IN ('active', 'published_experiment')
+         ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, seq DESC, pipeline_version ASC`,
+        [tenantId, projectId],
+      );
+      const out: BoundPipelineSummary[] = [];
+      for (const row of versions) {
+        let definition: unknown;
+        try {
+          definition = JSON.parse(row.definition_json);
+        } catch {
+          continue;
+        }
+        const stages =
+          isRecord(definition) && Array.isArray(definition.stages) ? definition.stages : [];
+        const matched: string[] = [];
+        for (const stage of stages) {
+          if (!isRecord(stage)) continue;
+          const provider = typeof stage.provider === "string" ? stage.provider.trim() : "";
+          if (provider && wanted.has(provider) && !matched.includes(provider)) {
+            matched.push(provider);
+          }
+        }
+        if (matched.length === 0) continue;
+        const profile = profileById.get(row.profile_id);
+        out.push({
+          profile_id: row.profile_id,
+          profile_slug: profile?.slug ?? row.slug,
+          profile_name: profile?.name ?? profile?.slug ?? row.slug,
+          pipeline_version: row.pipeline_version,
+          status: row.status,
+          endpoint_slugs: matched,
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
 
   async function requireProject(c: Context<PlatformEnv>, projectKey: string | undefined) {
     const tenant = c.get("tenant");
@@ -670,11 +742,20 @@ export function registerRankingRoutes(
           [row.id, tenant.id],
         );
         const serializedVersions = versions.map(serializeVersion);
+        const boundPipelines = await listBoundPipelines(
+          tenant.id,
+          row.project_id,
+          endpoints
+            .map((endpoint) => endpoint.slug)
+            .filter((slug): slug is string => typeof slug === "string" && slug.length > 0),
+        );
         return c.json({
           item: serializeModel(row, serializedVersions[0] ?? null),
           versions: serializedVersions,
           training_jobs: jobs.map(serializeTrainingJob),
           bound_endpoints: endpoints.map(serializeEndpoint),
+          bound_pipelines: boundPipelines,
+          trainer_configured: isTrainerConfigured(),
         });
       } catch (err) {
         return handleError(c, err);
@@ -1000,7 +1081,10 @@ export function registerRankingRoutes(
           `SELECT * FROM ranking_training_jobs WHERE tenant_id = ? AND project_id = ? ORDER BY created_at DESC, id DESC`,
           [tenant.id, project.id],
         );
-        return c.json({ items: rows.map(serializeTrainingJob) });
+        return c.json({
+          items: rows.map(serializeTrainingJob),
+          trainer_configured: isTrainerConfigured(),
+        });
       } catch (err) {
         return handleError(c, err);
       }
@@ -1085,7 +1169,7 @@ export function registerRankingRoutes(
           ...(deps.trainerUrl ? { trainerUrl: deps.trainerUrl } : {}),
           ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
         });
-        return c.json({ item: job }, 201);
+        return c.json({ item: job, trainer_configured: isTrainerConfigured() }, 201);
       } catch (err) {
         return handleError(c, err);
       }

@@ -339,29 +339,62 @@ export async function buildRankingDataset(
   let goldLabelCount = 0;
   if (includeGoldLabels) {
     try {
+      const activeFlag = db.dialect === "pg" ? true : 1;
       const goldRows = await db.all<{
         query: string;
         query_hash: string;
         item_id: string;
         grade: number;
+        category: string | null;
+        price: string | number | null;
       }>(
-        `SELECT q.query, q.query_hash, a.item_id, a.score AS grade
-         FROM eval_annotations a
-         INNER JOIN eval_queries q ON q.id = a.query_id
-         INNER JOIN eval_rounds r ON r.id = q.round_id
-         WHERE r.tenant_id = ? AND r.project_id = ? AND a.item_id IS NOT NULL AND a.score IS NOT NULL
+        `SELECT q.text AS query, q.query_hash, g.item_id, g.grade, g.category, g.price
+         FROM eval_gold_labels g
+         INNER JOIN eval_queries q ON q.id = g.query_id
+         WHERE g.tenant_id = ? AND g.project_id = ? AND g.active = ?
+           AND g.item_id IS NOT NULL AND g.grade IS NOT NULL
          LIMIT 5000`,
-        [options.tenantId, options.projectId],
+        [options.tenantId, options.projectId, activeFlag],
       );
+      const telemetryIndex = new Map<string, Bucket[]>();
+      for (const bucket of buckets.values()) {
+        const key = `${bucket.query_hash}\0${bucket.item_id}`;
+        const list = telemetryIndex.get(key);
+        if (list) list.push(bucket);
+        else telemetryIndex.set(key, [bucket]);
+      }
       for (const gold of goldRows) {
         if (clusterQueryHashes && !clusterQueryHashes.has(gold.query_hash)) continue;
-        const key = `gold\0${gold.query_hash}\0${gold.item_id}`;
         queryHashes.add(gold.query_hash);
-        const existing = buckets.get(key);
-        if (existing) {
-          existing.gold_grade = Number(gold.grade);
+        const grade = Number(gold.grade);
+        let priceFeature: number | string | undefined;
+        if (typeof gold.price === "number" && Number.isFinite(gold.price)) {
+          priceFeature = gold.price;
+        } else if (typeof gold.price === "string" && gold.price.trim() !== "") {
+          const numericPrice = Number(gold.price);
+          priceFeature = Number.isFinite(numericPrice) ? numericPrice : gold.price.trim();
+        }
+        const matchedBuckets = telemetryIndex.get(`${gold.query_hash}\0${gold.item_id}`);
+        if (matchedBuckets && matchedBuckets.length > 0) {
+          for (const bucket of matchedBuckets) {
+            bucket.gold_grade = grade;
+            if (gold.category && bucket.features.category === undefined) {
+              bucket.features.category = gold.category;
+              discoveredFeatures.add("category");
+            }
+            if (priceFeature !== undefined && bucket.features.price === undefined) {
+              bucket.features.price = priceFeature;
+              discoveredFeatures.add("price");
+            }
+          }
         } else {
-          buckets.set(key, {
+          const features: Record<string, unknown> = { gold_source: "eval" };
+          if (gold.category) features.category = gold.category;
+          if (priceFeature !== undefined) features.price = priceFeature;
+          discoveredFeatures.add("gold_source");
+          if (gold.category) discoveredFeatures.add("category");
+          if (priceFeature !== undefined) discoveredFeatures.add("price");
+          buckets.set(`gold\0${gold.query_hash}\0${gold.item_id}`, {
             query: gold.query,
             query_hash: gold.query_hash,
             trace_id: "eval_gold",
@@ -373,8 +406,8 @@ export async function buildRankingDataset(
             converted: 0,
             gmv: 0,
             dwell_ms: 0,
-            gold_grade: Number(gold.grade),
-            features: { gold_source: "eval" },
+            gold_grade: grade,
+            features,
           });
         }
         goldLabelCount += 1;

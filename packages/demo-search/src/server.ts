@@ -2,6 +2,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { SearchRequest } from "@verqua/runtime";
 import { DEMO_CATALOG_VERSION } from "./catalog.js";
 import { createDemoSearchEngine, type DemoSearchEngine } from "./engine.js";
+import {
+  DemoRankerInputError,
+  demoRankerHealth,
+  rerankDemoRanking,
+  scoreDemoRanking,
+} from "./ranker.js";
 
 export interface DemoSearchServerOptions {
   port?: number;
@@ -88,6 +94,30 @@ export async function startDemoSearchServer(
         }
         if (request.method === "GET" && path === "/v1/stats") {
           sendJson(response, 200, engine.stats());
+          return;
+        }
+        if (request.method === "GET" && path === "/ranking/healthz") {
+          sendJson(response, 200, demoRankerHealth());
+          return;
+        }
+        if (
+          request.method === "POST" &&
+          (path === "/ranking/v1/score" || path === "/ranking/v1/rerank")
+        ) {
+          const body = await readJsonObject(request);
+          try {
+            const result =
+              path === "/ranking/v1/rerank"
+                ? rerankDemoRanking(body)
+                : scoreDemoRanking(body);
+            sendJson(response, 200, result);
+          } catch (error) {
+            if (error instanceof DemoRankerInputError) {
+              sendJson(response, 400, { error: "invalid_request", message: error.message });
+              return;
+            }
+            throw error;
+          }
           return;
         }
         if (request.method === "POST" && path === "/v1/search") {

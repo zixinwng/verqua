@@ -146,6 +146,10 @@ export interface ExperimentCreateContext {
   autopilotRunId?: string;
   pipelineProfile?: string;
   pipelineVersion?: string;
+  modelId?: string;
+  modelName?: string;
+  modelSlug?: string;
+  endpointSlug?: string;
 }
 
 const props = withDefaults(
@@ -197,6 +201,11 @@ const routePipelineSelection = computed(() =>
     ? `${routePipelineProfile.value}::${routePipelineVersion.value}`
     : "",
 );
+const routeModelId = computed(() => (props.initialContext?.modelId ?? "").trim());
+const routeModelName = computed(() => (props.initialContext?.modelName ?? "").trim());
+const routeModelSlug = computed(() => (props.initialContext?.modelSlug ?? "").trim());
+const routeEndpointSlug = computed(() => (props.initialContext?.endpointSlug ?? "").trim());
+const routeModelDisplayName = computed(() => routeModelName.value || routeModelId.value);
 const projectOverride = ref(routeProjectId.value);
 const effectiveProjectId = computed(
   () => projectOverride.value || projectStore.activeProjectId,
@@ -1024,6 +1033,14 @@ async function bootstrapDialog() {
   name.value = "";
   description.value = "";
   goal.value = "";
+  if (routeModelId.value) {
+    name.value = t("rankingModels.experimentContext.experimentName", {
+      model: routeModelDisplayName.value,
+    });
+    goal.value = t("rankingModels.experimentContext.goal", {
+      model: routeModelDisplayName.value,
+    });
+  }
   primaryMetric.value = "";
   analysisParams.value = null;
   guardrailZeroResultMax.value = "";
@@ -1163,6 +1180,35 @@ onMounted(async () => {
             {{ t("ux.experiments.dialog.modeManual") }}
           </button>
         </div>
+
+        <section
+          v-if="routeModelId"
+          class="sl-surface-muted sl-stack"
+          data-test="experiment-model-context"
+        >
+          <div class="sl-inline experiment-section-head-row">
+            <span class="sl-field__label">{{ t("rankingModels.experimentContext.contextLabel") }}</span>
+            <StatusBadge :label="routeModelId" tone="info" />
+          </div>
+          <strong>{{ routeModelDisplayName }}</strong>
+          <span class="sl-field__hint">
+            {{
+              joinWithSeparator(
+                [
+                  routeModelSlug
+                    ? `${t("rankingModels.experimentContext.slugLabel")}: ${routeModelSlug}`
+                    : "",
+                  routeEndpointSlug
+                    ? `${t("rankingModels.experimentContext.endpointLabel")}: ${routeEndpointSlug}`
+                    : "",
+                  routePipelineSelection
+                    ? `${t("rankingModels.experimentContext.pipelineLabel")}: ${routePipelineSelection}`
+                    : "",
+                ].filter(Boolean),
+              )
+            }}
+          </span>
+        </section>
 
         <section
           v-if="routeClusterId"

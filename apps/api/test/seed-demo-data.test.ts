@@ -2,7 +2,8 @@ import { DEMO_SKUS, getDemoCatalog } from "@verqua/demo-search";
 import { computeExperimentReport } from "@verqua/experiments";
 import { describe, expect, it } from "vitest";
 import { createApi } from "../src/index.js";
-import { seedDemoData, seedDemoTenant } from "../src/seed.js";
+import { DEMO_CONNECTOR_URL, seedDemoData, seedDemoTenant } from "../src/seed.js";
+import { DEMO_CLUSTER_TAIL_CTR } from "../src/seed/constants.js";
 import { TEST_ENCRYPTION_KEY, TEST_SESSION_SECRET } from "./helpers.js";
 
 const ANCHOR = new Date("2026-12-15T08:00:00.000Z");
@@ -72,6 +73,10 @@ const SNAPSHOT_TABLES = [
   "exp_alerts",
   "exp_lifecycle_events",
   "exp_conclusions",
+  "ranking_models",
+  "ranking_model_versions",
+  "ranking_training_jobs",
+  "ranking_endpoints",
 ] as const;
 
 async function snapshotCounts(
@@ -199,8 +204,8 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(await count(api.db, "tel_query_metrics_daily", tenantId)).toBe(392);
       expect(await count(api.db, "tel_query_metrics_hourly", tenantId)).toBe(480);
       const telEvents = await count(api.db, "tel_events", tenantId);
-      expect(telEvents).toBeGreaterThanOrEqual(1800);
-      expect(telEvents).toBeLessThanOrEqual(2400);
+      expect(telEvents).toBeGreaterThanOrEqual(3600);
+      expect(telEvents).toBeLessThanOrEqual(4800);
 
       const eventNames = await api.db.all<{ event_name: string }>(
         "SELECT DISTINCT event_name FROM tel_events WHERE tenant_id = ? ORDER BY event_name ASC",
@@ -435,10 +440,10 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(await count(api.db, "rule_releases", tenantId)).toBe(6);
       expect(await count(api.db, "rule_approvals", tenantId)).toBe(5);
       expect(await count(api.db, "rule_blocklist_entries", tenantId)).toBe(4);
-      expect(await count(api.db, "rule_pipeline_profiles", tenantId)).toBe(2);
-      expect(await count(api.db, "rule_pipeline_versions", tenantId)).toBe(4);
+      expect(await count(api.db, "rule_pipeline_profiles", tenantId)).toBe(3);
+      expect(await count(api.db, "rule_pipeline_versions", tenantId)).toBe(5);
       expect(await count(api.db, "rule_merge_batches", tenantId)).toBe(1);
-      expect(await count(api.db, "rule_autopilot_runs", tenantId)).toBe(5);
+      expect(await count(api.db, "rule_autopilot_runs", tenantId)).toBe(6);
 
       const overlayLifecycles = await api.db.all<{ lifecycle_status: string }>(
         "SELECT DISTINCT lifecycle_status FROM rule_sets WHERE tenant_id = ? AND kind = 'overlay' ORDER BY lifecycle_status",
@@ -523,10 +528,15 @@ describe("Demo v2 rich idempotent seed", () => {
         "SELECT id, slug, active_version, draft_definition_json FROM rule_pipeline_profiles WHERE tenant_id = ? ORDER BY slug",
         [tenantId],
       );
-      expect(pipelines.map((row) => row.slug)).toEqual(["fast-lexical", "semantic-rerank"]);
+      expect(pipelines.map((row) => row.slug)).toEqual([
+        "fast-lexical",
+        "ltr-gmv-rank",
+        "semantic-rerank",
+      ]);
       expect(pipelines.find((row) => row.slug === "fast-lexical")?.active_version).toBe(
         "pl-fast-lexical-v1",
       );
+      expect(pipelines.find((row) => row.slug === "ltr-gmv-rank")?.active_version).toBeNull();
       const pipelineVersions = await api.db.all<{ pipeline_version: string; status: string }>(
         "SELECT pipeline_version, status FROM rule_pipeline_versions WHERE tenant_id = ? ORDER BY pipeline_version",
         [tenantId],
@@ -535,6 +545,7 @@ describe("Demo v2 rich idempotent seed", () => {
         Object.fromEntries(pipelineVersions.map((row) => [row.pipeline_version, row.status])),
       ).toEqual({
         "pl-fast-lexical-v1": "active",
+        "pl-ltr-gmv-rank-v1": "published_experiment",
         "pl-semantic-rerank-v1": "active",
         "pl-semantic-rerank-v2": "pending_approval",
         "pl-semantic-rerank-v3": "draft",
@@ -559,23 +570,162 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(Object.fromEntries(runs.map((row) => [row.id, row.status]))).toEqual({
         run_demo_done: "completed",
         run_demo_failed: "gate_failed",
+        run_demo_model_track: "model_track_recommended",
         run_demo_waiting: "waiting_gate",
       });
+      const modelTrackRun = await api.db.get<{
+        status: string;
+        source_cluster_id: string;
+        source_query: string;
+        source_ref_json: string;
+      }>(
+        "SELECT status, source_cluster_id, source_query, source_ref_json FROM rule_autopilot_runs WHERE id = 'run_demo_model_track'",
+      );
+      expect(modelTrackRun).toMatchObject({
+        status: "model_track_recommended",
+        source_cluster_id: DEMO_CLUSTER_TAIL_CTR,
+        source_query: "旅行双肩包防盗",
+      });
+      expect(JSON.parse(modelTrackRun!.source_ref_json)).toMatchObject({
+        root_cause_category: "ranking",
+        confidence: 87,
+        cluster_context: {
+          cluster_id: DEMO_CLUSTER_TAIL_CTR,
+          root_cause_category: "ranking",
+          confidence: 87,
+        },
+      });
+
+      /* Ranking models & endpoints ----------------------------------- */
+      expect(await count(api.db, "ranking_models", tenantId)).toBe(4);
+      expect(await count(api.db, "ranking_model_versions", tenantId)).toBe(7);
+      expect(await count(api.db, "ranking_training_jobs", tenantId)).toBe(4);
+      expect(await count(api.db, "ranking_endpoints", tenantId)).toBe(4);
+      const rankingModelProjects = await api.db.all<{
+        id: string;
+        project_id: string;
+        active_version_id: string;
+      }>(
+        "SELECT id, project_id, active_version_id FROM ranking_models WHERE tenant_id = ? ORDER BY id",
+        [tenantId],
+      );
+      expect(
+        rankingModelProjects.map((row) => [row.id, row.project_id, row.active_version_id]),
+      ).toEqual([
+        ["rkm_demo_bge_rerank", "proj_demo_main", "rmv_demo_bge_v2"],
+        ["rkm_demo_din_deep", "proj_demo_main", "rmv_demo_din_v1"],
+        ["rkm_demo_main_gmv", "proj_demo_main", "rmv_demo_gmv_v3"],
+        ["rkm_demo_shop_flagship", "proj_demo_shop", "rmv_demo_shop_v1"],
+      ]);
+      const gmvV3 = await api.db.get<{ metrics_json: string; artifact_blob_base64: string; artifact_sha256: string }>(
+        "SELECT metrics_json, artifact_blob_base64, artifact_sha256 FROM ranking_model_versions WHERE id = 'rmv_demo_gmv_v3'",
+      );
+      const gmvMetrics = JSON.parse(gmvV3!.metrics_json) as {
+        ndcg_10: number;
+        auc_cvr: number;
+        feature_importances: Array<{ name: string; label: string; importance: number }>;
+      };
+      expect(gmvMetrics.ndcg_10).toBe(0.8692);
+      expect(gmvMetrics.auc_cvr).toBe(0.796);
+      expect(gmvMetrics.feature_importances).toHaveLength(12);
+      expect(gmvMetrics.feature_importances[0]).toMatchObject({
+        name: "ctr_7d",
+        label: "近7天点击率",
+        importance: 0.194,
+      });
+      expect(gmvV3!.artifact_blob_base64).toBeTruthy();
+      expect(gmvV3!.artifact_sha256).toHaveLength(64);
+      const endpointRows = await api.db.all<{
+        slug: string;
+        stage_kind: string;
+        provider_mode: string;
+        health: string;
+        endpoint_url: string;
+        bound_model_id: string;
+        bound_version_id: string;
+      }>(
+        `SELECT slug, stage_kind, provider_mode, last_health_status AS health, endpoint_url,
+                bound_model_id, bound_version_id
+         FROM ranking_endpoints WHERE tenant_id = ? ORDER BY slug`,
+        [tenantId],
+      );
+      expect(
+        endpointRows.map((row) => [row.slug, row.stage_kind, row.provider_mode, row.health]),
+      ).toEqual([
+        ["bge-semantic-rerank", "rerank", "verqua_ranker", "healthy"],
+        ["din-triton-cluster", "rank", "triton_v2", "degraded"],
+        ["main-gmv-ranker", "rank", "verqua_ranker", "healthy"],
+        ["shop-flagship-ranker", "rank", "verqua_ranker", "healthy"],
+      ]);
+      expect(
+        endpointRows.find((row) => row.slug === "main-gmv-ranker")?.endpoint_url,
+      ).toBe(`${DEMO_CONNECTOR_URL}/ranking/v1/score`);
+      expect(
+        endpointRows.find((row) => row.slug === "bge-semantic-rerank")?.endpoint_url,
+      ).toBe(`${DEMO_CONNECTOR_URL}/ranking/v1/rerank`);
+      expect(endpointRows.find((row) => row.slug === "din-triton-cluster")?.bound_model_id).toBe(
+        "rkm_demo_din_deep",
+      );
+      const rankingHealthRes = await api.app.request(
+        "/api/platform/projects/proj_demo_main/ranking/datasets/health",
+        {
+          method: "POST",
+          headers: adminHeaders,
+          body: JSON.stringify({ days: 30, objective_preset: "gmv" }),
+        },
+      );
+      expect(rankingHealthRes.status).toBe(200);
+      const rankingHealth = (await rankingHealthRes.json()) as {
+        stats: {
+          total_rows: number;
+          valid_queries: number;
+          gold_label_count: number;
+          feature_missing_rate: number;
+          rank_completeness: number;
+          warnings: Array<{ code: string }>;
+        };
+      };
+      expect(rankingHealth.stats.total_rows).toBeGreaterThanOrEqual(2200);
+      expect(rankingHealth.stats.valid_queries).toBeGreaterThanOrEqual(22);
+      expect(rankingHealth.stats.valid_queries).toBeLessThanOrEqual(24);
+      expect(rankingHealth.stats.gold_label_count).toBe(50);
+      expect(rankingHealth.stats.feature_missing_rate).toBeLessThanOrEqual(0.02);
+      expect(rankingHealth.stats.rank_completeness).toBeGreaterThanOrEqual(0.95);
+      expect(
+        rankingHealth.stats.warnings.some((warning) => warning.code === "high_feature_missing_rate"),
+      ).toBe(false);
 
       /* Experiments --------------------------------------------------- */
       expect(await count(api.db, "exp_layers", tenantId)).toBe(4);
-      expect(await count(api.db, "exp_experiments", tenantId)).toBe(5);
+      expect(await count(api.db, "exp_experiments", tenantId)).toBe(6);
       const variantCount = await api.db.get<{ total: number | string }>(
         `SELECT COUNT(*) AS total FROM exp_variants v
          INNER JOIN exp_experiments e ON e.id = v.experiment_id
          WHERE e.tenant_id = ?`,
         [tenantId],
       );
-      expect(Number(variantCount?.total)).toBe(10);
+      expect(Number(variantCount?.total)).toBe(12);
       expect(await count(api.db, "exp_alerts", tenantId)).toBe(1);
       expect(await count(api.db, "exp_conclusions", tenantId)).toBe(1);
       expect(await count(api.db, "exp_lifecycle_events", tenantId)).toBe(6);
       expect(await count(api.db, "exp_events", tenantId)).toBeGreaterThan(5000);
+      const ltrExperiment = await api.db.get<{ status: string; name: string }>(
+        "SELECT status, name FROM exp_experiments WHERE id = 'exp_demo_ltr_gmv_v3'",
+      );
+      expect(ltrExperiment).toMatchObject({
+        status: "draft",
+        name: "主搜 GMV 精排模型 v3 灰度实验",
+      });
+      const ltrVariant = await api.db.get<{ algorithm_params_json: string; payload: string }>(
+        "SELECT algorithm_params_json, payload FROM exp_variants WHERE experiment_id = 'exp_demo_ltr_gmv_v3' AND variant_key = 'ltr_gmv_v3'",
+      );
+      expect(JSON.parse(ltrVariant!.algorithm_params_json)).toEqual({
+        pipeline: { profile: "ltr-gmv-rank", version: "pl-ltr-gmv-rank-v1" },
+      });
+      expect(JSON.parse(ltrVariant!.payload)).toMatchObject({
+        ranking_model_id: "rkm_demo_main_gmv",
+        ranking_model_version_id: "rmv_demo_gmv_v3",
+      });
 
       const rankReport = await computeExperimentReport(
         api.db,
@@ -743,7 +893,7 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(((await projectsRes.json()) as { items: unknown[] }).items).toHaveLength(2);
       expect(((await clustersRes.json()) as { items: unknown[] }).items).toHaveLength(9);
       expect(((await rulesetsRes.json()) as { items: unknown[] }).items).toHaveLength(6);
-      expect(((await experimentsRes.json()) as { items: unknown[] }).items).toHaveLength(5);
+      expect(((await experimentsRes.json()) as { items: unknown[] }).items).toHaveLength(6);
 
       const overviewRes = await api.app.request(
         "/api/rules/pipeline/overview?project_id=proj_demo_main",

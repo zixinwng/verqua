@@ -57,10 +57,35 @@ export const DEMO_MERGE_BATCH_SYNONYM_ID = "mb_demo_001";
 
 export const DEMO_PIPELINE_SEMANTIC_PROFILE_ID = "rpp_demo_semantic";
 export const DEMO_PIPELINE_FAST_PROFILE_ID = "rpp_demo_fast";
+export const DEMO_PIPELINE_LTR_GMV_PROFILE_ID = "rpp_demo_ltr_gmv";
 export const DEMO_PIPELINE_SEMANTIC_V1 = "pl-semantic-rerank-v1";
 export const DEMO_PIPELINE_SEMANTIC_V2 = "pl-semantic-rerank-v2";
 export const DEMO_PIPELINE_SEMANTIC_V3 = "pl-semantic-rerank-v3";
 export const DEMO_PIPELINE_FAST_V1 = "pl-fast-lexical-v1";
+export const DEMO_PIPELINE_LTR_GMV_V1 = "pl-ltr-gmv-rank-v1";
+
+export const DEMO_RANKING_MODEL_GMV_ID = "rkm_demo_main_gmv";
+export const DEMO_RANKING_MODEL_BGE_ID = "rkm_demo_bge_rerank";
+export const DEMO_RANKING_MODEL_DIN_ID = "rkm_demo_din_deep";
+export const DEMO_RANKING_MODEL_SHOP_ID = "rkm_demo_shop_flagship";
+
+export const DEMO_RANKING_VERSION_GMV_V1_ID = "rmv_demo_gmv_v1";
+export const DEMO_RANKING_VERSION_GMV_V2_ID = "rmv_demo_gmv_v2";
+export const DEMO_RANKING_VERSION_GMV_V3_ID = "rmv_demo_gmv_v3";
+export const DEMO_RANKING_VERSION_BGE_V1_ID = "rmv_demo_bge_v1";
+export const DEMO_RANKING_VERSION_BGE_V2_ID = "rmv_demo_bge_v2";
+export const DEMO_RANKING_VERSION_DIN_V1_ID = "rmv_demo_din_v1";
+export const DEMO_RANKING_VERSION_SHOP_V1_ID = "rmv_demo_shop_v1";
+
+export const DEMO_RANKING_JOB_GMV_V1_ID = "rtj_demo_gmv_v1";
+export const DEMO_RANKING_JOB_GMV_V3_ID = "rtj_demo_gmv_v3";
+export const DEMO_RANKING_JOB_GMV_FAIL_ID = "rtj_demo_gmv_fail";
+export const DEMO_RANKING_JOB_SHOP_V1_ID = "rtj_demo_shop_v1";
+
+export const DEMO_RANKING_ENDPOINT_GMV_ID = "rke_demo_main_gmv";
+export const DEMO_RANKING_ENDPOINT_BGE_ID = "rke_demo_bge_rerank";
+export const DEMO_RANKING_ENDPOINT_DIN_ID = "rke_demo_din_triton";
+export const DEMO_RANKING_ENDPOINT_SHOP_ID = "rke_demo_shop_flagship";
 
 export const DEMO_LAYER_MAIN_ID = "exp_layer_demo_main";
 export const DEMO_LAYER_RERANK_ID = "exp_layer_demo_rerank";
@@ -72,6 +97,7 @@ export const DEMO_RERANK_EXPERIMENT_ID = "exp_demo_rerank_guardrail";
 export const DEMO_SYNONYM_EXPERIMENT_ID = "exp_demo_synonym_v1";
 export const DEMO_MOBILE_BOOST_EXPERIMENT_ID = "exp_demo_mobile_boost";
 export const DEMO_SHOP_EXPERIMENT_ID = "exp_demo_shop_flagship";
+export const DEMO_LTR_GMV_EXPERIMENT_ID = "exp_demo_ltr_gmv_v3";
 
 export const DEMO_CLUSTER_PHONE_CASE = "clu_demo_phone_case";
 export const DEMO_CLUSTER_ZERO_SLEEVE = "clu_demo_zero_sleeve";
@@ -103,6 +129,7 @@ export interface DemoSeedContext {
   ids: DemoSeedIds;
   anchor: Date;
   at: string;
+  demoSearchUrl: string;
 }
 
 export interface SeedDemoOptions {

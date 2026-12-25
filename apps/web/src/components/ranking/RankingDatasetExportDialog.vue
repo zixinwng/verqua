@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  ElAlert,
   ElButton,
   ElDialog,
   ElInput,
@@ -10,7 +11,11 @@ import {
 } from "element-plus";
 import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { rankingApi, type RankingObjectivePreset } from "../../api/ranking";
+import {
+  rankingApi,
+  type RankingDatasetStats,
+  type RankingObjectivePreset,
+} from "../../api/ranking";
 
 const props = defineProps<{
   modelValue: boolean;
@@ -31,15 +36,43 @@ const positionDebiasing = ref(true);
 const includeGoldLabels = ref(true);
 const clusterId = ref("");
 const exporting = ref(false);
+const healthStats = ref<RankingDatasetStats | null>(null);
+const healthLoading = ref(false);
+const healthError = ref("");
 
 watch(
   () => props.modelValue,
   (open) => {
     if (open) {
       clusterId.value = props.initialClusterId ?? "";
+      healthStats.value = null;
+      healthError.value = "";
+      void loadHealth();
     }
   },
+  { immediate: true },
 );
+
+async function loadHealth() {
+  if (!props.projectId) return;
+  healthLoading.value = true;
+  healthError.value = "";
+  try {
+    const res = await rankingApi.checkDatasetHealth(props.projectId, {
+      days: days.value,
+      objective_preset: objectivePreset.value,
+      position_debiasing: positionDebiasing.value,
+      include_gold_labels: includeGoldLabels.value,
+      cluster_id: clusterId.value.trim() || null,
+    });
+    healthStats.value = res.stats;
+  } catch {
+    healthStats.value = null;
+    healthError.value = t("rankingModels.exportDialog.healthFailed");
+  } finally {
+    healthLoading.value = false;
+  }
+}
 
 async function doExport() {
   if (!props.projectId) return;
@@ -107,6 +140,10 @@ async function doExport() {
             <ElOption value="cvr" :label="t('rankingModels.objectives.cvr')" />
             <ElOption value="gmv" :label="t('rankingModels.objectives.gmv')" />
             <ElOption value="aov" :label="t('rankingModels.objectives.aov')" />
+            <ElOption
+              value="custom_multi_objective"
+              :label="t('rankingModels.objectives.custom_multi_objective')"
+            />
           </ElSelect>
         </label>
       </div>
@@ -126,6 +163,50 @@ async function doExport() {
           <span>{{ t("rankingModels.exportDialog.includeGoldLabels") }}</span>
         </label>
       </div>
+
+      <div class="sl-inline sl-wrap">
+        <ElButton
+          size="small"
+          :loading="healthLoading"
+          data-test="export-health-btn"
+          @click="loadHealth"
+        >
+          {{
+            healthLoading
+              ? t("rankingModels.exportDialog.healthChecking")
+              : t("rankingModels.exportDialog.healthCheck")
+          }}
+        </ElButton>
+      </div>
+
+      <ElAlert
+        v-if="healthError"
+        type="error"
+        :title="healthError"
+        show-icon
+        :closable="false"
+        data-test="export-health-error"
+      />
+      <template v-if="healthStats">
+        <p class="health-summary" data-test="export-health-summary">
+          {{
+            t("rankingModels.exportDialog.healthSummary", {
+              rows: healthStats.total_rows,
+              queries: healthStats.valid_queries,
+              gold: healthStats.gold_label_count,
+            })
+          }}
+        </p>
+        <ElAlert
+          v-for="warn in healthStats.warnings"
+          :key="warn.code"
+          type="warning"
+          :title="warn.message"
+          show-icon
+          :closable="false"
+          data-test="export-health-warning"
+        />
+      </template>
     </div>
 
     <template #footer>
@@ -154,5 +235,10 @@ async function doExport() {
 }
 .export-switches {
   gap: 20px;
+}
+.health-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
 }
 </style>

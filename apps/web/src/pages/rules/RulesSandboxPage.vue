@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs } from "element-plus";
+import { ElAlert, ElButton, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
@@ -95,6 +95,10 @@ const rankingEndpointsState = useAsyncData(
   [] as RankingEndpoint[],
 );
 const selectedRankingEndpointSlug = ref("");
+const previewedEndpointSlug = ref("");
+const activeRankingEndpoints = computed(() =>
+  rankingEndpointsState.data.value.filter((endpoint) => endpoint.status === "active"),
+);
 
 // Pipeline & ruleset replay config
 const selectedPipelineKey = ref(
@@ -290,7 +294,14 @@ async function loadBase() {
     profilesState.run(),
     clustersState.run(),
     querySetsState.run(),
+    rankingEndpointsState.run(),
   ]);
+  if (
+    selectedRankingEndpointSlug.value &&
+    !activeRankingEndpoints.value.some((endpoint) => endpoint.slug === selectedRankingEndpointSlug.value)
+  ) {
+    selectedRankingEndpointSlug.value = "";
+  }
   const first = rulesetsState.data.value[0]?.id ?? "";
   if (!aiRulesetId.value && first) aiRulesetId.value = first;
   if (!userSelectedRulesetMode.value && routeRulesetId) {
@@ -385,14 +396,22 @@ async function runPreview() {
   }
   previewing.value = true;
   try {
+    const requestedEndpointSlug = selectedRankingEndpointSlug.value;
     previewResult.value = await rulesApi.previewSandbox(body);
     previewedQuery.value = liveQuery.value.trim();
+    previewedEndpointSlug.value = requestedEndpointSlug;
   } catch {
     previewError.value = t("rules.sandbox.failed");
   } finally {
     previewing.value = false;
   }
 }
+
+const modelFailOpen = computed(
+  () =>
+    Boolean(previewedEndpointSlug.value) &&
+    Boolean(previewView.value?.stageTraces.some((trace) => trace.status === "failed_open")),
+);
 
 async function runBatchPreview() {
   batchError.value = "";
@@ -1034,6 +1053,8 @@ async function dismissSelected() {
 watch(
   () => projectStore.activeProjectId,
   () => {
+    selectedRankingEndpointSlug.value = "";
+    previewedEndpointSlug.value = "";
     void loadBase();
   },
 );
@@ -1103,7 +1124,7 @@ onMounted(async () => {
             </label>
 
             <label
-              v-if="rankingEndpointsState.data.value.length > 0"
+              v-if="activeRankingEndpoints.length > 0"
               class="sl-field"
               data-test="sandbox-ranking-model-field"
             >
@@ -1119,7 +1140,7 @@ onMounted(async () => {
                   :label="t('rankingModels.sandbox.modelCompareNone')"
                 />
                 <ElOption
-                  v-for="ep in rankingEndpointsState.data.value.filter((e) => e.status === 'active')"
+                  v-for="ep in activeRankingEndpoints"
                   :key="ep.id"
                   :label="`${ep.name} (${ep.stage_kind} · ${ep.slug})`"
                   :value="ep.slug"
@@ -1127,6 +1148,20 @@ onMounted(async () => {
               </ElSelect>
               <span class="sl-field__hint">{{ t("rankingModels.sandbox.modelCompareHint") }}</span>
             </label>
+            <div
+              v-else
+              class="sl-inline sl-wrap sandbox-no-endpoints"
+              data-test="sandbox-ranking-endpoints-empty"
+            >
+              <span class="sl-field__hint">{{ t("rankingModels.sandbox.noEndpointsHint") }}</span>
+              <RouterLink
+                class="sl-link"
+                to="/rules/models?tab=endpoints"
+                data-test="sandbox-configure-models-link"
+              >
+                {{ t("rankingModels.sandbox.configureModelsLink") }}
+              </RouterLink>
+            </div>
 
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.rules.sandbox.strategyLabel") }}</span>
@@ -1298,6 +1333,18 @@ onMounted(async () => {
           <section class="sl-card sl-stack" data-test="sandbox-result">
             <h2 class="sl-card__title">{{ t("rules.sandbox.resultTitle") }}</h2>
             <template v-if="replayMode === 'single' && previewView">
+              <ElAlert
+                v-if="modelFailOpen"
+                type="warning"
+                :title="
+                  t('rankingModels.sandbox.failOpenWarning', {
+                    endpoint: previewedEndpointSlug || '—',
+                  })
+                "
+                show-icon
+                :closable="false"
+                data-test="sandbox-model-fail-open-alert"
+              />
               <div
                 v-if="previewView.appliedRulesets.length > 0"
                 class="sl-inline sl-wrap"

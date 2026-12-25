@@ -22,6 +22,7 @@ import RankingEndpointOrOnnxDialog from "../../components/ranking/RankingEndpoin
 import RankingTrainWizardDialog from "../../components/ranking/RankingTrainWizardDialog.vue";
 import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
+import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
@@ -43,11 +44,38 @@ const loading = ref(false);
 const trainDialogOpen = ref(false);
 const registerDialogOpen = ref(false);
 const registerInitialTab = ref<"endpoint" | "onnx">("endpoint");
+const registerInitialModelId = ref("");
 const editingEndpoint = ref<RankingEndpoint | null>(null);
 const exportDialogOpen = ref(false);
 const deployDialogOpen = ref(false);
 const deployTarget = ref<RankingEndpoint | null>(null);
 const initialClusterId = ref("");
+
+const activeEndpoints = computed(() =>
+  endpoints.value.filter((endpoint) => endpoint.status === "active"),
+);
+const healthyEndpointCount = computed(
+  () => endpoints.value.filter((endpoint) => endpoint.last_health_status === "healthy").length,
+);
+const averageLatencyLabel = computed(() => {
+  const latencies = endpoints.value
+    .map((endpoint) => endpoint.last_latency_ms)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  if (latencies.length === 0) return "—";
+  const average = Math.round(latencies.reduce((sum, value) => sum + value, 0) / latencies.length);
+  return t("rankingModels.kpi.latencyValue", { ms: average });
+});
+const modelById = computed(() => new Map(models.value.map((model) => [model.id, model])));
+const boundEndpointsByModel = computed(() => {
+  const map = new Map<string, RankingEndpoint[]>();
+  for (const endpoint of endpoints.value) {
+    if (!endpoint.bound_model_id) continue;
+    const list = map.get(endpoint.bound_model_id) ?? [];
+    list.push(endpoint);
+    map.set(endpoint.bound_model_id, list);
+  }
+  return map;
+});
 
 async function loadAll() {
   if (!projectId.value) return;
@@ -84,14 +112,30 @@ watch(projectId, () => {
 
 function openCreateEndpoint() {
   editingEndpoint.value = null;
+  registerInitialModelId.value = "";
   registerInitialTab.value = "endpoint";
   registerDialogOpen.value = true;
 }
 
 function openEditEndpoint(ep: RankingEndpoint) {
   editingEndpoint.value = ep;
+  registerInitialModelId.value = "";
   registerInitialTab.value = "endpoint";
   registerDialogOpen.value = true;
+}
+
+function openDeployForModel(model: RankingModel) {
+  editingEndpoint.value = null;
+  registerInitialModelId.value = model.id;
+  registerInitialTab.value = "endpoint";
+  registerDialogOpen.value = true;
+}
+
+function boundModelLabel(endpoint: RankingEndpoint): string {
+  if (!endpoint.bound_model_id) return "";
+  const model = modelById.value.get(endpoint.bound_model_id);
+  if (!model) return endpoint.bound_version_id ?? endpoint.bound_model_id;
+  return model.latest_version?.version ?? endpoint.bound_version_id ?? "—";
 }
 
 function openDeploy(ep: RankingEndpoint) {
@@ -213,6 +257,22 @@ function objectiveLabel(obj: string | undefined): string {
       </template>
     </PageHeader>
 
+    <section class="kpi-grid" data-test="ranking-kpi-row">
+      <MetricTile :label="t('rankingModels.kpi.models')" :value="String(models.length)" />
+      <MetricTile
+        :label="t('rankingModels.kpi.endpoints')"
+        :value="String(activeEndpoints.length)"
+      />
+      <MetricTile
+        :label="t('rankingModels.kpi.healthy')"
+        :value="String(healthyEndpointCount)"
+      />
+      <MetricTile
+        :label="t('rankingModels.kpi.avgLatency')"
+        :value="averageLatencyLabel"
+      />
+    </section>
+
     <section class="sl-card">
       <ElTabs v-model="activeTab" data-test="ranking-models-tabs">
         <ElTabPane :label="t('rankingModels.tabs.models')" name="models">
@@ -269,6 +329,38 @@ function objectiveLabel(obj: string | undefined): string {
             <ElTableColumn :label="t('rankingModels.modelsTable.activeVersion')" width="120">
               <template #default="{ row }">
                 <span class="mono-slug">{{ row.latest_version?.version ?? "—" }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('rankingModels.modelsTable.deployment')" min-width="200">
+              <template #default="{ row }">
+                <div
+                  v-if="boundEndpointsByModel.get(row.id)?.length"
+                  class="sl-stack deployment-list"
+                >
+                  <div
+                    v-for="endpoint in boundEndpointsByModel.get(row.id)"
+                    :key="endpoint.id"
+                    class="sl-inline sl-wrap"
+                  >
+                    <StatusBadge
+                      :label="healthLabel(endpoint.last_health_status)"
+                      :tone="healthTone(endpoint.last_health_status)"
+                    />
+                    <span>{{ endpoint.name }}</span>
+                  </div>
+                </div>
+                <div v-else class="sl-inline sl-wrap">
+                  <span class="sl-muted">{{ t("rankingModels.modelsTable.notDeployed") }}</span>
+                  <ElButton
+                    size="small"
+                    text
+                    type="primary"
+                    :data-test="`ranking-model-deploy-${row.id}`"
+                    @click="openDeployForModel(row as RankingModel)"
+                  >
+                    {{ t("rankingModels.modelsTable.deployNow") }}
+                  </ElButton>
+                </div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="t('rankingModels.modelsTable.actions')" width="180" fixed="right">
@@ -330,13 +422,33 @@ function objectiveLabel(obj: string | undefined): string {
                 <span v-else class="sl-muted">—</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn :label="t('rankingModels.endpointsTable.policy')" width="130">
+            <ElTableColumn :label="t('rankingModels.endpointsTable.boundModel')" min-width="200">
+              <template #default="{ row }">
+                <template v-if="row.bound_model_id">
+                  <router-link
+                    v-if="modelById.get(row.bound_model_id)"
+                    :to="`/rules/models/${row.bound_model_id}`"
+                    class="model-link"
+                  >
+                    {{ modelById.get(row.bound_model_id)?.name }}
+                  </router-link>
+                  <span v-else class="mono-slug">{{ row.bound_model_id }}</span>
+                  <div class="sl-muted mono-slug">{{ boundModelLabel(row as RankingEndpoint) }}</div>
+                </template>
+                <span v-else class="sl-muted">{{ t("rankingModels.endpointsTable.unbound") }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('rankingModels.endpointsTable.timeoutPolicy')" width="190">
               <template #default="{ row }">
                 <StatusBadge
                   :label="
-                    row.failure_policy === 'fail_open'
-                      ? t('rankingModels.endpointsTable.failOpen')
-                      : t('rankingModels.endpointsTable.required')
+                    t('rankingModels.endpointsTable.timeoutPolicyValue', {
+                      ms: row.timeout_ms,
+                      policy:
+                        row.failure_policy === 'fail_open'
+                          ? t('rankingModels.endpointsTable.failOpen')
+                          : t('rankingModels.endpointsTable.required'),
+                    })
                   "
                   :tone="row.failure_policy === 'fail_open' ? 'success' : 'warning'"
                 />
@@ -395,6 +507,7 @@ function objectiveLabel(obj: string | undefined): string {
       :project-id="projectId"
       :editing-endpoint="editingEndpoint"
       :initial-tab="registerInitialTab"
+      :initial-model-id="registerInitialModelId"
       @saved="loadAll"
     />
     <RankingDatasetExportDialog
@@ -423,5 +536,13 @@ function objectiveLabel(obj: string | undefined): string {
 .ndcg-base {
   display: block;
   font-size: 12px;
+}
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+.deployment-list {
+  gap: 6px;
 }
 </style>

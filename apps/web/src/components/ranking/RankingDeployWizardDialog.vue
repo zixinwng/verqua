@@ -5,10 +5,12 @@ import {
   ElDialog,
   ElInput,
   ElMessage,
+  ElRadioButton,
+  ElRadioGroup,
   ElTabPane,
   ElTabs,
 } from "element-plus";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   rankingApi,
@@ -32,15 +34,60 @@ const { t } = useI18n();
 
 const activeTab = ref<"docker" | "k8s" | "external">("docker");
 const snippets = ref<RankingDeploySnippets | null>(null);
-const probeQuery = ref("wireless noise cancelling headphones");
+const probeQuery = ref("");
+const runtime = ref<"cpu" | "gpu">("cpu");
 const testing = ref(false);
 const testResult = ref<RankingEndpointTestResponse | null>(null);
+
+const SDK_TEMPLATE = [
+  "from verqua_ranker_sdk import BaseRanker, ScoreRequest",
+  "",
+  "",
+  "class MyDeepFMRanker(BaseRanker):",
+  "    def __init__(self, model_path: str = \"deepfm.pt\"):",
+  "        super().__init__()",
+  "        self.model = load_torchscript_model(model_path)",
+  "        self.model.eval()",
+  "",
+  "    def score(self, request: ScoreRequest):",
+  "        # request.query, request.candidates[i].base_score / attributes",
+  "        batch = build_feature_batch(request.query, request.candidates)",
+  "        with torch.no_grad():",
+  "            ctr, cvr = self.model(batch)",
+  "        order = []",
+  "        for i, candidate in enumerate(request.candidates):",
+  "            p_ctr = float(ctr[i])",
+  "            p_cvr = float(cvr[i])",
+  "            final = candidate.base_score * 0.4 + p_ctr * 8 + p_cvr * 4",
+  "            order.append({",
+  "                \"item_id\": candidate.item_id,",
+  "                \"score\": round(final, 4),",
+  "                \"sub_scores\": {\"ctr\": p_ctr, \"cvr\": p_cvr},",
+  "            })",
+  "        return {\"model_version\": \"deepfm-v1\", \"order\": order}",
+  "",
+  "",
+  "if __name__ == \"__main__\":",
+  "    MyDeepFMRanker().serve(port=8080)",
+].join("\n");
+
+const runtimeImage = computed(() =>
+  runtime.value === "gpu" ? "verqua-ranker:gpu" : "verqua-ranker:cpu",
+);
+function withRuntime(text: string | undefined): string {
+  return (text ?? "").replace(/verqua-ranker:(cpu|gpu)/gu, runtimeImage.value);
+}
+const dockerRunText = computed(() => withRuntime(snippets.value?.docker_run));
+const dockerComposeText = computed(() => withRuntime(snippets.value?.docker_compose));
+const k8sText = computed(() => withRuntime(snippets.value?.k8s_yaml));
 
 watch(
   () => [props.modelValue, props.endpoint?.id] as const,
   async ([open, id]) => {
     if (!open || !id) return;
     testResult.value = null;
+    runtime.value = "cpu";
+    probeQuery.value = t("rankingModels.deployWizard.defaultProbeQuery");
     try {
       const res = await rankingApi.getDeploySnippets(id);
       snippets.value = res.snippets;
@@ -48,6 +95,7 @@ watch(
       snippets.value = null;
     }
   },
+  { immediate: true },
 );
 
 async function copyText(text: string) {
@@ -98,35 +146,49 @@ async function runTest() {
             :closable="false"
             show-icon
           />
+          <div class="runtime-row">
+            <span class="sl-field__label">{{ t("rankingModels.deployWizard.runtimeLabel") }}</span>
+            <ElRadioGroup v-model="runtime" size="small" data-test="deploy-runtime-toggle">
+              <ElRadioButton value="cpu">{{ t("rankingModels.deployWizard.runtimeCpu") }}</ElRadioButton>
+              <ElRadioButton value="gpu">{{ t("rankingModels.deployWizard.runtimeGpu") }}</ElRadioButton>
+            </ElRadioGroup>
+          </div>
           <div class="snippet-block">
             <div class="snippet-header">
               <strong>{{ t("rankingModels.deployWizard.dockerRunTitle") }}</strong>
-              <ElButton size="small" @click="copyText(snippets?.docker_run ?? '')">
+              <ElButton size="small" @click="copyText(dockerRunText ?? '')">
                 {{ t("rankingModels.actions.copy") }}
               </ElButton>
             </div>
-            <pre class="snippet-code">{{ snippets?.docker_run }}</pre>
+            <pre class="snippet-code">{{ dockerRunText }}</pre>
           </div>
           <div class="snippet-block">
             <div class="snippet-header">
               <strong>{{ t("rankingModels.deployWizard.dockerComposeTitle") }}</strong>
-              <ElButton size="small" @click="copyText(snippets?.docker_compose ?? '')">
+              <ElButton size="small" @click="copyText(dockerComposeText ?? '')">
                 {{ t("rankingModels.actions.copy") }}
               </ElButton>
             </div>
-            <pre class="snippet-code">{{ snippets?.docker_compose }}</pre>
+            <pre class="snippet-code">{{ dockerComposeText }}</pre>
           </div>
         </ElTabPane>
 
         <ElTabPane :label="t('rankingModels.deployWizard.tabK8s')" name="k8s">
+          <div class="runtime-row">
+            <span class="sl-field__label">{{ t("rankingModels.deployWizard.runtimeLabel") }}</span>
+            <ElRadioGroup v-model="runtime" size="small" data-test="deploy-k8s-runtime-toggle">
+              <ElRadioButton value="cpu">{{ t("rankingModels.deployWizard.runtimeCpu") }}</ElRadioButton>
+              <ElRadioButton value="gpu">{{ t("rankingModels.deployWizard.runtimeGpu") }}</ElRadioButton>
+            </ElRadioGroup>
+          </div>
           <div class="snippet-block">
             <div class="snippet-header">
               <strong>{{ t("rankingModels.deployWizard.k8sTitle") }}</strong>
-              <ElButton size="small" @click="copyText(snippets?.k8s_yaml ?? '')">
+              <ElButton size="small" @click="copyText(k8sText ?? '')">
                 {{ t("rankingModels.actions.copy") }}
               </ElButton>
             </div>
-            <pre class="snippet-code">{{ snippets?.k8s_yaml }}</pre>
+            <pre class="snippet-code">{{ k8sText }}</pre>
           </div>
         </ElTabPane>
 
@@ -140,6 +202,21 @@ async function runTest() {
             </div>
             <pre class="snippet-code">{{ snippets?.curl_test }}</pre>
           </div>
+          <details class="snippet-block sdk-disclosure" data-test="deploy-sdk-template">
+            <summary><strong>{{ t("rankingModels.deployWizard.sdkTemplateTitle") }}</strong></summary>
+            <p class="sl-field__hint">{{ t("rankingModels.deployWizard.sdkTemplateHint") }}</p>
+            <div class="snippet-header">
+              <code class="sdk-package">verqua-ranker-sdk</code>
+              <ElButton
+                size="small"
+                data-test="deploy-sdk-copy"
+                @click="copyText(SDK_TEMPLATE)"
+              >
+                {{ t("rankingModels.actions.copy") }}
+              </ElButton>
+            </div>
+            <pre class="snippet-code">{{ SDK_TEMPLATE }}</pre>
+          </details>
         </ElTabPane>
       </ElTabs>
 
@@ -220,5 +297,19 @@ async function runTest() {
 }
 .probe-result {
   font-size: 13px;
+}
+.runtime-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.sdk-disclosure summary {
+  cursor: pointer;
+}
+.sdk-package {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
 }
 </style>

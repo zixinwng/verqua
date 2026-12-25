@@ -64,6 +64,10 @@ function extractQueryContext(): ExperimentCreateContext {
     autopilotRunId: str("autopilot_run_id"),
     pipelineProfile: str("pipeline_profile"),
     pipelineVersion: str("pipeline_version"),
+    modelId: str("model_id"),
+    modelName: str("model_name"),
+    modelSlug: str("model_slug"),
+    endpointSlug: str("endpoint_slug"),
   };
 }
 

@@ -17,6 +17,7 @@ import {
 import { seedEvalData } from "./seed/eval.js";
 import { seedExperimentsData } from "./seed/experiments.js";
 import { ensureDemoPlatform, seedPlatformGovernance } from "./seed/platform.js";
+import { seedRankingData } from "./seed/ranking.js";
 import { seedRulesData } from "./seed/rules.js";
 import { seedTelemetryData } from "./seed/telemetry.js";
 
@@ -59,11 +60,13 @@ export async function seedDemoData(
       ids: platform.ids,
       anchor,
       at: anchor.toISOString(),
+      demoSearchUrl,
     };
     await seedPlatformGovernance(tx, ctx);
     await seedTelemetryData(tx, ctx);
     await seedEvalData(tx, ctx);
     await seedCasesData(tx, ctx);
+    await seedRankingData(tx, ctx);
     await seedRulesData(tx, ctx);
     await seedExperimentsData(tx, ctx);
   });

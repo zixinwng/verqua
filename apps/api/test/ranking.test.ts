@@ -449,4 +449,218 @@ describe("ranking endpoints, models, datasets, training jobs & sandbox replay", 
       await api.close();
     }
   });
+
+  it("merges real eval_gold_labels into dataset rows and reports gold_label_count", async () => {
+    const { api, seeded, headers, project } = await setup();
+    try {
+      const nowIso = new Date().toISOString();
+      const goldHash = "qh_gold_test_1";
+      await api.db.run(
+        `INSERT INTO eval_queries
+           (id, tenant_id, project_id, text, query_hash, category, query_type, daily_pv, created_at)
+         VALUES ('eq_gold_1', ?, ?, 'gold headphones', ?, '数码', 'head', 1200, ?)`,
+        [seeded.tenantId, project.id, goldHash, nowIso],
+      );
+      await api.db.run(
+        `INSERT INTO eval_gold_labels
+           (id, tenant_id, project_id, query_id, item_id, grade, source, active, category, price, created_at, updated_at)
+         VALUES
+           ('egl_gold_1', ?, ?, 'eq_gold_1', 'sku_gold_merged', 3, 'reconciled', 1, '数码', '299', ?, ?),
+           ('egl_gold_2', ?, ?, 'eq_gold_1', 'sku_gold_only', 2, 'standard_bank', 1, '服饰', '88.5', ?, ?)`,
+        [
+          seeded.tenantId, project.id, nowIso, nowIso,
+          seeded.tenantId, project.id, nowIso, nowIso,
+        ],
+      );
+      // A telemetry bucket for the same (query_hash, item_id) should receive gold_grade + gold features.
+      await api.db.run(
+        `INSERT INTO tel_events (id, tenant_id, project_id, event_id, event_name, occurred_at, received_at, unit_id, query, query_hash, trace_id, rank, item_id, props_json, context_json, sample_weight, source)
+         VALUES ('eg_imp_1', ?, ?, 'ev_gold_1', 'impression', ?, ?, 'u1', 'gold headphones', ?, 'trc_gold_1', 1, 'sku_gold_merged', '{"base_score":2.5,"ctr_7d":0.12}', '{"device":"mobile"}', 1, 'sdk')`,
+        [seeded.tenantId, project.id, nowIso, nowIso, goldHash],
+      );
+
+      const healthRes = await api.app.request(
+        `/v1/platform/projects/${project.id}/ranking/datasets/health`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ days: 7, objective_preset: "ctr", include_gold_labels: true }),
+        },
+      );
+      expect(healthRes.status).toBe(200);
+      const health = (await healthRes.json()) as {
+        stats: { gold_label_count: number; total_rows: number; feature_missing_rate: number };
+      };
+      expect(health.stats.gold_label_count).toBe(2);
+      expect(health.stats.total_rows).toBe(2);
+      expect(health.stats.feature_missing_rate).toBe(0);
+
+      const exportRes = await api.app.request(
+        `/v1/platform/projects/${project.id}/ranking/datasets/export`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ format: "jsonl", days: 7, objective_preset: "ctr" }),
+        },
+      );
+      expect(exportRes.status).toBe(200);
+      const rows = (await exportRes.text())
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as {
+          item_id: string;
+          gold_grade: number;
+          features: Record<string, unknown>;
+        });
+      const merged = rows.find((row) => row.item_id === "sku_gold_merged");
+      expect(merged?.gold_grade).toBe(3);
+      expect(merged?.features.category).toBe("数码");
+      expect(merged?.features.price).toBe(299);
+      const goldOnly = rows.find((row) => row.item_id === "sku_gold_only");
+      expect(goldOnly?.gold_grade).toBe(2);
+      expect(goldOnly?.features).toMatchObject({
+        gold_source: "eval",
+        category: "服饰",
+        price: 88.5,
+      });
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("exposes trainer_configured and bound_pipelines on model detail and training jobs", async () => {
+    const { api, seeded, headers, project } = await setup();
+    try {
+      const createModel = await api.app.request(
+        `/v1/platform/projects/${project.id}/ranking/models`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            name: "Bound LTR Model",
+            slug: "bound-ltr",
+            source_type: "auto_ltr",
+            framework: "lightgbm",
+            objective_preset: "gmv",
+          }),
+        },
+      );
+      expect(createModel.status).toBe(201);
+      const model = ((await createModel.json()) as { item: { id: string } }).item;
+      const versionRes = await api.app.request(`/v1/platform/ranking/models/${model.id}/versions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          version: "v1",
+          artifact_format: "onnx",
+          artifact_base64: Buffer.from("onnx-bound").toString("base64"),
+          metrics: { ndcg_10: 0.85 },
+        }),
+      });
+      expect(versionRes.status).toBe(201);
+      const version = ((await versionRes.json()) as { item: { id: string } }).item;
+      const endpointRes = await api.app.request(
+        `/v1/platform/projects/${project.id}/ranking/endpoints`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            name: "Bound Ranker",
+            slug: "bound-ranker",
+            stage_kind: "rank",
+            provider_mode: "verqua_ranker",
+            endpoint_url: "http://ranker.internal/v1/score",
+            bound_model_id: model.id,
+            bound_version_id: version.id,
+          }),
+        },
+      );
+      expect(endpointRes.status).toBe(201);
+
+      const nowIso = new Date().toISOString();
+      const definition = JSON.stringify({
+        schema_version: "1.0",
+        pipeline_id: "bound-ltr",
+        pipeline_version: "pl-bound-ltr-v1",
+        stages: [
+          { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
+          { stage_id: "ltr_rank", kind: "rank", provider: "bound-ranker" },
+        ],
+      });
+      await api.db.run(
+        `INSERT INTO rule_pipeline_profiles
+           (id, tenant_id, project_id, slug, name, description, draft_definition_json, active_version, is_default, next_seq, created_by, created_at, updated_at)
+         VALUES ('rpp_bound', ?, ?, 'bound-ltr', 'Bound LTR Pipeline', NULL, ?, NULL, 0, 2, 'u1', ?, ?)`,
+        [seeded.tenantId, project.id, definition, nowIso, nowIso],
+      );
+      await api.db.run(
+        `INSERT INTO rule_pipeline_versions
+           (id, tenant_id, project_id, profile_id, slug, pipeline_version, seq, definition_json, status, created_by, created_at)
+         VALUES ('rpv_bound_1', ?, ?, 'rpp_bound', 'bound-ltr', 'pl-bound-ltr-v1', 1, ?, 'published_experiment', 'u1', ?)`,
+        [seeded.tenantId, project.id, definition, nowIso],
+      );
+
+      const detailRes = await api.app.request(`/v1/platform/ranking/models/${model.id}`, {
+        headers,
+      });
+      expect(detailRes.status).toBe(200);
+      const detail = (await detailRes.json()) as {
+        trainer_configured: boolean;
+        bound_pipelines: Array<{
+          profile_slug: string;
+          pipeline_version: string;
+          status: string;
+          endpoint_slugs: string[];
+        }>;
+      };
+      expect(typeof detail.trainer_configured).toBe("boolean");
+      expect(detail.trainer_configured).toBe(
+        Boolean(process.env.VERQUA_TRAINER_URL?.trim()),
+      );
+      expect(detail.bound_pipelines).toContainEqual(
+        expect.objectContaining({
+          profile_slug: "bound-ltr",
+          pipeline_version: "pl-bound-ltr-v1",
+          status: "published_experiment",
+          endpoint_slugs: ["bound-ranker"],
+        }),
+      );
+
+      const startJobRes = await api.app.request(
+        `/v1/platform/projects/${project.id}/ranking/training-jobs`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model_id: model.id,
+            framework: "lightgbm",
+            objective_preset: "gmv",
+            days: 7,
+          }),
+        },
+      );
+      expect(startJobRes.status).toBe(201);
+      const started = (await startJobRes.json()) as {
+        item: { status: string };
+        trainer_configured: boolean;
+      };
+      expect(started.item.status).toBe("queued");
+      expect(typeof started.trainer_configured).toBe("boolean");
+      expect(started.trainer_configured).toBe(Boolean(process.env.VERQUA_TRAINER_URL?.trim()));
+
+      const listJobsRes = await api.app.request(
+        `/v1/platform/projects/${project.id}/ranking/training-jobs`,
+        { headers },
+      );
+      expect(listJobsRes.status).toBe(200);
+      const listed = (await listJobsRes.json()) as {
+        items: unknown[];
+        trainer_configured: boolean;
+      };
+      expect(listed.items).toHaveLength(1);
+      expect(typeof listed.trainer_configured).toBe("boolean");
+    } finally {
+      await api.close();
+    }
+  });
 });

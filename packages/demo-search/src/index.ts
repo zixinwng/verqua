@@ -14,3 +14,14 @@ export {
   type DemoSearchEngineOptions,
   type DemoSearchStats,
 } from "./engine.js";
+export {
+  DEMO_RANKER_LOADED_MODELS,
+  DEMO_RANKER_RUNTIME,
+  DemoRankerInputError,
+  demoRankerHealth,
+  rerankDemoRanking,
+  scoreDemoRanking,
+  type DemoRankerHealth,
+  type DemoRankerOrderEntry,
+  type DemoRankerResponse,
+} from "./ranker.js";

@@ -12,7 +12,7 @@ import {
   ElSteps,
   ElSwitch,
 } from "element-plus";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   rankingApi,
@@ -23,12 +23,15 @@ import {
 import FormSection from "../../ui-kit/FormSection.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 
+const TRAINER_DOCKER_COMMAND = "docker run ghcr.io/verqua/verqua-trainer:latest";
+
 const props = defineProps<{
   modelValue: boolean;
   projectId: string;
   initialModelId?: string;
   initialModelName?: string;
   initialClusterId?: string;
+  trainerConfigured?: boolean | null;
 }>();
 
 const emit = defineEmits<{
@@ -56,6 +59,25 @@ const checking = ref(false);
 const stats = ref<RankingDatasetStats | null>(null);
 const submitting = ref(false);
 const errorText = ref("");
+const trainerStatus = ref<boolean | null>(null);
+
+const trainerConfiguredEffective = computed<boolean | null>(() =>
+  typeof props.trainerConfigured === "boolean"
+    ? props.trainerConfigured
+    : trainerStatus.value,
+);
+
+async function probeTrainerStatus() {
+  if (!props.projectId || typeof props.trainerConfigured === "boolean") return;
+  const status = await rankingApi.getTrainerStatus(props.projectId);
+  if (typeof status === "boolean") trainerStatus.value = status;
+}
+
+watch(step, (next) => {
+  if (next === 2 && trainerConfiguredEffective.value === null) {
+    void probeTrainerStatus();
+  }
+});
 
 watch(
   () => props.modelValue,
@@ -66,9 +88,20 @@ watch(
       clusterId.value = props.initialClusterId ?? "";
       stats.value = null;
       errorText.value = "";
+      trainerStatus.value = null;
+      void probeTrainerStatus();
     }
   },
 );
+
+async function copyTrainerCommand() {
+  try {
+    await navigator.clipboard.writeText(TRAINER_DOCKER_COMMAND);
+    ElMessage.success(t("rankingModels.actions.copied"));
+  } catch {
+    ElMessage.info(TRAINER_DOCKER_COMMAND);
+  }
+}
 
 async function runHealthCheck() {
   if (!props.projectId) return;
@@ -300,6 +333,27 @@ async function submitTraining() {
       </div>
 
       <div v-else class="sl-stack">
+        <ElAlert
+          v-if="trainerConfiguredEffective === false"
+          type="info"
+          :title="t('rankingModels.trainer.notConfiguredTitle')"
+          show-icon
+          :closable="false"
+          data-test="train-wizard-trainer-alert"
+        >
+          <p class="trainer-alert__text">{{ t("rankingModels.trainer.notConfiguredDescription") }}</p>
+          <div class="sl-inline sl-wrap trainer-alert__command">
+            <span>{{ t("rankingModels.trainer.dockerCommandLabel") }}</span>
+            <code class="command-code">{{ TRAINER_DOCKER_COMMAND }}</code>
+            <ElButton
+              size="small"
+              data-test="train-wizard-copy-command"
+              @click="copyTrainerCommand"
+            >
+              {{ t("rankingModels.trainer.copyCommand") }}
+            </ElButton>
+          </div>
+        </ElAlert>
         <FormSection :title="t('rankingModels.trainWizard.step3')">
           <div class="summary-rows">
             <div><strong>{{ t("rankingModels.trainWizard.modelName") }}:</strong> {{ modelName || `Auto-LTR (${framework})` }}</div>
@@ -375,5 +429,19 @@ async function submitTraining() {
   flex-direction: column;
   gap: 6px;
   font-size: 13px;
+}
+.trainer-alert__text {
+  margin: 0 0 8px;
+}
+.trainer-alert__command {
+  gap: 8px;
+}
+.command-code {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 </style>

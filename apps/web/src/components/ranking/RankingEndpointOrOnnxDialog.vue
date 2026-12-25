@@ -10,11 +10,13 @@ import {
   ElTabPane,
   ElTabs,
 } from "element-plus";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   rankingApi,
   type RankingEndpoint,
+  type RankingModel,
+  type RankingModelVersion,
   type RankingProviderMode,
   type RankingStageKind,
 } from "../../api/ranking";
@@ -25,6 +27,7 @@ const props = defineProps<{
   projectId: string;
   editingEndpoint?: RankingEndpoint | null;
   initialTab?: "endpoint" | "onnx";
+  initialModelId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -48,6 +51,10 @@ const epTimeoutMs = ref(150);
 const epFailurePolicy = ref<"fail_open" | "required">("fail_open");
 const epFeaturesText = ref("sales_30d,ctr_7d,cvr_7d,price");
 const epTransformJson = ref("{}");
+const epBoundModelId = ref("");
+const epBoundVersionId = ref("");
+const models = ref<RankingModel[]>([]);
+const boundModelVersions = ref<RankingModelVersion[]>([]);
 
 // ONNX upload form
 const modelName = ref("");
@@ -75,6 +82,9 @@ watch(
       epFailurePolicy.value = ep.failure_policy;
       epFeaturesText.value = ep.feature_fields.join(",");
       epTransformJson.value = JSON.stringify(ep.transform_config ?? {}, null, 2);
+      epBoundModelId.value = ep.bound_model_id ?? "";
+      epBoundVersionId.value = ep.bound_version_id ?? "";
+      void loadModels(epBoundModelId.value);
     } else {
       activeTab.value = props.initialTab ?? "endpoint";
       epName.value = "";
@@ -87,6 +97,10 @@ watch(
       epFailurePolicy.value = "fail_open";
       epFeaturesText.value = "sales_30d,ctr_7d,cvr_7d,price";
       epTransformJson.value = "{}";
+      epBoundModelId.value = props.initialModelId ?? "";
+      epBoundVersionId.value = "";
+      boundModelVersions.value = [];
+      if (props.projectId) void loadModels(epBoundModelId.value);
       modelName.value = "";
       modelFramework.value = "onnx";
       artifactFormat.value = "onnx";
@@ -96,7 +110,61 @@ watch(
       artifactFileName.value = "";
     }
   },
+  { immediate: true },
 );
+
+async function loadModels(preferredModelId: string) {
+  if (!props.projectId) {
+    models.value = [];
+    return;
+  }
+  try {
+    models.value = await rankingApi.listModels(props.projectId);
+  } catch {
+    models.value = [];
+  }
+  if (preferredModelId) {
+    await loadBoundModelVersions(preferredModelId);
+  } else {
+    boundModelVersions.value = [];
+  }
+}
+
+async function loadBoundModelVersions(modelId: string) {
+  if (!modelId) {
+    boundModelVersions.value = [];
+    return;
+  }
+  try {
+    const detail = await rankingApi.getModelDetail(modelId);
+    boundModelVersions.value = detail.versions;
+    if (
+      epBoundVersionId.value &&
+      !detail.versions.some((version) => version.id === epBoundVersionId.value)
+    ) {
+      epBoundVersionId.value = "";
+    }
+  } catch {
+    boundModelVersions.value = [];
+  }
+}
+
+function onBoundModelChange(value: unknown) {
+  const next = typeof value === "string" ? value : "";
+  epBoundModelId.value = next;
+  epBoundVersionId.value = "";
+  void loadBoundModelVersions(next);
+}
+
+const boundModelActiveVersionId = computed(
+  () => models.value.find((model) => model.id === epBoundModelId.value)?.active_version_id ?? null,
+);
+
+function activeVersionLabel(): string {
+  const activeId = boundModelActiveVersionId.value;
+  const active = boundModelVersions.value.find((version) => version.id === activeId);
+  return active?.version ?? "latest";
+}
 
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -149,6 +217,8 @@ async function submitEndpoint() {
         failure_policy: epFailurePolicy.value,
         feature_fields: features,
         transform_config: transform,
+        bound_model_id: epBoundModelId.value || null,
+        bound_version_id: epBoundVersionId.value || null,
       });
     } else {
       await rankingApi.createEndpoint(props.projectId, {
@@ -162,6 +232,8 @@ async function submitEndpoint() {
         failure_policy: epFailurePolicy.value,
         feature_fields: features,
         transform_config: transform,
+        bound_model_id: epBoundModelId.value || null,
+        bound_version_id: epBoundVersionId.value || null,
       });
     }
     ElMessage.success(t("rankingModels.registerDialog.endpointSaved"));
@@ -244,6 +316,52 @@ async function submitOnnx() {
               <ElOption value="external_http" :label="t('rankingModels.modes.external_http')" />
               <ElOption value="triton_v2" :label="t('rankingModels.modes.triton_v2')" />
               <ElOption value="cohere_compatible" :label="t('rankingModels.modes.cohere_compatible')" />
+            </ElSelect>
+          </label>
+        </div>
+
+        <div class="form-grid form-row">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("rankingModels.registerDialog.boundModelLabel") }}</span>
+            <ElSelect
+              :model-value="epBoundModelId"
+              clearable
+              filterable
+              style="width: 100%"
+              data-test="endpoint-bound-model-select"
+              @update:model-value="onBoundModelChange"
+            >
+              <ElOption value="" :label="t('rankingModels.registerDialog.unboundModelOption')" />
+              <ElOption
+                v-for="model in models"
+                :key="model.id"
+                :label="`${model.name} (${model.slug})`"
+                :value="model.id"
+              />
+            </ElSelect>
+          </label>
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("rankingModels.registerDialog.boundVersionLabel") }}</span>
+            <ElSelect
+              v-model="epBoundVersionId"
+              :disabled="!epBoundModelId"
+              style="width: 100%"
+              data-test="endpoint-bound-version-select"
+            >
+              <ElOption
+                value=""
+                :label="
+                  t('rankingModels.registerDialog.followActiveVersion', {
+                    version: activeVersionLabel(),
+                  })
+                "
+              />
+              <ElOption
+                v-for="version in boundModelVersions"
+                :key="version.id"
+                :label="`${version.version} · ${version.artifact_format}${version.id === boundModelActiveVersionId ? ` · ${t('rankingModels.detail.activeVersionBadge')}` : ''}`"
+                :value="version.id"
+              />
             </ElSelect>
           </label>
         </div>
