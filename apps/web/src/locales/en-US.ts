@@ -3841,6 +3841,19 @@ export default {
       zeroDesc: "Inspect top zero-result terms and propose rule fixes",
       zeroPrompt: "Find high-volume zero-result queries in the last 7 days and analyze root causes and rule fixes.",
     },
+    process: {
+      thinking: "Thinking...",
+      runningTool: "Running: {tool}...",
+      toolCount: "Called {count} tools",
+      withReasoning: "with reasoning",
+      reasoningTitle: "Reasoning",
+      failedCount: "{count} failed",
+      streamingSynthesizing: "Synthesizing findings...",
+    },
+    incomplete: {
+      noFinalText: "Tools finished running, but no final reply was received (the request may have timed out or disconnected).",
+      retry: "Retry",
+    },
     toolStep: {
       running: "Running...",
       failed: "Failed",
@@ -3884,6 +3897,11 @@ export default {
     errors: {
       aiDisabled: "AI capabilities are disabled for the current project. The assistant is unavailable.",
       llmNotConfigured: "No LLM provider is configured for this organization yet.",
+      timeout: "The model request timed out. Please try again.",
+      rateLimited: "The model provider rate-limited this request. Please retry shortly.",
+      upstreamAuth: "Model provider authentication failed. Please check the configured API key.",
+      upstreamError: "The model provider returned a temporary server error (5xx). Please try again.",
+      emptyResponse: "The model returned no usable output. Please try again.",
       streamFailed: "Failed to generate response. Please try again.",
     },
   },
@@ -4932,17 +4950,6 @@ export default {
       snapshotBadge: "Imported snapshot",
     },
   },
-  ux: {
-    overview: uxOverviewEn,
-    workbench: uxWorkbenchEn,
-    autopilot: uxAutopilotEn,
-    eval: uxEvalEn,
-    cases: uxCasesEn,
-    rules: uxRulesEn,
-    experiments: uxExperimentsEn,
-    inbox: uxInboxEn,
-  },
-} as const;
   rankingModels: {
     subtitle: "Connect any custom deep learning or external scoring service, or train and deploy zero-code Auto-LTR models.",
     tabs: {
@@ -5159,3 +5166,14 @@ export default {
     confirmDeleteModel: "Delete ranking model \"{name}\" and all its versions?",
     deleted: "Deleted",
   },
+  ux: {
+    overview: uxOverviewEn,
+    workbench: uxWorkbenchEn,
+    autopilot: uxAutopilotEn,
+    eval: uxEvalEn,
+    cases: uxCasesEn,
+    rules: uxRulesEn,
+    experiments: uxExperimentsEn,
+    inbox: uxInboxEn,
+  },
+} as const;

@@ -318,4 +318,140 @@ describe("home AI assistant and project AI capability UI", () => {
     });
     expect(tune.find('[data-test="autopilot-tune-save"]').attributes("disabled")).toBeDefined();
   });
+
+  it("collapses multi-step reasoning and read tools into one disclosure while keeping approval cards top-level", async () => {
+    const i18n = makeI18n();
+    const messages: UIMessage[] = [
+      {
+        id: "m_multi",
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          { type: "reasoning", text: "Checking overview first." },
+          {
+            type: "tool-get_overview_summary",
+            toolCallId: "tc_1",
+            state: "output-available",
+            input: { days: 7 },
+            output: { ok: true },
+          },
+          { type: "step-start" },
+          { type: "reasoning", text: "Now checking clusters." },
+          {
+            type: "tool-list_clusters",
+            toolCallId: "tc_2",
+            state: "output-available",
+            input: { limit: 8 },
+            output: { items: [] },
+          },
+          {
+            type: "tool-create_eval_round",
+            toolCallId: "tc_apr",
+            state: "approval-requested",
+            input: { name: "Regression Round" },
+            approval: { id: "apr_top" },
+          },
+          { type: "text", text: "Here is the summary." },
+        ] as unknown as UIMessage["parts"],
+      },
+    ];
+
+    const wrapper = mount(AssistantMessageList, {
+      props: { messages, projectName: "主搜" },
+      global: {
+        plugins: [i18n, ElementPlus, createPinia()],
+        mocks: { $router: { push: vi.fn() } },
+        stubs: { RouterLink: true },
+      },
+    });
+
+    const groups = wrapper.findAll('[data-test="assistant-process-group"]');
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.attributes("open")).toBeUndefined();
+    expect(groups[0]!.find('[data-test="assistant-process-summary"]').text()).toContain(
+      "已调用 2 个工具",
+    );
+    expect(groups[0]!.find('[data-test="assistant-process-summary"]').text()).toContain(
+      "含思考过程",
+    );
+
+    // Approval card remains top-level, outside the collapsed process group.
+    expect(wrapper.find('[data-test="assistant-tool-approval-card"]').exists()).toBe(true);
+    expect(groups[0]!.find('[data-test="assistant-tool-approval-card"]').exists()).toBe(false);
+
+    // Expanding reveals reasoning blocks and tool steps.
+    const detailsEl = groups[0]!.element as HTMLDetailsElement;
+    detailsEl.open = true;
+    await groups[0]!.trigger("toggle");
+    expect(groups[0]!.findAll('[data-test="assistant-reasoning-block"]')).toHaveLength(2);
+    expect(groups[0]!.findAll('[data-test="assistant-tool-step"]')).toHaveLength(2);
+  });
+
+  it("shows incomplete notice with retry when tools finish without trailing text, and hides it while streaming or awaiting approval", async () => {
+    const i18n = makeI18n();
+    const toolOnlyMessage: UIMessage[] = [
+      {
+        id: "m_incomplete",
+        role: "assistant",
+        parts: [
+          { type: "text", text: "我来查一下。" },
+          {
+            type: "tool-list_clusters",
+            toolCallId: "tc_only",
+            state: "output-available",
+            input: { limit: 8 },
+            output: { items: [] },
+          },
+        ] as unknown as UIMessage["parts"],
+      },
+    ];
+
+    const incompleteWrapper = mount(AssistantMessageList, {
+      props: { messages: toolOnlyMessage, streaming: false, hasError: false },
+      global: {
+        plugins: [i18n, ElementPlus, createPinia()],
+        mocks: { $router: { push: vi.fn() } },
+        stubs: { RouterLink: true },
+      },
+    });
+    expect(incompleteWrapper.find('[data-test="assistant-incomplete-notice"]').exists()).toBe(true);
+    await incompleteWrapper.find('[data-test="assistant-incomplete-regenerate"]').trigger("click");
+    expect(incompleteWrapper.emitted("regenerate")).toEqual([[]]);
+
+    const streamingWrapper = mount(AssistantMessageList, {
+      props: { messages: toolOnlyMessage, streaming: true, hasError: false },
+      global: {
+        plugins: [i18n, ElementPlus, createPinia()],
+        mocks: { $router: { push: vi.fn() } },
+        stubs: { RouterLink: true },
+      },
+    });
+    expect(streamingWrapper.find('[data-test="assistant-incomplete-notice"]').exists()).toBe(false);
+    expect(streamingWrapper.find('[data-test="assistant-streaming-indicator"]').exists()).toBe(true);
+
+    const approvalMessages: UIMessage[] = [
+      {
+        id: "m_apr",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-create_eval_round",
+            toolCallId: "tc_apr_only",
+            state: "approval-requested",
+            input: { name: "Eval" },
+            approval: { id: "apr_only" },
+          },
+        ] as unknown as UIMessage["parts"],
+      },
+    ];
+    const approvalWrapper = mount(AssistantMessageList, {
+      props: { messages: approvalMessages, streaming: false, hasError: false },
+      global: {
+        plugins: [i18n, ElementPlus, createPinia()],
+        mocks: { $router: { push: vi.fn() } },
+        stubs: { RouterLink: true },
+      },
+    });
+    expect(approvalWrapper.find('[data-test="assistant-incomplete-notice"]').exists()).toBe(false);
+  });
 });

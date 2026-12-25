@@ -98,6 +98,11 @@ const errorBannerText = computed(() => {
   const msg = err.message ?? "";
   if (msg.includes("llm_not_configured")) return t("assistant.errors.llmNotConfigured");
   if (msg.includes("ai_capability_disabled")) return t("assistant.errors.aiDisabled");
+  if (msg.includes("upstream_timeout")) return t("assistant.errors.timeout");
+  if (msg.includes("upstream_rate_limited")) return t("assistant.errors.rateLimited");
+  if (msg.includes("upstream_auth_error")) return t("assistant.errors.upstreamAuth");
+  if (msg.includes("upstream_http_5xx")) return t("assistant.errors.upstreamError");
+  if (msg.includes("empty_model_response")) return t("assistant.errors.emptyResponse");
   return t("assistant.errors.streamFailed");
 });
 
@@ -452,8 +457,11 @@ onMounted(() => {
         <AssistantMessageList
           :messages="chat.messages.value"
           :project-name="projectStore.activeProject?.name"
+          :streaming="isStreaming"
+          :has-error="Boolean(errorBannerText)"
           @approve="handleApprove"
           @deny="handleDeny"
+          @regenerate="chat.regenerate()"
         />
         <ElAlert
           v-if="errorBannerText"

@@ -3845,6 +3845,19 @@ export default {
       zeroDesc: "定位高流量零结果词并给出规则建议",
       zeroPrompt: "请查询近 7 天高频零结果查询并分析可能的原因和修复建议。",
     },
+    process: {
+      thinking: "正在思考…",
+      runningTool: "正在执行：{tool}…",
+      toolCount: "已调用 {count} 个工具",
+      withReasoning: "含思考过程",
+      reasoningTitle: "思考过程",
+      failedCount: "{count} 个失败",
+      streamingSynthesizing: "正在汇总分析结果…",
+    },
+    incomplete: {
+      noFinalText: "已完成工具调用，但未收到最终回复，可能发生了超时或连接中断。",
+      retry: "重试生成",
+    },
     toolStep: {
       running: "执行中…",
       failed: "执行失败",
@@ -3888,6 +3901,11 @@ export default {
     errors: {
       aiDisabled: "当前项目已关闭 AI 能力总开关，AI 助手暂不可用。",
       llmNotConfigured: "当前组织尚未配置可用的大模型提供方，请先完成接入。",
+      timeout: "大模型响应超时，请稍后重试。",
+      rateLimited: "大模型请求过于频繁或触发限流，请稍后再试。",
+      upstreamAuth: "大模型凭据校验失败，请检查模型配置中的 API Key。",
+      upstreamError: "大模型服务暂时异常（5xx），请稍后重试。",
+      emptyResponse: "模型未返回有效内容，请重试。",
       streamFailed: "对话生成失败，请稍后重试。",
     },
   },
@@ -4937,17 +4955,6 @@ export default {
       snapshotBadge: "导入快照",
     },
   },
-  ux: {
-    overview: uxOverviewZh,
-    workbench: uxWorkbenchZh,
-    autopilot: uxAutopilotZh,
-    eval: uxEvalZh,
-    cases: uxCasesZh,
-    rules: uxRulesZh,
-    experiments: uxExperimentsZh,
-    inbox: uxInboxZh,
-  },
-} as const;
   rankingModels: {
     subtitle: "开放接入任意深度学习或自研排序服务，同时提供零代码 Auto-LTR 训练与容器化部署。",
     tabs: {
@@ -5164,3 +5171,14 @@ export default {
     confirmDeleteModel: "确认删除排序模型「{name}」及其全部版本？",
     deleted: "已删除",
   },
+  ux: {
+    overview: uxOverviewZh,
+    workbench: uxWorkbenchZh,
+    autopilot: uxAutopilotZh,
+    eval: uxEvalZh,
+    cases: uxCasesZh,
+    rules: uxRulesZh,
+    experiments: uxExperimentsZh,
+    inbox: uxInboxZh,
+  },
+} as const;

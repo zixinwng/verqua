@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { ElButton, ElMessage } from "element-plus";
+import { ElAlert, ElButton, ElMessage } from "element-plus";
 import type { UIMessage } from "ai";
 import { isReportContent, renderSafeMarkdown } from "../../utils/markdown";
+import AssistantProcessGroup, { type ProcessGroupItem } from "./AssistantProcessGroup.vue";
 import AssistantToolStepCard, { type ToolPartLike } from "./AssistantToolStepCard.vue";
 
-defineProps<{
+const props = defineProps<{
   messages: UIMessage[];
   projectName?: string;
+  streaming?: boolean;
+  hasError?: boolean;
 }>();
 
 const emit = defineEmits<{
   approve: [approvalId: string];
   deny: [approvalId: string];
+  regenerate: [];
 }>();
 
 const { t } = useI18n();
@@ -32,6 +36,144 @@ function isTextPart(part: unknown): part is { type: "text"; text: string } {
     (part as { type?: unknown }).type === "text" &&
     typeof (part as { text?: unknown }).text === "string"
   );
+}
+
+function isReasoningPart(part: unknown): part is { type: "reasoning"; text: string; state?: string } {
+  return (
+    Boolean(part) &&
+    typeof part === "object" &&
+    (part as { type?: unknown }).type === "reasoning" &&
+    typeof (part as { text?: unknown }).text === "string"
+  );
+}
+
+function isStepStartPart(part: unknown): boolean {
+  return (
+    Boolean(part) &&
+    typeof part === "object" &&
+    (part as { type?: unknown }).type === "step-start"
+  );
+}
+
+function isApprovalRequestedTool(part: ToolPartLike): boolean {
+  return part.state === "approval-requested" && Boolean(part.approval?.id);
+}
+
+type DisplayBlock =
+  | { kind: "text"; text: string }
+  | { kind: "approval"; part: ToolPartLike }
+  | { kind: "process"; items: ProcessGroupItem[]; streaming: boolean };
+
+function buildAssistantBlocks(message: UIMessage, isLastStreaming: boolean): DisplayBlock[] {
+  const parts = message.parts ?? [];
+  const blocks: DisplayBlock[] = [];
+  let currentProcess: ProcessGroupItem[] = [];
+
+  const flushProcess = () => {
+    if (currentProcess.length > 0) {
+      const hasRunningItem = currentProcess.some(
+        (item) =>
+          (item.kind === "reasoning" && item.streaming) ||
+          (item.kind === "tool" &&
+            (item.part.state === "input-streaming" || item.part.state === "input-available")),
+      );
+      blocks.push({
+        kind: "process",
+        items: currentProcess,
+        streaming: hasRunningItem || isLastStreaming,
+      });
+      currentProcess = [];
+    }
+  };
+
+  for (const part of parts) {
+    if (isStepStartPart(part)) {
+      continue;
+    }
+    if (isReasoningPart(part)) {
+      if (part.text.trim().length > 0) {
+        currentProcess.push({
+          kind: "reasoning",
+          text: part.text,
+          streaming: part.state === "streaming",
+        });
+      }
+      continue;
+    }
+    if (isToolPart(part)) {
+      if (isApprovalRequestedTool(part)) {
+        flushProcess();
+        blocks.push({ kind: "approval", part });
+      } else {
+        currentProcess.push({ kind: "tool", part });
+      }
+      continue;
+    }
+    if (isTextPart(part)) {
+      if (part.text.trim().length === 0) {
+        continue;
+      }
+      flushProcess();
+      blocks.push({ kind: "text", text: part.text });
+    }
+  }
+  flushProcess();
+
+  // Only the trailing process block should inherit the message-level streaming flag.
+  if (isLastStreaming) {
+    for (let i = 0; i < blocks.length - 1; i += 1) {
+      const block = blocks[i];
+      if (block && block.kind === "process") {
+        const hasOwnRunning = block.items.some(
+          (item) =>
+            (item.kind === "reasoning" && item.streaming) ||
+            (item.kind === "tool" &&
+              (item.part.state === "input-streaming" || item.part.state === "input-available")),
+        );
+        if (!hasOwnRunning) block.streaming = false;
+      }
+    }
+  }
+  return blocks;
+}
+
+function isIncompleteReply(message: UIMessage, index: number): boolean {
+  if (message.role !== "assistant") return false;
+  const isLatest = index === props.messages.length - 1;
+  if (isLatest && (props.streaming || props.hasError)) return false;
+
+  const parts = message.parts ?? [];
+  let lastToolIndex = -1;
+  let lastTextIndex = -1;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (isToolPart(part)) {
+      if (isApprovalRequestedTool(part)) return false;
+      lastToolIndex = i;
+    } else if (isTextPart(part) && part.text.trim().length > 0) {
+      lastTextIndex = i;
+    }
+  }
+  return lastToolIndex >= 0 && lastTextIndex < lastToolIndex;
+}
+
+function showWaitingIndicator(): boolean {
+  if (!props.streaming) return false;
+  const last = props.messages[props.messages.length - 1];
+  if (!last || last.role === "user") return true;
+  const parts = last.parts ?? [];
+  const hasVisibleTextAfterTool = (() => {
+    let lastToolIndex = -1;
+    let lastTextIndex = -1;
+    for (let i = 0; i < parts.length; i += 1) {
+      const p = parts[i];
+      if (isToolPart(p)) lastToolIndex = i;
+      else if (isTextPart(p) && p.text.trim().length > 0) lastTextIndex = i;
+    }
+    return lastToolIndex >= 0 && lastTextIndex > lastToolIndex;
+  })();
+  const hasAnyTool = parts.some(isToolPart);
+  return hasAnyTool && !hasVisibleTextAfterTool;
 }
 
 function fullAssistantText(message: UIMessage): string {
@@ -75,7 +217,7 @@ function exportMarkdown(text: string, messageId: string) {
 <template>
   <div class="assistant-messages" data-test="assistant-message-list" @click="handleMarkdownClick">
     <article
-      v-for="message in messages"
+      v-for="(message, msgIndex) in messages"
       :key="message.id"
       class="assistant-message"
       :class="`assistant-message--${message.role}`"
@@ -85,26 +227,64 @@ function exportMarkdown(text: string, messageId: string) {
         {{ message.role === "user" ? t("assistant.roleUser") : t("assistant.roleAssistant") }}
       </div>
       <div class="assistant-message__body">
-        <template v-for="(part, idx) in message.parts" :key="`${message.id}-${idx}`">
-          <div
-            v-if="isTextPart(part) && message.role === 'user'"
-            class="assistant-message__user-text"
+        <template v-if="message.role === 'user'">
+          <template v-for="(part, idx) in message.parts" :key="`${message.id}-${idx}`">
+            <div v-if="isTextPart(part)" class="assistant-message__user-text">
+              {{ part.text }}
+            </div>
+          </template>
+        </template>
+        <template v-else>
+          <template
+            v-for="(block, idx) in buildAssistantBlocks(
+              message,
+              Boolean(streaming && msgIndex === messages.length - 1),
+            )"
+            :key="`${message.id}-blk-${idx}`"
           >
-            {{ part.text }}
-          </div>
-          <!-- eslint-disable-next-line vue/no-v-html -->
-          <div
-            v-else-if="isTextPart(part)"
-            class="assistant-markdown"
-            v-html="renderSafeMarkdown(part.text)"
-          />
-          <AssistantToolStepCard
-            v-else-if="isToolPart(part)"
-            :part="part"
-            :project-name="projectName"
-            @approve="emit('approve', $event)"
-            @deny="emit('deny', $event)"
-          />
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <div
+              v-if="block.kind === 'text'"
+              class="assistant-markdown"
+              v-html="renderSafeMarkdown(block.text)"
+            />
+            <AssistantProcessGroup
+              v-else-if="block.kind === 'process'"
+              :items="block.items"
+              :project-name="projectName"
+              :streaming="block.streaming"
+              @approve="emit('approve', $event)"
+              @deny="emit('deny', $event)"
+            />
+            <AssistantToolStepCard
+              v-else-if="block.kind === 'approval'"
+              :part="block.part"
+              :project-name="projectName"
+              @approve="emit('approve', $event)"
+              @deny="emit('deny', $event)"
+            />
+          </template>
+          <ElAlert
+            v-if="isIncompleteReply(message, msgIndex)"
+            type="warning"
+            :closable="false"
+            show-icon
+            class="assistant-incomplete-alert"
+            data-test="assistant-incomplete-notice"
+          >
+            <template #title>
+              <span>{{ t("assistant.incomplete.noFinalText") }}</span>
+              <ElButton
+                size="small"
+                link
+                type="primary"
+                data-test="assistant-incomplete-regenerate"
+                @click="emit('regenerate')"
+              >
+                {{ t("assistant.incomplete.retry") }}
+              </ElButton>
+            </template>
+          </ElAlert>
         </template>
       </div>
       <div
@@ -129,6 +309,14 @@ function exportMarkdown(text: string, messageId: string) {
         </ElButton>
       </div>
     </article>
+    <div
+      v-if="showWaitingIndicator()"
+      class="assistant-streaming-indicator"
+      data-test="assistant-streaming-indicator"
+    >
+      <span class="assistant-streaming-indicator__dot" aria-hidden="true" />
+      <span>{{ t("assistant.process.streamingSynthesizing") }}</span>
+    </div>
   </div>
 </template>
 
@@ -233,5 +421,38 @@ function exportMarkdown(text: string, messageId: string) {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.assistant-incomplete-alert {
+  margin-top: 2px;
+}
+
+.assistant-streaming-indicator {
+  max-width: 820px;
+  width: 100%;
+  margin-inline: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.assistant-streaming-indicator__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: assistant-wait-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes assistant-wait-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 </style>

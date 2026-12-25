@@ -6,6 +6,7 @@ import {
   type McpToolDefinition,
 } from "@verqua/mcp";
 import type { PlatformEnv } from "@verqua/platform";
+import { compactToolOutput, normalizeToolInput } from "./tool-output.js";
 
 export interface VerquaAgentToolsOptions {
   app: Hono<PlatformEnv>;
@@ -57,7 +58,9 @@ export function createVerquaAgentTools(
         args.project_id = options.projectId;
       }
       try {
-        return await server.callTool(def.name, args);
+        const normalizedArgs = normalizeToolInput(def.name, args);
+        const result = await server.callTool(def.name, normalizedArgs);
+        return compactToolOutput(def.name, result);
       } catch (error) {
         const record = error as {
           code?: unknown;
@@ -65,14 +68,14 @@ export function createVerquaAgentTools(
           message?: unknown;
           details?: unknown;
         };
-        return {
+        return compactToolOutput(def.name, {
           ok: false,
           error: typeof record?.code === "string" ? record.code : "tool_call_failed",
           ...(typeof record?.status === "number" ? { status: record.status } : {}),
           message:
             error instanceof Error ? error.message : "Tool execution failed",
           ...(record?.details !== undefined ? { details: record.details } : {}),
-        };
+        });
       }
     };
 

@@ -1,7 +1,10 @@
 import type { Context, Hono } from "hono";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import {
+  APICallError,
+  NoOutputGeneratedError,
   convertToModelMessages,
+  pruneMessages,
   stepCountIs,
   streamText,
   type LanguageModel,
@@ -69,6 +72,78 @@ function deriveTitle(messages: UIMessage[]): string {
   return "New conversation";
 }
 
+const MAX_ASSISTANT_STEPS = 8;
+const MAX_TOOL_CALLS_BEFORE_SYNTHESIS = 8;
+
+const ASSISTANT_ERROR_CODES = new Set([
+  "upstream_timeout",
+  "upstream_rate_limited",
+  "upstream_auth_error",
+  "upstream_http_5xx",
+  "empty_model_response",
+  "stream_error",
+]);
+
+function formatAssistantStreamError(error: unknown): string {
+  const errObj = error && typeof error === "object" ? (error as Record<string, unknown>) : null;
+  const name = typeof errObj?.name === "string" ? errObj.name : "";
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof errObj?.message === "string"
+        ? errObj.message
+        : "";
+  const lower = message.toLowerCase();
+
+  if (
+    name === "AbortError" ||
+    name === "TimeoutError" ||
+    lower.includes("timeout") ||
+    lower.includes("timed out")
+  ) {
+    return "upstream_timeout";
+  }
+
+  const statusCode =
+    error instanceof APICallError
+      ? error.statusCode
+      : typeof errObj?.statusCode === "number"
+        ? errObj.statusCode
+        : typeof errObj?.status === "number"
+          ? errObj.status
+          : undefined;
+
+  if (statusCode === 429) return "upstream_rate_limited";
+  if (statusCode === 401 || statusCode === 403) return "upstream_auth_error";
+  if (statusCode !== undefined && statusCode >= 500) return "upstream_http_5xx";
+
+  if (error instanceof NoOutputGeneratedError || name === "AI_NoOutputGeneratedError") {
+    return "empty_model_response";
+  }
+  return "stream_error";
+}
+
+function hasToolWithoutTrailingText(parts: unknown): boolean {
+  if (!Array.isArray(parts)) return false;
+  let lastToolIndex = -1;
+  let lastTextIndex = -1;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (!part || typeof part !== "object") continue;
+    const type = (part as { type?: unknown }).type;
+    if (typeof type !== "string") continue;
+    if (type.startsWith("tool-") || type === "dynamic-tool") {
+      lastToolIndex = i;
+    } else if (type === "text") {
+      const text = (part as { text?: unknown }).text;
+      if (typeof text === "string" && text.trim().length > 0) {
+        lastTextIndex = i;
+      }
+    }
+  }
+  return lastToolIndex >= 0 && lastTextIndex < lastToolIndex;
+}
+
 function buildSystemPrompt(input: {
   tenantName: string;
   projectName: string | null;
@@ -89,6 +164,8 @@ function buildSystemPrompt(input: {
     "",
     "Guidelines:",
     "- Answer concisely and accurately using real data fetched from your tools. Never fabricate metrics, counts, or IDs.",
+    "- Fetch needed data in 1–2 parallel read-tool rounds; avoid repeating overlapping queries for the same tool (e.g. calling list_clusters twice).",
+    "- After tool calls finish, ALWAYS write a clear final Markdown answer summarizing findings and next steps. Never stop immediately after a tool call.",
     "- Respond in the same language as the user (Chinese or English).",
     "- When generating data reports, output clean Markdown with structured comparison tables, key anomalies ranked P0/P1/P2, and actionable recommendations.",
     "- Include clickable in-app relative Markdown links where relevant: e.g. [Search Overview](/overview), [Badcase Clusters](/cases/clusters), [Evaluation Rounds](/eval/rounds), [Rulesets](/rules/rulesets), [Ranking Models](/rules/models), [Releases](/rules/releases), [Experiments](/experiments/list), [Approvals & Notifications](/inbox).",
@@ -325,21 +402,69 @@ export function registerAssistantRoutes(
       nowIso: at,
     });
 
-    const modelMessages = await convertToModelMessages(rawMessages, { tools });
+    const rawModelMessages = await convertToModelMessages(rawMessages, { tools });
+    const modelMessages = pruneMessages({
+      messages: rawModelMessages,
+      reasoning: "before-last-message",
+      toolCalls: "before-last-2-messages",
+    });
     const result = streamText({
       model,
       system,
       messages: modelMessages,
       tools,
-      stopWhen: stepCountIs(10),
+      stopWhen: stepCountIs(MAX_ASSISTANT_STEPS),
+      maxRetries: 2,
+      timeout: { stepMs: 90_000, totalMs: 240_000 },
+      prepareStep: ({ stepNumber, steps }) => {
+        const totalToolCalls = steps.reduce(
+          (sum, step) => sum + (step.toolCalls?.length ?? 0),
+          0,
+        );
+        if (
+          stepNumber >= MAX_ASSISTANT_STEPS - 1 ||
+          totalToolCalls >= MAX_TOOL_CALLS_BEFORE_SYNTHESIS
+        ) {
+          return { toolChoice: "none" as const };
+        }
+        return undefined;
+      },
+      onError: ({ error }) => {
+        console.error("[assistant] streamText error", {
+          conversationId,
+          tenantId: tenant.id,
+          error,
+        });
+      },
     });
 
     return result.toUIMessageStreamResponse({
       originalMessages: rawMessages,
+      sendReasoning: true,
       headers: {
         "x-verqua-conversation-id": conversationId,
       },
-      onFinish: async ({ responseMessage }) => {
+      onError: (error) => {
+        if (error instanceof Error && ASSISTANT_ERROR_CODES.has(error.message)) {
+          return error.message;
+        }
+        console.error("[assistant] UI stream error", {
+          conversationId,
+          tenantId: tenant.id,
+          error,
+        });
+        return formatAssistantStreamError(error);
+      },
+      onFinish: async ({ responseMessage, isAborted, finishReason }) => {
+        const parts = responseMessage.parts ?? [];
+        if (isAborted || hasToolWithoutTrailingText(parts)) {
+          console.warn("[assistant] stream finished without final text", {
+            conversationId,
+            isAborted,
+            finishReason,
+            partsCount: parts.length,
+          });
+        }
         const finishedAt = now().toISOString();
         try {
           const msgId =
@@ -353,7 +478,7 @@ export function registerAssistantRoutes(
           if (exists) {
             await deps.db.run(
               `UPDATE agent_messages SET parts_json = ? WHERE id = ? AND conversation_id = ?`,
-              [JSON.stringify(responseMessage.parts ?? []), msgId, conversationId],
+              [JSON.stringify(parts), msgId, conversationId],
             );
           } else {
             await deps.db.run(
@@ -365,7 +490,7 @@ export function registerAssistantRoutes(
                 tenant.id,
                 conversationId,
                 responseMessage.role,
-                JSON.stringify(responseMessage.parts ?? []),
+                JSON.stringify(parts),
                 null,
                 finishedAt,
               ],
