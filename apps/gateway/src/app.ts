@@ -9,6 +9,7 @@ import {
   type SearchLabRuntime,
   type SearchMeta,
   type SearchResponse,
+  type SuggestRequest,
   type TelemetryEvent,
 } from "@verqua/runtime";
 import type { GatewayConfig } from "./config.js";
@@ -165,6 +166,37 @@ function parseSearchBody(body: unknown, allowOverride: boolean): ParsedSearch | 
       : undefined;
   if (override) request.override_ruleset_version = override;
   return { request, ...(override ? { override } : {}) };
+}
+
+function parseSuggestBody(body: unknown): SuggestRequest | string {
+  if (!isRecord(body)) return "request body must be a JSON object";
+  if (typeof body.prefix !== "string") {
+    return "prefix must be a string";
+  }
+  if (body.limit !== undefined) {
+    if (
+      typeof body.limit !== "number" ||
+      !Number.isInteger(body.limit) ||
+      body.limit < 1 ||
+      body.limit > 20
+    ) {
+      return "limit must be an integer between 1 and 20";
+    }
+  }
+  if (body.locale !== undefined && typeof body.locale !== "string") {
+    return "locale must be a string";
+  }
+  if (body.user_context !== undefined && !isRecord(body.user_context)) {
+    return "user_context must be an object";
+  }
+  return {
+    prefix: body.prefix,
+    ...(body.limit !== undefined ? { limit: body.limit as number } : {}),
+    ...(body.locale !== undefined ? { locale: body.locale as string } : {}),
+    ...(body.user_context !== undefined
+      ? { user_context: body.user_context as SuggestRequest["user_context"] }
+      : {}),
+  };
 }
 
 function validateUserEvent(body: unknown): TelemetryEvent | string {
@@ -332,6 +364,30 @@ export function createApp(deps: GatewayAppDependencies): Hono {
   app.post("/v1/search", (context) => handleSearch(context));
   app.post("/v1/projects/:projectSlug/search", (context) =>
     handleSearch(context, context.req.param("projectSlug")),
+  );
+
+  async function handleSuggest(context: Context, projectSlug?: string) {
+    const target = resolveProjectTarget(projectSlug);
+    if (!target) {
+      return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
+    }
+    let body: unknown;
+    try {
+      body = await context.req.json();
+    } catch {
+      return context.json(errorBody("INVALID_REQUEST", "request body must be valid JSON"), 400);
+    }
+    const parsed = parseSuggestBody(body);
+    if (typeof parsed === "string") {
+      return context.json(errorBody("INVALID_REQUEST", parsed), 400);
+    }
+    const response = await target.runtime.suggest(parsed);
+    return context.json(response, 200);
+  }
+
+  app.post("/v1/suggest", (context) => handleSuggest(context));
+  app.post("/v1/projects/:projectSlug/suggest", (context) =>
+    handleSuggest(context, context.req.param("projectSlug")),
   );
 
   async function userEvent(

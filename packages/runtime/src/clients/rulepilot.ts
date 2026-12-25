@@ -1,6 +1,7 @@
 import { SearchError } from "../errors.js";
 import { validatePipelineDefinition } from "../pipeline/definition.js";
 import type { DeliveredRankingEndpoint, PipelineDefinition } from "../pipeline/types.js";
+import type { DeliveredSuggestConfig } from "../suggest/types.js";
 import { fetchWithTimeout, joinUrl, readJson, unrefTimer } from "../http.js";
 import {
   isValidBlocklistVersion,
@@ -51,6 +52,8 @@ export interface RulePilotClient {
   getExperimentPipelines(forceRefresh?: boolean): Promise<Record<string, PipelineDefinition> | null>;
   getActiveRankingEndpoints(forceRefresh?: boolean): Promise<DeliveredRankingEndpoint[] | null>;
   getCachedRankingEndpoints(): DeliveredRankingEndpoint[] | null;
+  getActiveSuggestConfig(forceRefresh?: boolean): Promise<DeliveredSuggestConfig | null>;
+  getCachedSuggestConfig(): DeliveredSuggestConfig | null;
   getCachedPipelines(): Record<string, PipelineDefinition> | null;
   getCachedExperimentPipelines(): Record<string, PipelineDefinition> | null;
   getCachedActiveRulesetVersion(): string | null;
@@ -77,6 +80,11 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   let rankingEndpointsEtag: string | null = null;
   let rankingEndpointsExpiresAt = 0;
   let rankingEndpointsInFlight: Promise<DeliveredRankingEndpoint[] | null> | null = null;
+  let suggestConfig: DeliveredSuggestConfig | null = null;
+  let suggestConfigLoaded = false;
+  let suggestConfigEtag: string | null = null;
+  let suggestConfigExpiresAt = 0;
+  let suggestConfigInFlight: Promise<DeliveredSuggestConfig | null> | null = null;
   const activePointerBySelector = new Map<
     string,
     { version: string; etag: string | null; expiresAt: number }
@@ -524,6 +532,64 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     return rankingEndpointsInFlight;
   }
 
+  async function fetchActiveSuggestConfig(): Promise<DeliveredSuggestConfig | null> {
+    try {
+      const headers: Record<string, string> = {
+        authorization: `Bearer ${deliveryToken}`,
+        accept: "application/json",
+      };
+      if (suggestConfigEtag) headers["if-none-match"] = suggestConfigEtag;
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        joinUrl(baseUrl, `${apiBasePath}/suggest/active`) + query,
+        { method: "GET", headers },
+        requestTimeoutMs,
+      );
+      if (response.status === 304 && suggestConfigLoaded) {
+        suggestConfigExpiresAt = now() + activeTtlMs;
+        return suggestConfig;
+      }
+      if (!response.ok) {
+        if (response.status === 404) {
+          suggestConfigLoaded = true;
+          suggestConfigExpiresAt = now() + activeTtlMs;
+          return suggestConfig;
+        }
+        throw new SearchError(
+          "SUGGEST_CONFIG_UNAVAILABLE",
+          `suggest config ${response.status}`,
+        );
+      }
+      const payload = (await readJson(response, "SUGGEST_CONFIG_INVALID")) as {
+        config?: DeliveredSuggestConfig | null;
+      };
+      suggestConfig = payload.config ?? null;
+      suggestConfigLoaded = true;
+      suggestConfigEtag = response.headers.get("etag");
+      suggestConfigExpiresAt = now() + activeTtlMs;
+      return suggestConfig;
+    } catch (error) {
+      logger?.warn?.("rulepilot.suggest_config_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return suggestConfig;
+    }
+  }
+
+  function getActiveSuggestConfig(
+    forceRefresh = false,
+  ): Promise<DeliveredSuggestConfig | null> {
+    if (!forceRefresh && suggestConfigLoaded && now() < suggestConfigExpiresAt) {
+      return Promise.resolve(suggestConfig);
+    }
+    if (suggestConfigInFlight) return suggestConfigInFlight;
+    suggestConfigInFlight = fetchActiveSuggestConfig().finally(() => {
+      suggestConfigInFlight = null;
+    });
+    return suggestConfigInFlight;
+  }
+
   function start(): void {
     if (stopped || blocklistPollMs <= 0) return;
     void getBlocklist();
@@ -553,6 +619,8 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     getExperimentPipelines,
     getActiveRankingEndpoints,
     getCachedRankingEndpoints: () => rankingEndpoints,
+    getActiveSuggestConfig,
+    getCachedSuggestConfig: () => suggestConfig,
     getCachedPipelines: () => pipelineProfiles,
     getCachedExperimentPipelines: () => pipelineExperimentVersions,
     getCachedActiveRulesetVersion: () => activePointer?.version ?? null,

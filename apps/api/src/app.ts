@@ -38,6 +38,12 @@ import {
   computeRankingEndpointsEtag,
   listDeliveredRankingEndpoints,
 } from "./ranking/service.js";
+import { registerSuggestRoutes } from "./suggest/routes.js";
+import {
+  computeSuggestDeliveryEtag,
+  getSuggestConfigRow,
+  toDeliveredSuggestConfig,
+} from "./suggest/service.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -503,6 +509,24 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       const etag = await computeRankingEndpointsEtag(endpoints);
       return { endpoints, etag };
     },
+    deliverySuggestConfig: async (tenantId, projectId) => {
+      let targetProjectId = projectId;
+      if (!targetProjectId) {
+        const defaultProj = await deps.db.get<{ id: string }>(
+          `SELECT id FROM projects WHERE tenant_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1`,
+          [tenantId],
+        );
+        targetProjectId = defaultProj?.id;
+      }
+      if (!targetProjectId) {
+        const etag = await computeSuggestDeliveryEtag(null);
+        return { config: null, etag };
+      }
+      const row = await getSuggestConfigRow(deps.db, tenantId, targetProjectId);
+      const config = await toDeliveredSuggestConfig(row, targetProjectId, deps.encryptionKey);
+      const etag = await computeSuggestDeliveryEtag(config);
+      return { config, etag };
+    },
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });
@@ -780,6 +804,28 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.trainerUrl ? { trainerUrl: deps.trainerUrl } : {}),
+  });
+
+  registerSuggestRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    encryptionKey: deps.encryptionKey,
+    resolveBlocklist: async (tenantId, projectId) => {
+      const envelope = await rulesService.getActiveBlocklist(tenantId, projectId);
+      return envelope
+        ? {
+            schema_version: "2.0",
+            blocklist_version: envelope.blocklist_version,
+            compiled_at: envelope.compiled_at,
+            blocked_queries: envelope.blocked_queries,
+            blocked_items: envelope.blocked_items,
+            blocked_categories: envelope.blocked_categories,
+            blocked_shops: envelope.blocked_shops,
+          }
+        : null;
+    },
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
   });
 
   for (const prefix of ["/v1", "/api"] as const) {

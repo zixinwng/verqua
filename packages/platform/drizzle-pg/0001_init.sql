@@ -354,3 +354,51 @@ CREATE TABLE IF NOT EXISTS "ranking_training_jobs" (
 CREATE INDEX IF NOT EXISTS "ranking_training_jobs_tenant_project_idx" ON "ranking_training_jobs" ("tenant_id", "project_id", "created_at");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "ranking_training_jobs_model_idx" ON "ranking_training_jobs" ("model_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "suggest_configs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "enabled" boolean NOT NULL DEFAULT false,
+  "mode" text NOT NULL DEFAULT 'builtin',
+  "external_endpoint_url" text,
+  "provider_preset" text NOT NULL DEFAULT 'verqua_v1',
+  "encrypted_auth_header" text,
+  "transform_config_json" text NOT NULL DEFAULT '{}',
+  "timeout_ms" integer NOT NULL DEFAULT 40,
+  "failure_policy" text NOT NULL DEFAULT 'fail_open',
+  "weights_json" text NOT NULL DEFAULT '{"pv":0.55,"ctr":0.25,"manual":0.2}',
+  "zero_result_guard_threshold" real NOT NULL DEFAULT 0.5,
+  "lookback_days" integer NOT NULL DEFAULT 30,
+  "snapshot_json" text NOT NULL DEFAULT '[]',
+  "snapshot_version" text,
+  "snapshot_updated_at" text,
+  "last_health_status" text,
+  "last_latency_ms" real,
+  "last_checked_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "suggest_configs_project_unique" ON "suggest_configs" ("project_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "suggest_configs_tenant_project_idx" ON "suggest_configs" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "suggest_dictionary_entries" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "term" text NOT NULL,
+  "pinyin_override" text,
+  "manual_boost" real NOT NULL DEFAULT 1,
+  "category" text,
+  "enabled" boolean NOT NULL DEFAULT true,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "suggest_dictionary_entries_project_term_unique" ON "suggest_dictionary_entries" ("project_id", "term");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "suggest_dictionary_entries_tenant_project_idx" ON "suggest_dictionary_entries" ("tenant_id", "project_id");

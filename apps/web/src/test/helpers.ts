@@ -119,6 +119,38 @@ export const defaultMockHandler = (url: string): MockRoute => {
   ) {
     return { body: { items: [] } };
   }
+  if (url.includes("/suggest/projects/") && url.endsWith("/config")) {
+    return {
+      body: {
+        item: {
+          id: null,
+          tenant_id: "tenant-1",
+          project_id: "proj_demo_main",
+          enabled: false,
+          mode: "builtin",
+          external_endpoint_url: null,
+          provider_preset: "verqua_v1",
+          has_auth_secret: false,
+          transform_config: {},
+          timeout_ms: 40,
+          failure_policy: "fail_open",
+          weights: { pv: 0.55, ctr: 0.25, manual: 0.2 },
+          zero_result_guard_threshold: 0.5,
+          lookback_days: 30,
+          snapshot_count: 0,
+          snapshot_version: null,
+          snapshot_updated_at: null,
+          last_health_status: null,
+          last_latency_ms: null,
+          last_checked_at: null,
+          updated_at: null,
+        },
+      },
+    };
+  }
+  if (url.includes("/suggest/projects/") && url.includes("/dictionary")) {
+    return { body: { items: [], total: 0 } };
+  }
   if (url.includes("/api/platform/projects")) {
     return {
       body: {

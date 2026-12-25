@@ -511,3 +511,71 @@ export const rankingTrainingJobs = pgTable(
     index("ranking_training_jobs_model_idx").on(t.modelId),
   ],
 );
+
+export const suggestConfigs = pgTable(
+  "suggest_configs",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    enabled: boolean("enabled").notNull().default(false),
+    mode: text("mode").notNull().default("builtin"),
+    externalEndpointUrl: text("external_endpoint_url"),
+    providerPreset: text("provider_preset").notNull().default("verqua_v1"),
+    encryptedAuthHeader: text("encrypted_auth_header"),
+    transformConfigJson: text("transform_config_json").notNull().default("{}"),
+    timeoutMs: integer("timeout_ms").notNull().default(40),
+    failurePolicy: text("failure_policy").notNull().default("fail_open"),
+    weightsJson: text("weights_json")
+      .notNull()
+      .default('{"pv":0.55,"ctr":0.25,"manual":0.2}'),
+    zeroResultGuardThreshold: real("zero_result_guard_threshold")
+      .notNull()
+      .default(0.5),
+    lookbackDays: integer("lookback_days").notNull().default(30),
+    snapshotJson: text("snapshot_json").notNull().default("[]"),
+    snapshotVersion: text("snapshot_version"),
+    snapshotUpdatedAt: text("snapshot_updated_at"),
+    lastHealthStatus: text("last_health_status"),
+    lastLatencyMs: real("last_latency_ms"),
+    lastCheckedAt: text("last_checked_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("suggest_configs_project_unique").on(t.projectId),
+    index("suggest_configs_tenant_project_idx").on(t.tenantId, t.projectId),
+  ],
+);
+
+export const suggestDictionaryEntries = pgTable(
+  "suggest_dictionary_entries",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    term: text("term").notNull(),
+    pinyinOverride: text("pinyin_override"),
+    manualBoost: real("manual_boost").notNull().default(1),
+    category: text("category"),
+    enabled: boolean("enabled").notNull().default(true),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("suggest_dictionary_entries_project_term_unique").on(
+      t.projectId,
+      t.term,
+    ),
+    index("suggest_dictionary_entries_tenant_project_idx").on(
+      t.tenantId,
+      t.projectId,
+    ),
+  ],
+);

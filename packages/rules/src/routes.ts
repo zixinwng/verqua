@@ -8,7 +8,11 @@ import {
   resolveTenantProject,
   type PlatformEnv,
 } from "@verqua/platform";
-import type { DeliveredRankingEndpoint, ProviderRegistry } from "@verqua/runtime";
+import type {
+  DeliveredRankingEndpoint,
+  DeliveredSuggestConfig,
+  ProviderRegistry,
+} from "@verqua/runtime";
 import { RulesError, isRulesError } from "./errors.js";
 import { type RulesRouteDeps, RulesService } from "./service.js";
 import { isRecord } from "./model.js";
@@ -70,6 +74,11 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
     tenantId: string,
     projectId?: string,
   ) => Promise<{ endpoints: DeliveredRankingEndpoint[]; etag: string }>;
+  /** Optional active autocomplete config delivery payload for gateway hot-sync. */
+  deliverySuggestConfig?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<{ config: DeliveredSuggestConfig | null; etag: string }>;
 }
 
 async function readJson(c: Context<PlatformEnv>): Promise<Record<string, unknown>> {
@@ -1322,6 +1331,23 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       return c.body(null, 304);
     }
     return c.json({ endpoints: response.endpoints });
+  });
+
+  app.get("/delivery/suggest/active", async (c) => {
+    if (!deps.deliverySuggestConfig) {
+      return c.json({ config: null });
+    }
+    const response = await deps.deliverySuggestConfig(
+      tenantIdOf(c),
+      c.req.query("project_id"),
+    );
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=30");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json({ config: response.config });
   });
 
   return app;

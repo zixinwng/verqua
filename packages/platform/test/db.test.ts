@@ -44,6 +44,8 @@ describe("dual-dialect migrations", () => {
       "ranking_models",
       "ranking_model_versions",
       "ranking_training_jobs",
+      "suggest_configs",
+      "suggest_dictionary_entries",
     ];
     for (const sql of [SQLITE_BASELINE_SQL, PG_BASELINE_SQL]) {
       for (const table of expected) {
@@ -79,6 +81,8 @@ describe("dual-dialect migrations", () => {
         "ranking_models",
         "ranking_model_versions",
         "ranking_training_jobs",
+        "suggest_configs",
+        "suggest_dictionary_entries",
       ]),
     );
 

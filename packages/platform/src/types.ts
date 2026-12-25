@@ -373,6 +373,46 @@ export interface RankingTrainingJobRow {
   finished_at: string | null;
 }
 
+export interface SuggestConfigRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  enabled: number | boolean;
+  mode: string;
+  external_endpoint_url: string | null;
+  provider_preset: string;
+  encrypted_auth_header: string | null;
+  transform_config_json: string;
+  timeout_ms: number;
+  failure_policy: string;
+  weights_json: string;
+  zero_result_guard_threshold: number;
+  lookback_days: number;
+  snapshot_json: string;
+  snapshot_version: string | null;
+  snapshot_updated_at: string | null;
+  last_health_status: string | null;
+  last_latency_ms: number | null;
+  last_checked_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SuggestDictionaryEntryRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  term: string;
+  pinyin_override: string | null;
+  manual_boost: number;
+  category: string | null;
+  enabled: number | boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AgentMessageRow {
   id: string;
   tenant_id: string;

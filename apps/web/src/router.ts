@@ -38,6 +38,7 @@ import RulesRulesetsPage from "./pages/rules/RulesRulesetsPage.vue";
 import RulesRulesetDetailPage from "./pages/rules/RulesRulesetDetailPage.vue";
 import RulesRankingModelsPage from "./pages/rules/RulesRankingModelsPage.vue";
 import RulesRankingModelDetailPage from "./pages/rules/RulesRankingModelDetailPage.vue";
+import RulesSuggestPage from "./pages/rules/RulesSuggestPage.vue";
 import RulesStrategyOverviewPage from "./pages/rules/RulesStrategyOverviewPage.vue";
 import RulesPipelinesPage from "./pages/rules/RulesPipelinesPage.vue";
 import RulesPipelineDetailPage from "./pages/rules/RulesPipelineDetailPage.vue";
@@ -226,6 +227,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "rules/models/:id",
           name: "rules-model-detail",
           component: RulesRankingModelDetailPage,
+          meta: { module: "rules" },
+        },
+        {
+          path: "rules/suggest",
+          name: "rules-suggest",
+          component: RulesSuggestPage,
           meta: { module: "rules" },
         },
         {

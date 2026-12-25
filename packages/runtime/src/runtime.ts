@@ -52,6 +52,8 @@ import type {
   RuntimePipelineConfig,
   StageTrace,
 } from "./pipeline/types.js";
+import { executeSuggest } from "./suggest/index.js";
+import type { SuggestRequest, SuggestResponse } from "./suggest/types.js";
 
 export interface RuntimeOptions {
   adapter: SearchAdapter;
@@ -70,6 +72,7 @@ export interface RuntimeOptions {
 
 export interface SearchLabRuntime {
   search(request: RuntimeSearchRequest): Promise<SearchResponse>;
+  suggest(request: SuggestRequest): Promise<SuggestResponse>;
   close(): void;
   readonly trafficlab: TrafficLabClient | null;
   readonly rulepilot: RulePilotClient | null;
@@ -544,13 +547,24 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     };
   }
 
+  async function suggest(request: SuggestRequest): Promise<SuggestResponse> {
+    const config = rulepilot ? await rulepilot.getActiveSuggestConfig() : null;
+    const blocklist = rulepilot
+      ? rulepilot.getCachedBlocklist() ?? (await rulepilot.getBlocklist())
+      : null;
+    return executeSuggest(config, request, blocklist, {
+      ...(options.rulepilot?.fetch ? { fetch: options.rulepilot.fetch } : {}),
+      ...(options.now ? { now: options.now } : {}),
+    });
+  }
+
   function close(): void {
     trafficlab?.stop();
     rulepilot?.stop();
     caseloop?.stop();
   }
 
-  return { search, close, trafficlab, rulepilot, caseloop };
+  return { search, suggest, close, trafficlab, rulepilot, caseloop };
 }
 
 export type { UserContext };

@@ -289,6 +289,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
             icon: "Cpu",
           },
           {
+            id: "rules-suggest",
+            to: "/rules/suggest",
+            labelKey: "nav.sidebar.rules.suggest",
+            icon: "Search",
+          },
+          {
             id: "rules-sandbox",
             to: "/rules/sandbox",
             labelKey: "nav.sidebar.rules.sandbox",
