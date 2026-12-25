@@ -1805,13 +1805,7 @@ onMounted(async () => {
                           :data-test="`experiment-variant-override-pipeline-${index}`"
                           @change="variant.reuseOnlinePipeline = !($event.target as HTMLInputElement).checked"
                         />
-                        <span>
-                          {{
-                            variant.reuseOnlinePipeline
-                              ? t("ux.rules.experiments.reuseOnlinePipeline")
-                              : t("ux.rules.experiments.overridePipeline")
-                          }}
-                        </span>
+                        <span>{{ t("ux.rules.experiments.overridePipeline") }}</span>
                       </label>
                       <select
                         v-if="!variant.reuseOnlinePipeline"
@@ -1828,7 +1822,15 @@ onMounted(async () => {
                           {{ opt.label }}
                         </option>
                       </select>
-                      <span class="sl-field__hint">{{ t("rules.ia.expEligibleHint") }}</span>
+                      <span
+                        v-if="!variant.reuseOnlinePipeline"
+                        class="sl-field__hint"
+                      >
+                        {{ t("rules.ia.expEligibleHint") }}
+                      </span>
+                      <span v-else class="sl-field__hint">
+                        {{ t("ux.rules.experiments.reuseOnlinePipelineHint") }}
+                      </span>
                     </div>
                     <label class="sl-inline sl-form-field--full experiment-control-toggle">
                       <input

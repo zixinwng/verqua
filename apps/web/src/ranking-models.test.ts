@@ -255,6 +255,15 @@ describe("ranking models console & closed-loop UI", () => {
         : pipelineRoot.find("select").element
     ) as HTMLSelectElement;
     expect(pipelineSelect.value).toBe("ltr-gmv-rank::pl-ltr-gmv-rank-v1");
+    const controlPipelineField = wrapper.find('[data-test="experiment-variant-pipeline-0"]');
+    expect(controlPipelineField.text()).toContain("更换实验管线");
+    expect(controlPipelineField.text()).toContain("当前复用线上管线");
+    expect(
+      wrapper.find('[data-test="experiment-variant-pipeline-profile-0"]').exists(),
+    ).toBe(false);
+    expect(wrapper.find('[data-test="experiment-variant-pipeline-1"]').text()).not.toContain(
+      "复用线上管线",
+    );
   });
 
   it("shows bind/deploy endpoint CTA when a model has no bound endpoint", async () => {

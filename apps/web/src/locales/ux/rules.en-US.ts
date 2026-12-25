@@ -244,6 +244,7 @@ export default {
   experiments: {
     reuseOnlinePipeline: "Reuses live pipeline",
     overridePipeline: "Override pipeline",
+    reuseOnlinePipelineHint: "Currently reusing the live pipeline; check \"Override pipeline\" above to compare another pipeline version.",
     strategyModeLabel: "Rule Strategy",
     strategyMain: "Main version",
     strategyMainOverlay: "Main + Overlay",

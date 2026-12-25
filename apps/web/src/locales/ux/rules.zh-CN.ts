@@ -244,6 +244,7 @@ export default {
   experiments: {
     reuseOnlinePipeline: "复用线上管线",
     overridePipeline: "更换实验管线",
+    reuseOnlinePipelineHint: "当前复用线上管线；需要对比其他管线版本时勾选上方「更换实验管线」。",
     strategyModeLabel: "规则策略",
     strategyMain: "Main 版本",
     strategyMainOverlay: "Main + Overlay 叠加",
