@@ -643,6 +643,19 @@ const resolvedAfterLabel = computed(
                 />
               </span>
               <span
+                v-if="item.sub_scores && Object.keys(item.sub_scores).length > 0"
+                class="serp-diff-row__rules"
+                data-test="serp-item-sub-scores"
+              >
+                <StatusBadge
+                  v-for="(val, key) in item.sub_scores"
+                  :key="`${item.item_id}-sub-${key}`"
+                  :label="`${String(key)}: ${Number(val).toFixed(3)}`"
+                  :title="t('rankingModels.sandbox.subScoresLabel')"
+                  tone="neutral"
+                />
+              </span>
+              <span
                 v-if="props.blocklistBlocked && item.movement === 'blocked'"
                 class="serp-diff-row__rules"
               >

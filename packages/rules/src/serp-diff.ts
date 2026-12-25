@@ -39,6 +39,7 @@ export interface SerpItemDiff {
   before_score: number | null;
   after_score: number | null;
   score_delta: number | null;
+  sub_scores?: Record<string, number>;
   matched_rules: SerpRuleHit[];
 }
 
@@ -272,6 +273,7 @@ export function buildSerpDiff(input: BuildSerpDiffInput): SerpQueryDiff {
         beforeScore !== null && afterScore !== null
           ? round6(afterScore - beforeScore)
           : null,
+      ...(after.sub_scores ? { sub_scores: { ...after.sub_scores } } : {}),
       matched_rules: hitsFor(after),
     });
   }

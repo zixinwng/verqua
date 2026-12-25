@@ -298,6 +298,81 @@ export interface AgentConversationRow {
   updated_at: string;
 }
 
+export interface RankingEndpointRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  slug: string;
+  stage_kind: string;
+  provider_mode: string;
+  endpoint_url: string;
+  encrypted_auth_header: string | null;
+  timeout_ms: number;
+  failure_policy: string;
+  feature_fields_json: string;
+  transform_config_json: string;
+  bound_model_id: string | null;
+  bound_version_id: string | null;
+  status: string;
+  last_health_status: string | null;
+  last_latency_ms: number | null;
+  last_checked_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RankingModelRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  source_type: string;
+  framework: string;
+  objective_preset: string;
+  active_version_id: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RankingModelVersionRow {
+  id: string;
+  tenant_id: string;
+  model_id: string;
+  version: string;
+  artifact_format: string;
+  artifact_uri: string | null;
+  artifact_sha256: string | null;
+  artifact_blob_base64: string | null;
+  feature_schema_json: string;
+  metrics_json: string;
+  training_job_id: string | null;
+  status: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface RankingTrainingJobRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  model_id: string;
+  config_json: string;
+  dataset_stats_json: string;
+  status: string;
+  progress_pct: number;
+  logs_tail: string | null;
+  result_version_id: string | null;
+  error_message: string | null;
+  created_by: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
 export interface AgentMessageRow {
   id: string;
   tenant_id: string;

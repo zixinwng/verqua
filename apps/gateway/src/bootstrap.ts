@@ -11,6 +11,7 @@ import {
   BASELINE_RANK_PROVIDER,
   createAdapterRecallProvider,
   createSearchLabRuntime,
+  type DeliveredRankingEndpoint,
   type FetchLike,
   type ProviderRegistry,
   type RuntimeLogger,
@@ -190,6 +191,49 @@ function buildRuntimePipeline(
   };
 }
 
+function parseDeliveredAuth(authHeader: string | null | undefined): {
+  token?: string;
+  headers?: Record<string, string>;
+} {
+  if (!authHeader || !authHeader.trim()) return {};
+  const trimmed = authHeader.trim();
+  const bearer = /^Bearer\s+(.+)$/iu.exec(trimmed);
+  if (bearer?.[1]) return { token: bearer[1].trim() };
+  const colon = trimmed.indexOf(":");
+  if (colon > 0) {
+    const key = trimmed.slice(0, colon).trim();
+    const val = trimmed.slice(colon + 1).trim();
+    if (key && val) return { headers: { [key]: val } };
+  }
+  return { token: trimmed };
+}
+
+function buildDynamicRankingProviders(
+  endpoints: DeliveredRankingEndpoint[],
+  options: GatewayBootstrapOptions,
+): ProviderRegistry {
+  const registry: ProviderRegistry = { rank: {}, rerank: {} };
+  for (const endpoint of endpoints) {
+    const auth = parseDeliveredAuth(endpoint.auth_header);
+    const config = {
+      endpoint: endpoint.endpoint_url,
+      ...auth,
+      timeoutMs: endpoint.timeout_ms,
+      providerMode: endpoint.provider_mode,
+      ...(endpoint.feature_fields.length > 0 ? { featureFields: endpoint.feature_fields } : {}),
+      ...(endpoint.model_version ? { modelVersion: endpoint.model_version } : {}),
+      ...(endpoint.transform_config ? { transformConfig: endpoint.transform_config } : {}),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    };
+    if (endpoint.stage_kind === "rerank") {
+      registry.rerank![endpoint.slug] = createHttpRerankProvider(config);
+    } else {
+      registry.rank![endpoint.slug] = createHttpRankProvider(config);
+    }
+  }
+  return registry;
+}
+
 function buildRuntimeForProject(
   proj: GatewayProjectConfig,
   server: GatewayConfig["server"],
@@ -208,6 +252,7 @@ function buildRuntimeForProject(
   const runtime = createSearchLabRuntime({
     adapter,
     ...(pipeline ? { pipeline } : {}),
+    rankingProviderFactory: (endpoints) => buildDynamicRankingProviders(endpoints, options),
     ...(proj.trafficlab
       ? {
           trafficlab: {

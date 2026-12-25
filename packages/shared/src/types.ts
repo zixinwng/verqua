@@ -48,6 +48,8 @@ export interface SearchResultItem {
   raw: Record<string, unknown>;
   /** Present only on ad-mixed items; organic items omit this field. */
   source?: "ad";
+  /** Optional model sub-scores (e.g. ctr, cvr, gmv) emitted by ranking/reranking providers. */
+  sub_scores?: Record<string, number>;
 }
 
 export interface SearchResponse {

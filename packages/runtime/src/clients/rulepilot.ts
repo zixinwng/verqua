@@ -1,6 +1,6 @@
 import { SearchError } from "../errors.js";
 import { validatePipelineDefinition } from "../pipeline/definition.js";
-import type { PipelineDefinition } from "../pipeline/types.js";
+import type { DeliveredRankingEndpoint, PipelineDefinition } from "../pipeline/types.js";
 import { fetchWithTimeout, joinUrl, readJson, unrefTimer } from "../http.js";
 import {
   isValidBlocklistVersion,
@@ -49,6 +49,8 @@ export interface RulePilotClient {
   invalidateBlocklist(): Promise<CompiledBlocklist | null>;
   getActivePipelines(forceRefresh?: boolean): Promise<Record<string, PipelineDefinition> | null>;
   getExperimentPipelines(forceRefresh?: boolean): Promise<Record<string, PipelineDefinition> | null>;
+  getActiveRankingEndpoints(forceRefresh?: boolean): Promise<DeliveredRankingEndpoint[] | null>;
+  getCachedRankingEndpoints(): DeliveredRankingEndpoint[] | null;
   getCachedPipelines(): Record<string, PipelineDefinition> | null;
   getCachedExperimentPipelines(): Record<string, PipelineDefinition> | null;
   getCachedActiveRulesetVersion(): string | null;
@@ -71,6 +73,10 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   let pipelineEtag: string | null = null;
   let pipelineExpiresAt = 0;
   let pipelineInFlight: Promise<Record<string, PipelineDefinition> | null> | null = null;
+  let rankingEndpoints: DeliveredRankingEndpoint[] | null = null;
+  let rankingEndpointsEtag: string | null = null;
+  let rankingEndpointsExpiresAt = 0;
+  let rankingEndpointsInFlight: Promise<DeliveredRankingEndpoint[] | null> | null = null;
   const activePointerBySelector = new Map<
     string,
     { version: string; etag: string | null; expiresAt: number }
@@ -421,6 +427,103 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     return pipelineExperimentVersions;
   }
 
+  async function fetchActiveRankingEndpoints(): Promise<DeliveredRankingEndpoint[] | null> {
+    try {
+      const headers: Record<string, string> = { ...authHeaders };
+      if (rankingEndpointsEtag) headers["if-none-match"] = rankingEndpointsEtag;
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        joinUrl(baseUrl, `${apiBasePath}/ranking/endpoints/active`) + query,
+        { method: "GET", headers },
+        requestTimeoutMs,
+      );
+      if (response.status === 304 && rankingEndpoints) {
+        rankingEndpointsExpiresAt = now() + activeTtlMs;
+        return rankingEndpoints;
+      }
+      if (!response.ok) {
+        if (response.status === 404) {
+          rankingEndpointsExpiresAt = now() + activeTtlMs;
+          return rankingEndpoints;
+        }
+        throw new SearchError(
+          "RANKING_ENDPOINTS_UNAVAILABLE",
+          `ranking endpoints ${response.status}`,
+          { status: response.status, retryable: response.status >= 500 },
+        );
+      }
+      const parsed = await readJson(response, "RANKING_ENDPOINTS_INVALID");
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        !Array.isArray((parsed as { endpoints?: unknown }).endpoints)
+      ) {
+        throw new SearchError(
+          "RANKING_ENDPOINTS_INVALID",
+          "ranking endpoints payload must contain an endpoints array",
+        );
+      }
+      const next: DeliveredRankingEndpoint[] = [];
+      for (const raw of (parsed as { endpoints: unknown[] }).endpoints) {
+        if (!raw || typeof raw !== "object") continue;
+        const entry = raw as Record<string, unknown>;
+        if (typeof entry.slug !== "string" || !entry.slug.trim()) continue;
+        if (entry.stage_kind !== "rank" && entry.stage_kind !== "rerank") continue;
+        if (typeof entry.endpoint_url !== "string" || !entry.endpoint_url.trim()) continue;
+        next.push({
+          slug: entry.slug.trim(),
+          stage_kind: entry.stage_kind,
+          provider_mode:
+            entry.provider_mode === "verqua_ranker" ||
+            entry.provider_mode === "triton_v2" ||
+            entry.provider_mode === "cohere_compatible"
+              ? entry.provider_mode
+              : "external_http",
+          endpoint_url: entry.endpoint_url.trim(),
+          auth_header: typeof entry.auth_header === "string" ? entry.auth_header : null,
+          timeout_ms:
+            typeof entry.timeout_ms === "number" && Number.isFinite(entry.timeout_ms)
+              ? Math.max(10, Math.trunc(entry.timeout_ms))
+              : 150,
+          failure_policy: entry.failure_policy === "required" ? "required" : "fail_open",
+          feature_fields: Array.isArray(entry.feature_fields)
+            ? entry.feature_fields.filter((f): f is string => typeof f === "string" && f.trim() !== "")
+            : [],
+          ...(entry.transform_config &&
+          typeof entry.transform_config === "object" &&
+          !Array.isArray(entry.transform_config)
+            ? { transform_config: entry.transform_config as Record<string, unknown> }
+            : {}),
+          model_version: typeof entry.model_version === "string" ? entry.model_version : null,
+        });
+      }
+      rankingEndpoints = next;
+      rankingEndpointsEtag = response.headers.get("etag");
+      rankingEndpointsExpiresAt = now() + activeTtlMs;
+      return next;
+    } catch (error) {
+      logger?.warn?.("rulepilot.ranking_endpoints_failed", {
+        error: error instanceof Error ? error.message : String(error),
+        retained: rankingEndpoints ? rankingEndpoints.map((e) => e.slug) : [],
+      });
+      return rankingEndpoints;
+    }
+  }
+
+  function getActiveRankingEndpoints(
+    forceRefresh = false,
+  ): Promise<DeliveredRankingEndpoint[] | null> {
+    if (!forceRefresh && rankingEndpoints !== null && now() < rankingEndpointsExpiresAt) {
+      return Promise.resolve(rankingEndpoints);
+    }
+    if (rankingEndpointsInFlight) return rankingEndpointsInFlight;
+    rankingEndpointsInFlight = fetchActiveRankingEndpoints().finally(() => {
+      rankingEndpointsInFlight = null;
+    });
+    return rankingEndpointsInFlight;
+  }
+
   function start(): void {
     if (stopped || blocklistPollMs <= 0) return;
     void getBlocklist();
@@ -448,6 +551,8 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     invalidateBlocklist,
     getActivePipelines,
     getExperimentPipelines,
+    getActiveRankingEndpoints,
+    getCachedRankingEndpoints: () => rankingEndpoints,
     getCachedPipelines: () => pipelineProfiles,
     getCachedExperimentPipelines: () => pipelineExperimentVersions,
     getCachedActiveRulesetVersion: () => activePointer?.version ?? null,

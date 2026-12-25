@@ -60,6 +60,7 @@ export interface Candidate {
   origin: "organic" | "ad";
   demoted?: boolean;
   stage_scores?: Record<string, number>;
+  sub_scores?: Record<string, number>;
 }
 
 export interface CandidateView {
@@ -101,15 +102,43 @@ export interface RankProviderInput {
   top_n?: number;
   params: Record<string, unknown>;
   stage: PipelineStageDefinition;
+  trace_id?: string;
+  project_id?: string;
+  stage_kind?: "rank" | "rerank";
+  model_version?: string;
+  user_context?: UserContext;
+  feature_fields?: string[];
 }
 
 export interface RankOrderEntry {
   item_id: string;
   score: number;
+  sub_scores?: Record<string, number>;
 }
 
 export interface RankOutput {
   order: RankOrderEntry[];
+  model_version?: string;
+  took_ms?: number;
+}
+
+export type RankingProviderMode =
+  | "verqua_ranker"
+  | "external_http"
+  | "triton_v2"
+  | "cohere_compatible";
+
+export interface DeliveredRankingEndpoint {
+  slug: string;
+  stage_kind: "rank" | "rerank";
+  provider_mode: RankingProviderMode;
+  endpoint_url: string;
+  auth_header?: string | null;
+  timeout_ms: number;
+  failure_policy: "fail_open" | "required";
+  feature_fields: string[];
+  transform_config?: Record<string, unknown>;
+  model_version?: string | null;
 }
 
 export interface RankProvider {

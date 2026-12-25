@@ -155,6 +155,11 @@ function providerOptionsForKind(kind: PipelineStageKind): string[] {
 }
 
 function providerOptionLabel(name: string): string {
+  const registered = catalog.value?.registered_endpoints?.find((ep) => ep.slug === name);
+  if (registered) {
+    const health = registered.last_health_status ? ` · ${registered.last_health_status}` : "";
+    return `${registered.name} (${name}${health})`;
+  }
   const key = `rules.pipeline.providers.${name}`;
   return te(key) ? `${t(key)} (${name})` : name;
 }
@@ -218,7 +223,9 @@ async function loadAll() {
   try {
     const [p, cat, vs, rsList] = await Promise.all([
       rulesApi.getPipelineProfile(profileId.value),
-      rulesApi.getPipelineCatalog(),
+      rulesApi.getPipelineCatalog(
+        projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},
+      ),
       rulesApi.listPipelineVersions(profileId.value),
       rulesApi.listRulesets(
         projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {},

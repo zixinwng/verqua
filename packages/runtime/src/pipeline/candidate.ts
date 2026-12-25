@@ -111,6 +111,9 @@ export function finalizeCandidates(candidates: Candidate[], topK: number): Searc
     const item = cloneSearchItem(candidate.item);
     item.score = round6(candidate.score);
     item.rank = index + 1;
+    if (candidate.sub_scores) {
+      item.sub_scores = { ...candidate.sub_scores };
+    }
     return item;
   });
 }

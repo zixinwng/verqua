@@ -48,6 +48,7 @@ const SIDEBAR_PAGE_FILES: Record<string, string> = {
   "/cases/clusters": "pages/cases/CasesClustersPage.vue",
   "/cases/items": "pages/cases/CasesItemsPage.vue",
   "/rules/rulesets": "pages/rules/RulesRulesetsPage.vue",
+  "/rules/models": "pages/rules/RulesRankingModelsPage.vue",
   "/rules/sandbox": "pages/rules/RulesSandboxPage.vue",
   "/rules/releases": "pages/rules/RulesReleasesPage.vue",
   "/rules/overview": "pages/rules/RulesStrategyOverviewPage.vue",
@@ -87,6 +88,7 @@ const DETAIL_PAGE_FILES = [
   "pages/eval/EvalExamPage.vue",
   "pages/cases/CasesClusterDetailPage.vue",
   "pages/rules/RulesRulesetDetailPage.vue",
+  "pages/rules/RulesRankingModelDetailPage.vue",
   "pages/rules/RulesPipelineDetailPage.vue",
 ];
 

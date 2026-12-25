@@ -30,5 +30,9 @@ export {
   createHttpAdMixProvider,
   createHttpRankProvider,
   createHttpRerankProvider,
+  deriveRankingHealthUrl,
+  probeRankingEndpointHealth,
   type HttpProviderConfig,
+  type RankingHealthProbeResult,
+  type RankingTransformConfig,
 } from "./providers.js";

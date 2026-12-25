@@ -426,9 +426,9 @@ describe("verqua-mcp server", () => {
     expect(responses[2]).toMatchObject({ error: { code: -32700 } });
   });
 
-  it("assigns riskLevel metadata across all 24 tools (15 read, 8 write_confirm, 1 restricted)", () => {
-    expect(MCP_TOOLS).toHaveLength(24);
-    expect(TOOL_DEFINITIONS).toHaveLength(24);
+  it("assigns riskLevel metadata across all 28 tools (18 read, 9 write_confirm, 1 restricted)", () => {
+    expect(MCP_TOOLS).toHaveLength(28);
+    expect(TOOL_DEFINITIONS).toHaveLength(28);
     expect(TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual([...MCP_TOOLS]);
 
     const expected: Record<McpToolRiskLevel, string[]> = {
@@ -448,6 +448,9 @@ describe("verqua-mcp server", () => {
         "list_query_sets",
         "list_rulesets",
         "list_experiments",
+        "list_ranking_models",
+        "list_ranking_endpoints",
+        "export_ranking_dataset",
       ],
       write_confirm: [
         "create_eval_round",
@@ -458,6 +461,7 @@ describe("verqua-mcp server", () => {
         "auto_diagnose_query",
         "start_autopilot_run",
         "create_experiment",
+        "start_ranking_training",
       ],
       restricted: ["conclude_experiment"],
     };
@@ -472,8 +476,8 @@ describe("verqua-mcp server", () => {
       actual[def.riskLevel].push(def.name);
     }
 
-    expect(actual.read).toHaveLength(15);
-    expect(actual.write_confirm).toHaveLength(8);
+    expect(actual.read).toHaveLength(18);
+    expect(actual.write_confirm).toHaveLength(9);
     expect(actual.restricted).toHaveLength(1);
     expect(actual.read.sort()).toEqual(expected.read.sort());
     expect(actual.write_confirm.sort()).toEqual(expected.write_confirm.sort());
@@ -581,6 +585,46 @@ describe("verqua-mcp server", () => {
     await expect(
       server.callTool("create_eval_round", { name: "Weekly Eval" }),
     ).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("routes ranking model, endpoint, dataset export and training tools", async () => {
+    const { server, calls } = makeServer((url) => ({ ok: true, url }));
+
+    await server.callTool("list_ranking_models", { project_id: "prj_1" });
+    await server.callTool("list_ranking_endpoints", { project_id: "prj_1" });
+    await server.callTool("export_ranking_dataset", {
+      project_id: "prj_1",
+      format: "parquet",
+      days: 14,
+      objective_preset: "gmv",
+    });
+    await server.callTool("start_ranking_training", {
+      project_id: "prj_1",
+      framework: "lightgbm",
+      objective_preset: "gmv",
+      days: 30,
+    });
+
+    expect(calls).toEqual([
+      expect.objectContaining({
+        url: "https://api.verqua.test/v1/platform/projects/prj_1/ranking/models",
+        method: "GET",
+      }),
+      expect.objectContaining({
+        url: "https://api.verqua.test/v1/platform/projects/prj_1/ranking/endpoints",
+        method: "GET",
+      }),
+      expect.objectContaining({
+        url: "https://api.verqua.test/v1/platform/projects/prj_1/ranking/datasets/export",
+        method: "POST",
+        body: { format: "parquet", days: 14, objective_preset: "gmv", mode: "summary" },
+      }),
+      expect.objectContaining({
+        url: "https://api.verqua.test/v1/platform/projects/prj_1/ranking/training-jobs",
+        method: "POST",
+        body: { framework: "lightgbm", objective_preset: "gmv", days: 30 },
+      }),
+    ]);
   });
 
   it("keeps packages/mcp/src/index.ts free of node:* imports and process references", () => {

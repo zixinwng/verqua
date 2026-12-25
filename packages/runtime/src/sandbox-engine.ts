@@ -118,6 +118,7 @@ function adapterItemToSandboxItem(
     attributes: raw.attributes ? { ...raw.attributes } : {},
     raw: raw.raw ? { ...raw.raw } : {},
     ...(raw.source === "ad" ? { source: "ad" as const } : {}),
+    ...(raw.sub_scores ? { sub_scores: { ...raw.sub_scores } } : {}),
   };
 }
 

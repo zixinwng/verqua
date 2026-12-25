@@ -8,6 +8,7 @@ import {
   resolveTenantProject,
   type PlatformEnv,
 } from "@verqua/platform";
+import type { DeliveredRankingEndpoint, ProviderRegistry } from "@verqua/runtime";
 import { RulesError, isRulesError } from "./errors.js";
 import { type RulesRouteDeps, RulesService } from "./service.js";
 import { isRecord } from "./model.js";
@@ -35,6 +36,16 @@ import { runSandboxBatchPreview, type SandboxBatchResolver } from "./sandbox-bat
 import { runSandboxReleaseHandoff } from "./sandbox-release.js";
 import type { RuleScopeOptionsResponse } from "./scope-options.js";
 
+export interface RegisteredRankingEndpointSummary {
+  slug: string;
+  name: string;
+  stage_kind: "rank" | "rerank";
+  provider_mode: string;
+  status: string;
+  last_health_status: string | null;
+  last_latency_ms: number | null;
+}
+
 export interface RulesRoutesDeps extends RulesRouteDeps {
   service?: RulesService;
   sandboxBatchResolver?: SandboxBatchResolver;
@@ -44,6 +55,21 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
   ) => Promise<import("./pipeline-overview.js").PipelineOverviewResponse>;
   /** Optional shop/category option provider for rule scope pickers. */
   scopeOptions?: () => RuleScopeOptionsResponse | Promise<RuleScopeOptionsResponse>;
+  /** Optional control-plane ranking endpoints summary for pipeline catalog. */
+  listRankingEndpoints?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<RegisteredRankingEndpointSummary[]>;
+  /** Optional provider registry resolver for live sandbox ranking model replay. */
+  resolveRankingProviders?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<ProviderRegistry>;
+  /** Optional active ranking endpoints delivery payload for gateway hot-sync. */
+  deliveryRankingEndpoints?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<{ endpoints: DeliveredRankingEndpoint[]; etag: string }>;
 }
 
 async function readJson(c: Context<PlatformEnv>): Promise<Record<string, unknown>> {
@@ -211,7 +237,30 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
 
   /* ----------------------------- Rulesets ----------------------------- */
 
-  app.get("/pipeline/catalog", (c) => c.json(buildPipelineCatalog()));
+  app.get("/pipeline/catalog", async (c) => {
+    const base = buildPipelineCatalog();
+    const projectId = c.req.query("project_id")?.trim();
+    if (!projectId || !deps.listRankingEndpoints) {
+      return c.json(base);
+    }
+    const endpoints = await deps.listRankingEndpoints(tenantIdOf(c), projectId);
+    const active = endpoints.filter((ep) => ep.status === "active");
+    const slots = base.provider_slots.map((slot) => {
+      if (slot.kind !== "rank" && slot.kind !== "rerank") return slot;
+      const slugs = active
+        .filter((ep) => ep.stage_kind === slot.kind)
+        .map((ep) => ep.slug);
+      return {
+        ...slot,
+        external: [...new Set([...slot.external, ...slugs])],
+      };
+    });
+    return c.json({
+      ...base,
+      provider_slots: slots,
+      registered_endpoints: active,
+    });
+  });
 
   app.get("/pipeline/overview", async (c) => {
     if (!deps.pipelineOverview) {
@@ -804,9 +853,70 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     const query = typeof body.query === "string" ? body.query : "";
     if (!query.trim()) throw new RulesError(422, "invalid_params", "query is required");
     const context = await resolveSandboxPreviewContext(service, tenantIdOf(c), body);
-    const result = await service.preview(
-      buildSandboxPreviewInput(context, tenantIdOf(c), query),
-    );
+    const previewInput = buildSandboxPreviewInput(context, tenantIdOf(c), query);
+    const endpointSlug =
+      typeof body.ranking_endpoint_slug === "string" && body.ranking_endpoint_slug.trim() !== ""
+        ? body.ranking_endpoint_slug.trim()
+        : null;
+    if (deps.resolveRankingProviders) {
+      previewInput.providers = await deps.resolveRankingProviders(
+        tenantIdOf(c),
+        context.projectId,
+      );
+    }
+    if (endpointSlug && !previewInput.pipeline) {
+      let stageKind: "rank" | "rerank" =
+        body.ranking_stage_kind === "rerank" ? "rerank" : "rank";
+      if (deps.listRankingEndpoints) {
+        const list = await deps.listRankingEndpoints(tenantIdOf(c), context.projectId);
+        const match = list.find((ep) => ep.slug === endpointSlug);
+        if (match) stageKind = match.stage_kind;
+      }
+      previewInput.pipeline = {
+        schema_version: "1.0",
+        pipeline_id: "sandbox-model-preview",
+        pipeline_version: "pl-sandbox-model-v1",
+        stages: [
+          { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
+          { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
+          { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
+          { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
+          {
+            stage_id: `candidate_${stageKind}`,
+            kind: stageKind,
+            provider: endpointSlug,
+            failure_policy: "fail_open",
+            timeout_ms: 1500,
+          },
+          { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
+        ],
+      };
+    } else if (endpointSlug && previewInput.pipeline) {
+      let stageKind: "rank" | "rerank" =
+        body.ranking_stage_kind === "rerank" ? "rerank" : "rank";
+      if (deps.listRankingEndpoints) {
+        const list = await deps.listRankingEndpoints(tenantIdOf(c), context.projectId);
+        const match = list.find((ep) => ep.slug === endpointSlug);
+        if (match) stageKind = match.stage_kind;
+      }
+      const nextStages = [...previewInput.pipeline.stages];
+      const existingIdx = nextStages.findIndex((s) => s.kind === stageKind);
+      const stageDef = {
+        stage_id: `candidate_${stageKind}`,
+        kind: stageKind,
+        provider: endpointSlug,
+        failure_policy: "fail_open" as const,
+        timeout_ms: 1500,
+      };
+      if (existingIdx >= 0) nextStages[existingIdx] = stageDef;
+      else {
+        const finalizeIdx = nextStages.findIndex((s) => s.hook === "finalize");
+        if (finalizeIdx >= 0) nextStages.splice(finalizeIdx, 0, stageDef);
+        else nextStages.push(stageDef);
+      }
+      previewInput.pipeline = { ...previewInput.pipeline, stages: nextStages };
+    }
+    const result = await service.preview(previewInput);
     return c.json(result);
   });
 
@@ -1195,6 +1305,23 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       return c.body(null, 304);
     }
     return c.json(response.envelope);
+  });
+
+  app.get("/delivery/ranking/endpoints/active", async (c) => {
+    if (!deps.deliveryRankingEndpoints) {
+      return c.json({ endpoints: [] });
+    }
+    const response = await deps.deliveryRankingEndpoints(
+      tenantIdOf(c),
+      c.req.query("project_id"),
+    );
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=30");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json({ endpoints: response.endpoints });
   });
 
   return app;

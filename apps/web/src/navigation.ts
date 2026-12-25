@@ -283,6 +283,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
             icon: "SetUp",
           },
           {
+            id: "rules-models",
+            to: "/rules/models",
+            labelKey: "nav.sidebar.rules.models",
+            icon: "Cpu",
+          },
+          {
             id: "rules-sandbox",
             to: "/rules/sandbox",
             labelKey: "nav.sidebar.rules.sandbox",

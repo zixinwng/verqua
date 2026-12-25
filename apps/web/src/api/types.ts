@@ -1696,6 +1696,7 @@ export interface SerpItemDiff {
   before_score: number | null;
   after_score: number | null;
   score_delta: number | null;
+  sub_scores?: Record<string, number>;
   matched_rules: SerpRuleHit[];
 }
 
@@ -1880,6 +1881,16 @@ export interface PipelineTemplate {
   definition: PipelineDefinition;
 }
 
+export interface RegisteredRankingEndpointSummary {
+  slug: string;
+  name: string;
+  stage_kind: "rank" | "rerank";
+  provider_mode: string;
+  status: string;
+  last_health_status: string | null;
+  last_latency_ms: number | null;
+}
+
 export interface PipelineCatalogResponse {
   source: "builtin";
   default_profile: string;
@@ -1889,6 +1900,7 @@ export interface PipelineCatalogResponse {
   hooks: Array<{ hook: string; rule_types: RuleType[] }>;
   rule_hook_for_type: Record<RuleType, string>;
   provider_slots: Array<{ kind: string; builtin: string[]; external: string[] }>;
+  registered_endpoints?: RegisteredRankingEndpointSummary[];
   config_source: "gateway_yaml";
 }
 

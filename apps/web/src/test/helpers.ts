@@ -112,6 +112,13 @@ export const defaultMockHandler = (url: string): MockRoute => {
       body: { id: "tenant-1", slug: "demo", name: "演示租户", enabled_modules: [...ALL_MODULES] },
     };
   }
+  if (
+    url.includes("/ranking/endpoints") ||
+    url.includes("/ranking/models") ||
+    url.includes("/ranking/training-jobs")
+  ) {
+    return { body: { items: [] } };
+  }
   if (url.includes("/api/platform/projects")) {
     return {
       body: {

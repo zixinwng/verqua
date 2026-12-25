@@ -40,6 +40,10 @@ describe("dual-dialect migrations", () => {
       "change_requests",
       "agent_conversations",
       "agent_messages",
+      "ranking_endpoints",
+      "ranking_models",
+      "ranking_model_versions",
+      "ranking_training_jobs",
     ];
     for (const sql of [SQLITE_BASELINE_SQL, PG_BASELINE_SQL]) {
       for (const table of expected) {
@@ -71,6 +75,10 @@ describe("dual-dialect migrations", () => {
         "change_requests",
         "agent_conversations",
         "agent_messages",
+        "ranking_endpoints",
+        "ranking_models",
+        "ranking_model_versions",
+        "ranking_training_jobs",
       ]),
     );
 

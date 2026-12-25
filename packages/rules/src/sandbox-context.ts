@@ -483,8 +483,12 @@ export async function resolveSandboxPreviewContext(
       (left, right) => right.priority - left.priority || left.id.localeCompare(right.id),
     );
     rules = recordComposedRules(merged);
-  } else if (pipelineProfileIdParam || pipelineVersionParam) {
-    // Pipeline-only preview runs with zero rules (never pulls implicit pipeline bindings).
+  } else if (
+    pipelineProfileIdParam ||
+    pipelineVersionParam ||
+    (typeof body.ranking_endpoint_slug === "string" && body.ranking_endpoint_slug.trim() !== "")
+  ) {
+    // Pipeline-only or ranking-model-only preview runs with zero rules (never pulls implicit pipeline bindings).
     rules = [];
   }
 

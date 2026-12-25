@@ -24,6 +24,7 @@ export interface SandboxSearchItem {
   attributes: Record<string, unknown>;
   raw: Record<string, unknown>;
   source?: "ad";
+  sub_scores?: Record<string, number>;
 }
 
 export interface SandboxSearchResponse {

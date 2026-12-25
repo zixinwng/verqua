@@ -346,6 +346,26 @@ function syncTone(status: string | undefined): StatusTone {
                 <strong>{{ t("ux.autopilot.decision.temporaryRule") }}</strong>
                 <span>{{ t("ux.autopilot.decision.temporaryRuleHint") }}</span>
               </button>
+              <router-link
+                class="decision-card__more-item"
+                role="menuitem"
+                :to="clusterId ? `/rules/models?action=export&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=export'"
+                :data-test="`autopilot-export-dataset-${run.run_id}`"
+                @click="closeMenu"
+              >
+                <strong>{{ t("rankingModels.autopilot.exportClusterDataset") }}</strong>
+                <span>{{ t("rankingModels.autopilot.exportClusterDatasetHint") }}</span>
+              </router-link>
+              <router-link
+                class="decision-card__more-item"
+                role="menuitem"
+                :to="clusterId ? `/rules/models?action=train&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=train'"
+                :data-test="`autopilot-train-model-${run.run_id}`"
+                @click="closeMenu"
+              >
+                <strong>{{ t("rankingModels.autopilot.trainRankingModel") }}</strong>
+                <span>{{ t("rankingModels.autopilot.trainRankingModelHint") }}</span>
+              </router-link>
             </template>
             <template v-if="run.status === 'gate_passed' && !experimentEligible">
               <router-link

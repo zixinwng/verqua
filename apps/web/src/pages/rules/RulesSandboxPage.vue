@@ -19,6 +19,7 @@ import {
   type SandboxReleaseBody,
   type SandboxReleaseResult,
 } from "../../api/client";
+import { rankingApi, type RankingEndpoint } from "../../api/ranking";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
@@ -86,6 +87,14 @@ const querySetsState = useAsyncData(
     }),
   [] as QuerySet[],
 );
+const rankingEndpointsState = useAsyncData(
+  () =>
+    projectStore.activeProjectId
+      ? rankingApi.listEndpoints(projectStore.activeProjectId).catch(() => [])
+      : Promise.resolve([] as RankingEndpoint[]),
+  [] as RankingEndpoint[],
+);
+const selectedRankingEndpointSlug = ref("");
 
 // Pipeline & ruleset replay config
 const selectedPipelineKey = ref(
@@ -359,6 +368,14 @@ async function runPreview() {
     env: sandboxEnv.value,
     query: liveQuery.value.trim(),
     top_k: effectiveTopK(),
+    ...(selectedRankingEndpointSlug.value
+      ? {
+          ranking_endpoint_slug: selectedRankingEndpointSlug.value,
+          ranking_stage_kind: rankingEndpointsState.data.value.find(
+            (ep) => ep.slug === selectedRankingEndpointSlug.value,
+          )?.stage_kind,
+        }
+      : {}),
   };
   appendPipelineSelection(body as unknown as Record<string, unknown>);
   const selectionError = appendRulesetSelection(body as unknown as Record<string, unknown>);
@@ -1083,6 +1100,32 @@ onMounted(async () => {
                 />
               </ElSelect>
               <span class="sl-field__hint">{{ t("ux.rules.sandbox.decoupledHint") }}</span>
+            </label>
+
+            <label
+              v-if="rankingEndpointsState.data.value.length > 0"
+              class="sl-field"
+              data-test="sandbox-ranking-model-field"
+            >
+              <span class="sl-field__label">{{ t("rankingModels.sandbox.modelCompareLabel") }}</span>
+              <ElSelect
+                v-model="selectedRankingEndpointSlug"
+                clearable
+                style="width: 100%"
+                data-test="sandbox-ranking-endpoint-select"
+              >
+                <ElOption
+                  value=""
+                  :label="t('rankingModels.sandbox.modelCompareNone')"
+                />
+                <ElOption
+                  v-for="ep in rankingEndpointsState.data.value.filter((e) => e.status === 'active')"
+                  :key="ep.id"
+                  :label="`${ep.name} (${ep.stage_kind} · ${ep.slug})`"
+                  :value="ep.slug"
+                />
+              </ElSelect>
+              <span class="sl-field__hint">{{ t("rankingModels.sandbox.modelCompareHint") }}</span>
             </label>
 
             <label class="sl-field">

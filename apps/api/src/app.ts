@@ -6,6 +6,7 @@ import { ExperimentError, createExperimentRoutes } from "@verqua/experiments";
 import {
   ChangeRequestService,
   DomainEventBus,
+  buildRankingProvidersFromDelivered,
   createPlatformRoutes,
   createProjectAdapterResolver,
   ensureClusterQuerySet,
@@ -14,6 +15,7 @@ import {
   type LlmClient,
   type PlatformDatabase,
   type PlatformEnv,
+  type RankingEndpointRow,
 } from "@verqua/platform";
 import {
   RulesService,
@@ -31,6 +33,11 @@ import { buildPipelineOverview } from "./pipeline-overview.js";
 import { registerOverviewRoutes } from "./overview-command-center.js";
 import { registerApprovalInboxRoutes } from "./approval-inbox.js";
 import { registerAssistantRoutes } from "./assistant/routes.js";
+import { registerRankingRoutes } from "./ranking/routes.js";
+import {
+  computeRankingEndpointsEtag,
+  listDeliveredRankingEndpoints,
+} from "./ranking/service.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -51,6 +58,7 @@ export interface ApiAppDependencies {
   cascadeSecondaryClient?: LlmClient | null;
   calibrationKappaThreshold?: number;
   confidenceThreshold?: number;
+  trainerUrl?: string;
   services?: Partial<ApiRuntimeServices>;
   /**
    * Register the eval `rules.gate.requested` consumer in `createEvalRoutes`.
@@ -454,6 +462,47 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
         ...(deps.now ? { now: deps.now() } : {}),
       }),
     scopeOptions: () => buildRuleScopeOptions(getDemoCatalog()),
+    listRankingEndpoints: async (tenantId, projectId) => {
+      const rows = projectId
+        ? await deps.db.all<RankingEndpointRow>(
+            `SELECT * FROM ranking_endpoints WHERE tenant_id = ? AND project_id = ? ORDER BY updated_at DESC, id ASC`,
+            [tenantId, projectId],
+          )
+        : await deps.db.all<RankingEndpointRow>(
+            `SELECT * FROM ranking_endpoints WHERE tenant_id = ? ORDER BY updated_at DESC, id ASC`,
+            [tenantId],
+          );
+      return rows.map((row) => ({
+        slug: row.slug,
+        name: row.name,
+        stage_kind: (row.stage_kind === "rerank" ? "rerank" : "rank") as "rank" | "rerank",
+        provider_mode: row.provider_mode,
+        status: row.status,
+        last_health_status: row.last_health_status ?? null,
+        last_latency_ms: row.last_latency_ms ?? null,
+      }));
+    },
+    resolveRankingProviders: async (tenantId, projectId) => {
+      const delivered = await listDeliveredRankingEndpoints(
+        deps.db,
+        deps.encryptionKey,
+        tenantId,
+        projectId,
+      );
+      return buildRankingProvidersFromDelivered(delivered, {
+        ...(deps.fetchImpl ? { fetch: deps.fetchImpl } : {}),
+      });
+    },
+    deliveryRankingEndpoints: async (tenantId, projectId) => {
+      const endpoints = await listDeliveredRankingEndpoints(
+        deps.db,
+        deps.encryptionKey,
+        tenantId,
+        projectId,
+      );
+      const etag = await computeRankingEndpointsEtag(endpoints);
+      return { endpoints, etag };
+    },
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });
@@ -722,6 +771,15 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.assistantModel !== undefined ? { assistantModel: deps.assistantModel } : {}),
+  });
+
+  registerRankingRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    encryptionKey: deps.encryptionKey,
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+    ...(deps.trainerUrl ? { trainerUrl: deps.trainerUrl } : {}),
   });
 
   for (const prefix of ["/v1", "/api"] as const) {

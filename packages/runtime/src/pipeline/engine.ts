@@ -52,7 +52,9 @@ function validateRecallResult(result: unknown): { items: unknown[] } {
   return { items: (result as { items: unknown[] }).items };
 }
 
-function validateRankOutput(output: unknown): Array<{ item_id: string; score: number }> {
+function validateRankOutput(
+  output: unknown,
+): Array<{ item_id: string; score: number; sub_scores?: Record<string, number> }> {
   if (
     !output ||
     typeof output !== "object" ||
@@ -60,7 +62,7 @@ function validateRankOutput(output: unknown): Array<{ item_id: string; score: nu
   ) {
     throw new Error("rank provider returned invalid response");
   }
-  const entries: Array<{ item_id: string; score: number }> = [];
+  const entries: Array<{ item_id: string; score: number; sub_scores?: Record<string, number> }> = [];
   for (const raw of (output as { order: unknown[] }).order) {
     if (!raw || typeof raw !== "object") {
       throw new Error("rank provider returned invalid order entry");
@@ -73,7 +75,20 @@ function validateRankOutput(output: unknown): Array<{ item_id: string; score: nu
     if (typeof score !== "number" || !Number.isFinite(score)) {
       throw new Error("rank provider returned non-finite score");
     }
-    entries.push({ item_id: itemId, score });
+    const rawSub = (raw as { sub_scores?: unknown }).sub_scores;
+    let subScores: Record<string, number> | undefined;
+    if (rawSub && typeof rawSub === "object" && !Array.isArray(rawSub)) {
+      const cleaned: Record<string, number> = {};
+      for (const [k, v] of Object.entries(rawSub as Record<string, unknown>)) {
+        if (typeof v === "number" && Number.isFinite(v)) {
+          cleaned[k] = v;
+        }
+      }
+      if (Object.keys(cleaned).length > 0) subScores = cleaned;
+    }
+    entries.push(
+      subScores ? { item_id: itemId, score, sub_scores: subScores } : { item_id: itemId, score },
+    );
   }
   return entries;
 }
@@ -195,19 +210,44 @@ async function runRecallStage(
 async function runRankStage(
   stage: PipelineStageDefinition,
   state: HookState,
-  invoke: (input: RankProviderInput) => Promise<RankOutput>,
+  input: PipelineRunInput,
+  stageKind: "rank" | "rerank",
+  invoke: (rankInput: RankProviderInput) => Promise<RankOutput>,
 ): Promise<void> {
   const params = stageConfigFor(stage);
   const topN =
     typeof params.top_n === "number" && Number.isFinite(params.top_n)
       ? Math.max(1, Math.trunc(params.top_n))
       : undefined;
+  const featureFields =
+    Array.isArray(stage.config?.feature_fields)
+      ? stage.config.feature_fields.filter(
+          (field): field is string => typeof field === "string" && field.trim() !== "",
+        )
+      : undefined;
+  const candidates = state.candidates.map((candidate) => {
+    const view = toCandidateView(candidate);
+    if (featureFields && featureFields.length > 0) {
+      const filtered: Record<string, unknown> = {};
+      for (const field of featureFields) {
+        if (field in view.attributes) {
+          filtered[field] = view.attributes[field];
+        }
+      }
+      return { ...view, attributes: filtered };
+    }
+    return view;
+  });
   const output = await invoke({
     query: state.effective_query,
-    candidates: state.candidates.map(toCandidateView),
+    candidates,
     ...(topN !== undefined ? { top_n: topN } : {}),
     params,
     stage,
+    trace_id: input.trace_id,
+    stage_kind: stageKind,
+    ...(state.request.user_context ? { user_context: state.request.user_context } : {}),
+    ...(featureFields && featureFields.length > 0 ? { feature_fields: featureFields } : {}),
   });
   const entries = validateRankOutput(output);
   const byId = new Map(state.candidates.map((candidate) => [candidate.item.item_id, candidate]));
@@ -222,6 +262,7 @@ async function runRankStage(
       ...candidate,
       score: entry.score,
       stage_scores: { ...(candidate.stage_scores ?? {}), [stage.stage_id]: entry.score },
+      ...(entry.sub_scores ? { sub_scores: { ...entry.sub_scores } } : {}),
     });
   }
   for (const candidate of state.candidates) {
@@ -362,7 +403,7 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
               `rank provider not found: ${stage.provider ?? ""}`,
             );
           }
-          await runRankStage(stage, state, (rankInput) => provider.rank(rankInput));
+          await runRankStage(stage, state, input, "rank", (rankInput) => provider.rank(rankInput));
           return;
         }
         if (stage.kind === "rerank") {
@@ -373,7 +414,7 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
               `rerank provider not found: ${stage.provider ?? ""}`,
             );
           }
-          await runRankStage(stage, state, (rankInput) => provider.rerank(rankInput));
+          await runRankStage(stage, state, input, "rerank", (rankInput) => provider.rerank(rankInput));
           return;
         }
         if (stage.kind === "ad_mix") {

@@ -1521,8 +1521,8 @@ export interface RuleInputBody {
 }
 
 export const rulesApi = {
-  getPipelineCatalog() {
-    return apiRequest<PipelineCatalogResponse>("/api/rules/pipeline/catalog");
+  getPipelineCatalog(query: { project_id?: string } = {}) {
+    return apiRequest<PipelineCatalogResponse>("/api/rules/pipeline/catalog", { query });
   },
   getPipelineOverview(query: { project_id?: string } = {}) {
     return apiRequest<PipelineOverviewResponse>("/api/rules/pipeline/overview", { query });
@@ -1890,6 +1890,8 @@ export const rulesApi = {
     pipeline_profile_id?: string;
     pipeline_mode?: "draft" | "active";
     pipeline_version?: string;
+    ranking_endpoint_slug?: string;
+    ranking_stage_kind?: "rank" | "rerank";
     top_k?: number;
   }) {
     return apiRequest<SandboxPreviewResult>("/api/rules/sandbox/preview", {

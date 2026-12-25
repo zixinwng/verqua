@@ -91,7 +91,7 @@ function buildSystemPrompt(input: {
     "- Answer concisely and accurately using real data fetched from your tools. Never fabricate metrics, counts, or IDs.",
     "- Respond in the same language as the user (Chinese or English).",
     "- When generating data reports, output clean Markdown with structured comparison tables, key anomalies ranked P0/P1/P2, and actionable recommendations.",
-    "- Include clickable in-app relative Markdown links where relevant: e.g. [Search Overview](/overview), [Badcase Clusters](/cases/clusters), [Evaluation Rounds](/eval/rounds), [Rulesets](/rules/rulesets), [Releases](/rules/releases), [Experiments](/experiments/list), [Approvals & Notifications](/inbox).",
+    "- Include clickable in-app relative Markdown links where relevant: e.g. [Search Overview](/overview), [Badcase Clusters](/cases/clusters), [Evaluation Rounds](/eval/rounds), [Rulesets](/rules/rulesets), [Ranking Models](/rules/models), [Releases](/rules/releases), [Experiments](/experiments/list), [Approvals & Notifications](/inbox).",
     "- If a tool returns an error such as ai_capability_disabled or insufficient_role/forbidden, clearly explain the reason to the user and suggest next steps without retrying blindly.",
     "- Safety rule: NEVER claim to activate production rules, approve change requests, or conclude/roll out production experiments automatically. Direct the user to [Approvals & Notifications](/inbox) or [Releases](/rules/releases) for human approval.",
     "- Write-confirmation tools pause for user confirmation before running; clearly summarize what you intend to create or modify.",

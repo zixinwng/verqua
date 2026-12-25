@@ -46,6 +46,7 @@ import {
   mergeProviderRegistries,
 } from "./pipeline/providers.js";
 import type {
+  DeliveredRankingEndpoint,
   PipelineDefinition,
   ProviderRegistry,
   RuntimePipelineConfig,
@@ -63,6 +64,8 @@ export interface RuntimeOptions {
   now?: () => number;
   logger?: RuntimeLogger;
   pipeline?: RuntimePipelineConfig;
+  /** Optional factory to materialize HTTP providers for control-plane synced ranking endpoints. */
+  rankingProviderFactory?: (endpoints: DeliveredRankingEndpoint[]) => ProviderRegistry;
 }
 
 export interface SearchLabRuntime {
@@ -387,6 +390,7 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     const assignment = await assignmentFor(request, traceId, hash);
     let deliveredPipelines: Record<string, PipelineDefinition> | null = null;
     let experimentPipelines: Record<string, PipelineDefinition> | null = null;
+    let effectiveProviders: ProviderRegistry = providers;
     if (rulepilot) {
       try {
         deliveredPipelines = await rulepilot.getActivePipelines();
@@ -395,6 +399,19 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
         logger?.warn?.("runtime.pipeline_profiles_unavailable", {
           error: error instanceof Error ? error.message : String(error),
         });
+      }
+      if (options.rankingProviderFactory) {
+        try {
+          const syncedEndpoints = await rulepilot.getActiveRankingEndpoints();
+          if (syncedEndpoints && syncedEndpoints.length > 0) {
+            const dynamicProviders = options.rankingProviderFactory(syncedEndpoints);
+            effectiveProviders = mergeProviderRegistries(providers, dynamicProviders);
+          }
+        } catch (error) {
+          logger?.warn?.("runtime.ranking_endpoints_unavailable", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
     }
     const effectiveProfiles = deliveredPipelines
@@ -440,7 +457,7 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
       const result = await executePipeline({
         definition: pipelineResolution.definition,
         request,
-        providers,
+        providers: effectiveProviders,
         adapter,
         top_k: topK,
         normalized_query: normalizedQuery,

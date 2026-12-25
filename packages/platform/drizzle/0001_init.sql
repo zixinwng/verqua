@@ -263,3 +263,94 @@ CREATE TABLE IF NOT EXISTS "agent_messages" (
 );
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "agent_messages_conversation_created_idx" ON "agent_messages" ("conversation_id", "created_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "ranking_endpoints" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "name" text NOT NULL,
+  "slug" text NOT NULL,
+  "stage_kind" text NOT NULL,
+  "provider_mode" text NOT NULL DEFAULT 'verqua_ranker',
+  "endpoint_url" text NOT NULL,
+  "encrypted_auth_header" text,
+  "timeout_ms" integer NOT NULL DEFAULT 150,
+  "failure_policy" text NOT NULL DEFAULT 'fail_open',
+  "feature_fields_json" text NOT NULL DEFAULT '[]',
+  "transform_config_json" text NOT NULL DEFAULT '{}',
+  "bound_model_id" text,
+  "bound_version_id" text,
+  "status" text NOT NULL DEFAULT 'active',
+  "last_health_status" text,
+  "last_latency_ms" integer,
+  "last_checked_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "ranking_endpoints_project_slug_unique" ON "ranking_endpoints" ("project_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ranking_endpoints_tenant_project_idx" ON "ranking_endpoints" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "ranking_models" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "name" text NOT NULL,
+  "slug" text NOT NULL,
+  "description" text,
+  "source_type" text NOT NULL,
+  "framework" text NOT NULL,
+  "objective_preset" text NOT NULL DEFAULT 'ctr',
+  "active_version_id" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "ranking_models_project_slug_unique" ON "ranking_models" ("project_id", "slug");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ranking_models_tenant_project_idx" ON "ranking_models" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "ranking_model_versions" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "model_id" text NOT NULL REFERENCES "ranking_models"("id") ON DELETE CASCADE,
+  "version" text NOT NULL,
+  "artifact_format" text NOT NULL,
+  "artifact_uri" text,
+  "artifact_sha256" text,
+  "artifact_blob_base64" text,
+  "feature_schema_json" text NOT NULL DEFAULT '[]',
+  "metrics_json" text NOT NULL DEFAULT '{}',
+  "training_job_id" text,
+  "status" text NOT NULL DEFAULT 'ready',
+  "created_by" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "ranking_model_versions_model_version_unique" ON "ranking_model_versions" ("model_id", "version");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ranking_model_versions_tenant_model_idx" ON "ranking_model_versions" ("tenant_id", "model_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "ranking_training_jobs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "model_id" text NOT NULL REFERENCES "ranking_models"("id") ON DELETE CASCADE,
+  "config_json" text NOT NULL DEFAULT '{}',
+  "dataset_stats_json" text NOT NULL DEFAULT '{}',
+  "status" text NOT NULL DEFAULT 'queued',
+  "progress_pct" integer NOT NULL DEFAULT 0,
+  "logs_tail" text,
+  "result_version_id" text,
+  "error_message" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "finished_at" text
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ranking_training_jobs_tenant_project_idx" ON "ranking_training_jobs" ("tenant_id", "project_id", "created_at");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ranking_training_jobs_model_idx" ON "ranking_training_jobs" ("model_id");

@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: verqua-ranker
+  labels:
+    app: verqua-ranker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: verqua-ranker
+  template:
+    metadata:
+      labels:
+        app: verqua-ranker
+    spec:
+      containers:
+        - name: ranker
+          image: ghcr.io/verqua/verqua-ranker:cpu
+          ports:
+            - containerPort: 8080
+          env:
+            - name: VERQUA_API_URL
+              value: "https://api.verqua.example.com"
+            - name: VERQUA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: verqua-ranker-secret
+                  key: token
+            - name: VERQUA_ENDPOINT_SLUG
+              value: "main-ltr-ranker"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: verqua-ranker
+spec:
+  selector:
+    app: verqua-ranker
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: verqua-ranker-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: verqua-ranker
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

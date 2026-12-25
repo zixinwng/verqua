@@ -403,6 +403,7 @@ const DETAIL_LIST_REDIRECTS: Record<string, string> = {
   "cases-cluster-detail": "/cases/clusters",
   "rules-pipeline-detail": "/rules/pipelines",
   "rules-ruleset-detail": "/rules/rulesets",
+  "rules-model-detail": "/rules/models",
   "experiments-detail": "/experiments/list",
 };
 

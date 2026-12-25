@@ -29,6 +29,10 @@ export const MCP_TOOLS = [
   "list_query_sets",
   "list_rulesets",
   "list_experiments",
+  "list_ranking_models",
+  "list_ranking_endpoints",
+  "export_ranking_dataset",
+  "start_ranking_training",
 ] as const;
 
 export type McpToolName = (typeof MCP_TOOLS)[number];
@@ -723,6 +727,132 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: "list_ranking_models",
+    riskLevel: "read",
+    description:
+      "List registered ranking models and latest offline metrics (GET /v1/platform/projects/:id/ranking/models).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug filter.",
+        },
+      },
+    },
+  },
+  {
+    name: "list_ranking_endpoints",
+    riskLevel: "read",
+    description:
+      "List registered ranking inference endpoints, health status, latency, and fail_open policy (GET /v1/platform/projects/:id/ranking/endpoints).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug filter.",
+        },
+      },
+    },
+  },
+  {
+    name: "export_ranking_dataset",
+    riskLevel: "read",
+    description:
+      "Build and summarize a position-debiased ranking training dataset export (Parquet/JSONL) for a project (POST /v1/platform/projects/:id/ranking/datasets/export).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Project id/slug scope.",
+        },
+        days: {
+          type: "integer",
+          minimum: 1,
+          maximum: 180,
+          description: "Lookback window in days (default 30).",
+        },
+        format: {
+          type: "string",
+          enum: ["parquet", "jsonl"],
+          description: "Export file format (default parquet).",
+        },
+        objective_preset: {
+          type: "string",
+          enum: ["ctr", "cvr", "gmv", "aov", "custom_multi_objective"],
+          description: "Target objective preset.",
+        },
+        position_debiasing: {
+          type: "boolean",
+          description: "Apply IPW position debiasing (default true).",
+        },
+        include_gold_labels: {
+          type: "boolean",
+          description: "Mix in eval gold relevance annotations (default true).",
+        },
+        cluster_id: {
+          type: "string",
+          description: "Optional badcase cluster id to restrict exported queries.",
+        },
+      },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "start_ranking_training",
+    riskLevel: "write_confirm",
+    description:
+      "Start an Auto-LTR training job (LightGBM / CatBoost / XGBoost) after dataset health check (POST /v1/platform/projects/:id/ranking/training-jobs). Requires user confirmation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Project id/slug scope.",
+        },
+        model_id: {
+          type: "string",
+          description: "Optional existing ranking model id to iterate on.",
+        },
+        model_name: {
+          type: "string",
+          description: "Optional name when creating a new Auto-LTR model.",
+        },
+        days: {
+          type: "integer",
+          minimum: 1,
+          maximum: 180,
+          description: "Training window in days (default 30).",
+        },
+        framework: {
+          type: "string",
+          enum: ["lightgbm", "catboost", "xgboost"],
+          description: "Auto-LTR framework (default lightgbm).",
+        },
+        objective_preset: {
+          type: "string",
+          enum: ["ctr", "cvr", "gmv", "aov", "custom_multi_objective"],
+          description: "Multi-objective preset (default ctr).",
+        },
+        position_debiasing: {
+          type: "boolean",
+          description: "Apply IPW position debiasing (default true).",
+        },
+        include_gold_labels: {
+          type: "boolean",
+          description: "Mix in eval gold labels (default true).",
+        },
+        cluster_id: {
+          type: "string",
+          description: "Optional badcase cluster id to focus on.",
+        },
+      },
+      required: ["project_id"],
+    },
+  },
 ];
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -963,6 +1093,44 @@ export function createMcpServer(options: VerquaMcpOptions): McpServer {
             status: optionalString(args, "status"),
           },
         });
+      }
+      case "list_ranking_models": {
+        const projectId = optionalString(args, "project_id", "projectId");
+        if (projectId) {
+          return client.request(
+            "GET",
+            `/platform/projects/${encodeURIComponent(projectId)}/ranking/models`,
+          );
+        }
+        return client.request("GET", "/platform/ranking/models");
+      }
+      case "list_ranking_endpoints": {
+        const projectId = optionalString(args, "project_id", "projectId");
+        if (projectId) {
+          return client.request(
+            "GET",
+            `/platform/projects/${encodeURIComponent(projectId)}/ranking/endpoints`,
+          );
+        }
+        return client.request("GET", "/platform/ranking/endpoints");
+      }
+      case "export_ranking_dataset": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const body = { ...omit(args, "project_id", "projectId"), mode: "summary" };
+        return client.request(
+          "POST",
+          `/platform/projects/${encodeURIComponent(projectId)}/ranking/datasets/export`,
+          { body },
+        );
+      }
+      case "start_ranking_training": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const body = omit(args, "project_id", "projectId");
+        return client.request(
+          "POST",
+          `/platform/projects/${encodeURIComponent(projectId)}/ranking/training-jobs`,
+          { body },
+        );
       }
     }
     throw new McpToolError("unknown_tool", `Unknown tool: ${name}`);

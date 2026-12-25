@@ -1,0 +1,16 @@
+services:
+  verqua-ranker:
+    image: ghcr.io/verqua/verqua-ranker:cpu
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    environment:
+      VERQUA_API_URL: "http://host.docker.internal:8790"
+      VERQUA_TOKEN: "${VERQUA_TOKEN}"
+      VERQUA_ENDPOINT_SLUG: "${VERQUA_ENDPOINT_SLUG:-default-ranker}"
+      VERQUA_POLL_SECONDS: "30"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      interval: 15s
+      timeout: 3s
+      retries: 3

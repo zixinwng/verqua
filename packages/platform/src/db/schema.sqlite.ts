@@ -408,6 +408,130 @@ export const agentMessages = sqliteTable(
   ],
 );
 
+export const rankingEndpoints = sqliteTable(
+  "ranking_endpoints",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    stageKind: text("stage_kind").notNull(),
+    providerMode: text("provider_mode").notNull().default("verqua_ranker"),
+    endpointUrl: text("endpoint_url").notNull(),
+    encryptedAuthHeader: text("encrypted_auth_header"),
+    timeoutMs: integer("timeout_ms").notNull().default(150),
+    failurePolicy: text("failure_policy").notNull().default("fail_open"),
+    featureFieldsJson: text("feature_fields_json").notNull().default("[]"),
+    transformConfigJson: text("transform_config_json").notNull().default("{}"),
+    boundModelId: text("bound_model_id"),
+    boundVersionId: text("bound_version_id"),
+    status: text("status").notNull().default("active"),
+    lastHealthStatus: text("last_health_status"),
+    lastLatencyMs: integer("last_latency_ms"),
+    lastCheckedAt: text("last_checked_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("ranking_endpoints_project_slug_unique").on(
+      t.projectId,
+      t.slug,
+    ),
+    index("ranking_endpoints_tenant_project_idx").on(t.tenantId, t.projectId),
+  ],
+);
+
+export const rankingModels = sqliteTable(
+  "ranking_models",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    description: text("description"),
+    sourceType: text("source_type").notNull(),
+    framework: text("framework").notNull(),
+    objectivePreset: text("objective_preset").notNull().default("ctr"),
+    activeVersionId: text("active_version_id"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("ranking_models_project_slug_unique").on(t.projectId, t.slug),
+    index("ranking_models_tenant_project_idx").on(t.tenantId, t.projectId),
+  ],
+);
+
+export const rankingModelVersions = sqliteTable(
+  "ranking_model_versions",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    modelId: text("model_id")
+      .notNull()
+      .references(() => rankingModels.id, { onDelete: "cascade" }),
+    version: text("version").notNull(),
+    artifactFormat: text("artifact_format").notNull(),
+    artifactUri: text("artifact_uri"),
+    artifactSha256: text("artifact_sha256"),
+    artifactBlobBase64: text("artifact_blob_base64"),
+    featureSchemaJson: text("feature_schema_json").notNull().default("[]"),
+    metricsJson: text("metrics_json").notNull().default("{}"),
+    trainingJobId: text("training_job_id"),
+    status: text("status").notNull().default("ready"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("ranking_model_versions_model_version_unique").on(
+      t.modelId,
+      t.version,
+    ),
+    index("ranking_model_versions_tenant_model_idx").on(
+      t.tenantId,
+      t.modelId,
+    ),
+  ],
+);
+
+export const rankingTrainingJobs = sqliteTable(
+  "ranking_training_jobs",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    modelId: text("model_id")
+      .notNull()
+      .references(() => rankingModels.id, { onDelete: "cascade" }),
+    configJson: text("config_json").notNull().default("{}"),
+    datasetStatsJson: text("dataset_stats_json").notNull().default("{}"),
+    status: text("status").notNull().default("queued"),
+    progressPct: integer("progress_pct").notNull().default(0),
+    logsTail: text("logs_tail"),
+    resultVersionId: text("result_version_id"),
+    errorMessage: text("error_message"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    finishedAt: text("finished_at"),
+  },
+  (t) => [
+    index("ranking_training_jobs_tenant_project_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.createdAt,
+    ),
+    index("ranking_training_jobs_model_idx").on(t.modelId),
+  ],
+);
+
 export type QuerySetRow = typeof querySets.$inferSelect;
 export type QuerySetItemRow = typeof querySetItems.$inferSelect;
 export type TenantRow = typeof tenants.$inferSelect;
