@@ -28,6 +28,7 @@ import { createEvalComparisonReplay } from "./eval-comparison-replay.js";
 import { createCaseAutoDiagnoser } from "./auto-diagnosis.js";
 import { buildPipelineOverview } from "./pipeline-overview.js";
 import { registerOverviewRoutes } from "./overview-command-center.js";
+import { registerApprovalInboxRoutes } from "./approval-inbox.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -714,6 +715,14 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     telemetryService,
     casesService,
+    rulesService,
+    changeRequests,
+    ...(deps.now ? { now: deps.now } : {}),
+  });
+
+  registerApprovalInboxRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
     rulesService,
     changeRequests,
     ...(deps.now ? { now: deps.now } : {}),

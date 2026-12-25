@@ -271,7 +271,7 @@ describe("Admin telemetry management page", () => {
     expect(notice.text()).toContain("生产变更审批");
     expect(
       wrapper.find('[data-test="telemetry-approval-link"]').attributes("href"),
-    ).toBe("/admin/approvals");
+    ).toBe("/inbox?category=change_request");
 
     await click(wrapper, "telemetry-source-delete-tms_1");
     await flushPromises();

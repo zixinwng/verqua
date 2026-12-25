@@ -98,21 +98,21 @@ function overviewFixture(options: {
     {
       key: "pending_approvals",
       count: 3,
-      route: "/rules/releases?status=pending_approval",
+      route: "/inbox?category=release",
       tone: "warning",
       breakdown: { ruleset_releases: 2, pipeline_releases: 1, change_requests: 0 },
-      links: [{ key: "releases", to: "/rules/releases?status=pending_approval", count: 3 }],
+      links: [{ key: "releases", to: "/inbox?category=release", count: 3 }],
     },
     {
       key: "autopilot",
       count: 2,
-      route: "/overview/autopilot?cluster_id=clu_1",
+      route: "/inbox?category=autopilot",
       tone: "accent",
     },
     {
       key: "alerts",
       count: 0,
-      route: "/experiments/guardrails",
+      route: "/inbox?category=guardrail",
       tone: "neutral",
     },
     {
@@ -319,7 +319,7 @@ describe("Overview command center", () => {
     expect(wrapper.find('[data-test="overview-next-action"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="overview-next-action-priority"]').text()).toBe("P1 需审批");
     expect(wrapper.find('[data-test="overview-next-action-cta"]').attributes("href")).toBe(
-      "/rules/releases?status=pending_approval",
+      "/inbox?category=release",
     );
     expect(wrapper.findAll('[data-test="inbox-pending-approvals"]')).toHaveLength(1);
   });
@@ -428,10 +428,10 @@ describe("Overview command center", () => {
       "待审批发布与变更",
     );
     expect(wrapper.find('[data-test="inbox-approvals-releases-link"]').attributes("href")).toBe(
-      "/rules/releases?status=pending_approval",
+      "/inbox?category=release",
     );
     expect(wrapper.find('[data-test="inbox-autopilot"] a').attributes("href")).toBe(
-      "/overview/autopilot?cluster_id=clu_1",
+      "/inbox?category=autopilot",
     );
     expect(wrapper.find('[data-test="inbox-attributions"] a').attributes("href")).toBe(
       "/cases/clusters/clu_1",
@@ -452,17 +452,17 @@ describe("Overview command center", () => {
       {
         key: "pending_approvals",
         count: 3,
-        route: "/rules/releases?status=pending_approval",
+        route: "/inbox?category=release",
         tone: "warning",
         priority_code: "P1",
         priority_rank: 1,
         breakdown: { ruleset_releases: 3, pipeline_releases: 0, change_requests: 0 },
-        links: [{ key: "releases", to: "/rules/releases?status=pending_approval", count: 3 }],
+        links: [{ key: "releases", to: "/inbox?category=release", count: 3 }],
       },
       {
         key: "alerts",
         count: 2,
-        route: "/experiments/exp-9",
+        route: "/inbox?category=guardrail",
         tone: "danger",
         priority_code: "P0",
         priority_rank: 0,
@@ -471,7 +471,7 @@ describe("Overview command center", () => {
       {
         key: "autopilot",
         count: 2,
-        route: "/overview/autopilot",
+        route: "/inbox?category=autopilot",
         tone: "accent",
       },
       {
@@ -505,7 +505,7 @@ describe("Overview command center", () => {
     expect(hero.text()).toContain("处理 2 条线上护栏告警");
     expect(wrapper.find('[data-test="overview-next-action-priority"]').text()).toBe("P0 线上紧急");
     expect(wrapper.find('[data-test="overview-next-action-cta"]').attributes("href")).toBe(
-      "/experiments/exp-9",
+      "/inbox?category=guardrail",
     );
     expect(wrapper.findAll('[data-test="inbox-alerts"]')).toHaveLength(1);
     expect(hero.find('[data-test="inbox-alerts"]').exists()).toBe(true);

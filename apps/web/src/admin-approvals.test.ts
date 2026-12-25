@@ -42,23 +42,72 @@ function makeRequest(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe("admin approvals page", () => {
-  it("lists pending and resolved requests, approves with a note and applies an approved request", async () => {
+function toInboxItem(req: ReturnType<typeof makeRequest>) {
+  return {
+    id: `cr:${req.id}`,
+    category: "change_request",
+    sub_type: req.kind,
+    priority: "P1",
+    title: req.title,
+    summary: req.summary,
+    project_id: req.project_id,
+    project_name: "主搜",
+    submitted_by: req.proposer_id,
+    created_at: req.created_at,
+    status: req.status,
+    can_act: req.status === "pending" || req.status === "approved",
+    target_route: `/inbox?category=change_request&item_id=cr%3A${req.id}`,
+    meta: {
+      change_request_id: req.id,
+      kind: req.kind,
+      risk_level: req.risk_level,
+      proposer_type: req.proposer_type,
+      expires_at: req.expires_at,
+    },
+  };
+}
+
+describe("admin approvals redirect to /inbox?category=change_request", () => {
+  it("redirects /admin/approvals to /inbox?category=change_request, approves with a note and applies an approved request", async () => {
     let pending = makeRequest();
     let approved = makeRequest({
       id: "chr_2",
       kind: "telemetry.source.sync",
+      title: "Sync telemetry source",
       status: "approved",
       decided_by: "usr_owner",
       decided_at: "2026-12-23T12:10:00.000Z",
       decision_note: "looks good",
     });
-    const created = makeRequest({ id: "chr_3", status: "applied", apply_result: { run_id: "tsr_1" } });
     const approvalBodies: unknown[] = [];
     const appliedIds: string[] = [];
 
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
+      if (url.startsWith("/api/inbox/summary")) {
+        const count = [pending, approved].filter((r) => r.status === "pending").length;
+        return {
+          body: {
+            total_pending: count,
+            urgent_count: 0,
+            counts: { guardrail: 0, release: 0, change_request: count, autopilot: 0 },
+            degraded_categories: [],
+            updated_at: "2026-12-25T10:00:00.000Z",
+          },
+        };
+      }
+      if (url.startsWith("/api/inbox/items")) {
+        const items = [toInboxItem(pending), toInboxItem(approved)];
+        const count = items.filter((r) => r.status === "pending").length;
+        return {
+          body: {
+            items,
+            total: items.length,
+            counts: { guardrail: 0, release: 0, change_request: count, autopilot: 0 },
+            degraded_categories: [],
+          },
+        };
+      }
       if (url.startsWith("/api/platform/change-requests/chr_1/approve") && method === "POST") {
         approvalBodies.push(init.body ? JSON.parse(String(init.body)) : {});
         pending = {
@@ -81,63 +130,50 @@ describe("admin approvals page", () => {
         };
         return { body: approved };
       }
-      if (url.startsWith("/api/platform/change-requests") && method === "GET") {
-        const items = [pending, approved, created].filter((item) =>
-          url.includes("status=pending") ? item.status === "pending" : true,
-        );
-        return { body: { items } };
+      if (url.startsWith("/api/platform/change-requests/chr_1") && method === "GET") {
+        return { body: pending };
+      }
+      if (url.startsWith("/api/platform/change-requests/chr_2") && method === "GET") {
+        return { body: approved };
       }
       return defaultMockHandler(url);
     });
 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/admin/approvals");
-
-    expect(wrapper.find("h1").text()).toBe("生产变更审批");
-    expect(wrapper.text()).toContain("启用遥测源");
-    expect(wrapper.text()).toContain("拉取遥测数据");
-    expect(wrapper.text()).toContain("待审批");
-    expect(wrapper.text()).toContain("已批准");
-
-    const expandIcon = wrapper.find(".el-table__expand-icon");
-    await expandIcon.trigger("click");
     await flushPromises();
-    const expandedText = wrapper.text();
-    expect(expandedText).toContain("变更对比");
-    expect(expandedText).toContain("source_id");
-    expect(expandedText).toContain("Activating an external telemetry pull source");
 
+    expect(ctx.router.currentRoute.value.path).toBe("/inbox");
+    expect(ctx.router.currentRoute.value.query.category).toBe("change_request");
+    expect(wrapper.find('[data-test="inbox-change-request-panel"]').exists()).toBe(true);
+    const summaryText = wrapper.find('[data-test="approval-readable-summary"]').text();
+    expect(summaryText).toContain("启用遥测源");
+    expect(summaryText).toContain("source_id");
+
+    const noteRoot = wrapper.find('[data-test="approval-note-input"]');
+    const noteInput = ["TEXTAREA", "INPUT"].includes(noteRoot.element.tagName)
+      ? noteRoot
+      : noteRoot.find("textarea, input");
+    await noteInput.setValue("confirmed by owner");
     await wrapper.find('[data-test="approval-approve-chr_1"]').trigger("click");
     await flushPromises();
-    const noteRoot = wrapper.find('[data-test="approval-note-input"]');
-    expect(noteRoot.exists()).toBe(true);
-    const noteInput =
-      ["TEXTAREA", "INPUT"].includes(noteRoot.element.tagName)
-        ? noteRoot
-        : noteRoot.find("textarea, input");
-    await noteInput.setValue("confirmed by owner");
-    await flushPromises();
-    const confirmButton = wrapper.find('[data-test="approval-confirm-submit"]');
-    expect(confirmButton.exists()).toBe(true);
-    await confirmButton.trigger("click");
-    await flushPromises();
     expect(approvalBodies).toEqual([{ note: "confirmed by owner" }]);
-    expect(wrapper.text()).toContain("已批准");
 
+    // After auto-advancing to chr_2 (approved), apply in place
+    expect(wrapper.find('[data-test="approval-apply-chr_2"]').exists()).toBe(true);
     await wrapper.find('[data-test="approval-apply-chr_2"]').trigger("click");
     await flushPromises();
     expect(appliedIds).toEqual(["chr_2"]);
-    expect(wrapper.text()).toContain("已执行");
-
-    const response = await fetch("/api/platform/change-requests/chr_1");
-    expect(response.status).toBe(200);
   });
 
-  it("redirects non-admin roles away from the approval queue", async () => {
+  it("redirects non-admin roles to /inbox without change_request tab or 403 errors", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp({ role: "editor" });
     const wrapper = await mountAt(ctx, "/admin/approvals");
-    expect(ctx.router.currentRoute.value.path).toBe("/overview");
-    expect(wrapper.find('[data-test="admin-approvals-page"]').exists()).toBe(false);
+    await flushPromises();
+
+    expect(ctx.router.currentRoute.value.path).toBe("/inbox");
+    expect(wrapper.find('[data-test="inbox-tab-change_request"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="inbox-change-request-panel"]').exists()).toBe(false);
   });
 });

@@ -556,6 +556,13 @@ onMounted(async () => {
       :subtitle="t('rules.ia.releasesSubtitle')"
     />
 
+    <div class="sl-card sl-inline sl-wrap" data-test="rules-releases-inbox-banner">
+      <span class="sl-field__hint">{{ t("nav.sidebar.rules.inboxBanner") }}</span>
+      <RouterLink to="/inbox?category=release" data-test="rules-releases-to-inbox">
+        {{ t("nav.sidebar.rules.inboxBannerLink") }}
+      </RouterLink>
+    </div>
+
     <p v-if="actionError" class="sl-form-error" role="alert" data-test="release-action-error">
       {{ actionError }}
     </p>

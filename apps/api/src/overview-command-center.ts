@@ -406,6 +406,7 @@ export async function buildOverviewCommandCenter(
   let guardrailAlerts: OverviewGuardrailAlert[] = [];
   let openAlerts = 0;
   let criticalAlerts = 0;
+  let firstAlertId: string | null = null;
   let firstAlertExperimentId: string | null = null;
   if (modules.experiments) {
     try {
@@ -416,6 +417,7 @@ export async function buildOverviewCommandCenter(
         (alert) => alert.severity === "critical" || alert.severity === "high",
       );
       criticalAlerts = critical.length;
+      firstAlertId = critical[0]?.id ?? null;
       firstAlertExperimentId = critical[0]?.experiment_id ?? null;
     } catch {
       degraded.push("inbox.alerts");
@@ -566,14 +568,14 @@ export async function buildOverviewCommandCenter(
     if (modules.rules) {
       links.push({
         key: "releases",
-        to: "/rules/releases?status=pending_approval",
+        to: "/inbox?category=release",
         count: pendingRulesetReleases + pendingPipelineReleases,
       });
     }
     if (input.isAdmin) {
       links.push({
         key: "change_requests",
-        to: "/admin/approvals",
+        to: "/inbox?category=change_request",
         count: pendingChangeRequests,
       });
     }
@@ -582,8 +584,8 @@ export async function buildOverviewCommandCenter(
       count: totalApprovals,
       route:
         modules.rules && pendingRulesetReleases + pendingPipelineReleases > 0
-          ? "/rules/releases?status=pending_approval"
-          : "/admin/approvals",
+          ? "/inbox?category=release"
+          : "/inbox?category=change_request",
       tone: "warning",
       ...inboxPriority("pending_approvals"),
       breakdown: {
@@ -598,14 +600,15 @@ export async function buildOverviewCommandCenter(
     inboxItems.push({
       key: "alerts",
       count: criticalAlerts,
-      route: firstAlertExperimentId
-        ? `/experiments/${firstAlertExperimentId}`
-        : "/experiments/guardrails",
+      route: firstAlertId
+        ? `/inbox?category=guardrail&item_id=${encodeURIComponent(`guardrail:${firstAlertId}`)}`
+        : "/inbox?category=guardrail",
       tone: criticalAlerts > 0 ? "danger" : "neutral",
       ...inboxPriority("alerts"),
       breakdown: { open_alerts: openAlerts, critical_alerts: criticalAlerts },
       context: {
         first_experiment_id: firstAlertExperimentId,
+        first_alert_id: firstAlertId,
         open_alerts: openAlerts,
       },
     });
@@ -616,7 +619,7 @@ export async function buildOverviewCommandCenter(
     inboxItems.push({
       key: "autopilot",
       count: autopilotTotal,
-      route: "/overview/autopilot",
+      route: "/inbox?category=autopilot",
       tone: autopilotTotal > 0 ? "accent" : "neutral",
       ...inboxPriority("autopilot"),
       breakdown: {

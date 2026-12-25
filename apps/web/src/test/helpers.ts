@@ -168,5 +168,26 @@ export const defaultMockHandler = (url: string): MockRoute => {
       },
     };
   }
+  if (url.includes("/api/inbox/summary")) {
+    return {
+      body: {
+        total_pending: 0,
+        urgent_count: 0,
+        counts: { guardrail: 0, release: 0, change_request: 0, autopilot: 0 },
+        degraded_categories: [],
+        updated_at: "2026-12-25T00:00:00.000Z",
+      },
+    };
+  }
+  if (url.includes("/api/inbox/items")) {
+    return {
+      body: {
+        items: [],
+        total: 0,
+        counts: { guardrail: 0, release: 0, change_request: 0, autopilot: 0 },
+        degraded_categories: [],
+      },
+    };
+  }
   return { body: { items: [] } };
 };

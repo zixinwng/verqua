@@ -5,6 +5,7 @@ import uxEvalZh from "./ux/eval.zh-CN";
 import uxCasesZh from "./ux/cases.zh-CN";
 import uxRulesZh from "./ux/rules.zh-CN";
 import uxExperimentsZh from "./ux/experiments.zh-CN";
+import uxInboxZh from "./ux/inbox.zh-CN";
 
 export default {
   common: {
@@ -77,6 +78,7 @@ export default {
     sidebarNav: "模块导航",
     top: {
       overview: "总览",
+      evaluation: "效果评估",
       eval: "离线评测",
       cases: "问题治理",
       rules: "干预与规则",
@@ -89,6 +91,19 @@ export default {
         health: "健康度总览",
         workbench: "Query 诊断工作台",
         autopilot: "AI 自动修复驾驶舱",
+      },
+      evaluation: {
+        heading: "效果评估",
+        groups: {
+          offline: "离线评估",
+          online: "在线实验",
+          gates: "回归门禁",
+          foundations: "基础配置",
+        },
+        dualDefenseEval: "双层上线防线：发版前在此运行离线回归门禁，放量中在「在线实验」通过护栏实时守护。",
+        dualDefenseToGuardrails: "前往线上护栏告警",
+        dualDefenseGuardrails: "双层上线防线：此处监控放量中线上护栏越界，发版前请先在「回归门禁」完成离线验证。",
+        dualDefenseToGates: "前往离线回归门禁",
       },
       eval: {
         heading: "离线评测",
@@ -117,7 +132,9 @@ export default {
         pipeline: "管线总览",
         rulesets: "规则集管理",
         sandbox: "沙箱测试",
-        releases: "发布与审批",
+        releases: "版本与发布",
+        inboxBanner: "所有待你审批的规则集与管线发布均已汇总至右上角审批与通知中心。",
+        inboxBannerLink: "前往审批通知中心",
         blocklist: "全局黑名单",
       },
       experiments: {
@@ -129,6 +146,11 @@ export default {
       },
       admin: {
         heading: "系统设置",
+        groups: {
+          org: "组织与权限",
+          infra: "接入与基础设施",
+          governance: "审计与治理",
+        },
         modules: "模块开关",
         projects: "搜索项目",
         connectors: "连接器",
@@ -4367,6 +4389,7 @@ export default {
       overviewStage: "质量闭环总览",
       overviewNext: "去离线评测",
       evalStage: "阶段 1 · 离线评测",
+      evaluationStage: "阶段 1 · 效果评估",
       evalNext: "下一步：问题治理",
       casesStage: "阶段 2 · 问题治理",
       casesNext: "下一步：规则修复",
@@ -4770,5 +4793,6 @@ export default {
     cases: uxCasesZh,
     rules: uxRulesZh,
     experiments: uxExperimentsZh,
+    inbox: uxInboxZh,
   },
 } as const;

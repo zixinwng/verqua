@@ -33,6 +33,7 @@ describe("terminology guard (zh-CN single source)", () => {
   it("contains the locked top-level and sidebar navigation labels", () => {
     expect(zhCN.nav.top).toEqual({
       overview: "总览",
+      evaluation: "效果评估",
       eval: "离线评测",
       cases: "问题治理",
       rules: "干预与规则",
@@ -61,7 +62,7 @@ describe("terminology guard (zh-CN single source)", () => {
       pipeline: "管线总览",
       rulesets: "规则集管理",
       sandbox: "沙箱测试",
-      releases: "发布与审批",
+      releases: "版本与发布",
       blocklist: "全局黑名单",
     });
     expect(zhCN.nav.sidebar.experiments).toMatchObject({

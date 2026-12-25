@@ -90,7 +90,7 @@ function overviewResponse(options: { includeChangeRequests: boolean }) {
         {
           key: "pending_approvals",
           count,
-          route: "/rules/releases?status=pending_approval",
+          route: "/inbox?category=release",
           tone: "warning",
           breakdown: {
             ruleset_releases: 2,
@@ -98,9 +98,9 @@ function overviewResponse(options: { includeChangeRequests: boolean }) {
             change_requests: changeRequests,
           },
           links: [
-            { key: "releases", to: "/rules/releases?status=pending_approval", count: 3 },
+            { key: "releases", to: "/inbox?category=release", count: 3 },
             ...(options.includeChangeRequests
-              ? [{ key: "change_requests", to: "/admin/approvals", count: changeRequests }]
+              ? [{ key: "change_requests", to: "/inbox?category=change_request", count: changeRequests }]
               : []),
           ],
         },
@@ -137,11 +137,11 @@ describe("overview pending approvals aggregate", () => {
     expect(row.text()).toContain("5");
     expect(row.find('[data-test="inbox-approvals-total"]').text()).toContain("5");
     expect(row.find('[data-test="inbox-approvals-releases-link"]').attributes("href")).toBe(
-      "/rules/releases?status=pending_approval",
+      "/inbox?category=release",
     );
     expect(
       row.find('[data-test="inbox-approvals-change-requests-link"]').attributes("href"),
-    ).toBe("/admin/approvals");
+    ).toBe("/inbox?category=change_request");
     expect(row.text()).toContain("规则发布 3");
     expect(row.text()).toContain("变更审批 2");
     expect(wrapper.find(".overview__pending").text()).toContain("5");
@@ -173,7 +173,7 @@ describe("overview pending approvals aggregate", () => {
     expect(row.text()).not.toContain("变更审批");
     expect(row.find('[data-test="inbox-approvals-change-requests-link"]').exists()).toBe(false);
     expect(row.find('[data-test="inbox-approvals-releases-link"]').attributes("href")).toBe(
-      "/rules/releases?status=pending_approval",
+      "/inbox?category=release",
     );
     expect(wrapper.find(".overview__pending").text()).toContain("3");
     expect(requestedUrls.some((url) => url.startsWith("/api/overview"))).toBe(true);

@@ -390,7 +390,7 @@ describe("locale switching UI", () => {
     await toggle.trigger("click");
     await flushPromises();
 
-    expect(wrapper.find('[data-test="topnav-eval"]').text()).toContain("Offline Evaluation");
+    expect(wrapper.find('[data-test="topnav-evaluation"]').text()).toContain("Evaluation");
     expect(wrapper.find(".sl-nav__link").text()).toContain("Health Overview");
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en-US");
     expect(document.documentElement.lang).toBe("en-US");

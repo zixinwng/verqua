@@ -155,6 +155,10 @@ textarea {
   overflow: hidden;
 }
 
+.sl-body--full .sl-main {
+  width: 100%;
+}
+
 .sl-aside {
   flex: 0 0 var(--shell-aside);
   width: var(--shell-aside);

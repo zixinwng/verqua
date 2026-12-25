@@ -5,6 +5,7 @@ import uxEvalEn from "./ux/eval.en-US";
 import uxCasesEn from "./ux/cases.en-US";
 import uxRulesEn from "./ux/rules.en-US";
 import uxExperimentsEn from "./ux/experiments.en-US";
+import uxInboxEn from "./ux/inbox.en-US";
 
 export default {
   common: {
@@ -77,6 +78,7 @@ export default {
     sidebarNav: "Module navigation",
     top: {
       overview: "Overview",
+      evaluation: "Evaluation",
       eval: "Offline Evaluation",
       cases: "Issue Governance",
       rules: "Rules & Interventions",
@@ -89,6 +91,19 @@ export default {
         health: "Health Overview",
         workbench: "Query Diagnostic Workbench",
         autopilot: "AI Auto-Fix Cockpit",
+      },
+      evaluation: {
+        heading: "Evaluation",
+        groups: {
+          offline: "Offline Evaluation",
+          online: "Online Experiments",
+          gates: "Regression Gates",
+          foundations: "Foundations",
+        },
+        dualDefenseEval: "Two-layer launch defense: run pre-release offline regression gates here, and monitor live guardrails under Online Experiments during rollout.",
+        dualDefenseToGuardrails: "View online guardrails",
+        dualDefenseGuardrails: "Two-layer launch defense: monitor live rollout guardrails here, and validate pre-release changes via Regression Gates before launch.",
+        dualDefenseToGates: "View offline regression gates",
       },
       eval: {
         heading: "Offline Evaluation",
@@ -117,7 +132,9 @@ export default {
         pipeline: "Pipeline Overview",
         rulesets: "Ruleset Management",
         sandbox: "Sandbox Testing",
-        releases: "Releases & Approvals",
+        releases: "Versions & Releases",
+        inboxBanner: "Pending ruleset and pipeline approvals are consolidated in the top-right Approval Inbox.",
+        inboxBannerLink: "Open Approval Inbox",
         blocklist: "Global Blocklist",
       },
       experiments: {
@@ -129,6 +146,11 @@ export default {
       },
       admin: {
         heading: "System Settings",
+        groups: {
+          org: "Organization & Access",
+          infra: "Integrations & Infrastructure",
+          governance: "Audit & Governance",
+        },
         modules: "Module Switches",
         projects: "Search Projects",
         connectors: "Connectors",
@@ -4362,6 +4384,7 @@ export default {
       overviewStage: "Quality Loop Overview",
       overviewNext: "Go to Offline Eval",
       evalStage: "Stage 1 · Offline Eval",
+      evaluationStage: "Stage 1 · Evaluation",
       evalNext: "Next: Issue Governance",
       casesStage: "Stage 2 · Issue Governance",
       casesNext: "Next: Rule Remediation",
@@ -4765,5 +4788,6 @@ export default {
     cases: uxCasesEn,
     rules: uxRulesEn,
     experiments: uxExperimentsEn,
+    inbox: uxInboxEn,
   },
 } as const;

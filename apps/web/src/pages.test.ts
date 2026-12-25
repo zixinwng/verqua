@@ -382,7 +382,7 @@ describe("core pages render", () => {
     expect(wrapper.find('[data-test="inbox-attributions"]').text()).toContain("1");
     expect(wrapper.find('[data-test="inbox-alerts"]').text()).toContain("1");
     expect(wrapper.find('[data-test="overview-next-action"]').text()).toContain("处理 1 条线上护栏告警");
-    expect(wrapper.find('[data-test="overview-next-action-cta"]').attributes("href")).toBe("/experiments/exp-1");
+    expect(wrapper.find('[data-test="overview-next-action-cta"]').attributes("href")).toBe("/inbox?category=guardrail");
   });
 
   it("renders clear next-action state on overview when no pending items exist", async () => {

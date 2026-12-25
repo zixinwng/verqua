@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   Aim,
+  Bell,
   Collection,
   Moon,
   Odometer,
@@ -8,16 +9,16 @@ import {
   Setting,
   Sunny,
   SwitchButton,
-  TrendCharts,
 } from "@element-plus/icons-vue";
 import { ElButton, ElDialog, ElIcon, ElMessage, ElTag } from "element-plus";
 import { computed, onMounted, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { ApiError, evalApi } from "../api/client";
+import { ApiError, evalApi, experimentsApi } from "../api/client";
 import LocaleToggle from "../components/LocaleToggle.vue";
 import AppShell from "../ui-kit/AppShell.vue";
 import { useAuthStore } from "../stores/auth";
+import { useInboxStore } from "../stores/inbox";
 import { ALL_PROJECTS_VALUE, useProjectStore } from "../stores/project";
 import { useTenantStore } from "../stores/tenant";
 import {
@@ -27,15 +28,16 @@ import {
   canAccessArbitration,
   getLoopGuidance,
   isTopNavActive,
+  isTopNavVisible,
   resolveArea,
+  resolveTopNavTo,
 } from "../navigation";
 
 const TOP_NAV_ICONS: Record<string, Component> = {
   overview: Odometer,
-  eval: Aim,
+  evaluation: Aim,
   cases: Collection,
   rules: SetUp,
-  experiments: TrendCharts,
   admin: Setting,
 };
 
@@ -43,6 +45,7 @@ const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
 const auth = useAuthStore();
+const inboxStore = useInboxStore();
 const tenant = useTenantStore();
 const projectStore = useProjectStore();
 const themeDark = ref(false);
@@ -57,18 +60,23 @@ const passwordSuccess = ref("");
 const passwordSubmitting = ref(false);
 
 const visibleTopNav = computed(() =>
-  TOP_NAV.filter(
-    (item) =>
-      (!item.module || tenant.isModuleEnabled(item.module)) &&
-      (!item.adminOnly || canAccessAdmin(auth.role)),
-  ),
+  TOP_NAV.filter((item) =>
+    isTopNavVisible(item, (module) => tenant.isModuleEnabled(module), auth.role),
+  ).map((item) => ({
+    ...item,
+    target: resolveTopNavTo(item, (module) => tenant.isModuleEnabled(module)),
+  })),
 );
 
+const isInboxRoute = computed(
+  () => route.path === "/inbox" || route.path.startsWith("/inbox/"),
+);
 const activeArea = computed(() => resolveArea(route.path));
 
 const workbenchBadge = ref(0);
 const pendingTasksBadge = ref(0);
 const pendingArbitrationsBadge = ref(0);
+const expGuardrailsBadge = ref(0);
 const workbenchCanArbitrate = ref<boolean | null>(null);
 const canArbitrate = computed(
   () =>
@@ -86,14 +94,49 @@ const navSections = computed(() =>
       evalWorkbench: workbenchBadge.value,
       evalTasks: pendingTasksBadge.value,
       evalArbitration: pendingArbitrationsBadge.value,
+      expGuardrails: expGuardrailsBadge.value,
     },
-    { canArbitrate: canArbitrate.value },
+    {
+      canArbitrate: canArbitrate.value,
+      isModuleEnabled: (module) => tenant.isModuleEnabled(module),
+    },
   ),
 );
 
+async function refreshExpGuardrailsBadge() {
+  if (
+    activeArea.value !== "evaluation" ||
+    !tenant.isModuleEnabled("experiments")
+  ) {
+    expGuardrailsBadge.value = 0;
+    return;
+  }
+  try {
+    const items = await experimentsApi.listAlerts({
+      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+      status: "open",
+    });
+    expGuardrailsBadge.value = Array.isArray(items) ? items.length : 0;
+  } catch {
+    expGuardrailsBadge.value = 0;
+  }
+}
+
+function refreshInboxBadge() {
+  if (!auth.hasToken) {
+    inboxStore.reset();
+    return;
+  }
+  void inboxStore.refresh(
+    projectStore.isAllProjects && canAccessAdmin(auth.role)
+      ? { scope: "all" }
+      : { projectId: projectStore.activeProjectId || null, scope: "project" },
+  );
+}
+
 async function refreshWorkbenchBadge() {
   if (
-    activeArea.value !== "eval" ||
+    activeArea.value !== "evaluation" ||
     !projectStore.activeProjectId ||
     !tenant.isModuleEnabled("eval")
   ) {
@@ -124,7 +167,29 @@ watch(
   [activeArea, () => projectStore.activeProjectId, () => route.fullPath],
   () => {
     void refreshWorkbenchBadge();
+    void refreshExpGuardrailsBadge();
   },
+);
+
+watch(
+  [
+    () => auth.hasToken,
+    () => projectStore.activeProjectId,
+    () => projectStore.isAllProjects,
+    isInboxRoute,
+  ],
+  () => {
+    refreshInboxBadge();
+  },
+);
+
+const inboxBellAriaLabel = computed(() =>
+  inboxStore.totalPending > 0
+    ? t("ux.inbox.bell.ariaLabel", { count: inboxStore.totalPending })
+    : t("ux.inbox.bell.ariaLabelEmpty"),
+);
+const inboxBadgeText = computed(() =>
+  inboxStore.totalPending > 99 ? "99+" : String(inboxStore.totalPending),
 );
 const loopGuidance = computed(() =>
   getLoopGuidance(activeArea.value, (module) => tenant.isModuleEnabled(module)),
@@ -175,6 +240,7 @@ function navigate(to: string) {
 
 function handleLogout() {
   auth.logout();
+  inboxStore.reset();
   tenant.reset();
   projectStore.reset();
   void router.push({ name: "login" });
@@ -300,6 +366,10 @@ onMounted(() => {
   if (auth.hasToken && !projectStore.loaded) {
     void projectStore.load();
   }
+  if (auth.hasToken) {
+    refreshInboxBadge();
+  }
+  void refreshExpGuardrailsBadge();
 });
 </script>
 
@@ -307,11 +377,12 @@ onMounted(() => {
   <AppShell
     :nav-sections="navSections"
     :active-path="route.path"
+    :hide-sidebar="isInboxRoute"
     :menu-aria-label="t('nav.openMenu')"
     :close-menu-aria-label="t('nav.closeMenu')"
     :skip-to-content-label="t('nav.skipToContent')"
     :nav-aria-label="t('nav.sidebarNav')"
-    content-width="wide"
+    :content-width="isInboxRoute ? 'full' : 'wide'"
     @navigate="navigate"
   >
     <template #brand>
@@ -361,10 +432,10 @@ onMounted(() => {
           :key="item.id"
           class="sl-topnav__link"
           :class="{ 'is-active': isTopNavActive(item, route.path) }"
-          :href="item.to"
+          :href="item.target"
           :aria-current="isTopNavActive(item, route.path) ? 'page' : undefined"
           :data-test="`topnav-${item.id}`"
-          @click.prevent="navigate(item.to)"
+          @click.prevent="navigate(item.target)"
         >
           <ElIcon v-if="topNavIcon(item.id)" class="sl-topnav__icon" aria-hidden="true">
             <component :is="topNavIcon(item.id)" />
@@ -375,6 +446,29 @@ onMounted(() => {
     </template>
 
     <template #header-actions>
+      <button
+        type="button"
+        class="sl-button sl-button--icon sl-inbox-trigger"
+        :class="{ 'is-active': isInboxRoute }"
+        :aria-label="inboxBellAriaLabel"
+        :title="t('ux.inbox.bell.label')"
+        :aria-current="isInboxRoute ? 'page' : undefined"
+        data-test="topnav-inbox-trigger"
+        @click="navigate('/inbox')"
+      >
+        <ElIcon :size="17" aria-hidden="true">
+          <Bell />
+        </ElIcon>
+        <span
+          v-if="inboxStore.totalPending > 0"
+          class="sl-inbox-badge"
+          :class="inboxStore.urgentCount > 0 ? 'sl-inbox-badge--danger' : 'sl-inbox-badge--accent'"
+          data-test="topnav-inbox-badge"
+        >
+          {{ inboxBadgeText }}
+        </span>
+      </button>
+      <span class="sl-header__divider" aria-hidden="true" />
       <span
         v-if="tenant.tenantName"
         class="sl-header__user length-chip sl-header__tenant"
@@ -683,5 +777,42 @@ onMounted(() => {
   margin: 0;
   font-size: 12px;
   color: var(--success-on-tint);
+}
+
+.sl-inbox-trigger {
+  position: relative;
+}
+
+.sl-inbox-trigger.is-active {
+  background: var(--surface-raised);
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.sl-inbox-badge {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 17px;
+  text-align: center;
+  border: 1.5px solid var(--surface);
+  pointer-events: none;
+}
+
+.sl-inbox-badge--danger {
+  background: var(--danger-fill, #dc2626);
+  color: #ffffff;
+}
+
+.sl-inbox-badge--accent {
+  background: var(--accent-fill, #171717);
+  color: var(--on-accent, #ffffff);
 }
 </style>

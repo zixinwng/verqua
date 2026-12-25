@@ -609,7 +609,7 @@ onMounted(async () => {
       </div>
       <RouterLink
         class="sl-button sl-button--secondary sl-button--sm"
-        to="/admin/approvals"
+        to="/inbox?category=change_request"
         data-test="telemetry-approval-link"
       >
         {{ t("admin.telemetry.sources.approvalLink") }}

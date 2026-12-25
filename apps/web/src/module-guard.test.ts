@@ -22,10 +22,41 @@ describe("enabled_modules nav hiding and route guard", () => {
     const topIds = wrapper
       .findAll('[data-test="top-nav"] .sl-topnav__link')
       .map((link) => link.attributes("data-test"));
-    expect(topIds).toEqual(["topnav-overview", "topnav-eval", "topnav-admin"]);
+    expect(topIds).toEqual(["topnav-overview", "topnav-evaluation", "topnav-admin"]);
     expect(wrapper.find('[data-test="topnav-cases"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="topnav-rules"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="topnav-experiments"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-section-eval-online"]').exists()).toBe(false);
+  });
+
+  it("shows Evaluation and lands on experiments list when only experiments is enabled", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ enabledModules: ["experiments"] });
+    const wrapper = await mountAt(ctx, "/overview");
+
+    expect(wrapper.find('[data-test="topnav-evaluation"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="topnav-evaluation"]').attributes("href")).toBe("/experiments/list");
+    await wrapper.find('[data-test="topnav-evaluation"]').trigger("click");
+    await flushPromises();
+
+    expect(ctx.router.currentRoute.value.path).toBe("/experiments/list");
+    expect(wrapper.find('[data-test="nav-section-eval-online"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-eval-execution"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-section-eval-gates-group"]').exists()).toBe(false);
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual(["流量实验中心"]);
+  });
+
+  it("shows dual-defense cross-links only when the counterpart module is enabled", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const bothCtx = createTestApp({ enabledModules: ["eval", "experiments"] });
+    const bothWrapper = await mountAt(bothCtx, "/eval/gates");
+    expect(bothWrapper.find('[data-test="dual-defense-to-guardrails"]').exists()).toBe(true);
+    await bothCtx.router.push("/experiments/guardrails");
+    await flushPromises();
+    expect(bothWrapper.find('[data-test="dual-defense-to-gates"]').exists()).toBe(true);
+
+    const evalOnlyCtx = createTestApp({ enabledModules: ["eval"] });
+    const evalOnlyWrapper = await mountAt(evalOnlyCtx, "/eval/gates");
+    expect(evalOnlyWrapper.find('[data-test="dual-defense-to-guardrails"]').exists()).toBe(false);
   });
 
   it("redirects direct navigation to a disabled module to the module-disabled page", async () => {

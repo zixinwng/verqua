@@ -30,7 +30,7 @@ describe("recommendNextAction", () => {
     expect(res.kind).toBe("alerts");
     expect(res.priority).toBe(1);
     expect(res.priorityCode).toBe("P0");
-    expect(res.to).toBe("/experiments/exp_99");
+    expect(res.to).toBe("/inbox?category=guardrail");
     expect(res.count).toBe(2);
     expect(res.titleKey).toBe("nextAction.alerts.title");
     expect(res.params.count).toBe(2);
@@ -49,7 +49,7 @@ describe("recommendNextAction", () => {
     expect(res.kind).toBe("pendingApprovals");
     expect(res.priority).toBe(2);
     expect(res.priorityCode).toBe("P1");
-    expect(res.to).toBe("/rules/releases?status=pending_approval");
+    expect(res.to).toBe("/inbox?category=release");
 
     const onlyChanges = recommendNextAction({
       alertsCount: 0,
@@ -57,7 +57,7 @@ describe("recommendNextAction", () => {
       pendingRuleReleases: 0,
       pendingChangeRequests: 2,
     });
-    expect(onlyChanges.to).toBe("/admin/approvals");
+    expect(onlyChanges.to).toBe("/inbox?category=change_request");
   });
 
   it("routes Autopilot pending decisions to the cockpit and supports cluster context", () => {
@@ -70,14 +70,14 @@ describe("recommendNextAction", () => {
     expect(res.kind).toBe("autopilot");
     expect(res.priority).toBe(3);
     expect(res.priorityCode).toBe("P2");
-    expect(res.to).toBe("/overview/autopilot");
+    expect(res.to).toBe("/inbox?category=autopilot");
 
     const withCluster = recommendNextAction({
       alertsCount: 0,
       autopilotPendingCount: 2,
       firstAutopilotClusterId: "clu_7",
     });
-    expect(withCluster.to).toBe("/overview/autopilot?cluster_id=clu_7");
+    expect(withCluster.to).toBe("/inbox?category=autopilot");
   });
 
   it("prioritizes high-PV unattributed clusters before eval arbitration", () => {

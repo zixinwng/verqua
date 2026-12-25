@@ -78,6 +78,7 @@ const props = withDefaults(
     demoExitLabel?: string;
     demoExitHref?: string;
     contentWidth?: "default" | "narrow" | "wide" | "full";
+    hideSidebar?: boolean;
     menuAriaLabel?: string;
     closeMenuAriaLabel?: string;
     skipToContentLabel?: string;
@@ -91,6 +92,7 @@ const props = withDefaults(
     demoExitLabel: DEMO_NOTICE_COPY.exitLabel,
     demoExitHref: "/",
     contentWidth: "default",
+    hideSidebar: false,
     menuAriaLabel: COMMON_UI_COPY.openMenu,
     closeMenuAriaLabel: COMMON_UI_COPY.closeMenu,
     skipToContentLabel: COMMON_UI_COPY.skipToContent,
@@ -181,6 +183,7 @@ onBeforeUnmount(() => {
     <header class="sl-header">
       <div class="sl-header__left">
         <button
+          v-if="!props.hideSidebar"
           type="button"
           class="sl-menu-toggle"
           :aria-label="props.menuAriaLabel"
@@ -226,8 +229,8 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="sl-body">
-      <aside class="sl-aside" :aria-label="props.navAriaLabel">
+    <div class="sl-body" :class="{ 'sl-body--full': props.hideSidebar }">
+      <aside v-if="!props.hideSidebar" class="sl-aside" :aria-label="props.navAriaLabel">
         <nav class="sl-nav">
           <div
             v-for="section in props.navSections"
@@ -289,7 +292,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div
-      v-if="drawerOpen"
+      v-if="drawerOpen && !props.hideSidebar"
       id="sl-nav-drawer"
       class="sl-drawer-backdrop"
       role="dialog"

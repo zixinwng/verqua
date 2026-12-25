@@ -102,6 +102,7 @@ export interface NextActionInput {
   suggestionsCount?: number;
   /** Legacy input: recent runs no longer outrank actionable decisions. */
   recentRunsCount?: number;
+  firstAlertId?: string;
   firstAlertExperimentId?: string;
   firstClusterId?: string;
   firstAutopilotClusterId?: string;
@@ -123,9 +124,9 @@ export function recommendNextAction(input: NextActionInput): NextActionSummary {
       descriptionKey: "nextAction.alerts.description",
       ctaKey: "nextAction.alerts.cta",
       params: { count: input.alertsCount },
-      to: input.firstAlertExperimentId
-        ? `/experiments/${input.firstAlertExperimentId}`
-        : "/experiments/guardrails",
+      to: input.firstAlertId
+        ? `/inbox?category=guardrail&item_id=${encodeURIComponent(`guardrail:${input.firstAlertId}`)}`
+        : "/inbox?category=guardrail",
       tone: "danger",
       count: input.alertsCount,
     };
@@ -157,10 +158,10 @@ export function recommendNextAction(input: NextActionInput): NextActionSummary {
       params: { count: pendingApprovals },
       to:
         ruleReleases > 0
-          ? "/rules/releases?status=pending_approval"
+          ? "/inbox?category=release"
           : changeRequests > 0
-            ? "/admin/approvals"
-            : "/rules/releases",
+            ? "/inbox?category=change_request"
+            : "/inbox?category=release",
       tone: "warn",
       count: pendingApprovals,
     };
@@ -178,9 +179,7 @@ export function recommendNextAction(input: NextActionInput): NextActionSummary {
       descriptionKey: "nextAction.autopilot.description",
       ctaKey: "nextAction.autopilot.cta",
       params: { count: autopilotPending },
-      to: input.firstAutopilotClusterId
-        ? `/overview/autopilot?cluster_id=${encodeURIComponent(input.firstAutopilotClusterId)}`
-        : "/overview/autopilot",
+      to: "/inbox?category=autopilot",
       tone: "warn",
       count: autopilotPending,
     };

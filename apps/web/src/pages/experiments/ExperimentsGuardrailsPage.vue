@@ -11,6 +11,7 @@ import {
 import ExperimentsCenterTabs from "../../components/experiments/ExperimentsCenterTabs.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
+import { useTenantStore } from "../../stores/tenant";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
@@ -25,6 +26,7 @@ import {
 
 const { t } = useI18n();
 const projectStore = useProjectStore();
+const tenant = useTenantStore();
 
 const statusFilter = ref("");
 const severityFilter = ref("");
@@ -174,6 +176,16 @@ onMounted(async () => {
       :subtitle="t('experiments.guardrails.subtitle')"
     />
     <ExperimentsCenterTabs :refresh-key="tabsRefreshKey" />
+    <div class="sl-card sl-inline sl-wrap" data-test="dual-defense-guardrails-banner">
+      <span class="sl-field__hint">{{ t("nav.sidebar.evaluation.dualDefenseGuardrails") }}</span>
+      <RouterLink
+        v-if="tenant.isModuleEnabled('eval')"
+        to="/eval/gates"
+        data-test="dual-defense-to-gates"
+      >
+        {{ t("nav.sidebar.evaluation.dualDefenseToGates") }}
+      </RouterLink>
+    </div>
     <section class="sl-card sl-inline" style="flex-wrap: wrap; align-items: flex-end">
       <label class="sl-field">
         <span class="sl-field__label">{{ t("experiments.guardrails.filterStatusLabel") }}</span>

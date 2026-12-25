@@ -282,8 +282,8 @@ describe("overview command center API", () => {
       });
       expect(inbox.pending_approvals.links).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ key: "releases", to: "/rules/releases?status=pending_approval" }),
-          expect.objectContaining({ key: "change_requests", to: "/admin/approvals" }),
+          expect.objectContaining({ key: "releases", to: "/inbox?category=release" }),
+          expect.objectContaining({ key: "change_requests", to: "/inbox?category=change_request" }),
         ]),
       );
       expect(inbox.autopilot.count).toBe(1);
@@ -294,7 +294,7 @@ describe("overview command center API", () => {
         count: 1,
         priority_code: "P0",
         priority_rank: 0,
-        route: `/experiments/${experiment.id}`,
+        route: "/inbox?category=guardrail&item_id=guardrail%3Aalert_ov",
       });
       expect(inbox.attributions.count).toBe(1);
       expect(inbox.attributions.priority_code).toBe("P3");

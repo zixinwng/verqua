@@ -18,6 +18,7 @@ import LoginPage from "./pages/LoginPage.vue";
 import OverviewPage from "./pages/OverviewPage.vue";
 import OverviewWorkbenchPage from "./pages/OverviewWorkbenchPage.vue";
 import AutopilotPage from "./pages/AutopilotPage.vue";
+import InboxPage from "./pages/InboxPage.vue";
 import EvalSettingsPage from "./pages/eval/EvalSettingsPage.vue";
 import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
 import EvalRoundDetailPage from "./pages/eval/EvalRoundDetailPage.vue";
@@ -51,7 +52,6 @@ import AdminLlmPage from "./pages/admin/AdminLlmPage.vue";
 import AdminTokensPage from "./pages/admin/AdminTokensPage.vue";
 import AdminWebhooksPage from "./pages/admin/AdminWebhooksPage.vue";
 import AdminAuditPage from "./pages/admin/AdminAuditPage.vue";
-import AdminApprovalsPage from "./pages/admin/AdminApprovalsPage.vue";
 import AdminTelemetryPage from "./pages/admin/AdminTelemetryPage.vue";
 import AdminMembersPage from "./pages/admin/AdminMembersPage.vue";
 import AdminGatewaysPage from "./pages/admin/AdminGatewaysPage.vue";
@@ -77,6 +77,7 @@ export function buildRoutes(): RouteRecordRaw[] {
       component: AppLayout,
       children: [
         { path: "overview", name: "overview", component: OverviewPage },
+        { path: "inbox", name: "inbox", component: InboxPage },
         {
           path: "overview/workbench",
           name: "overview-workbench",
@@ -339,8 +340,10 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "admin/approvals",
           name: "admin-approvals",
-          component: AdminApprovalsPage,
-          meta: { admin: true },
+          redirect: (to) => ({
+            path: "/inbox",
+            query: { ...to.query, category: "change_request" },
+          }),
         },
         {
           path: "admin/telemetry",

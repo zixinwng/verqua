@@ -26,6 +26,7 @@ import {
 } from "../../api/client";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
+import { useTenantStore } from "../../stores/tenant";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import FormSection from "../../ui-kit/FormSection.vue";
@@ -37,6 +38,7 @@ import { formatTime, prettyJson } from "../../utils/format";
 const { t } = useI18n();
 const router = useRouter();
 const projectStore = useProjectStore();
+const tenant = useTenantStore();
 
 type ThresholdPresetKey = "loose" | "standard" | "strict";
 
@@ -326,6 +328,16 @@ onMounted(loadAll);
           <span>{{ t("ux.eval.gates.guideStep3") }}</span>
         </li>
       </ol>
+      <p class="gates-guide__path sl-field__hint" data-test="dual-defense-eval-banner">
+        {{ t("nav.sidebar.evaluation.dualDefenseEval") }}
+        <RouterLink
+          v-if="tenant.isModuleEnabled('experiments')"
+          to="/experiments/guardrails"
+          data-test="dual-defense-to-guardrails"
+        >
+          {{ t("nav.sidebar.evaluation.dualDefenseToGuardrails") }}
+        </RouterLink>
+      </p>
       <p class="gates-guide__path sl-field__hint">
         {{ t("ux.eval.gates.guidePrimaryPath") }}
         <RouterLink to="/rules/releases" data-test="gates-guide-releases-link">

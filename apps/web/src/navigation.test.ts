@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 describe("two-level navigation (top nav + sidebar)", () => {
-  it("renders all six top-level entries and overview sidebar for an all-module tenant", async () => {
+  it("renders all five top-level entries and overview sidebar for an all-module tenant", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/overview");
@@ -22,10 +22,9 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const topLinks = wrapper.findAll('[data-test="top-nav"] .sl-topnav__link');
     expect(topLinks.map((link) => link.text())).toEqual([
       "总览",
-      "离线评测",
+      "效果评估",
       "问题治理",
       "干预与规则",
-      "流量实验",
       "系统设置",
     ]);
 
@@ -54,11 +53,11 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const wrapper = await mountAt(ctx, "/overview");
 
     const expectations: Array<[string, string[]]> = [
-      ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "回归门禁"]],
+      ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "流量实验中心", "回归门禁"]],
+      ["/experiments/list", ["评测轮次", "标注台", "仲裁台", "流量实验中心", "回归门禁"]],
       ["/cases/overview", ["问题概览", "问题簇", "Badcase 明细"]],
-      ["/rules/overview", ["策略生效总览", "规则集管理", "沙箱测试", "发布与审批", "全局黑名单", "搜索管线"]],
-      ["/experiments/list", ["流量实验中心"]],
-      ["/admin/modules", ["模块开关", "搜索项目", "成员与权限", "连接器", "网关节点", "LLM 提供方", "API Token", "外部 Webhook", "审计日志", "审批队列", "遥测与埋点"]],
+      ["/rules/overview", ["策略生效总览", "规则集管理", "沙箱测试", "版本与发布", "全局黑名单", "搜索管线"]],
+      ["/admin/modules", ["模块开关", "搜索项目", "成员与权限", "连接器", "网关节点", "LLM 提供方", "遥测与埋点", "API Token", "外部 Webhook", "审计日志"]],
     ];
 
     for (const [path, expected] of expectations) {
@@ -67,6 +66,11 @@ describe("two-level navigation (top nav + sidebar)", () => {
       const labels = wrapper.findAll(".sl-nav__link").map((link) => link.text());
       expect(labels, path).toEqual(expected);
     }
+
+    expect(wrapper.find('[data-test="nav-section-admin-org"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-admin-infra"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-admin-governance"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("审批队列");
   });
 
   it("marks the active module in the top nav and navigates on click", async () => {
@@ -74,12 +78,17 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/overview");
 
-    const evalLink = wrapper.find('[data-test="topnav-eval"]');
+    const evalLink = wrapper.find('[data-test="topnav-evaluation"]');
     await evalLink.trigger("click");
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/eval/rounds");
-    expect(wrapper.find('[data-test="topnav-eval"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="topnav-evaluation"]').classes()).toContain("is-active");
     expect(wrapper.find('[data-test="topnav-overview"]').classes()).not.toContain("is-active");
+
+    await ctx.router.push("/experiments/list");
+    await flushPromises();
+    expect(wrapper.find('[data-test="topnav-evaluation"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="nav-item-experiments-center"]').classes()).toContain("is-active");
 
     await wrapper.find('[data-test="topnav-rules"]').trigger("click");
     await flushPromises();
@@ -91,7 +100,12 @@ describe("two-level navigation (top nav + sidebar)", () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/eval/rounds");
-    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 离线评测");
+    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 效果评估");
+    expect(wrapper.find('[data-test="sidebar-next-step"]').text()).toContain("下一步：问题治理");
+
+    await ctx.router.push("/experiments/list");
+    await flushPromises();
+    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 效果评估");
     expect(wrapper.find('[data-test="sidebar-next-step"]').text()).toContain("下一步：问题治理");
 
     await ctx.router.push("/cases/clusters");
@@ -103,7 +117,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp({ enabledModules: ["eval", "rules"] });
     const wrapper = await mountAt(ctx, "/eval/rounds");
-    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 离线评测");
+    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 效果评估");
     expect(wrapper.find('[data-test="sidebar-next-step"]').exists()).toBe(false);
   });
 

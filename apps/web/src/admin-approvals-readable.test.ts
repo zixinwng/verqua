@@ -46,27 +46,63 @@ function makeRequest(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe("admin approvals readable detail", () => {
+describe("admin approvals readable detail in /inbox", () => {
   it("renders readable change summary before a collapsed raw JSON debug section", async () => {
-    const items = [
-      makeRequest(),
-      makeRequest({
-        id: "chr_failed",
-        kind: "telemetry.source.update",
-        title: "更新遥测源配置",
-        status: "failed",
-        apply_result: null,
-        apply_error: "connection_timeout",
-        applied_by: "usr_owner",
-        applied_at: "2026-12-23T12:20:00.000Z",
-      }),
-    ];
+    const applied = makeRequest();
+    const failed = makeRequest({
+      id: "chr_failed",
+      kind: "telemetry.source.update",
+      title: "更新遥测源配置",
+      status: "failed",
+      apply_result: null,
+      apply_error: "connection_timeout",
+      applied_by: "usr_owner",
+      applied_at: "2026-12-23T12:20:00.000Z",
+    });
+    const inboxItems = [applied, failed].map((row) => ({
+      id: `cr:${row.id}`,
+      category: "change_request",
+      sub_type: row.kind,
+      priority: "P1",
+      title: row.title,
+      summary: row.summary,
+      project_id: row.project_id,
+      project_name: "主搜",
+      submitted_by: row.proposer_id,
+      created_at: row.created_at,
+      status: row.status,
+      can_act: false,
+      target_route: `/inbox?category=change_request&item_id=cr%3A${row.id}`,
+      meta: { change_request_id: row.id, kind: row.kind, risk_level: row.risk_level },
+    }));
+
     installFetchMock((url) => {
-      if (url.startsWith("/api/platform/change-requests") && url.includes("status=pending")) {
-        return { body: { items: [] } };
+      if (url.startsWith("/api/inbox/summary")) {
+        return {
+          body: {
+            total_pending: 0,
+            urgent_count: 0,
+            counts: { guardrail: 0, release: 0, change_request: 0, autopilot: 0 },
+            degraded_categories: [],
+            updated_at: "2026-12-25T10:00:00.000Z",
+          },
+        };
       }
-      if (url.startsWith("/api/platform/change-requests")) {
-        return { body: { items } };
+      if (url.startsWith("/api/inbox/items")) {
+        return {
+          body: {
+            items: inboxItems,
+            total: inboxItems.length,
+            counts: { guardrail: 0, release: 0, change_request: 0, autopilot: 0 },
+            degraded_categories: [],
+          },
+        };
+      }
+      if (url.startsWith("/api/platform/change-requests/chr_readable")) {
+        return { body: applied };
+      }
+      if (url.startsWith("/api/platform/change-requests/chr_failed")) {
+        return { body: failed };
       }
       return defaultMockHandler(url);
     });
@@ -75,12 +111,8 @@ describe("admin approvals readable detail", () => {
     const wrapper = await mountAt(ctx, "/admin/approvals");
     await flushPromises();
 
+    expect(ctx.router.currentRoute.value.path).toBe("/inbox");
     expect(wrapper.text()).toContain("启用仓库遥测源");
-    const expandIcons = wrapper.findAll(".el-table__expand-icon");
-    expect(expandIcons.length).toBeGreaterThanOrEqual(2);
-
-    await expandIcons[0]!.trigger("click");
-    await flushPromises();
 
     const summary = wrapper.find('[data-test="approval-readable-summary"]');
     expect(summary.exists()).toBe(true);
@@ -105,10 +137,9 @@ describe("admin approvals readable detail", () => {
     expect(debugText).toContain('"run_id": "tsr_1"');
     expect(debugText).toContain('"rows_upserted": 120');
 
-    const secondExpanded = wrapper.findAll(".el-table__expand-icon")[1]!;
-    await secondExpanded.trigger("click");
+    await wrapper.find('[data-test="inbox-item-cr:chr_failed"]').trigger("click");
     await flushPromises();
-    const failedSummary = wrapper.findAll('[data-test="approval-readable-summary"]')[1]!;
+    const failedSummary = wrapper.find('[data-test="approval-readable-summary"]');
     expect(failedSummary.text()).toContain("更新遥测源配置");
     expect(failedSummary.text()).toContain("connection_timeout");
   });

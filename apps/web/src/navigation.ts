@@ -1,13 +1,14 @@
 import type { EnabledModule, ProjectRole, ProjectRoleAssignment } from "./api/client";
 import type { NavSection } from "./ui-kit";
 
-export type ModuleArea = EnabledModule | "overview" | "admin";
+export type ModuleArea = "overview" | "evaluation" | "cases" | "rules" | "admin";
 
 export interface TopNavDefinition {
   id: ModuleArea;
   to: string;
   labelKey: string;
   module?: EnabledModule;
+  modules?: readonly EnabledModule[];
   adminOnly?: boolean;
 }
 
@@ -24,6 +25,7 @@ export interface SidebarItemDefinition {
 export interface SidebarGroupDefinition {
   id: string;
   labelKey: string;
+  module?: EnabledModule;
   collapsible?: boolean;
   defaultCollapsed?: boolean;
   items: SidebarItemDefinition[];
@@ -37,20 +39,42 @@ export interface SidebarDefinition {
 
 export const TOP_NAV: readonly TopNavDefinition[] = [
   { id: "overview", to: "/overview", labelKey: "nav.top.overview" },
-  { id: "eval", to: "/eval/rounds", labelKey: "nav.top.eval", module: "eval" },
+  {
+    id: "evaluation",
+    to: "/eval/rounds",
+    labelKey: "nav.top.evaluation",
+    modules: ["eval", "experiments"],
+  },
   { id: "cases", to: "/cases/overview", labelKey: "nav.top.cases", module: "cases" },
   { id: "rules", to: "/rules/overview", labelKey: "nav.top.rules", module: "rules" },
-  {
-    id: "experiments",
-    to: "/experiments/list",
-    labelKey: "nav.top.experiments",
-    module: "experiments",
-  },
   { id: "admin", to: "/admin/modules", labelKey: "nav.top.admin", adminOnly: true },
 ] as const;
 
 export function canAccessAdmin(role: string | null | undefined): boolean {
   return role === "owner" || role === "admin";
+}
+
+export function isTopNavVisible(
+  item: TopNavDefinition,
+  isModuleEnabled: (module: EnabledModule) => boolean,
+  role: string | null | undefined,
+): boolean {
+  if (item.adminOnly && !canAccessAdmin(role)) return false;
+  if (item.modules && item.modules.length > 0) {
+    return item.modules.some((moduleKey) => isModuleEnabled(moduleKey));
+  }
+  if (item.module) return isModuleEnabled(item.module);
+  return true;
+}
+
+export function resolveTopNavTo(
+  item: TopNavDefinition,
+  isModuleEnabled: (module: EnabledModule) => boolean,
+): string {
+  if (item.id === "evaluation") {
+    return isModuleEnabled("eval") ? "/eval/rounds" : "/experiments/list";
+  }
+  return item.to;
 }
 
 export function effectiveProjectRole(
@@ -104,12 +128,13 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
       },
     ],
   },
-  eval: {
-    headingKey: "nav.sidebar.eval.heading",
+  evaluation: {
+    headingKey: "nav.sidebar.evaluation.heading",
     groups: [
       {
         id: "eval-execution",
-        labelKey: "nav.sidebar.eval.groups.execution",
+        labelKey: "nav.sidebar.evaluation.groups.offline",
+        module: "eval",
         items: [
           {
             id: "eval-rounds",
@@ -136,8 +161,24 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         ],
       },
       {
+        id: "eval-online",
+        labelKey: "nav.sidebar.evaluation.groups.online",
+        module: "experiments",
+        items: [
+          {
+            id: "experiments-center",
+            to: "/experiments/list",
+            labelKey: "ux.experiments.nav.center",
+            icon: "TrendCharts",
+            aliases: ["/experiments/guardrails", "/experiments/layers", "/experiments/new"],
+            badgeKey: "expGuardrails",
+          },
+        ],
+      },
+      {
         id: "eval-gates-group",
-        labelKey: "nav.sidebar.eval.groups.gates",
+        labelKey: "nav.sidebar.evaluation.groups.gates",
+        module: "eval",
         items: [
           {
             id: "eval-gates",
@@ -149,7 +190,8 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
       },
       {
         id: "eval-foundations",
-        labelKey: "nav.sidebar.eval.groups.foundations",
+        labelKey: "nav.sidebar.evaluation.groups.foundations",
+        module: "eval",
         collapsible: true,
         defaultCollapsed: true,
         items: [
@@ -241,101 +283,104 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
       },
     ],
   },
-  experiments: {
-    headingKey: "nav.sidebar.experiments.heading",
-    items: [
-      {
-        id: "experiments-center",
-        to: "/experiments/list",
-        labelKey: "ux.experiments.nav.center",
-        icon: "TrendCharts",
-        aliases: ["/experiments/guardrails", "/experiments/layers", "/experiments/new"],
-      },
-    ],
-  },
   admin: {
     headingKey: "nav.sidebar.admin.heading",
-    items: [
+    groups: [
       {
-        id: "admin-modules",
-        to: "/admin/modules",
-        labelKey: "nav.sidebar.admin.modules",
-        icon: "Operation",
+        id: "admin-org",
+        labelKey: "nav.sidebar.admin.groups.org",
+        items: [
+          {
+            id: "admin-modules",
+            to: "/admin/modules",
+            labelKey: "nav.sidebar.admin.modules",
+            icon: "Operation",
+          },
+          {
+            id: "admin-projects",
+            to: "/admin/projects",
+            labelKey: "nav.sidebar.admin.projects",
+            icon: "FolderOpened",
+          },
+          {
+            id: "admin-members",
+            to: "/admin/members",
+            labelKey: "nav.sidebar.admin.members",
+            icon: "User",
+          },
+        ],
       },
       {
-        id: "admin-projects",
-        to: "/admin/projects",
-        labelKey: "nav.sidebar.admin.projects",
-        icon: "FolderOpened",
+        id: "admin-infra",
+        labelKey: "nav.sidebar.admin.groups.infra",
+        items: [
+          {
+            id: "admin-connectors",
+            to: "/admin/connectors",
+            labelKey: "nav.sidebar.admin.connectors",
+            icon: "Connection",
+          },
+          {
+            id: "admin-gateways",
+            to: "/admin/gateways",
+            labelKey: "nav.sidebar.admin.gateways",
+            icon: "Monitor",
+          },
+          {
+            id: "admin-llm",
+            to: "/admin/llm",
+            labelKey: "nav.sidebar.admin.llm",
+            icon: "Cpu",
+          },
+          {
+            id: "admin-telemetry",
+            to: "/admin/telemetry",
+            labelKey: "nav.sidebar.admin.telemetry",
+            icon: "DataAnalysis",
+          },
+          {
+            id: "admin-tokens",
+            to: "/admin/tokens",
+            labelKey: "nav.sidebar.admin.tokens",
+            icon: "Key",
+          },
+          {
+            id: "admin-webhooks",
+            to: "/admin/webhooks",
+            labelKey: "nav.sidebar.admin.webhooks",
+            icon: "Link",
+          },
+        ],
       },
       {
-        id: "admin-members",
-        to: "/admin/members",
-        labelKey: "nav.sidebar.admin.members",
-        icon: "User",
-      },
-      {
-        id: "admin-connectors",
-        to: "/admin/connectors",
-        labelKey: "nav.sidebar.admin.connectors",
-        icon: "Connection",
-      },
-      {
-        id: "admin-gateways",
-        to: "/admin/gateways",
-        labelKey: "nav.sidebar.admin.gateways",
-        icon: "Monitor",
-      },
-      {
-        id: "admin-llm",
-        to: "/admin/llm",
-        labelKey: "nav.sidebar.admin.llm",
-        icon: "Cpu",
-      },
-      {
-        id: "admin-tokens",
-        to: "/admin/tokens",
-        labelKey: "nav.sidebar.admin.tokens",
-        icon: "Key",
-      },
-      {
-        id: "admin-webhooks",
-        to: "/admin/webhooks",
-        labelKey: "nav.sidebar.admin.webhooks",
-        icon: "Link",
-      },
-      {
-        id: "admin-audit",
-        to: "/admin/audit",
-        labelKey: "nav.sidebar.admin.audit",
-        icon: "Document",
-      },
-      {
-        id: "admin-approvals",
-        to: "/admin/approvals",
-        labelKey: "nav.sidebar.admin.approvals",
-        icon: "CircleCheck",
-      },
-      {
-        id: "admin-telemetry",
-        to: "/admin/telemetry",
-        labelKey: "nav.sidebar.admin.telemetry",
-        icon: "DataAnalysis",
+        id: "admin-governance",
+        labelKey: "nav.sidebar.admin.groups.governance",
+        items: [
+          {
+            id: "admin-audit",
+            to: "/admin/audit",
+            labelKey: "nav.sidebar.admin.audit",
+            icon: "Document",
+          },
+        ],
       },
     ],
   },
 };
 
 export function resolveArea(path: string): ModuleArea {
-  if (path.startsWith("/eval")) return "eval";
+  if (path.startsWith("/eval") || path.startsWith("/experiments")) return "evaluation";
   if (path.startsWith("/cases")) return "cases";
   if (path.startsWith("/rules")) return "rules";
-  if (path.startsWith("/experiments")) return "experiments";
   if (path.startsWith("/admin")) return "admin";
   return "overview";
 }
 
 export function isTopNavActive(item: TopNavDefinition, path: string): boolean {
+  if (path === "/inbox" || path.startsWith("/inbox/")) return false;
+  if (item.modules && item.modules.length > 0) {
+    return item.modules.some((moduleKey) => path === `/${moduleKey}` || path.startsWith(`/${moduleKey}/`));
+  }
   if (item.module) return path === item.to || path.startsWith(`/${item.module}/`);
   if (item.id === "overview") return path === "/overview" || path.startsWith("/overview/");
   if (item.id === "admin") return path === "/admin" || path.startsWith("/admin/");
@@ -346,10 +391,14 @@ export function buildSidebarSections(
   area: ModuleArea,
   translate: (key: string) => string,
   badges: Record<string, number | string | null | undefined> = {},
-  options: { canArbitrate?: boolean } = {},
+  options: {
+    canArbitrate?: boolean;
+    isModuleEnabled?: (module: EnabledModule) => boolean;
+  } = {},
 ): NavSection[] {
   const def = SIDEBAR_NAV[area];
   const canArbitrate = options.canArbitrate ?? true;
+  const isModuleEnabled = options.isModuleEnabled ?? (() => true);
   const mapItems = (items: SidebarItemDefinition[]) =>
     items
       .filter((item) => !item.requiresArbitration || canArbitrate)
@@ -365,13 +414,16 @@ export function buildSidebarSections(
           : {}),
       }));
   if (def.groups && def.groups.length > 0) {
-    return def.groups.map((group) => ({
-      id: group.id,
-      label: translate(group.labelKey),
-      items: mapItems(group.items),
-      ...(group.collapsible ? { collapsible: true } : {}),
-      ...(group.defaultCollapsed ? { defaultCollapsed: true } : {}),
-    }));
+    return def.groups
+      .filter((group) => !group.module || isModuleEnabled(group.module))
+      .map((group) => ({
+        id: group.id,
+        label: translate(group.labelKey),
+        items: mapItems(group.items),
+        ...(group.collapsible ? { collapsible: true } : {}),
+        ...(group.defaultCollapsed ? { defaultCollapsed: true } : {}),
+      }))
+      .filter((section) => section.items.length > 0);
   }
   return [
     {
@@ -402,8 +454,8 @@ const LOOP_GUIDANCE_MAP: Record<
     nextTo: "/eval/rounds",
     nextModule: "eval",
   },
-  eval: {
-    stageLabelKey: "loop.guidance.evalStage",
+  evaluation: {
+    stageLabelKey: "loop.guidance.evaluationStage",
     nextLabelKey: "loop.guidance.evalNext",
     nextTo: "/cases/items",
     nextModule: "cases",
@@ -419,12 +471,6 @@ const LOOP_GUIDANCE_MAP: Record<
     nextLabelKey: "loop.guidance.rulesNext",
     nextTo: "/experiments/list",
     nextModule: "experiments",
-  },
-  experiments: {
-    stageLabelKey: "loop.guidance.experimentsStage",
-    nextLabelKey: "loop.guidance.experimentsNext",
-    nextTo: "/eval/rounds",
-    nextModule: "eval",
   },
   admin: {
     stageLabelKey: "loop.guidance.adminStage",
