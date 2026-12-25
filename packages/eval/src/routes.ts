@@ -54,6 +54,7 @@ import {
   startRound,
   submitJudgment,
   type EvalComparisonReplay,
+  type EvalLiveTargetResolver,
   type EvalRoundRow,
 } from "./rounds.js";
 import {
@@ -135,6 +136,7 @@ export interface EvalRoutesDeps extends GateDeps {
   metricsReader?: MetricsReader;
   resolveClusterQueries?: ResolveClusterQueries;
   comparisonReplay?: EvalComparisonReplay;
+  liveTargetResolver?: EvalLiveTargetResolver;
   /** Optional explicit push seam (tests or custom wiring). */
   pushToCases?: (
     input: EvalPushToCasesInput,
@@ -513,6 +515,13 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
             ? { reuse_gold_labels: body.reuse_gold_labels }
             : {}),
           ...(typeof body.top_k === "number" ? { top_k: body.top_k } : {}),
+          ...(body.execution_target !== undefined
+            ? {
+                execution_target: body.execution_target as Parameters<
+                  typeof createRound
+                >[3]["execution_target"],
+              }
+            : {}),
           ...(body.comparison_target !== undefined
             ? {
                 comparison_target: body.comparison_target as Parameters<
@@ -531,6 +540,7 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
         {
           adapterResolver: deps.adapterResolver,
           ...(deps.comparisonReplay ? { comparisonReplay: deps.comparisonReplay } : {}),
+          ...(deps.liveTargetResolver ? { liveTargetResolver: deps.liveTargetResolver } : {}),
         },
       );
       return c.json(detail, 201);

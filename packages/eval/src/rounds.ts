@@ -95,6 +95,83 @@ export interface EvalJudgment {
   created_at: string;
 }
 
+export interface EvalRuleHit {
+  rule_id: string;
+  type: string;
+  match_mode?: string;
+  match_pattern?: string;
+  priority?: number;
+  scope?: "query" | "item";
+  payload?: Record<string, unknown> | null;
+  ruleset_id?: string | null;
+  ruleset_version?: string | null;
+  ruleset_name?: string | null;
+}
+
+export interface EvalExecutionSnapshot {
+  source_mode: "connector" | "manual";
+  connector_id?: string | null;
+  connector_name?: string | null;
+  env?: "primary" | "staging";
+  top_k?: number;
+  eval_mode: "single_target" | "compare_baseline" | "manual";
+  query_set_id?: string | null;
+  query_set_name?: string | null;
+  pipeline?: {
+    profile_id?: string | null;
+    profile: string;
+    name?: string | null;
+    version: string;
+    source: "override" | "live_active" | "system_preset";
+  } | null;
+  ruleset?: {
+    ruleset_id?: string | null;
+    name?: string | null;
+    version: string;
+    source: "override" | "live_active";
+  } | null;
+}
+
+export interface EvalQueryTrace {
+  query_id: string;
+  query: string;
+  effective_query: string;
+  expanded_queries: string[];
+  matched_rules: EvalRuleHit[];
+}
+
+export interface EvalMatchedRuleSummary {
+  rule_id: string;
+  type: string;
+  match_mode?: string;
+  match_pattern?: string;
+  ruleset_id?: string | null;
+  ruleset_version?: string | null;
+  ruleset_name?: string | null;
+  query_count: number;
+  item_count: number;
+  payload?: Record<string, unknown> | null;
+}
+
+export type EvalLiveTargetResolver = (input: {
+  tenantId: string;
+  projectId: string;
+  env?: "primary" | "staging";
+}) => Promise<{
+  pipeline?: {
+    profile_id?: string | null;
+    profile: string;
+    name?: string | null;
+    version: string;
+    is_system_preset?: boolean;
+  } | null;
+  ruleset?: {
+    ruleset_id?: string | null;
+    name?: string | null;
+    version: string;
+  } | null;
+} | null>;
+
 export interface EvalRoundDetail {
   round: EvalRoundRow;
   queries: Array<EvalQueryRow & { items: EvalItemRow[] }>;
@@ -102,6 +179,9 @@ export interface EvalRoundDetail {
   failed_queries?: Array<{ query: string; error: string }>;
   connector?: { id: string; name: string; type: string };
   comparison?: EvalRoundComparison | null;
+  execution_snapshot?: EvalExecutionSnapshot | null;
+  query_traces?: Record<string, EvalQueryTrace>;
+  matched_rules_summary?: EvalMatchedRuleSummary[];
 }
 
 export interface RoundInputItem {
@@ -112,6 +192,8 @@ export interface RoundInputItem {
   price?: string | number | null;
   attrs?: unknown;
   rank: number;
+  score?: number | null;
+  matched_rules?: EvalRuleHit[];
 }
 
 export interface RoundInputQuery {
@@ -155,6 +237,11 @@ export interface EvalComparisonReplayInput {
 export interface EvalComparisonReplayItem {
   query: string;
   items: RoundInputItem[];
+  effective_query?: string;
+  expanded_queries?: string[];
+  matched_rules?: EvalRuleHit[];
+  resolved_pipeline?: EvalExecutionSnapshot["pipeline"];
+  resolved_ruleset?: EvalExecutionSnapshot["ruleset"];
   error?: string;
 }
 
@@ -181,6 +268,7 @@ export interface CreateRoundInput {
   reuse_gold_labels?: boolean;
   env?: "primary" | "staging";
   top_k?: number;
+  execution_target?: EvalComparisonTarget | null;
   comparison_target?: EvalComparisonTarget | null;
   config?: Record<string, unknown>;
   status?: EvalRoundStatus;
@@ -293,6 +381,9 @@ export async function getRound(
     !Array.isArray(parsedComparison.target)
       ? (parsedComparison as unknown as EvalRoundComparison)
       : null;
+  const executionSnapshot = parseExecutionSnapshot(round.config);
+  const queryTraces = parseQueryTraces(round.config);
+  const matchedRulesSummary = parseMatchedRulesSummary(round.config);
   return {
     round,
     queries: visibleQueries.map((query) => ({
@@ -301,6 +392,9 @@ export async function getRound(
     })),
     judgments,
     ...(comparison ? { comparison } : {}),
+    execution_snapshot: executionSnapshot,
+    query_traces: queryTraces,
+    matched_rules_summary: matchedRulesSummary,
   };
 }
 
@@ -389,7 +483,7 @@ export async function insertRoundItems(
     ) {
       throw new EvalError(400, "invalid_request", "items require item_id, title and rank");
     }
-    const attrs =
+    const originalAttrs =
       item.attrs === undefined || item.attrs === null
         ? null
         : typeof item.attrs === "string"
@@ -401,14 +495,17 @@ export async function insertRoundItems(
         : typeof item.price === "number"
           ? String(item.price)
           : item.price;
+    // Always compute fingerprint on original clean attrs BEFORE attaching _eval_trace
+    // so gold-label reuse across rounds is unaffected by rule trace metadata.
     const fingerprint = productFingerprint(input.project.fingerprint_fields, {
       title: item.title,
       category: item.category ?? null,
       image_url: item.image_url ?? null,
       price,
-      attrs,
+      attrs: originalAttrs,
       item_id: item.item_id,
     });
+    const attrs = attachEvalTraceToAttrs(item.attrs, originalAttrs, item);
     const row: EvalItemRow = {
       id: randomId("evi"),
       tenant_id: input.tenantId,
@@ -467,15 +564,12 @@ async function runWithConcurrency<T, R>(
   return results;
 }
 
-function parseComparisonConfig(raw: string | null | undefined): Record<string, unknown> | null {
+function parseRoundConfigObject(raw: string | null | undefined): Record<string, unknown> | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const comparison = (parsed as Record<string, unknown>).comparison;
-      if (comparison && typeof comparison === "object" && !Array.isArray(comparison)) {
-        return comparison as Record<string, unknown>;
-      }
+      return parsed as Record<string, unknown>;
     }
   } catch {
     return null;
@@ -483,12 +577,168 @@ function parseComparisonConfig(raw: string | null | undefined): Record<string, u
   return null;
 }
 
-function normalizePipelineTarget(raw: unknown): EvalComparisonPipelineTarget {
+function parseComparisonConfig(raw: string | null | undefined): Record<string, unknown> | null {
+  const parsed = parseRoundConfigObject(raw);
+  if (!parsed) return null;
+  const comparison = parsed.comparison;
+  if (comparison && typeof comparison === "object" && !Array.isArray(comparison)) {
+    return comparison as Record<string, unknown>;
+  }
+  return null;
+}
+
+function parseExecutionSnapshot(raw: string | null | undefined): EvalExecutionSnapshot | null {
+  const parsed = parseRoundConfigObject(raw);
+  if (!parsed) return null;
+  const snap = parsed.execution_snapshot;
+  if (snap && typeof snap === "object" && !Array.isArray(snap)) {
+    return snap as EvalExecutionSnapshot;
+  }
+  return null;
+}
+
+function parseQueryTraces(raw: string | null | undefined): Record<string, EvalQueryTrace> {
+  const parsed = parseRoundConfigObject(raw);
+  if (!parsed) return {};
+  const traces = parsed.query_traces;
+  if (traces && typeof traces === "object" && !Array.isArray(traces)) {
+    return traces as Record<string, EvalQueryTrace>;
+  }
+  return {};
+}
+
+function parseMatchedRulesSummary(raw: string | null | undefined): EvalMatchedRuleSummary[] {
+  const parsed = parseRoundConfigObject(raw);
+  if (!parsed) return [];
+  const summary = parsed.matched_rules_summary;
+  if (Array.isArray(summary)) {
+    return summary as EvalMatchedRuleSummary[];
+  }
+  return [];
+}
+
+function attachEvalTraceToAttrs(
+  rawAttrs: unknown,
+  originalAttrsJson: string | null,
+  item: RoundInputItem,
+): string | null {
+  const hasScore = typeof item.score === "number" && Number.isFinite(item.score);
+  const hasRules = Array.isArray(item.matched_rules) && item.matched_rules.length > 0;
+  if (!hasScore && !hasRules) return originalAttrsJson;
+  const trace: { score?: number; matched_rules?: EvalRuleHit[] } = {};
+  if (hasScore) trace.score = item.score!;
+  if (hasRules) trace.matched_rules = item.matched_rules!;
+
+  let base: unknown = rawAttrs;
+  if (typeof rawAttrs === "string") {
+    try {
+      base = JSON.parse(rawAttrs) as unknown;
+    } catch {
+      base = rawAttrs;
+    }
+  }
+  if (base && typeof base === "object" && !Array.isArray(base)) {
+    return JSON.stringify({
+      ...(base as Record<string, unknown>),
+      _eval_trace: trace,
+    });
+  }
+  if (base === undefined || base === null) {
+    return JSON.stringify({ _eval_trace: trace });
+  }
+  return JSON.stringify({ value: base, _eval_trace: trace });
+}
+
+function buildMatchedRulesSummary(
+  queries: Array<{ id: string; text: string; items: EvalItemRow[] }>,
+  queryTraces: Record<string, EvalQueryTrace>,
+): EvalMatchedRuleSummary[] {
+  const map = new Map<
+    string,
+    {
+      rule_id: string;
+      type: string;
+      match_mode?: string;
+      match_pattern?: string;
+      ruleset_id?: string | null;
+      ruleset_version?: string | null;
+      ruleset_name?: string | null;
+      payload?: Record<string, unknown> | null;
+      queryIds: Set<string>;
+      itemIds: Set<string>;
+    }
+  >();
+
+  const recordHit = (hit: EvalRuleHit, queryId: string, itemRowId?: string) => {
+    if (!hit?.rule_id) return;
+    let entry = map.get(hit.rule_id);
+    if (!entry) {
+      entry = {
+        rule_id: hit.rule_id,
+        type: hit.type,
+        ...(hit.match_mode ? { match_mode: hit.match_mode } : {}),
+        ...(hit.match_pattern ? { match_pattern: hit.match_pattern } : {}),
+        ...(hit.ruleset_id !== undefined ? { ruleset_id: hit.ruleset_id } : {}),
+        ...(hit.ruleset_version !== undefined ? { ruleset_version: hit.ruleset_version } : {}),
+        ...(hit.ruleset_name !== undefined ? { ruleset_name: hit.ruleset_name } : {}),
+        ...(hit.payload ? { payload: hit.payload } : {}),
+        queryIds: new Set<string>(),
+        itemIds: new Set<string>(),
+      };
+      map.set(hit.rule_id, entry);
+    }
+    entry.queryIds.add(queryId);
+    if (itemRowId) entry.itemIds.add(itemRowId);
+  };
+
+  for (const query of queries) {
+    const trace = queryTraces[query.id];
+    if (trace && Array.isArray(trace.matched_rules)) {
+      for (const hit of trace.matched_rules) {
+        recordHit(hit, query.id);
+      }
+    }
+    for (const item of query.items) {
+      if (!item.attrs) continue;
+      try {
+        const parsed = JSON.parse(item.attrs) as {
+          _eval_trace?: { matched_rules?: EvalRuleHit[] };
+        };
+        const hits = parsed?._eval_trace?.matched_rules;
+        if (Array.isArray(hits)) {
+          for (const hit of hits) recordHit(hit, query.id, item.id);
+        }
+      } catch {
+        // ignore non-JSON attrs
+      }
+    }
+  }
+
+  return [...map.values()]
+    .map((entry) => ({
+      rule_id: entry.rule_id,
+      type: entry.type,
+      ...(entry.match_mode ? { match_mode: entry.match_mode } : {}),
+      ...(entry.match_pattern ? { match_pattern: entry.match_pattern } : {}),
+      ...(entry.ruleset_id !== undefined ? { ruleset_id: entry.ruleset_id } : {}),
+      ...(entry.ruleset_version !== undefined ? { ruleset_version: entry.ruleset_version } : {}),
+      ...(entry.ruleset_name !== undefined ? { ruleset_name: entry.ruleset_name } : {}),
+      ...(entry.payload ? { payload: entry.payload } : {}),
+      query_count: entry.queryIds.size,
+      item_count: entry.itemIds.size,
+    }))
+    .sort((a, b) => b.query_count - a.query_count || b.item_count - a.item_count || a.rule_id.localeCompare(b.rule_id));
+}
+
+function normalizePipelineTarget(
+  raw: unknown,
+  fieldName: string,
+): EvalComparisonPipelineTarget {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new EvalError(
       400,
       "invalid_request",
-      "comparison_target.pipeline requires profile and version",
+      `${fieldName}.pipeline requires profile and version`,
     );
   }
   const record = raw as Record<string, unknown>;
@@ -501,7 +751,7 @@ function normalizePipelineTarget(raw: unknown): EvalComparisonPipelineTarget {
     throw new EvalError(
       400,
       "invalid_request",
-      "comparison_target.pipeline requires profile and version",
+      `${fieldName}.pipeline requires profile and version`,
     );
   }
   return {
@@ -513,10 +763,13 @@ function normalizePipelineTarget(raw: unknown): EvalComparisonPipelineTarget {
   };
 }
 
-function normalizeComparisonTarget(raw: unknown): EvalComparisonTarget | null {
+function normalizeTarget(
+  raw: unknown,
+  fieldName = "comparison_target",
+): EvalComparisonTarget | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "object" || Array.isArray(raw)) {
-    throw new EvalError(400, "invalid_request", "comparison_target must be an object");
+    throw new EvalError(400, "invalid_request", `${fieldName} must be an object`);
   }
   const record = raw as Record<string, unknown>;
   if (record.type === "ruleset") {
@@ -527,7 +780,7 @@ function normalizeComparisonTarget(raw: unknown): EvalComparisonTarget | null {
       throw new EvalError(
         400,
         "invalid_request",
-        "comparison_target.ruleset_version is required",
+        `${fieldName}.ruleset_version is required`,
       );
     }
     return {
@@ -541,7 +794,7 @@ function normalizeComparisonTarget(raw: unknown): EvalComparisonTarget | null {
   if (record.type === "pipeline") {
     return {
       type: "pipeline",
-      ...normalizePipelineTarget(record),
+      ...normalizePipelineTarget(record, fieldName),
     };
   }
   if (record.type === "combined") {
@@ -552,7 +805,7 @@ function normalizeComparisonTarget(raw: unknown): EvalComparisonTarget | null {
       throw new EvalError(
         400,
         "invalid_request",
-        "comparison_target.ruleset_version is required",
+        `${fieldName}.ruleset_version is required`,
       );
     }
     return {
@@ -561,13 +814,13 @@ function normalizeComparisonTarget(raw: unknown): EvalComparisonTarget | null {
       ...(typeof record.ruleset_id === "string" && record.ruleset_id.trim() !== ""
         ? { ruleset_id: record.ruleset_id.trim() }
         : {}),
-      pipeline: normalizePipelineTarget(record.pipeline),
+      pipeline: normalizePipelineTarget(record.pipeline, fieldName),
     };
   }
   throw new EvalError(
     400,
     "invalid_request",
-    "comparison_target.type must be ruleset, pipeline or combined",
+    `${fieldName}.type must be ruleset, pipeline or combined`,
   );
 }
 
@@ -579,6 +832,7 @@ export async function createRound(
   deps: {
     adapterResolver?: ProjectAdapterResolver;
     comparisonReplay?: EvalComparisonReplay;
+    liveTargetResolver?: EvalLiveTargetResolver;
   } = {},
 ): Promise<
   EvalRoundDetail & {
@@ -595,7 +849,22 @@ export async function createRound(
     throw new EvalError(400, "invalid_request", "queries must be an array");
   }
   const sourceMode = input.source_mode === "connector" ? "connector" : "manual";
-  const comparisonTarget = normalizeComparisonTarget(input.comparison_target);
+  const executionTarget = normalizeTarget(input.execution_target, "execution_target");
+  const comparisonTarget = normalizeTarget(input.comparison_target, "comparison_target");
+  if (executionTarget && comparisonTarget) {
+    throw new EvalError(
+      400,
+      "invalid_request",
+      "execution_target and comparison_target are mutually exclusive",
+    );
+  }
+  if (executionTarget && sourceMode !== "connector") {
+    throw new EvalError(
+      400,
+      "invalid_request",
+      "execution_target requires connector source mode",
+    );
+  }
   if (comparisonTarget && sourceMode !== "connector") {
     throw new EvalError(
       400,
@@ -648,6 +917,19 @@ export async function createRound(
 
   let resolvedConnector: { id: string; name: string; type: string } | undefined;
   const failedQueries: Array<{ query: string; error: string }> = [];
+  const topK = Math.min(Math.max(Number.isInteger(input.top_k) ? input.top_k! : 10, 1), 50);
+  const comparisonEnv = input.env ?? "primary";
+  const replayTraceByQuery = new Map<
+    string,
+    {
+      effective_query: string;
+      expanded_queries: string[];
+      matched_rules: EvalRuleHit[];
+    }
+  >();
+  let resolvedPipelineMeta: EvalExecutionSnapshot["pipeline"] = null;
+  let resolvedRulesetMeta: EvalExecutionSnapshot["ruleset"] = null;
+
   if (sourceMode === "connector") {
     if (!deps.adapterResolver) {
       throw new EvalError(
@@ -671,40 +953,43 @@ export async function createRound(
       throw error;
     }
     resolvedConnector = resolved.connector;
-    const topK = Math.min(Math.max(Number.isInteger(input.top_k) ? input.top_k! : 10, 1), 50);
-    await runWithConcurrency(normalizedQueries, 5, async (queryInput) => {
-      try {
-        const res = await resolved.adapter.search({
-          query: queryInput.query.trim(),
-          top_k: topK,
-        });
-        queryInput.items = res.items.map((item, idx) => ({
-          item_id: item.item_id,
-          title: item.title && item.title.trim() !== "" ? item.title : item.item_id,
-          category: item.category ?? null,
-          image_url: item.image_url ?? null,
-          price: item.price ?? null,
-          attrs: item.attributes ?? null,
-          rank: typeof item.rank === "number" && Number.isInteger(item.rank) && item.rank >= 1 ? item.rank : idx + 1,
-        }));
-      } catch (error) {
-        failedQueries.push({
-          query: queryInput.query,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        queryInput.items = [];
-      }
-    });
+
+    // In single-target override mode, skip redundant baseline adapter.search calls.
+    if (!executionTarget) {
+      await runWithConcurrency(normalizedQueries, 5, async (queryInput) => {
+        try {
+          const res = await resolved.adapter.search({
+            query: queryInput.query.trim(),
+            top_k: topK,
+          });
+          queryInput.items = res.items.map((item, idx) => ({
+            item_id: item.item_id,
+            title: item.title && item.title.trim() !== "" ? item.title : item.item_id,
+            category: item.category ?? null,
+            image_url: item.image_url ?? null,
+            price: item.price ?? null,
+            attrs: item.attributes ?? null,
+            score: typeof item.score === "number" ? item.score : null,
+            rank: typeof item.rank === "number" && Number.isInteger(item.rank) && item.rank >= 1 ? item.rank : idx + 1,
+          }));
+        } catch (error) {
+          failedQueries.push({
+            query: queryInput.query,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          queryInput.items = [];
+        }
+      });
+    }
   }
 
-  const topK = Math.min(Math.max(Number.isInteger(input.top_k) ? input.top_k! : 10, 1), 50);
-  const comparisonEnv = input.env ?? "primary";
   const baselineItemsByQuery = normalizedQueries.map((queryInput) => ({
     query: queryInput.query.trim(),
     items: (queryInput.items ?? []).map((item) => ({ ...item })),
   }));
   const comparisonFailedQueries: Array<{ query: string; error: string }> = [];
-  if (comparisonTarget) {
+  const replayTarget = executionTarget ?? comparisonTarget;
+  if (replayTarget) {
     if (!deps.comparisonReplay) {
       throw new EvalError(422, "comparison_unavailable");
     }
@@ -713,7 +998,7 @@ export async function createRound(
       projectId: projectRow.id,
       env: comparisonEnv,
       topK,
-      target: comparisonTarget,
+      target: replayTarget,
       queries: normalizedQueries.map((q) => ({ query: q.query.trim() })),
     });
     const byQuery = new Map(replayed.map((entry) => [entry.query.trim(), entry]));
@@ -722,15 +1007,97 @@ export async function createRound(
       const queryText = queryInput.query.trim();
       const hit = byQuery.get(queryText);
       const baseline = baselineItemsByQuery[index]!.items;
+      if (hit) {
+        if (!resolvedPipelineMeta && hit.resolved_pipeline) {
+          resolvedPipelineMeta = hit.resolved_pipeline;
+        }
+        if (!resolvedRulesetMeta && hit.resolved_ruleset) {
+          resolvedRulesetMeta = hit.resolved_ruleset;
+        }
+      }
       if (hit && !hit.error) {
         queryInput.items = hit.items;
+        replayTraceByQuery.set(queryText, {
+          effective_query: hit.effective_query ?? queryText,
+          expanded_queries: Array.isArray(hit.expanded_queries) ? hit.expanded_queries : [],
+          matched_rules: Array.isArray(hit.matched_rules) ? hit.matched_rules : [],
+        });
       } else {
         const message = hit?.error ?? "comparison_replay_failed";
-        comparisonFailedQueries.push({ query: queryText, error: message });
-        queryInput.items = baseline;
+        if (executionTarget) {
+          failedQueries.push({ query: queryText, error: message });
+          queryInput.items = [];
+        } else {
+          comparisonFailedQueries.push({ query: queryText, error: message });
+          queryInput.items = baseline;
+        }
       }
     }
   }
+
+  let liveMeta: Awaited<ReturnType<EvalLiveTargetResolver>> = null;
+  if (sourceMode === "connector" && deps.liveTargetResolver) {
+    try {
+      liveMeta = await deps.liveTargetResolver({
+        tenantId,
+        projectId: projectRow.id,
+        env: comparisonEnv,
+      });
+    } catch {
+      liveMeta = null;
+    }
+  }
+
+  const livePipelineSnapshot: EvalExecutionSnapshot["pipeline"] = liveMeta?.pipeline
+    ? {
+        profile_id: liveMeta.pipeline.profile_id ?? null,
+        profile: liveMeta.pipeline.profile,
+        name: liveMeta.pipeline.name ?? null,
+        version: liveMeta.pipeline.version,
+        source: liveMeta.pipeline.is_system_preset ? "system_preset" : "live_active",
+      }
+    : null;
+  const liveRulesetSnapshot: EvalExecutionSnapshot["ruleset"] = liveMeta?.ruleset
+    ? {
+        ruleset_id: liveMeta.ruleset.ruleset_id ?? null,
+        name: liveMeta.ruleset.name ?? null,
+        version: liveMeta.ruleset.version,
+        source: "live_active",
+      }
+    : null;
+
+  const executionSnapshot: EvalExecutionSnapshot =
+    sourceMode === "manual"
+      ? {
+          source_mode: "manual",
+          eval_mode: "manual",
+          ...(querySetId ? { query_set_id: querySetId, query_set_name: querySetName } : {}),
+        }
+      : {
+          source_mode: "connector",
+          connector_id: resolvedConnector?.id ?? null,
+          connector_name: resolvedConnector?.name ?? null,
+          env: comparisonEnv,
+          top_k: topK,
+          eval_mode: comparisonTarget ? "compare_baseline" : "single_target",
+          ...(querySetId ? { query_set_id: querySetId, query_set_name: querySetName } : {}),
+          pipeline: resolvedPipelineMeta ?? livePipelineSnapshot,
+          ruleset: resolvedRulesetMeta ?? liveRulesetSnapshot,
+        };
+
+  const baselineExecutionSnapshot: EvalExecutionSnapshot | null = comparisonTarget
+    ? {
+        source_mode: "connector",
+        connector_id: resolvedConnector?.id ?? null,
+        connector_name: resolvedConnector?.name ?? null,
+        env: comparisonEnv,
+        top_k: topK,
+        eval_mode: "single_target",
+        ...(querySetId ? { query_set_id: querySetId, query_set_name: querySetName } : {}),
+        pipeline: livePipelineSnapshot,
+        ruleset: liveRulesetSnapshot,
+      }
+    : null;
 
   const now = new Date().toISOString();
   const comparisonCandidate = comparisonTarget
@@ -893,10 +1260,27 @@ export async function createRound(
     queries.push({ ...queryRow, items });
   }
   const queryIds = queries.map((query) => query.id);
+  const queryTraces: Record<string, EvalQueryTrace> = {};
+  for (const query of queries) {
+    const trace = replayTraceByQuery.get(query.text.trim());
+    if (trace) {
+      queryTraces[query.id] = {
+        query_id: query.id,
+        query: query.text,
+        effective_query: trace.effective_query,
+        expanded_queries: trace.expanded_queries,
+        matched_rules: trace.matched_rules,
+      };
+    }
+  }
+  const matchedRulesSummary = buildMatchedRulesSummary(queries, queryTraces);
   const storedConfig: Record<string, unknown> = {
     ...(input.config ?? {}),
     ...(querySetId ? { query_set_id: querySetId, query_set_name: querySetName } : {}),
     ...(reuseGold ? { reuse_summary: { reused: reusedCount, fresh: freshCount } } : {}),
+    execution_snapshot: executionSnapshot,
+    ...(Object.keys(queryTraces).length > 0 ? { query_traces: queryTraces } : {}),
+    ...(matchedRulesSummary.length > 0 ? { matched_rules_summary: matchedRulesSummary } : {}),
     ...(comparisonCandidate
       ? {
           comparison: {
@@ -927,6 +1311,9 @@ export async function createRound(
       baselineConfig = {};
     }
     baselineConfig.query_ids = queryIds;
+    if (baselineExecutionSnapshot) {
+      baselineConfig.execution_snapshot = baselineExecutionSnapshot;
+    }
     baselineRound.config = JSON.stringify(baselineConfig);
     await db.run(`UPDATE eval_rounds SET config = ? WHERE id = ? AND tenant_id = ?`, [
       baselineRound.config,
@@ -941,6 +1328,9 @@ export async function createRound(
     ...(reuseGold ? { reuse_summary: { reused: reusedCount, fresh: freshCount } } : {}),
     ...(sourceMode === "connector" ? { failed_queries: failedQueries } : {}),
     ...(resolvedConnector ? { connector: resolvedConnector } : {}),
+    execution_snapshot: executionSnapshot,
+    query_traces: queryTraces,
+    matched_rules_summary: matchedRulesSummary,
     ...(comparisonCandidate
       ? {
           comparison: {

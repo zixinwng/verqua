@@ -5,6 +5,7 @@ import {
   completeRound,
   createProject,
   createRound,
+  getRound,
   preannotateRound,
   resolveItemVotes,
   selectQcItemIds,
@@ -182,5 +183,213 @@ describe("round lifecycle: blind arbitration, QC sampling and LLM pre-annotation
     });
     expect(second.annotated).toBe(0);
     expect(calls).toHaveLength(1);
+  });
+
+  it("supports single-target execution_target, records snapshots/traces without changing fingerprint, and handles legacy rounds", async () => {
+    const adapterSearchCalls: string[] = [];
+    const fakeAdapterResolver = {
+      resolve: async () => ({
+        connector: { id: "conn_1", name: "Demo Search", type: "demo" },
+        adapter: {
+          search: async (req: { query: string }) => {
+            adapterSearchCalls.push(req.query);
+            return {
+              total: 1,
+              took_ms: 5,
+              items: [
+                {
+                  item_id: "sku_1",
+                  title: "降噪耳机 Pro",
+                  category: "耳机",
+                  price: 299,
+                  rank: 1,
+                  attributes: { brand: "Verqua" },
+                },
+              ],
+            };
+          },
+        },
+      }),
+    };
+    const fakeLiveResolver = async () => ({
+      pipeline: {
+        profile_id: "rpp_live",
+        profile: "main-search",
+        name: "主搜管线",
+        version: "pl-live-v1",
+        is_system_preset: false,
+      },
+      ruleset: {
+        ruleset_id: "rs_live",
+        name: "主搜规则集",
+        version: "rp-live-v2",
+      },
+    });
+    const fakeReplay = async ({ queries }: { queries: Array<{ query: string }> }) =>
+      queries.map((q) => ({
+        query: q.query,
+        effective_query: `${q.query} 无线`,
+        expanded_queries: ["主动降噪耳机"],
+        matched_rules: [
+          {
+            rule_id: "rul_syn",
+            type: "synonym",
+            match_mode: "contains",
+            match_pattern: "耳机",
+            scope: "query" as const,
+            ruleset_id: "rs_cand",
+            ruleset_version: "rp-cand-v3",
+            ruleset_name: "候选规则集",
+          },
+        ],
+        resolved_pipeline: {
+          profile_id: "rpp_cand",
+          profile: "ltr-rank",
+          name: "LTR 精排管线",
+          version: "pl-ltr-v1",
+          source: "override" as const,
+        },
+        resolved_ruleset: {
+          ruleset_id: "rs_cand",
+          name: "候选规则集",
+          version: "rp-cand-v3",
+          source: "override" as const,
+        },
+        items: [
+          {
+            item_id: "sku_1",
+            title: "降噪耳机 Pro",
+            category: "耳机",
+            price: 299,
+            rank: 1,
+            score: 0.92,
+            attrs: { brand: "Verqua" },
+            matched_rules: [
+              {
+                rule_id: "rul_boost",
+                type: "boost",
+                match_mode: "contains",
+                match_pattern: "耳机",
+                scope: "item" as const,
+                ruleset_id: "rs_cand",
+                ruleset_version: "rp-cand-v3",
+                ruleset_name: "候选规则集",
+              },
+            ],
+          },
+        ],
+      }));
+
+    // 1. Default connector round captures live snapshot & clean baseline fingerprint.
+    const defaultRound = await createRound(
+      db,
+      TENANT_ID,
+      projectId,
+      {
+        name: "Default live round",
+        source_mode: "connector",
+        env: "primary",
+        top_k: 5,
+        queries: [{ query: "降噪耳机" }],
+      },
+      {
+        adapterResolver: fakeAdapterResolver as never,
+        liveTargetResolver: fakeLiveResolver,
+      },
+    );
+    expect(defaultRound.execution_snapshot).toMatchObject({
+      source_mode: "connector",
+      connector_name: "Demo Search",
+      env: "primary",
+      top_k: 5,
+      eval_mode: "single_target",
+      pipeline: { profile: "main-search", version: "pl-live-v1", source: "live_active" },
+      ruleset: { ruleset_id: "rs_live", version: "rp-live-v2", source: "live_active" },
+    });
+    const baselineFingerprint = defaultRound.queries[0]!.items[0]!.fingerprint;
+    adapterSearchCalls.length = 0;
+
+    // 2. Single-target execution_target skips baseline search and creates only 1 round.
+    const singleRound = await createRound(
+      db,
+      TENANT_ID,
+      projectId,
+      {
+        name: "Single target override round",
+        source_mode: "connector",
+        env: "staging",
+        top_k: 10,
+        execution_target: {
+          type: "combined",
+          ruleset_id: "rs_cand",
+          ruleset_version: "rp-cand-v3",
+          pipeline: { profile: "ltr-rank", version: "pl-ltr-v1" },
+        },
+        queries: [{ query: "降噪耳机" }],
+      },
+      {
+        adapterResolver: fakeAdapterResolver as never,
+        comparisonReplay: fakeReplay,
+        liveTargetResolver: fakeLiveResolver,
+      },
+    );
+    expect(adapterSearchCalls).toHaveLength(0);
+    expect(singleRound.comparison).toBeUndefined();
+    const fetchedSingle = await getRound(db, TENANT_ID, singleRound.round.id);
+    expect(fetchedSingle?.execution_snapshot).toMatchObject({
+      source_mode: "connector",
+      eval_mode: "single_target",
+      env: "staging",
+      top_k: 10,
+      pipeline: { profile: "ltr-rank", version: "pl-ltr-v1", source: "override" },
+      ruleset: { ruleset_id: "rs_cand", version: "rp-cand-v3", source: "override" },
+    });
+    const tracedItem = fetchedSingle!.queries[0]!.items[0]!;
+    expect(tracedItem.fingerprint).toBe(baselineFingerprint);
+    expect(JSON.parse(tracedItem.attrs!)).toMatchObject({
+      brand: "Verqua",
+      _eval_trace: {
+        score: 0.92,
+        matched_rules: [{ rule_id: "rul_boost", type: "boost" }],
+      },
+    });
+    expect(fetchedSingle!.matched_rules_summary).toHaveLength(2);
+    const queryId = fetchedSingle!.queries[0]!.id;
+    expect(fetchedSingle!.query_traces?.[queryId]).toMatchObject({
+      effective_query: "降噪耳机 无线",
+      expanded_queries: ["主动降噪耳机"],
+    });
+
+    // 3. Reject mutually exclusive execution_target + comparison_target.
+    await expect(
+      createRound(
+        db,
+        TENANT_ID,
+        projectId,
+        {
+          name: "Invalid mutual exclusive",
+          source_mode: "connector",
+          execution_target: { type: "ruleset", ruleset_version: "rp-cand-v3" },
+          comparison_target: { type: "ruleset", ruleset_version: "rp-cand-v3" },
+          queries: [{ query: "降噪耳机" }],
+        },
+        {
+          adapterResolver: fakeAdapterResolver as never,
+          comparisonReplay: fakeReplay,
+        },
+      ),
+    ).rejects.toThrow("mutually exclusive");
+
+    // 4. Legacy round without execution_snapshot degrades to null.
+    await db.run(
+      `INSERT INTO eval_rounds
+        (id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["evr_legacy", TENANT_ID, projectId, "Legacy", "done", "human", "manual", null, "{}", "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z"],
+    );
+    const legacy = await getRound(db, TENANT_ID, "evr_legacy");
+    expect(legacy?.execution_snapshot).toBeNull();
+    expect(legacy?.query_traces).toEqual({});
+    expect(legacy?.matched_rules_summary).toEqual([]);
   });
 });

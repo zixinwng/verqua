@@ -6,9 +6,11 @@ import {
   buildSidebarSections,
   canAccessArbitration,
   effectiveProjectRole,
+  flattenSidebarItems,
   resolveArea,
   resolveTopNavTo,
 } from "./navigation";
+import { NAV_ICONS } from "./ui-kit/navIcons";
 import type { EnabledModule } from "./api/client";
 import {
   createTestApp,
@@ -478,12 +480,26 @@ describe("two-level navigation (top nav + sidebar)", () => {
     expect(autopilot.find(".sl-page-header__eyebrow").text()).toBe("质量治理");
   });
 
+  it("registers an icon component in NAV_ICONS for every SIDEBAR_NAV item", () => {
+    for (const [area, def] of Object.entries(SIDEBAR_NAV)) {
+      for (const entry of flattenSidebarItems(def)) {
+        expect(entry.icon, `${area}.${entry.id} missing icon name`).toBeTruthy();
+        expect(
+          NAV_ICONS[entry.icon!],
+          `${area}.${entry.id} icon "${entry.icon}" not registered in NAV_ICONS`,
+        ).toBeTruthy();
+      }
+    }
+  });
+
   it("renders an SVG icon for every sidebar navigation item across all modules", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/overview");
 
     const paths = [
+      "/overview",
+      "/assistant",
       "/overview/autopilot",
       "/overview/workbench",
       "/eval/rounds",

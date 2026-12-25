@@ -479,11 +479,72 @@ export interface EvalItem {
   created_at: string;
 }
 
+export interface EvalRuleHit {
+  rule_id: string;
+  type: string;
+  match_mode?: string;
+  match_pattern?: string;
+  priority?: number;
+  scope?: "query" | "item";
+  payload?: Record<string, unknown> | null;
+  ruleset_id?: string | null;
+  ruleset_version?: string | null;
+  ruleset_name?: string | null;
+}
+
+export interface EvalExecutionSnapshot {
+  source_mode: "connector" | "manual";
+  connector_id?: string | null;
+  connector_name?: string | null;
+  env?: "primary" | "staging";
+  top_k?: number;
+  eval_mode: "single_target" | "compare_baseline" | "manual";
+  query_set_id?: string | null;
+  query_set_name?: string | null;
+  pipeline?: {
+    profile_id?: string | null;
+    profile: string;
+    name?: string | null;
+    version: string;
+    source: "override" | "live_active" | "system_preset";
+  } | null;
+  ruleset?: {
+    ruleset_id?: string | null;
+    name?: string | null;
+    version: string;
+    source: "override" | "live_active";
+  } | null;
+}
+
+export interface EvalQueryTrace {
+  query_id: string;
+  query: string;
+  effective_query: string;
+  expanded_queries: string[];
+  matched_rules: EvalRuleHit[];
+}
+
+export interface EvalMatchedRuleSummary {
+  rule_id: string;
+  type: string;
+  match_mode?: string;
+  match_pattern?: string;
+  ruleset_id?: string | null;
+  ruleset_version?: string | null;
+  ruleset_name?: string | null;
+  query_count: number;
+  item_count: number;
+  payload?: Record<string, unknown> | null;
+}
+
 export interface EvalRoundDetail {
   round: EvalRound;
   queries: Array<EvalQuery & { items: EvalItem[] }>;
   judgments?: EvalJudgment[];
   comparison?: EvalRoundComparison | null;
+  execution_snapshot?: EvalExecutionSnapshot | null;
+  query_traces?: Record<string, EvalQueryTrace>;
+  matched_rules_summary?: EvalMatchedRuleSummary[];
 }
 
 export interface EvalJudgment {

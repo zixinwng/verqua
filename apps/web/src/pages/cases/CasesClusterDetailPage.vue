@@ -4,13 +4,15 @@ import {
   ElDialog,
   ElInput,
   ElMessage,
+  ElTabPane,
   ElTable,
   ElTableColumn,
+  ElTabs,
   ElTimeline,
   ElTimelineItem,
   ElTooltip,
 } from "element-plus";
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
@@ -72,6 +74,34 @@ const diagnosisDisabledTooltip = computed(() =>
 
 const clusterId = computed(() => String(route.params.id ?? ""));
 
+const CLUSTER_TABS = ["overview", "samples", "routing", "events"] as const;
+type ClusterDetailTab = (typeof CLUSTER_TABS)[number];
+
+function parseClusterTab(value: unknown): ClusterDetailTab {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return CLUSTER_TABS.includes(raw as ClusterDetailTab)
+    ? (raw as ClusterDetailTab)
+    : "overview";
+}
+
+const activeTab = ref<ClusterDetailTab>(parseClusterTab(route.query.tab));
+
+watch(
+  () => route.query.tab,
+  (next) => {
+    const parsed = parseClusterTab(next);
+    if (activeTab.value !== parsed) activeTab.value = parsed;
+  },
+);
+
+watch(activeTab, (next) => {
+  const current = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab;
+  if (current === next || (next === "overview" && !current)) return;
+  void router.replace({
+    query: { ...route.query, tab: next },
+  });
+});
+
 const cluster = ref<UxCaseCluster | null>(null);
 const members = ref<UxCaseItem[]>([]);
 const events = ref<CaseHistoryEvent[]>([]);
@@ -117,7 +147,9 @@ async function fetchCluster(): Promise<UxCaseCluster> {
   return uxCasesApi.getCluster(clusterId.value);
 }
 
-function scrollToMembers() {
+async function scrollToMembers() {
+  activeTab.value = "samples";
+  await nextTick();
   const el = membersSectionRef.value;
   if (el && typeof el.scrollIntoView === "function") {
     el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1421,6 +1453,12 @@ onMounted(loadAll);
         />
       </div>
 
+      <ElTabs v-model="activeTab" data-test="cluster-detail-tabs">
+        <ElTabPane name="overview">
+          <template #label>
+            <span data-test="cluster-tab-overview">{{ t("ux.cases.detail.tabs.overview") }}</span>
+          </template>
+          <div class="sl-stack">
       <section class="cluster-aggregates sl-stack" data-test="cluster-aggregate-metrics">
         <div class="agg-panel sl-stack" data-test="cluster-online-aggregate">
           <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
@@ -1612,7 +1650,117 @@ onMounted(loadAll);
           </div>
         </div>
       </AiInsightCard>
+          </div>
+        </ElTabPane>
 
+        <ElTabPane name="samples">
+          <template #label>
+            <span data-test="cluster-tab-samples">{{ t("ux.cases.detail.tabs.samples") }}</span>
+          </template>
+          <div class="sl-stack">
+      <SimilarBadcaseDiscovery
+        :cluster-id="clusterId"
+        :project-id="cluster.project_id"
+        :days="days"
+        test-id="cluster-discover-similar"
+        @created="onExpandedCreated"
+      />
+
+      <section
+        ref="membersSectionRef"
+        class="sl-card sl-stack cluster-members-section"
+        :class="{ 'cluster-members-section--highlight': membersHighlighted }"
+        data-test="cluster-members-section"
+      >
+        <div class="sl-inline cluster-section-head">
+          <div class="sl-stack" style="gap: 2px">
+            <h2 class="sl-card__title">{{ t("ux.cases.detail.membersTitle") }}</h2>
+          </div>
+          <div class="sl-inline">
+            <ElButton
+              :loading="splitting"
+              :disabled="selectedCaseIds.length === 0"
+              data-test="cluster-split"
+              @click="openSplitDialog"
+            >
+              {{
+                splitting
+                  ? t("cases.clusterDetail.splitting")
+                  : t("cases.clusterDetail.splitAction")
+              }}
+            </ElButton>
+            <ElButton
+              :loading="reclustering"
+              data-test="cluster-recluster"
+              @click="reclusterDialogVisible = true"
+            >
+              {{
+                reclustering
+                  ? t("cases.clusterDetail.reclustering")
+                  : t("cases.clusterDetail.reclusterAction")
+              }}
+            </ElButton>
+          </div>
+        </div>
+        <div class="cases-table-scroll">
+          <ElTable
+            ref="memberTableRef"
+            :data="members"
+            row-key="id"
+            :empty-text="t('cases.clusterDetail.membersEmpty')"
+            data-test="cluster-members-table"
+            style="width: 100%"
+            @selection-change="onMemberSelection"
+            @row-click="openMemberDetail"
+          >
+            <ElTableColumn type="selection" width="48" />
+            <ElTableColumn :label="t('ux.cases.detail.colQuery')" prop="query" min-width="200" />
+            <ElTableColumn :label="t('cases.clusterDetail.colStatus')" width="104">
+              <template #default="{ row }">
+                <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('cases.clusterDetail.colSeverity')" width="96">
+              <template #default="{ row }">{{ severityLabel(row.severity) }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('cases.clusterDetail.colSignal')" width="100">
+              <template #default="{ row }">{{ signalLabel(row.signal_type) }}</template>
+            </ElTableColumn>
+            <ElTableColumn
+              :label="t('ux.cases.detail.colPv')"
+              width="132"
+            >
+              <template #default="{ row }">
+                <div class="sl-inline" style="gap: 6px; align-items: center">
+                  <strong>{{ formatPv(memberPv(row as UxCaseItem)) }}</strong>
+                  <span
+                    v-if="row.pv_source !== 'live'"
+                    class="sl-window-badge sl-window-badge--snapshot"
+                  >
+                    {{ pvSourceLabel(t, row.pv_source) }}
+                  </span>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('ux.cases.detail.colOffline')" width="190">
+              <template #default="{ row }">
+                <span class="sl-field__hint">{{ memberOfflineText(row as UxCaseItem) }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('cases.clusterDetail.colUpdatedAt')" width="166">
+              <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
+            </ElTableColumn>
+          </ElTable>
+        </div>
+      </section>
+          </div>
+        </ElTabPane>
+
+        <ElTabPane name="routing">
+          <template #label>
+            <span data-test="cluster-tab-routing">{{ t("ux.cases.detail.tabs.routing") }}</span>
+          </template>
+          <div class="sl-stack">
       <section
         v-if="clusterProvenanceView"
         class="sl-card sl-stack"
@@ -1712,14 +1860,6 @@ onMounted(loadAll);
           </div>
         </div>
       </section>
-
-      <SimilarBadcaseDiscovery
-        :cluster-id="clusterId"
-        :project-id="cluster.project_id"
-        :days="days"
-        test-id="cluster-discover-similar"
-        @created="onExpandedCreated"
-      />
 
       <section class="sl-card sl-stack" data-test="cluster-routing-panel">
         <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
@@ -2228,95 +2368,13 @@ onMounted(loadAll);
           </ElButton>
         </div>
       </section>
-
-      <section
-        ref="membersSectionRef"
-        class="sl-card sl-stack cluster-members-section"
-        :class="{ 'cluster-members-section--highlight': membersHighlighted }"
-        data-test="cluster-members-section"
-      >
-        <div class="sl-inline cluster-section-head">
-          <div class="sl-stack" style="gap: 2px">
-            <h2 class="sl-card__title">{{ t("ux.cases.detail.membersTitle") }}</h2>
           </div>
-          <div class="sl-inline">
-            <ElButton
-              :loading="splitting"
-              :disabled="selectedCaseIds.length === 0"
-              data-test="cluster-split"
-              @click="openSplitDialog"
-            >
-              {{
-                splitting
-                  ? t("cases.clusterDetail.splitting")
-                  : t("cases.clusterDetail.splitAction")
-              }}
-            </ElButton>
-            <ElButton
-              :loading="reclustering"
-              data-test="cluster-recluster"
-              @click="reclusterDialogVisible = true"
-            >
-              {{
-                reclustering
-                  ? t("cases.clusterDetail.reclustering")
-                  : t("cases.clusterDetail.reclusterAction")
-              }}
-            </ElButton>
-          </div>
-        </div>
-        <div class="cases-table-scroll">
-          <ElTable
-            ref="memberTableRef"
-            :data="members"
-            row-key="id"
-            :empty-text="t('cases.clusterDetail.membersEmpty')"
-            data-test="cluster-members-table"
-            style="width: 100%"
-            @selection-change="onMemberSelection"
-            @row-click="openMemberDetail"
-          >
-            <ElTableColumn type="selection" width="48" />
-            <ElTableColumn :label="t('ux.cases.detail.colQuery')" prop="query" min-width="200" />
-            <ElTableColumn :label="t('cases.clusterDetail.colStatus')" width="104">
-              <template #default="{ row }">
-                <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('cases.clusterDetail.colSeverity')" width="96">
-              <template #default="{ row }">{{ severityLabel(row.severity) }}</template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('cases.clusterDetail.colSignal')" width="100">
-              <template #default="{ row }">{{ signalLabel(row.signal_type) }}</template>
-            </ElTableColumn>
-            <ElTableColumn
-              :label="t('ux.cases.detail.colPv')"
-              width="132"
-            >
-              <template #default="{ row }">
-                <div class="sl-inline" style="gap: 6px; align-items: center">
-                  <strong>{{ formatPv(memberPv(row as UxCaseItem)) }}</strong>
-                  <span
-                    v-if="row.pv_source !== 'live'"
-                    class="sl-window-badge sl-window-badge--snapshot"
-                  >
-                    {{ pvSourceLabel(t, row.pv_source) }}
-                  </span>
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('ux.cases.detail.colOffline')" width="190">
-              <template #default="{ row }">
-                <span class="sl-field__hint">{{ memberOfflineText(row as UxCaseItem) }}</span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn :label="t('cases.clusterDetail.colUpdatedAt')" width="166">
-              <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
-            </ElTableColumn>
-          </ElTable>
-        </div>
-      </section>
+        </ElTabPane>
 
+        <ElTabPane name="events">
+          <template #label>
+            <span data-test="cluster-tab-events">{{ t("ux.cases.detail.tabs.events") }}</span>
+          </template>
       <section class="sl-card sl-stack" data-test="cluster-events">
         <h2 class="sl-card__title">{{ t("cases.clusterDetail.eventsTitle") }}</h2>
         <ElTimeline v-if="events.length > 0">
@@ -2340,6 +2398,8 @@ onMounted(loadAll);
         </ElTimeline>
         <p v-else class="sl-card__description">{{ t("cases.clusterDetail.eventsEmpty") }}</p>
       </section>
+        </ElTabPane>
+      </ElTabs>
     </template>
 
     <!-- Status Change Dialog -->

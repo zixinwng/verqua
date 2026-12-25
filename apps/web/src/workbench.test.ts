@@ -539,6 +539,8 @@ describe("query workbench page", () => {
     await boostChip.trigger("mouseleave");
 
     await afterRows[0]?.trigger("mouseenter");
+    expect(panel.find('[data-test="serp-item-rule-detail"]').exists()).toBe(false);
+    await afterRows[0]?.trigger("click");
     const detail = panel.find('[data-test="serp-item-rule-detail"]');
     expect(detail.exists()).toBe(true);
     expect(detail.text()).toContain("加权提升");

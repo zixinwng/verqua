@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { SerpItemDiff, SerpQueryDiff, SerpRuleHit } from "../../api/types";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
@@ -128,6 +128,20 @@ const detailById = computed(() => {
 
 const activeRuleId = computed(() => hoveredRuleId.value ?? pinnedRuleId.value);
 const activeItemId = computed(() => hoveredItemId.value ?? pinnedItemId.value);
+
+function onWindowKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && pinnedItemId.value !== null) {
+    pinnedItemId.value = null;
+  }
+}
+
+onMounted(() => {
+  window.addEventListener("keydown", onWindowKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onWindowKeydown);
+});
 
 function movementTone(movement: SerpItemDiff["movement"]): StatusTone {
   if (movement === "up" || movement === "new") return "success";
@@ -333,8 +347,18 @@ const activeItem = computed<SerpItemDiff | null>(() => {
   );
 });
 
-const activeItemHits = computed(() => {
-  const item = activeItem.value;
+const pinnedItem = computed<SerpItemDiff | null>(() => {
+  const query = selected.value;
+  if (!query || !pinnedItemId.value) return null;
+  return (
+    [...query.items, ...query.blocked_items].find(
+      (item) => item.item_id === pinnedItemId.value,
+    ) ?? null
+  );
+});
+
+const pinnedItemHits = computed(() => {
+  const item = pinnedItem.value;
   if (!item) return [];
   return item.matched_rules.map((hit) => {
     const detail = detailById.value.get(hit.rule_id);
@@ -352,8 +376,8 @@ const activeItemHits = computed(() => {
   });
 });
 
-const activeItemBlocklist = computed(() => {
-  const item = activeItem.value;
+const pinnedItemBlocklist = computed(() => {
+  const item = pinnedItem.value;
   const query = selected.value;
   if (!item || !query) return false;
   if (query.blocked_items.some((entry) => entry.item_id === item.item_id)) return true;
@@ -481,55 +505,9 @@ const resolvedAfterLabel = computed(
         </button>
       </div>
 
-      <div
-        v-if="activeItem"
-        class="serp-item-detail sl-surface-muted"
-        :data-item-id="activeItem.item_id"
-        data-test="serp-item-rule-detail"
-      >
-        <header class="serp-item-detail__head">
-          <strong>{{ activeItem.title }}</strong>
-          <StatusBadge
-            :label="movementLabel(activeItem)"
-            :tone="movementTone(activeItem.movement)"
-          />
-          <span class="sl-field__hint">
-            {{ t("ux.workbench.serp.itemRanks", {
-              before: activeItem.before_rank !== null ? `#${activeItem.before_rank}` : "—",
-              after: activeItem.after_rank !== null ? `#${activeItem.after_rank}` : "—",
-            }) }}
-          </span>
-          <span v-if="activeItem.after_score !== null" class="sl-field__hint">
-            {{ t("serpDiff.score", { score: activeItem.after_score.toFixed(3) }) }}
-            <template v-if="activeItem.score_delta !== null">
-              · {{ t("serpDiff.delta", { delta: scoreDelta(activeItem) }) }}
-            </template>
-          </span>
-        </header>
-        <ul v-if="activeItemHits.length > 0" class="serp-item-detail__rules">
-          <li
-            v-for="entry in activeItemHits"
-            :key="`${activeItem.item_id}-${entry.hit.scope}-${entry.hit.rule_id}`"
-            class="serp-item-detail__rule"
-            :data-test="`serp-item-hit-${entry.hit.rule_id}`"
-          >
-            <StatusBadge :label="entry.typeLabel" tone="info" />
-            <span class="serp-item-detail__label">{{ entry.label }}</span>
-            <span v-if="entry.summary" class="serp-item-detail__summary">{{ entry.summary }}</span>
-            <span class="sl-field__hint">{{ entry.matchLabel }}</span>
-            <span v-if="entry.hit.priority !== undefined" class="sl-field__hint">
-              {{ t("ux.workbench.serp.priority", { priority: entry.hit.priority }) }}
-            </span>
-            <span v-if="entry.versionLabel" class="sl-field__hint">{{ entry.versionLabel }}</span>
-            <span class="sl-field__hint">{{ entry.hit.rule_id }}</span>
-          </li>
-        </ul>
-        <p v-else class="sl-field__hint">{{ t("ux.workbench.serp.noItemRules") }}</p>
-        <p v-if="activeItemBlocklist" class="serp-item-detail__blocklist">
-          {{ t("ux.workbench.serp.blocklistIntercepted") }}
-          <template v-if="props.blocklistVersion"> · {{ props.blocklistVersion }}</template>
-        </p>
-      </div>
+      <p class="sl-field__hint serp-diff-panel__pin-hint" data-test="serp-diff-pin-hint">
+        {{ t("serpDiff.clickRowToPinHint") }}
+      </p>
 
       <div v-if="conflicts.length > 0" class="serp-diff-panel__conflicts" data-test="serp-diff-conflicts">
         <div v-for="(conflict, index) in conflicts" :key="index" class="serp-diff-panel__conflict">
@@ -573,6 +551,7 @@ const resolvedAfterLabel = computed(
             @blur="hoveredItemId = null"
             @click="toggleItem(item.item_id)"
             @keydown.enter.prevent="toggleItem(item.item_id)"
+            @keydown.escape="pinnedItemId = null"
           >
             <span class="serp-diff-row__rank">{{ item.before_rank !== null ? `#${item.before_rank}` : "—" }}</span>
             <span class="serp-diff-row__main">
@@ -621,6 +600,7 @@ const resolvedAfterLabel = computed(
             @blur="hoveredItemId = null"
             @click="toggleItem(item.item_id)"
             @keydown.enter.prevent="toggleItem(item.item_id)"
+            @keydown.escape="pinnedItemId = null"
           >
             <span class="serp-diff-row__rank">{{ item.after_rank !== null ? `#${item.after_rank}` : "—" }}</span>
             <span class="serp-diff-row__main">
@@ -668,6 +648,66 @@ const resolvedAfterLabel = computed(
             <StatusBadge :label="movementLabel(item)" :tone="movementTone(item.movement)" />
           </div>
         </div>
+      </div>
+
+      <div
+        v-if="pinnedItem"
+        class="serp-item-detail sl-surface-muted"
+        :data-item-id="pinnedItem.item_id"
+        data-test="serp-item-rule-detail"
+      >
+        <header class="serp-item-detail__head">
+          <div class="serp-item-detail__head-main">
+            <strong>{{ pinnedItem.title }}</strong>
+            <StatusBadge
+              :label="movementLabel(pinnedItem)"
+              :tone="movementTone(pinnedItem.movement)"
+            />
+            <span class="sl-field__hint">
+              {{ t("ux.workbench.serp.itemRanks", {
+                before: pinnedItem.before_rank !== null ? `#${pinnedItem.before_rank}` : "—",
+                after: pinnedItem.after_rank !== null ? `#${pinnedItem.after_rank}` : "—",
+              }) }}
+            </span>
+            <span v-if="pinnedItem.after_score !== null" class="sl-field__hint">
+              {{ t("serpDiff.score", { score: pinnedItem.after_score.toFixed(3) }) }}
+              <template v-if="pinnedItem.score_delta !== null">
+                · {{ t("serpDiff.delta", { delta: scoreDelta(pinnedItem) }) }}
+              </template>
+            </span>
+          </div>
+          <button
+            type="button"
+            class="serp-item-detail__close"
+            data-test="serp-item-detail-close"
+            @click="pinnedItemId = null"
+          >
+            {{ t("serpDiff.unpinItem") }}
+          </button>
+        </header>
+        <ul v-if="pinnedItemHits.length > 0" class="serp-item-detail__rules">
+          <li
+            v-for="entry in pinnedItemHits"
+            :key="`${pinnedItem.item_id}-${entry.hit.scope}-${entry.hit.rule_id}`"
+            class="serp-item-detail__rule"
+            :data-test="`serp-item-hit-${entry.hit.rule_id}`"
+          >
+            <StatusBadge :label="entry.typeLabel" tone="info" />
+            <span class="serp-item-detail__label">{{ entry.label }}</span>
+            <span v-if="entry.summary" class="serp-item-detail__summary">{{ entry.summary }}</span>
+            <span class="sl-field__hint">{{ entry.matchLabel }}</span>
+            <span v-if="entry.hit.priority !== undefined" class="sl-field__hint">
+              {{ t("ux.workbench.serp.priority", { priority: entry.hit.priority }) }}
+            </span>
+            <span v-if="entry.versionLabel" class="sl-field__hint">{{ entry.versionLabel }}</span>
+            <span class="sl-field__hint">{{ entry.hit.rule_id }}</span>
+          </li>
+        </ul>
+        <p v-else class="sl-field__hint">{{ t("ux.workbench.serp.noItemRules") }}</p>
+        <p v-if="pinnedItemBlocklist" class="serp-item-detail__blocklist">
+          {{ t("ux.workbench.serp.blocklistIntercepted") }}
+          <template v-if="props.blocklistVersion"> · {{ props.blocklistVersion }}</template>
+        </p>
       </div>
 
       <div v-if="selected.blocked_items.length > 0" class="serp-diff-panel__blocked" data-test="serp-diff-blocked">
@@ -833,6 +873,11 @@ const resolvedAfterLabel = computed(
   color: var(--text-faint);
 }
 
+.serp-diff-panel__pin-hint {
+  margin: 0;
+  font-size: 12px;
+}
+
 .serp-item-detail {
   display: flex;
   flex-direction: column;
@@ -843,8 +888,31 @@ const resolvedAfterLabel = computed(
 .serp-item-detail__head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.serp-item-detail__head-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.serp-item-detail__close {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.serp-item-detail__close:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 
 .serp-item-detail__rules {

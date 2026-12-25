@@ -1,4 +1,11 @@
-import { EvalError, type EvalComparisonReplay, type RoundInputItem } from "@verqua/eval";
+import {
+  EvalError,
+  type EvalComparisonReplay,
+  type EvalComparisonReplayItem,
+  type EvalExecutionSnapshot,
+  type EvalRuleHit,
+  type RoundInputItem,
+} from "@verqua/eval";
 import {
   ProjectAdapterError,
   type ProjectAdapterResolver,
@@ -14,13 +21,53 @@ import {
 } from "./gate-replay.js";
 import {
   composeRuleSourcesWithOverlay,
+  getEligibleOptions,
   getMainRulesetRow,
   getPipelineVersionByVersion,
   type RuleSource,
   type RulesService,
 } from "@verqua/rules";
 
-function mapPreviewItems(items: Array<Record<string, unknown>>): RoundInputItem[] {
+function enrichRuleHit(
+  hit: Record<string, unknown>,
+  rulesetMeta: {
+    ruleset_id?: string | null;
+    ruleset_version?: string | null;
+    ruleset_name?: string | null;
+  } | null,
+): EvalRuleHit | null {
+  const ruleId = typeof hit.rule_id === "string" ? hit.rule_id : "";
+  if (!ruleId) return null;
+  return {
+    rule_id: ruleId,
+    type: typeof hit.type === "string" ? hit.type : "rule",
+    ...(typeof hit.match_mode === "string" ? { match_mode: hit.match_mode } : {}),
+    ...(typeof hit.match_pattern === "string" ? { match_pattern: hit.match_pattern } : {}),
+    ...(typeof hit.priority === "number" ? { priority: hit.priority } : {}),
+    ...(hit.scope === "query" || hit.scope === "item" ? { scope: hit.scope } : {}),
+    ...(hit.payload && typeof hit.payload === "object" && !Array.isArray(hit.payload)
+      ? { payload: hit.payload as Record<string, unknown> }
+      : {}),
+    ...(rulesetMeta?.ruleset_id ? { ruleset_id: rulesetMeta.ruleset_id } : {}),
+    ...(rulesetMeta?.ruleset_version ? { ruleset_version: rulesetMeta.ruleset_version } : {}),
+    ...(rulesetMeta?.ruleset_name ? { ruleset_name: rulesetMeta.ruleset_name } : {}),
+  };
+}
+
+function mapPreviewItems(
+  items: Array<Record<string, unknown>>,
+  serpDiffItems: Array<{
+    item_id: string;
+    after_score?: number | null;
+    matched_rules?: Array<Record<string, unknown>>;
+  }>,
+  rulesetMeta: {
+    ruleset_id?: string | null;
+    ruleset_version?: string | null;
+    ruleset_name?: string | null;
+  } | null,
+): RoundInputItem[] {
+  const diffById = new Map(serpDiffItems.map((entry) => [entry.item_id, entry]));
   return items.map((item, idx) => {
     const itemId = typeof item.item_id === "string" ? item.item_id : String(item.item_id ?? "");
     const title =
@@ -29,6 +76,18 @@ function mapPreviewItems(items: Array<Record<string, unknown>>): RoundInputItem[
       typeof item.rank === "number" && Number.isInteger(item.rank) && item.rank >= 1
         ? item.rank
         : idx + 1;
+    const diffEntry = diffById.get(itemId);
+    const rawScore =
+      typeof diffEntry?.after_score === "number"
+        ? diffEntry.after_score
+        : typeof item.score === "number"
+          ? item.score
+          : null;
+    const matchedRules = Array.isArray(diffEntry?.matched_rules)
+      ? diffEntry!.matched_rules
+          .map((hit) => enrichRuleHit(hit, rulesetMeta))
+          .filter((hit): hit is EvalRuleHit => hit !== null)
+      : [];
     return {
       item_id: itemId,
       title,
@@ -40,6 +99,8 @@ function mapPreviewItems(items: Array<Record<string, unknown>>): RoundInputItem[
           : null,
       attrs: item.attributes ?? item.attrs ?? null,
       rank,
+      ...(rawScore !== null && Number.isFinite(rawScore) ? { score: rawScore } : {}),
+      ...(matchedRules.length > 0 ? { matched_rules: matchedRules } : {}),
     };
   });
 }
@@ -48,30 +109,57 @@ async function loadActiveMainRules(
   rulesService: RulesService,
   tenantId: string,
   projectId: string,
-): Promise<RuleSource[]> {
+): Promise<{
+  rules: RuleSource[];
+  meta: {
+    ruleset_id: string;
+    ruleset_slug: string;
+    ruleset_name: string;
+    ruleset_version: string;
+    status: string;
+  } | null;
+}> {
   try {
     const main = await getMainRulesetRow(rulesService.runtime, tenantId, projectId);
-    if (!main) return [];
+    if (!main) return { rules: [], meta: null };
     if (main.active_ruleset_version) {
       const release = await rulesService.getRelease(tenantId, main.active_ruleset_version);
-      return compiledPayloadToRuleSources(release.compiled_payload);
+      return {
+        rules: compiledPayloadToRuleSources(release.compiled_payload),
+        meta: {
+          ruleset_id: main.id,
+          ruleset_slug: main.slug,
+          ruleset_name: main.name,
+          ruleset_version: main.active_ruleset_version,
+          status: release.status ?? "active",
+        },
+      };
     }
     const items = await rulesService.listRules(tenantId, main.id);
-    return items
-      .filter((item) => item.enabled)
-      .map((item) => ({
-        id: item.id,
-        type: item.type,
-        match_mode: item.match.mode as RuleSource["match_mode"],
-        match_pattern: item.match.pattern,
-        priority: item.priority,
-        payload: item.payload,
-        starts_at: item.starts_at,
-        expires_at: item.expires_at,
-        enabled: item.enabled,
-      }));
+    return {
+      rules: items
+        .filter((item) => item.enabled)
+        .map((item) => ({
+          id: item.id,
+          type: item.type,
+          match_mode: item.match.mode as RuleSource["match_mode"],
+          match_pattern: item.match.pattern,
+          priority: item.priority,
+          payload: item.payload,
+          starts_at: item.starts_at,
+          expires_at: item.expires_at,
+          enabled: item.enabled,
+        })),
+      meta: {
+        ruleset_id: main.id,
+        ruleset_slug: main.slug,
+        ruleset_name: main.name,
+        ruleset_version: "draft",
+        status: "draft",
+      },
+    };
   } catch {
-    return [];
+    return { rules: [], meta: null };
   }
 }
 
@@ -103,6 +191,7 @@ export function createEvalComparisonReplay(deps: {
       meta: {
         ruleset_id: string;
         ruleset_slug: string;
+        ruleset_name: string;
         ruleset_version: string;
         status: string;
       };
@@ -139,16 +228,18 @@ export function createEvalComparisonReplay(deps: {
         );
       }
       let compiledRules = compiledPayloadToRuleSources(release.compiled_payload);
+      let rulesetName = release.ruleset_slug;
       try {
         const rs = await deps.rulesService.getRuleset(input.tenantId, release.ruleset_id);
+        if (rs.name) rulesetName = rs.name;
         if ((rs.kind ?? "overlay") === "overlay") {
-          const mainRules = await loadActiveMainRules(
+          const main = await loadActiveMainRules(
             deps.rulesService,
             input.tenantId,
             input.projectId,
           );
-          if (mainRules.length > 0) {
-            compiledRules = composeRuleSourcesWithOverlay(mainRules, compiledRules);
+          if (main.rules.length > 0) {
+            compiledRules = composeRuleSourcesWithOverlay(main.rules, compiledRules);
           }
         }
       } catch {
@@ -159,19 +250,35 @@ export function createEvalComparisonReplay(deps: {
         meta: {
           ruleset_id: release.ruleset_id,
           ruleset_slug: release.ruleset_slug,
+          ruleset_name: rulesetName,
           ruleset_version: release.ruleset_version,
           status: release.status ?? "draft",
         },
       };
     };
+
     const resolvePipeline = async (
       profile: string,
       version: string,
-    ): Promise<PipelineDefinition> => {
+    ): Promise<{
+      definition: PipelineDefinition;
+      meta: NonNullable<EvalExecutionSnapshot["pipeline"]>;
+    }> => {
       const isDefaultPreset =
         version === DEFAULT_PIPELINE_VERSION &&
         (profile === DEFAULT_PIPELINE_ID || profile === "default");
-      if (isDefaultPreset) return DEFAULT_PIPELINE;
+      if (isDefaultPreset) {
+        return {
+          definition: DEFAULT_PIPELINE,
+          meta: {
+            profile_id: null,
+            profile: DEFAULT_PIPELINE_ID,
+            name: "系统默认管线",
+            version: DEFAULT_PIPELINE_VERSION,
+            source: "system_preset",
+          },
+        };
+      }
       let row;
       try {
         row = await getPipelineVersionByVersion(
@@ -208,38 +315,114 @@ export function createEvalComparisonReplay(deps: {
         );
       }
       try {
-        return JSON.parse(row.definition_json) as PipelineDefinition;
+        const definition = JSON.parse(row.definition_json) as PipelineDefinition;
+        const matchedPipe = eligiblePipelines.find(
+          (entry) => entry.slug === row.slug && entry.version === row.pipeline_version,
+        );
+        return {
+          definition,
+          meta: {
+            profile_id: row.profile_id ?? null,
+            profile: row.slug,
+            name: matchedPipe?.name || row.slug,
+            version: row.pipeline_version,
+            source: "override",
+          },
+        };
       } catch {
         throw new EvalError(422, "pipeline_not_published", "corrupt pipeline definition");
       }
     };
 
+    let eligiblePipelines: Array<{ slug: string; version: string; name: string }> = [];
+    let livePipelineMeta: EvalExecutionSnapshot["pipeline"] = null;
+    try {
+      const eligible = await getEligibleOptions(
+        deps.rulesService.runtime,
+        input.tenantId,
+        input.projectId,
+      );
+      eligiblePipelines = eligible.pipelines.map((entry) => ({
+        slug: entry.slug,
+        version: entry.version,
+        name: entry.name,
+      }));
+      if (eligible.default_pipeline) {
+        livePipelineMeta = {
+          profile_id: eligible.default_pipeline.profile_id,
+          profile: eligible.default_pipeline.slug,
+          name: eligible.default_pipeline.name,
+          version: eligible.default_pipeline.version,
+          source: eligible.default_pipeline.is_system_preset
+            ? "system_preset"
+            : "live_active",
+        };
+      }
+    } catch {
+      livePipelineMeta = null;
+    }
+
     let rules: RuleSource[] = [];
     let pipeline: PipelineDefinition | undefined;
+    let resolvedPipelineMeta: EvalExecutionSnapshot["pipeline"] = livePipelineMeta;
     let rulesetMeta: {
       ruleset_id: string;
       ruleset_slug: string;
+      ruleset_name: string;
       ruleset_version: string;
       status: string;
     } | null = null;
+    let resolvedRulesetMeta: EvalExecutionSnapshot["ruleset"] = null;
 
     if (target.type === "ruleset") {
-      const resolved = await resolveRuleset(target.ruleset_version, target.ruleset_id);
-      rules = resolved.rules;
-      rulesetMeta = resolved.meta;
+      const resolvedRs = await resolveRuleset(target.ruleset_version, target.ruleset_id);
+      rules = resolvedRs.rules;
+      rulesetMeta = resolvedRs.meta;
+      resolvedRulesetMeta = {
+        ruleset_id: resolvedRs.meta.ruleset_id,
+        name: resolvedRs.meta.ruleset_name,
+        version: resolvedRs.meta.ruleset_version,
+        source: "override",
+      };
     } else if (target.type === "pipeline") {
-      pipeline = await resolvePipeline(target.profile, target.version);
-      rules = await loadActiveMainRules(deps.rulesService, input.tenantId, input.projectId);
+      const resolvedPipe = await resolvePipeline(target.profile, target.version);
+      pipeline = resolvedPipe.definition;
+      resolvedPipelineMeta = resolvedPipe.meta;
+      const main = await loadActiveMainRules(
+        deps.rulesService,
+        input.tenantId,
+        input.projectId,
+      );
+      rules = main.rules;
+      rulesetMeta = main.meta;
+      if (main.meta) {
+        resolvedRulesetMeta = {
+          ruleset_id: main.meta.ruleset_id,
+          name: main.meta.ruleset_name,
+          version: main.meta.ruleset_version,
+          source: "live_active",
+        };
+      }
     } else {
       // Joint override: candidate pipeline structure + candidate ruleset payload.
-      // The ruleset's compiled rules take precedence over the pipeline's own bindings.
-      pipeline = await resolvePipeline(target.pipeline.profile, target.pipeline.version);
-      const resolved = await resolveRuleset(target.ruleset_version, target.ruleset_id);
-      rules = resolved.rules;
-      rulesetMeta = resolved.meta;
+      const resolvedPipe = await resolvePipeline(
+        target.pipeline.profile,
+        target.pipeline.version,
+      );
+      pipeline = resolvedPipe.definition;
+      resolvedPipelineMeta = resolvedPipe.meta;
+      const resolvedRs = await resolveRuleset(target.ruleset_version, target.ruleset_id);
+      rules = resolvedRs.rules;
+      rulesetMeta = resolvedRs.meta;
+      resolvedRulesetMeta = {
+        ruleset_id: resolvedRs.meta.ruleset_id,
+        name: resolvedRs.meta.ruleset_name,
+        version: resolvedRs.meta.ruleset_version,
+        source: "override",
+      };
     }
 
-    const out: Array<{ query: string; items: RoundInputItem[]; error?: string }> = [];
+    const out: EvalComparisonReplayItem[] = [];
     for (const query of input.queries) {
       try {
         const preview = await deps.rulesService.preview({
@@ -263,11 +446,35 @@ export function createEvalComparisonReplay(deps: {
         const rawItems = Array.isArray(preview.result.items)
           ? (preview.result.items as unknown as Array<Record<string, unknown>>)
           : [];
-        out.push({ query: query.query, items: mapPreviewItems(rawItems) });
+        const diffItems = Array.isArray(preview.serp_diff?.items)
+          ? (preview.serp_diff.items as unknown as Array<{
+              item_id: string;
+              after_score?: number | null;
+              matched_rules?: Array<Record<string, unknown>>;
+            }>)
+          : [];
+        const queryMatchedRules = Array.isArray(preview.serp_diff?.matched_rules)
+          ? (preview.serp_diff.matched_rules as unknown as Array<Record<string, unknown>>)
+              .map((hit) => enrichRuleHit(hit, rulesetMeta))
+              .filter((hit): hit is EvalRuleHit => hit !== null)
+          : [];
+        out.push({
+          query: query.query,
+          items: mapPreviewItems(rawItems, diffItems, rulesetMeta),
+          effective_query: preview.result.effective_query ?? query.query,
+          expanded_queries: Array.isArray(preview.result.expanded_queries)
+            ? preview.result.expanded_queries
+            : [],
+          matched_rules: queryMatchedRules,
+          resolved_pipeline: resolvedPipelineMeta,
+          resolved_ruleset: resolvedRulesetMeta,
+        });
       } catch (error) {
         out.push({
           query: query.query,
           items: [],
+          resolved_pipeline: resolvedPipelineMeta,
+          resolved_ruleset: resolvedRulesetMeta,
           error: error instanceof Error ? error.message : String(error),
         });
       }

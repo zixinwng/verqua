@@ -24,6 +24,7 @@ export { default as TimeWindowBadge } from "./TimeWindowBadge.vue";
 export { default as WorkflowGuide } from "./WorkflowGuide.vue";
 
 export { COMMON_UI_COPY, DEMO_NOTICE_COPY } from "./copy";
+export { NAV_ICONS } from "./navIcons";
 export { DATA_TABLE_COLUMN_WIDTHS } from "./types";
 export type {
   BreadcrumbItem,

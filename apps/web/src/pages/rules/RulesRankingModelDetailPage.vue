@@ -1,8 +1,17 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElMessage, ElProgress, ElTable, ElTableColumn } from "element-plus";
+import {
+  ElAlert,
+  ElButton,
+  ElMessage,
+  ElProgress,
+  ElTabPane,
+  ElTable,
+  ElTableColumn,
+  ElTabs,
+} from "element-plus";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute, useRouter } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   rankingApi,
   type RankingBoundPipeline,
@@ -23,9 +32,35 @@ import { formatTime } from "../../utils/format";
 const TRAINER_DOCKER_COMMAND = "docker run ghcr.io/verqua/verqua-trainer:latest";
 const ACTIVE_JOB_STATUSES = new Set(["queued", "exporting", "training", "evaluating"]);
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const route = useRoute();
 const router = useRouter();
+
+const MODEL_TABS = ["overview", "versions", "jobs", "bindings"] as const;
+type ModelDetailTab = (typeof MODEL_TABS)[number];
+
+function parseModelTab(value: unknown): ModelDetailTab {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return MODEL_TABS.includes(raw as ModelDetailTab) ? (raw as ModelDetailTab) : "overview";
+}
+
+const activeTab = ref<ModelDetailTab>(parseModelTab(route.query.tab));
+
+watch(
+  () => route.query.tab,
+  (next) => {
+    const parsed = parseModelTab(next);
+    if (activeTab.value !== parsed) activeTab.value = parsed;
+  },
+);
+
+watch(activeTab, (next) => {
+  const current = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab;
+  if (current === next || (next === "overview" && !current)) return;
+  void router.replace({
+    query: { ...route.query, tab: next },
+  });
+});
 
 const modelId = computed(() => String(route.params.id ?? ""));
 const loading = ref(false);
@@ -38,9 +73,11 @@ const trainerConfigured = ref<boolean | null>(null);
 
 const trainDialogOpen = ref(false);
 const deployDialogOpen = ref(false);
+const deployTargetEndpoint = ref<RankingEndpoint | null>(null);
 const bindDialogOpen = ref(false);
 const activatingId = ref("");
 const downloadingId = ref("");
+const testingEndpointId = ref("");
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
@@ -195,6 +232,73 @@ function jobStatusTone(status: string): StatusTone {
   return "info";
 }
 
+function openDeployWizard(endpoint?: RankingEndpoint | null) {
+  deployTargetEndpoint.value = endpoint ?? boundEndpoints.value[0] ?? null;
+  deployDialogOpen.value = true;
+}
+
+async function testEndpoint(endpoint: RankingEndpoint) {
+  testingEndpointId.value = endpoint.id;
+  try {
+    const res = await rankingApi.testEndpoint(endpoint.id);
+    ElMessage.success(
+      t("rankingModels.detail.endpointTestPassed", {
+        status: endpointHealthLabel(res.status),
+      }),
+    );
+    await loadDetail({ silent: true });
+  } catch (err) {
+    ElMessage.error(
+      err instanceof Error ? err.message : t("rankingModels.detail.endpointTestFailed"),
+    );
+  } finally {
+    testingEndpointId.value = "";
+  }
+}
+
+function sourceTypeLabel(sourceType?: string): string {
+  if (!sourceType) return "—";
+  const key = `rankingModels.sources.${sourceType}`;
+  return te(key) ? t(key) : sourceType;
+}
+
+function objectiveLabel(preset?: string): string {
+  if (!preset) return "—";
+  const key = `rankingModels.objectives.${preset}`;
+  return te(key) ? t(key) : preset;
+}
+
+function endpointModeLabel(mode?: string): string {
+  if (!mode) return "—";
+  const key = `rankingModels.modes.${mode}`;
+  return te(key) ? t(key) : mode;
+}
+
+function endpointHealthLabel(status?: string | null): string {
+  if (!status) return t("rankingModels.endpointsTable.unchecked");
+  const key = `rankingModels.endpointsTable.${status}`;
+  return te(key) ? t(key) : status;
+}
+
+function endpointHealthTone(status?: string | null): StatusTone {
+  if (status === "healthy") return "success";
+  if (status === "degraded") return "warning";
+  if (status === "unhealthy") return "danger";
+  return "neutral";
+}
+
+function failurePolicyLabel(policy?: string): string {
+  return policy === "required"
+    ? t("rankingModels.endpointsTable.required")
+    : t("rankingModels.endpointsTable.failOpen");
+}
+
+function pipelineStatusTone(status?: string): StatusTone {
+  if (status === "active") return "success";
+  if (status === "published_experiment") return "warning";
+  return "info";
+}
+
 async function copyCommand(command: string) {
   try {
     await navigator.clipboard.writeText(command);
@@ -219,7 +323,7 @@ async function copyCommand(command: string) {
           <ElButton
             v-if="boundEndpoints.length > 0"
             data-test="model-deploy-wizard-btn"
-            @click="deployDialogOpen = true"
+            @click="openDeployWizard(boundEndpoints[0])"
           >
             {{ t("rankingModels.actions.deployWizard") }}
           </ElButton>
@@ -248,191 +352,387 @@ async function copyCommand(command: string) {
       </template>
     </PageHeader>
 
-    <section class="metrics-grid">
-      <MetricTile
-        :label="t('rankingModels.detail.ndcg5')"
-        :value="metrics.ndcg_5 !== undefined ? Number(metrics.ndcg_5).toFixed(4) : '—'"
-      />
-      <MetricTile
-        :label="t('rankingModels.detail.ndcg10')"
-        :value="metrics.ndcg_10 !== undefined ? Number(metrics.ndcg_10).toFixed(4) : '—'"
-        :hint="
-          metrics.baseline_ndcg_10 !== undefined
-            ? t('rankingModels.modelsTable.baselineCompare', {
-                base: Number(metrics.baseline_ndcg_10).toFixed(4),
-              })
-            : undefined
-        "
-      />
-      <MetricTile
-        :label="t('rankingModels.detail.mrr')"
-        :value="metrics.mrr !== undefined ? Number(metrics.mrr).toFixed(4) : '—'"
-      />
-      <MetricTile
-        :label="t('rankingModels.detail.aucCtr')"
-        :value="metrics.auc_ctr !== undefined ? Number(metrics.auc_ctr).toFixed(4) : '—'"
-      />
-      <MetricTile
-        :label="t('rankingModels.detail.aucCvr')"
-        :value="metrics.auc_cvr !== undefined ? Number(metrics.auc_cvr).toFixed(4) : '—'"
-        data-test="model-auc-cvr"
-      />
-      <MetricTile
-        :label="t('rankingModels.detail.gmvLift')"
-        :value="
-          metrics.expected_gmv_lift !== undefined
-            ? `${Number(metrics.expected_gmv_lift) >= 0 ? '+' : ''}${Number(metrics.expected_gmv_lift).toFixed(2)}%`
-            : '—'
-        "
-      />
-    </section>
-
-    <section class="sl-card">
-      <h3>{{ t("rankingModels.detail.featuresTitle") }}</h3>
-      <p v-if="featureImportances.length === 0" class="sl-muted">
-        {{ t("rankingModels.detail.noFeatures") }}
-      </p>
-      <div v-else class="importance-list">
-        <div
-          v-for="feat in featureImportances"
-          :key="feat.name"
-          class="importance-row"
-        >
-          <span class="importance-label">{{ feat.label || feat.name }}</span>
-          <div class="importance-bar-wrap">
-            <div
-              class="importance-bar"
-              :style="{ width: `${Math.round(((Number(feat.importance) || 0) / maxImportance) * 100)}%` }"
+    <ElTabs v-model="activeTab" data-test="ranking-model-detail-tabs">
+      <ElTabPane name="overview">
+        <template #label>
+          <span data-test="ranking-model-tab-overview">{{ t("rankingModels.detail.tabOverview") }}</span>
+        </template>
+        <div class="sl-stack">
+          <section class="metrics-grid">
+            <MetricTile
+              :label="t('rankingModels.detail.ndcg5')"
+              :value="metrics.ndcg_5 !== undefined ? Number(metrics.ndcg_5).toFixed(4) : '—'"
             />
-          </div>
-          <span class="importance-val">{{ (Number(feat.importance) * 100).toFixed(1) }}%</span>
+            <MetricTile
+              :label="t('rankingModels.detail.ndcg10')"
+              :value="metrics.ndcg_10 !== undefined ? Number(metrics.ndcg_10).toFixed(4) : '—'"
+              :hint="
+                metrics.baseline_ndcg_10 !== undefined
+                  ? t('rankingModels.modelsTable.baselineCompare', {
+                      base: Number(metrics.baseline_ndcg_10).toFixed(4),
+                    })
+                  : undefined
+              "
+            />
+            <MetricTile
+              :label="t('rankingModels.detail.mrr')"
+              :value="metrics.mrr !== undefined ? Number(metrics.mrr).toFixed(4) : '—'"
+            />
+            <MetricTile
+              :label="t('rankingModels.detail.aucCtr')"
+              :value="metrics.auc_ctr !== undefined ? Number(metrics.auc_ctr).toFixed(4) : '—'"
+            />
+            <MetricTile
+              :label="t('rankingModels.detail.aucCvr')"
+              :value="metrics.auc_cvr !== undefined ? Number(metrics.auc_cvr).toFixed(4) : '—'"
+              data-test="model-auc-cvr"
+            />
+            <MetricTile
+              :label="t('rankingModels.detail.gmvLift')"
+              :value="
+                metrics.expected_gmv_lift !== undefined
+                  ? `${Number(metrics.expected_gmv_lift) >= 0 ? '+' : ''}${Number(metrics.expected_gmv_lift).toFixed(2)}%`
+                  : '—'
+              "
+            />
+          </section>
+
+          <section v-if="model" class="sl-card sl-stack" data-test="model-config-summary">
+            <h3>{{ t("rankingModels.detail.configTitle") }}</h3>
+            <div class="sl-form-grid">
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("rankingModels.detail.configSlug") }}</span>
+                <span class="mono-text">{{ model.slug }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("rankingModels.detail.configSource") }}</span>
+                <span>{{ sourceTypeLabel(model.source_type) }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("rankingModels.detail.configFramework") }}</span>
+                <span class="mono-text">{{ model.framework }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("rankingModels.detail.configObjective") }}</span>
+                <span>{{ objectiveLabel(model.objective_preset) }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("rankingModels.detail.configActiveVersion") }}</span>
+                <span class="mono-text">{{ activeVersion?.version ?? "—" }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("rankingModels.detail.configFeatures") }}</span>
+                <span>{{ activeVersion?.feature_schema?.length ?? 0 }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("rankingModels.detail.configCreatedAt") }}</span>
+                <span>{{ formatTime(model.created_at) }}</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="sl-card">
+            <h3>{{ t("rankingModels.detail.featuresTitle") }}</h3>
+            <p v-if="featureImportances.length === 0" class="sl-muted">
+              {{ t("rankingModels.detail.noFeatures") }}
+            </p>
+            <div v-else class="importance-list">
+              <div
+                v-for="feat in featureImportances"
+                :key="feat.name"
+                class="importance-row"
+              >
+                <span class="importance-label">{{ feat.label || feat.name }}</span>
+                <div class="importance-bar-wrap">
+                  <div
+                    class="importance-bar"
+                    :style="{ width: `${Math.round(((Number(feat.importance) || 0) / maxImportance) * 100)}%` }"
+                  />
+                </div>
+                <span class="importance-val">{{ (Number(feat.importance) * 100).toFixed(1) }}%</span>
+              </div>
+            </div>
+          </section>
         </div>
-      </div>
-    </section>
+      </ElTabPane>
 
-    <section class="sl-card">
-      <h3>{{ t("rankingModels.detail.versionsTitle") }}</h3>
-      <ElTable :data="versions" v-loading="loading" data-test="model-versions-table">
-        <ElTableColumn :label="t('rankingModels.detail.versionCol')" width="170">
-          <template #default="{ row }">
-            <div class="sl-inline sl-wrap">
-              <span class="mono-text">{{ row.version }}</span>
-              <StatusBadge
-                v-if="row.id === model?.active_version_id"
-                :label="t('rankingModels.detail.activeVersionBadge')"
-                tone="success"
-                data-test="model-version-active-badge"
-              />
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('rankingModels.detail.formatCol')" prop="artifact_format" width="140" />
-        <ElTableColumn :label="t('rankingModels.detail.shaCol')" min-width="180">
-          <template #default="{ row }">
-            <span class="mono-text">{{ row.artifact_sha256 ? row.artifact_sha256.slice(0, 16) : "—" }}</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('rankingModels.detail.ndcg10')" width="110">
-          <template #default="{ row }">
-            {{ row.metrics?.ndcg_10 !== undefined ? Number(row.metrics.ndcg_10).toFixed(4) : "—" }}
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('rankingModels.detail.createdCol')" width="180">
-          <template #default="{ row }">
-            {{ formatTime(row.created_at) }}
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="210">
-          <template #default="{ row }">
-            <div class="sl-inline sl-wrap">
-              <ElButton
-                v-if="row.id !== model?.active_version_id"
-                size="small"
-                text
-                type="primary"
-                :loading="activatingId === row.id"
-                :data-test="`model-version-activate-${row.id}`"
-                @click="activateVersion(row.id)"
-              >
-                {{ t("rankingModels.detail.setActiveVersion") }}
-              </ElButton>
-              <ElButton
-                v-if="row.has_artifact_blob"
-                size="small"
-                text
-                :loading="downloadingId === row.id"
-                :data-test="`model-version-download-${row.id}`"
-                @click="downloadArtifact(row as RankingModelVersion)"
-              >
-                {{ t("rankingModels.detail.downloadArtifact") }}
-              </ElButton>
-            </div>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-    </section>
+      <ElTabPane name="versions">
+        <template #label>
+          <span data-test="ranking-model-tab-versions">{{ t("rankingModels.detail.tabVersions") }}</span>
+        </template>
+        <section class="sl-card">
+          <h3>{{ t("rankingModels.detail.versionsTitle") }}</h3>
+          <ElTable :data="versions" v-loading="loading" data-test="model-versions-table">
+            <ElTableColumn :label="t('rankingModels.detail.versionCol')" width="170">
+              <template #default="{ row }">
+                <div class="sl-inline sl-wrap">
+                  <span class="mono-text">{{ row.version }}</span>
+                  <StatusBadge
+                    v-if="row.id === model?.active_version_id"
+                    :label="t('rankingModels.detail.activeVersionBadge')"
+                    tone="success"
+                    data-test="model-version-active-badge"
+                  />
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('rankingModels.detail.formatCol')" prop="artifact_format" width="140" />
+            <ElTableColumn :label="t('rankingModels.detail.shaCol')" min-width="180">
+              <template #default="{ row }">
+                <span class="mono-text">{{ row.artifact_sha256 ? row.artifact_sha256.slice(0, 16) : "—" }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('rankingModels.detail.ndcg10')" width="110">
+              <template #default="{ row }">
+                {{ row.metrics?.ndcg_10 !== undefined ? Number(row.metrics.ndcg_10).toFixed(4) : "—" }}
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('rankingModels.detail.createdCol')" width="180">
+              <template #default="{ row }">
+                {{ formatTime(row.created_at) }}
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="210">
+              <template #default="{ row }">
+                <div class="sl-inline sl-wrap">
+                  <ElButton
+                    v-if="row.id !== model?.active_version_id"
+                    size="small"
+                    text
+                    type="primary"
+                    :loading="activatingId === row.id"
+                    :data-test="`model-version-activate-${row.id}`"
+                    @click="activateVersion(row.id)"
+                  >
+                    {{ t("rankingModels.detail.setActiveVersion") }}
+                  </ElButton>
+                  <ElButton
+                    v-if="row.has_artifact_blob"
+                    size="small"
+                    text
+                    :loading="downloadingId === row.id"
+                    :data-test="`model-version-download-${row.id}`"
+                    @click="downloadArtifact(row as RankingModelVersion)"
+                  >
+                    {{ t("rankingModels.detail.downloadArtifact") }}
+                  </ElButton>
+                </div>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </section>
+      </ElTabPane>
 
-    <section class="sl-card sl-stack">
-      <h3>{{ t("rankingModels.detail.jobsTitle") }}</h3>
-      <ElAlert
-        v-if="trainerConfigured === false"
-        type="info"
-        :title="t('rankingModels.trainer.notConfiguredTitle')"
-        show-icon
-        :closable="false"
-        data-test="model-trainer-alert"
-      >
-        <p class="trainer-alert__text">{{ t("rankingModels.trainer.notConfiguredDescription") }}</p>
-        <div class="sl-inline sl-wrap trainer-alert__command">
-          <span>{{ t("rankingModels.trainer.dockerCommandLabel") }}</span>
-          <code class="command-code">{{ TRAINER_DOCKER_COMMAND }}</code>
-          <ElButton
-            size="small"
-            data-test="model-trainer-copy-command"
-            @click="copyCommand(TRAINER_DOCKER_COMMAND)"
+      <ElTabPane name="jobs">
+        <template #label>
+          <span data-test="ranking-model-tab-jobs">{{ t("rankingModels.detail.tabJobs") }}</span>
+        </template>
+        <section class="sl-card sl-stack">
+          <h3>{{ t("rankingModels.detail.jobsTitle") }}</h3>
+          <ElAlert
+            v-if="trainerConfigured === false"
+            type="info"
+            :title="t('rankingModels.trainer.notConfiguredTitle')"
+            show-icon
+            :closable="false"
+            data-test="model-trainer-alert"
           >
-            {{ t("rankingModels.trainer.copyCommand") }}
-          </ElButton>
-        </div>
-      </ElAlert>
-      <ElTable :data="jobs" data-test="model-training-jobs-table">
-        <ElTableColumn prop="id" label="ID" width="170" />
-        <ElTableColumn :label="t('rankingModels.detail.jobStatus')" width="130">
-          <template #default="{ row }">
-            <StatusBadge
-              :label="jobStatusLabel(row.status)"
-              :tone="jobStatusTone(row.status)"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('rankingModels.detail.jobProgress')" width="180">
-          <template #default="{ row }">
-            <ElProgress :percentage="row.progress_pct" :stroke-width="8" />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('rankingModels.detail.jobLogs')" min-width="260">
-          <template #default="{ row }">
-            <span class="mono-text">{{ row.logs_tail || "—" }}</span>
-            <div v-if="row.error_message" class="job-error">
-              {{ t("rankingModels.detail.jobErrorLabel") }}: {{ row.error_message }}
+            <p class="trainer-alert__text">{{ t("rankingModels.trainer.notConfiguredDescription") }}</p>
+            <div class="sl-inline sl-wrap trainer-alert__command">
+              <span>{{ t("rankingModels.trainer.dockerCommandLabel") }}</span>
+              <code class="command-code">{{ TRAINER_DOCKER_COMMAND }}</code>
+              <ElButton
+                size="small"
+                data-test="model-trainer-copy-command"
+                @click="copyCommand(TRAINER_DOCKER_COMMAND)"
+              >
+                {{ t("rankingModels.trainer.copyCommand") }}
+              </ElButton>
             </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn width="110">
-          <template #default="{ row }">
-            <ElButton
-              v-if="['queued', 'exporting', 'training', 'evaluating'].includes(row.status)"
-              size="small"
-              text
-              type="danger"
-              @click="cancelJob(row.id)"
-            >
-              {{ t("rankingModels.actions.cancelJob") }}
-            </ElButton>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-    </section>
+          </ElAlert>
+          <ElTable :data="jobs" data-test="model-training-jobs-table">
+            <ElTableColumn prop="id" label="ID" width="170" />
+            <ElTableColumn :label="t('rankingModels.detail.jobStatus')" width="130">
+              <template #default="{ row }">
+                <StatusBadge
+                  :label="jobStatusLabel(row.status)"
+                  :tone="jobStatusTone(row.status)"
+                />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('rankingModels.detail.jobProgress')" width="180">
+              <template #default="{ row }">
+                <ElProgress :percentage="row.progress_pct" :stroke-width="8" />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('rankingModels.detail.jobLogs')" min-width="260">
+              <template #default="{ row }">
+                <span class="mono-text">{{ row.logs_tail || "—" }}</span>
+                <div v-if="row.error_message" class="job-error">
+                  {{ t("rankingModels.detail.jobErrorLabel") }}: {{ row.error_message }}
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn width="110">
+              <template #default="{ row }">
+                <ElButton
+                  v-if="['queued', 'exporting', 'training', 'evaluating'].includes(row.status)"
+                  size="small"
+                  text
+                  type="danger"
+                  @click="cancelJob(row.id)"
+                >
+                  {{ t("rankingModels.actions.cancelJob") }}
+                </ElButton>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </section>
+      </ElTabPane>
+
+      <ElTabPane name="bindings">
+        <template #label>
+          <span data-test="ranking-model-tab-bindings">{{ t("rankingModels.detail.tabBindings") }}</span>
+        </template>
+        <div class="sl-stack">
+          <section class="sl-card sl-stack" data-test="model-bound-endpoints">
+            <div class="sl-inline sl-wrap" style="justify-content: space-between; gap: 8px">
+              <h3>{{ t("rankingModels.detail.boundEndpoints") }}</h3>
+              <ElButton
+                size="small"
+                :disabled="!model"
+                data-test="model-bindings-add-endpoint"
+                @click="bindDialogOpen = true"
+              >
+                {{ t("rankingModels.detail.bindEndpoint") }}
+              </ElButton>
+            </div>
+            <p v-if="boundEndpoints.length === 0" class="sl-muted">
+              {{ t("rankingModels.detail.boundEndpointsEmpty") }}
+            </p>
+            <ElTable v-else :data="boundEndpoints" data-test="model-bound-endpoints-table">
+              <ElTableColumn :label="t('rankingModels.endpointsTable.name')" min-width="150">
+                <template #default="{ row }">
+                  <div class="sl-stack" style="gap: 2px">
+                    <strong>{{ row.name }}</strong>
+                    <span class="sl-field__hint mono-text">{{ row.slug }}</span>
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.endpointsTable.mode')" min-width="150">
+                <template #default="{ row }">
+                  <span>{{ endpointModeLabel(row.provider_mode) }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.detail.colEndpointUrl')" min-width="220">
+                <template #default="{ row }">
+                  <span class="mono-text">{{ row.endpoint_url }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.endpointsTable.timeoutPolicy')" min-width="160">
+                <template #default="{ row }">
+                  <span>
+                    {{
+                      t("rankingModels.endpointsTable.timeoutPolicyValue", {
+                        ms: row.timeout_ms,
+                        policy: failurePolicyLabel(row.failure_policy),
+                      })
+                    }}
+                  </span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.endpointsTable.health')" width="120">
+                <template #default="{ row }">
+                  <StatusBadge
+                    :label="endpointHealthLabel(row.last_health_status)"
+                    :tone="endpointHealthTone(row.last_health_status)"
+                  />
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.endpointsTable.latency')" width="100">
+                <template #default="{ row }">
+                  {{
+                    row.last_latency_ms !== null && row.last_latency_ms !== undefined
+                      ? t("rankingModels.endpointsTable.latencyValue", { ms: row.last_latency_ms })
+                      : "—"
+                  }}
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="200">
+                <template #default="{ row }">
+                  <div class="sl-inline sl-wrap">
+                    <ElButton
+                      size="small"
+                      text
+                      type="primary"
+                      @click="openDeployWizard(row as RankingEndpoint)"
+                    >
+                      {{ t("rankingModels.detail.deployWizardShort") }}
+                    </ElButton>
+                    <ElButton
+                      size="small"
+                      text
+                      :loading="testingEndpointId === row.id"
+                      @click="testEndpoint(row as RankingEndpoint)"
+                    >
+                      {{ t("rankingModels.detail.testEndpointAction") }}
+                    </ElButton>
+                  </div>
+                </template>
+              </ElTableColumn>
+            </ElTable>
+          </section>
+
+          <section class="sl-card sl-stack" data-test="model-bound-pipelines">
+            <div class="sl-inline sl-wrap" style="justify-content: space-between; gap: 8px">
+              <h3>{{ t("rankingModels.detail.boundPipelinesTitle") }}</h3>
+              <RouterLink class="sl-button sl-button--secondary sl-button--sm" to="/rules/pipelines">
+                {{ t("rankingModels.detail.boundPipelinesGoLink") }}
+              </RouterLink>
+            </div>
+            <p v-if="boundPipelines.length === 0" class="sl-muted">
+              {{ t("rankingModels.detail.boundPipelinesEmpty") }}
+            </p>
+            <ElTable v-else :data="boundPipelines" data-test="model-bound-pipelines-table">
+              <ElTableColumn :label="t('rankingModels.detail.colPipelineName')" min-width="200">
+                <template #default="{ row }">
+                  <RouterLink
+                    :to="`/rules/pipelines/${row.profile_id}`"
+                    class="sl-link"
+                    :data-test="`model-bound-pipeline-link-${row.profile_id}`"
+                  >
+                    {{ row.profile_name }}
+                  </RouterLink>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.detail.colPipelineSlug')" width="160">
+                <template #default="{ row }">
+                  <span class="mono-text">{{ row.profile_slug }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.detail.colPipelineVersion')" width="180">
+                <template #default="{ row }">
+                  <span class="mono-text">{{ row.pipeline_version }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.detail.colPipelineStatus')" width="150">
+                <template #default="{ row }">
+                  <StatusBadge
+                    :label="row.status"
+                    :tone="pipelineStatusTone(row.status)"
+                  />
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('rankingModels.detail.colPipelineEndpoints')" min-width="160">
+                <template #default="{ row }">
+                  <span class="mono-text">{{ (row.endpoint_slugs ?? []).join(", ") || "—" }}</span>
+                </template>
+              </ElTableColumn>
+            </ElTable>
+          </section>
+        </div>
+      </ElTabPane>
+    </ElTabs>
 
     <RankingTrainWizardDialog
       v-if="model"
@@ -445,7 +745,7 @@ async function copyCommand(command: string) {
     />
     <RankingDeployWizardDialog
       v-model="deployDialogOpen"
-      :endpoint="boundEndpoints[0] ?? null"
+      :endpoint="deployTargetEndpoint ?? boundEndpoints[0] ?? null"
       @tested="loadDetail"
     />
     <RankingEndpointOrOnnxDialog

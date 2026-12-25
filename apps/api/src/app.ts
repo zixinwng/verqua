@@ -21,6 +21,7 @@ import {
   RulesService,
   buildRuleScopeOptions,
   createRulesRoutes,
+  getEligibleOptions,
   type AutopilotClusterContext,
   type AutopilotPorts,
 } from "@verqua/rules";
@@ -289,6 +290,36 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       adapterResolver,
       rulesService,
     }),
+    liveTargetResolver: async ({ tenantId, projectId }) => {
+      try {
+        const eligible = await getEligibleOptions(rulesService.runtime, tenantId, projectId);
+        const mainRuleset = eligible.main_active_version
+          ? eligible.rulesets.find(
+              (entry) => entry.ruleset_version === eligible.main_active_version,
+            )
+          : null;
+        return {
+          pipeline: eligible.default_pipeline
+            ? {
+                profile_id: eligible.default_pipeline.profile_id,
+                profile: eligible.default_pipeline.slug,
+                name: eligible.default_pipeline.name,
+                version: eligible.default_pipeline.version,
+                is_system_preset: eligible.default_pipeline.is_system_preset,
+              }
+            : null,
+          ruleset: eligible.main_active_version
+            ? {
+                ruleset_id: mainRuleset?.ruleset_id ?? null,
+                name: mainRuleset?.ruleset_name ?? null,
+                version: eligible.main_active_version,
+              }
+            : null,
+        };
+      } catch {
+        return null;
+      }
+    },
     pushGateRegressionsToCases: async (input) => {
       const result = await casesService.importFromEval(
         input.tenantId,

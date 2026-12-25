@@ -420,6 +420,25 @@ describe("eval streamlined workflow UI", () => {
     expect(wrapper.text()).toContain("降噪耳机");
 
     await setBodyField("wizard-name", "对比评测");
+    // Step 1 now holds connector target selection, live config echo, and eval mode switch.
+    expect(wrapper.find('[data-test="wizard-comparison-section"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="wizard-live-config"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="wizard-eval-mode"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="wizard-comparison-pipeline"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="wizard-comparison-joint-hint"]').exists()).toBe(false);
+
+    // Switch to compare_baseline mode so baseline box appears and comparison_target is submitted.
+    const evalModeGroup = wrapper.findComponent('[data-test="wizard-eval-mode"]');
+    evalModeGroup.vm.$emit("update:modelValue", "compare_baseline");
+    await flushPromises();
+    expect(wrapper.find('[data-test="wizard-comparison-baseline"]').text()).toContain("primary");
+
+    // Override only the ruleset version (single-variable comparison).
+    const rulesetSelect = wrapper.findComponent('[data-test="wizard-comparison-ruleset"]');
+    expect(rulesetSelect.exists()).toBe(true);
+    rulesetSelect.vm.$emit("update:modelValue", "rp-main-v1");
+    await flushPromises();
+
     await wrapper.find('[data-test="wizard-next"]').trigger("click");
     await flushPromises();
 
@@ -428,16 +447,8 @@ describe("eval streamlined workflow UI", () => {
     expect(wrapper.find('[data-test="wizard-mode-participation-human"]').text()).toContain("人工 100%");
     expect(wrapper.find('[data-test="wizard-mode-cost-human"]').text()).toContain("人工成本高");
     expect(wrapper.find('[data-test="wizard-mode-time-human"]').text()).toContain("耗时慢");
-    expect(wrapper.find('[data-test="wizard-comparison-section"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="wizard-comparison-baseline"]').text()).toContain("primary");
-    expect(wrapper.find('[data-test="wizard-comparison-pipeline"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="wizard-comparison-joint-hint"]').exists()).toBe(false);
-
-    // Override only the ruleset version (single-variable comparison).
-    const rulesetSelect = wrapper.findComponent('[data-test="wizard-comparison-ruleset"]');
-    expect(rulesetSelect.exists()).toBe(true);
-    rulesetSelect.vm.$emit("update:modelValue", "rp-main-v1");
-    await flushPromises();
+    // Target selection is no longer duplicated in Step 2.
+    expect(wrapper.find('[data-test="wizard-comparison-section"]').exists()).toBe(false);
 
     await wrapper.find('[data-test="wizard-next"]').trigger("click");
     await flushPromises();
@@ -868,6 +879,10 @@ describe("eval streamlined workflow UI", () => {
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/eval/gates/gate-pass");
     expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(true);
+    const gateConfig = wrapper.find('[data-test="gate-run-config"]');
+    expect(gateConfig.exists()).toBe(true);
+    expect(gateConfig.text()).toContain("门禁运行配置");
+    expect(gateConfig.text()).toContain("标准");
     expect(wrapper.find('[data-test="gate-pass-actions"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="gate-to-approval-link"]').attributes("href")).toBe(
       "/rules/releases?tab=rulesets&version=rp-main-v2",
@@ -887,6 +902,7 @@ describe("eval streamlined workflow UI", () => {
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/eval/gates/gate-fail");
     expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="gate-run-config"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="gate-pass-actions"]').exists()).toBe(false);
     const sandboxHref = wrapper.find('[data-test="gate-sandbox-link-q1"]').attributes("href") ?? "";
     expect(sandboxHref).toContain("/rules/sandbox");
@@ -958,6 +974,7 @@ describe("eval streamlined workflow UI", () => {
       await flushPromises();
       expect(ctx.router.currentRoute.value.path).toBe("/eval/gates/gate-run");
       expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="gate-run-config"]').exists()).toBe(true);
       expect(wrapper.find('[data-test="gate-polling-hint"]').exists()).toBe(true);
       expect(getGateCalls).toBe(1);
       vi.advanceTimersByTime(3000);
@@ -1328,7 +1345,9 @@ describe("eval streamlined workflow UI", () => {
     querySetSelect.vm.$emit("change", "qset_tel_1");
     await flushPromises();
     await setBodyField("wizard-name", "联合对比");
-    await wrapper.find('[data-test="wizard-next"]').trigger("click");
+    // Step 1 holds target selection; switch to compare_baseline mode.
+    const evalModeGroup = wrapper.findComponent('[data-test="wizard-eval-mode"]');
+    evalModeGroup.vm.$emit("update:modelValue", "compare_baseline");
     await flushPromises();
 
     expect(wrapper.find('[data-test="wizard-comparison-baseline"]').text()).toContain("primary");
@@ -1345,6 +1364,8 @@ describe("eval streamlined workflow UI", () => {
     expect(jointHint.text()).toContain("联合效果");
     expect(jointHint.text()).toContain("拆成两轮");
 
+    await wrapper.find('[data-test="wizard-next"]').trigger("click");
+    await flushPromises();
     await wrapper.find('[data-test="wizard-next"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-test="wizard-review-baseline"]').exists()).toBe(true);
@@ -1431,5 +1452,297 @@ describe("eval streamlined workflow UI", () => {
     expect((wrapper2.find('[data-test="sandbox-query"]').element as HTMLInputElement).value).toBe(
       "降噪耳机",
     );
+  });
+
+  it("submits execution_target in single_target mode and renders round execution summary and config/hits tab", async () => {
+    let createdBody: Record<string, unknown> | null = null;
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectItem] } };
+      if (url.startsWith("/api/platform/query-sets?")) {
+        return {
+          body: {
+            items: [
+              {
+                id: "qs_single",
+                tenant_id: "tenant-1",
+                project_id: "proj-1",
+                name: "核心词集",
+                slug: "core",
+                kind: "regression",
+                method: "manual",
+                version: 1,
+                item_count: 1,
+                created_at: "2026-12-25T00:00:00.000Z",
+                updated_at: "2026-12-25T00:00:00.000Z",
+              },
+            ],
+          },
+        };
+      }
+      if (url === "/api/platform/query-sets/qs_single") {
+        return {
+          body: {
+            item: {
+              id: "qs_single",
+              tenant_id: "tenant-1",
+              project_id: "proj-1",
+              name: "核心词集",
+              slug: "core",
+              kind: "regression",
+              method: "manual",
+              version: 1,
+              created_at: "2026-12-25T00:00:00.000Z",
+              updated_at: "2026-12-25T00:00:00.000Z",
+            },
+            items: [{ id: "qsi_1", query: "蓝牙耳机", category: "数码", daily_pv: 100 }],
+          },
+        };
+      }
+      if (url.startsWith("/api/rules/eligible-options")) {
+        return {
+          body: {
+            default_pipeline: {
+              profile_id: "rpp_live",
+              slug: "main-search",
+              name: "主搜管线",
+              version: "pl-live-v1",
+              is_system_preset: false,
+            },
+            main_active_version: "rp-live-v1",
+            pipelines: [
+              {
+                profile_id: "rpp_live",
+                slug: "main-search",
+                name: "主搜管线",
+                version: "pl-live-v1",
+                status: "active",
+                is_system_preset: false,
+                is_default: true,
+                tunables_by_stage: {},
+              },
+              {
+                profile_id: "rpp_cand",
+                slug: "ltr-rank",
+                name: "LTR 精排管线",
+                version: "pl-ltr-v1",
+                status: "published_experiment",
+                is_system_preset: false,
+                is_default: false,
+                tunables_by_stage: {},
+              },
+            ],
+            rulesets: [
+              {
+                ruleset_id: "rs_live",
+                ruleset_slug: "main",
+                ruleset_name: "主搜规则集",
+                ruleset_version: "rp-live-v1",
+                status: "active",
+              },
+            ],
+          },
+        };
+      }
+      if (url === "/api/eval/projects/proj-1/rounds" && method === "POST") {
+        createdBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return {
+          status: 201,
+          body: {
+            round: {
+              id: "evr_single",
+              tenant_id: "tenant-1",
+              project_id: "proj-1",
+              name: "单目标管线测评",
+              status: "draft",
+              mode: "human",
+              config: "{}",
+              created_at: "2026-12-25T00:00:00.000Z",
+              completed_at: null,
+            },
+            queries: [],
+            judgments: [],
+          },
+        };
+      }
+      if (url === "/api/eval/rounds/evr_single") {
+        return {
+          body: {
+            round: {
+              id: "evr_single",
+              tenant_id: "tenant-1",
+              project_id: "proj-1",
+              name: "单目标管线测评",
+              status: "draft",
+              mode: "human",
+              config: "{}",
+              created_at: "2026-12-25T00:00:00.000Z",
+              completed_at: null,
+            },
+            execution_snapshot: {
+              source_mode: "connector",
+              connector_id: "conn_1",
+              connector_name: "Demo Search",
+              env: "primary",
+              top_k: 10,
+              eval_mode: "single_target",
+              query_set_id: "qs_single",
+              query_set_name: "核心词集",
+              pipeline: {
+                profile_id: "rpp_cand",
+                profile: "ltr-rank",
+                name: "LTR 精排管线",
+                version: "pl-ltr-v1",
+                source: "override",
+              },
+              ruleset: {
+                ruleset_id: "rs_live",
+                name: "主搜规则集",
+                version: "rp-live-v1",
+                source: "live_active",
+              },
+            },
+            query_traces: {
+              q1: {
+                query_id: "q1",
+                query: "蓝牙耳机",
+                effective_query: "蓝牙耳机 无线",
+                expanded_queries: ["降噪耳机"],
+                matched_rules: [
+                  {
+                    rule_id: "rul_1",
+                    type: "boost",
+                    match_mode: "contains",
+                    match_pattern: "耳机",
+                    ruleset_id: "rs_live",
+                    ruleset_version: "rp-live-v1",
+                    ruleset_name: "主搜规则集",
+                  },
+                ],
+              },
+            },
+            matched_rules_summary: [
+              {
+                rule_id: "rul_1",
+                type: "boost",
+                match_mode: "contains",
+                match_pattern: "耳机",
+                ruleset_id: "rs_live",
+                ruleset_version: "rp-live-v1",
+                ruleset_name: "主搜规则集",
+                query_count: 1,
+                item_count: 1,
+              },
+            ],
+            queries: [
+              {
+                id: "q1",
+                tenant_id: "tenant-1",
+                project_id: "proj-1",
+                text: "蓝牙耳机",
+                query_hash: "h1",
+                category: "数码",
+                daily_pv: 100,
+                created_at: "2026-12-25T00:00:00.000Z",
+                items: [
+                  {
+                    id: "i1",
+                    tenant_id: "tenant-1",
+                    round_id: "evr_single",
+                    query_id: "q1",
+                    item_id: "sku_1",
+                    title: "蓝牙耳机 Pro",
+                    category: "数码",
+                    image_url: null,
+                    price: "199",
+                    attrs: JSON.stringify({
+                      _eval_trace: {
+                        score: 0.88,
+                        matched_rules: [
+                          {
+                            rule_id: "rul_1",
+                            type: "boost",
+                            match_mode: "contains",
+                            match_pattern: "耳机",
+                          },
+                        ],
+                      },
+                    }),
+                    rank: 1,
+                    fingerprint: "fp_1",
+                    created_at: "2026-12-25T00:00:00.000Z",
+                  },
+                ],
+              },
+            ],
+            judgments: [],
+          },
+        };
+      }
+      if (url.startsWith("/api/eval/rounds/evr_single/low-score-queries")) {
+        return { body: { total: 0, queries: [], next_cursor: null } };
+      }
+      if (url === "/api/eval/rounds/evr_single/judgments") return { body: { items: [] } };
+      if (url === "/api/eval/projects/proj-1/rounds" && method === "GET") {
+        return { body: { items: [] } };
+      }
+      if (url === "/api/eval/projects/proj-1/config") return { body: projectConfig };
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountPage(ctx, "/eval/rounds");
+    activeWrapper = wrapper;
+    await flushPromises();
+    await wrapper.find('[data-test="round-create"]').trigger("click");
+    await flushPromises();
+
+    // Live config echoed cleanly in Step 1.
+    const liveConfig = wrapper.find('[data-test="wizard-live-config"]');
+    expect(liveConfig.text()).toContain("主搜管线");
+    expect(liveConfig.text()).toContain("rp-live-v1");
+
+    const querySetSelect = wrapper.findComponent('[data-test="wizard-query-set"]');
+    querySetSelect.vm.$emit("update:modelValue", "qs_single");
+    querySetSelect.vm.$emit("change", "qs_single");
+    await flushPromises();
+    await setBodyField("wizard-name", "单目标管线测评");
+    const pipelineSelect = wrapper.findComponent('[data-test="wizard-comparison-pipeline"]');
+    pipelineSelect.vm.$emit("update:modelValue", "ltr-rank::pl-ltr-v1");
+    await flushPromises();
+
+    await wrapper.find('[data-test="wizard-next"]').trigger("click");
+    await flushPromises();
+    await wrapper.find('[data-test="wizard-mode-human"]').trigger("click");
+    await wrapper.find('[data-test="wizard-next"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="wizard-review-pipeline"]').text()).toContain("pl-ltr-v1");
+    await wrapper.find('[data-test="wizard-submit"]').trigger("click");
+    await flushPromises();
+
+    expect(createdBody?.execution_target).toEqual({
+      type: "pipeline",
+      profile: "ltr-rank",
+      version: "pl-ltr-v1",
+      profile_id: "rpp_cand",
+    });
+    expect(createdBody?.comparison_target).toBeUndefined();
+
+    // Round detail renders summary strip with links and config/hits tab.
+    const summaryBar = wrapper.find('[data-test="round-execution-summary"]');
+    expect(summaryBar.exists()).toBe(true);
+    expect(summaryBar.text()).toContain("LTR 精排管线");
+    expect(summaryBar.text()).toContain("rp-live-v1");
+    expect(summaryBar.find('[data-test="round-summary-pipeline"] a').attributes("href")).toBe(
+      "/rules/pipelines/rpp_cand",
+    );
+    expect(summaryBar.find('[data-test="round-summary-ruleset"] a').attributes("href")).toBe(
+      "/rules/rulesets/rs_live",
+    );
+
+    const configPanel = wrapper.find('[data-test="round-config-panel"]');
+    expect(configPanel.exists()).toBe(true);
+    expect(configPanel.find('[data-test="round-matched-rules-table"]').text()).toContain("rul_1");
+    expect(configPanel.find('[data-test="round-query-hits-list"]').text()).toContain("蓝牙耳机 无线");
   });
 });

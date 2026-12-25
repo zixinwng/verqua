@@ -173,6 +173,12 @@ export default {
     colOffline: "Offline metrics",
     memberOfflineValue: "NDCG {ndcg} · Low-score {low}",
     memberOfflineUnknown: "No offline evaluation",
+    tabs: {
+      overview: "Overview & Attribution",
+      samples: "Samples & Badcases",
+      routing: "Disposition & Provenance",
+      events: "Activity Log",
+    },
   },
   items: {
     windowAria: "Badcase details statistics window",
