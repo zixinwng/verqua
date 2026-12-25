@@ -65,12 +65,25 @@ export default {
     querySetTitle: "目标查询集（可选）",
     querySetHint: "可从项目查询集导入或粘贴原始 JSON；随实验一并提交。",
   },
+  nav: {
+    center: "流量实验中心",
+    tabList: "实验列表",
+    tabGuardrails: "护栏告警与结题",
+    tabLayers: "实验层管理",
+  },
   list: {
+    createAction: "+ 新建实验",
+    onlyGuardrailAlerts: "仅看有护栏告警",
     colStatusGuardrail: "状态与护栏",
     colTrafficAllocation: "流量分配",
     colRuntime: "运行时长",
     runtime: "已跑 {days} 天 · {date} 创建",
     runtimeNotStarted: "未启动 · {date} 创建",
+  },
+  detail: {
+    periodRange: "统计周期：{start} ~ {end}",
+    periodNow: "当前",
+    periodNotStarted: "统计周期：尚未启动",
   },
   layers: {
     createAction: "+ 新建实验层",

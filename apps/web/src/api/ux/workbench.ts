@@ -61,14 +61,43 @@ export interface WorkbenchEngine
   applied_rules?: AppliedRuleInfo[];
   applied_rulesets?: AppliedRulesetInfo[];
   selection?: WorkbenchSelectionInfo;
+  baseline_selection?: WorkbenchSelectionInfo;
+  candidate_selection?: WorkbenchSelectionInfo;
   serp_diff?: SerpQueryDiff | null;
   conflicts?: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
+}
+
+export interface WorkbenchComparisonSideSummary {
+  selection: WorkbenchSelectionInfo;
+  effective_query: string;
+  expanded_queries: string[];
+  blocklist_version: string | null;
+  blocklist_blocked: boolean;
+  matched_rules: WorkbenchMatchedRule[];
+  rule_details: WorkbenchRuleDetail[];
+  applied_rulesets: AppliedRulesetInfo[];
+  error?: string;
+  message?: string;
 }
 
 export interface WorkbenchDiagnosis
   extends Omit<BaseWorkbenchDiagnosis, "engine"> {
   engine: WorkbenchEngine;
   selection?: WorkbenchSelectionInfo;
+  comparison?: {
+    baseline: WorkbenchComparisonSideSummary;
+    candidate: WorkbenchComparisonSideSummary;
+  };
+}
+
+export interface WorkbenchSideSelectionParams {
+  bare?: boolean;
+  pipeline_profile_id?: string;
+  pipeline_version?: string;
+  pipeline_mode?: "draft" | "active";
+  ruleset_id?: string;
+  ruleset_version?: string;
+  ruleset_mode?: "draft" | "active";
 }
 
 export interface WorkbenchDiagnosisParams {
@@ -81,6 +110,8 @@ export interface WorkbenchDiagnosisParams {
   ruleset_id?: string;
   ruleset_version?: string;
   ruleset_mode?: "draft" | "active";
+  baseline?: WorkbenchSideSelectionParams;
+  candidate?: WorkbenchSideSelectionParams;
 }
 
 export interface WorkbenchOptionsPipelineVersion {
@@ -186,8 +217,23 @@ export interface WorkbenchAiDiagnosisResult {
   llm_error?: string;
 }
 
+function appendSideQuery(
+  target: Record<string, string | undefined>,
+  side: "baseline" | "candidate",
+  params: WorkbenchSideSelectionParams | undefined,
+) {
+  if (!params) return;
+  if (params.bare) target[`${side}_bare`] = "true";
+  if (params.pipeline_profile_id) target[`${side}_pipeline_profile_id`] = params.pipeline_profile_id;
+  if (params.pipeline_version) target[`${side}_pipeline_version`] = params.pipeline_version;
+  if (params.pipeline_mode) target[`${side}_pipeline_mode`] = params.pipeline_mode;
+  if (params.ruleset_id) target[`${side}_ruleset_id`] = params.ruleset_id;
+  if (params.ruleset_version) target[`${side}_ruleset_version`] = params.ruleset_version;
+  if (params.ruleset_mode) target[`${side}_ruleset_mode`] = params.ruleset_mode;
+}
+
 function toQuery(params: WorkbenchDiagnosisParams) {
-  return {
+  const query: Record<string, string | undefined> = {
     query: params.query,
     project_id: params.project_id,
     env: params.env,
@@ -198,9 +244,27 @@ function toQuery(params: WorkbenchDiagnosisParams) {
     ruleset_version: params.ruleset_version,
     ruleset_mode: params.ruleset_mode,
   };
+  appendSideQuery(query, "baseline", params.baseline);
+  appendSideQuery(query, "candidate", params.candidate);
+  return query;
+}
+
+function compactSide(params: WorkbenchSideSelectionParams | undefined) {
+  if (!params) return undefined;
+  const out: WorkbenchSideSelectionParams = {};
+  if (params.bare) out.bare = true;
+  if (params.pipeline_profile_id) out.pipeline_profile_id = params.pipeline_profile_id;
+  if (params.pipeline_version) out.pipeline_version = params.pipeline_version;
+  if (params.pipeline_mode) out.pipeline_mode = params.pipeline_mode;
+  if (params.ruleset_id) out.ruleset_id = params.ruleset_id;
+  if (params.ruleset_version) out.ruleset_version = params.ruleset_version;
+  if (params.ruleset_mode) out.ruleset_mode = params.ruleset_mode;
+  return out;
 }
 
 function toBody(params: WorkbenchDiagnosisParams) {
+  const baseline = compactSide(params.baseline);
+  const candidate = compactSide(params.candidate);
   return {
     query: params.query,
     ...(params.project_id ? { project_id: params.project_id } : {}),
@@ -213,6 +277,8 @@ function toBody(params: WorkbenchDiagnosisParams) {
     ...(params.ruleset_id ? { ruleset_id: params.ruleset_id } : {}),
     ...(params.ruleset_version ? { ruleset_version: params.ruleset_version } : {}),
     ...(params.ruleset_mode ? { ruleset_mode: params.ruleset_mode } : {}),
+    ...(baseline ? { baseline } : {}),
+    ...(candidate ? { candidate } : {}),
   };
 }
 

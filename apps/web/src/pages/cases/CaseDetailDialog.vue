@@ -13,7 +13,6 @@ import SimilarBadcaseDiscovery from "../../components/cases/SimilarBadcaseDiscov
 import { useTimeWindow } from "../../composables/useTimeWindow";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
-import TimeWindowBadge from "../../ui-kit/TimeWindowBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import {
   armLabel,
@@ -461,7 +460,6 @@ function onDiscoveryCreated(result: UxExpandedBadcasesResult) {
           test-id="case-detail-window"
           @update:model-value="onDaysChange"
         />
-        <TimeWindowBadge :label="activeWindowLabel" test-id="case-detail-window-badge" />
       </div>
 
       <p v-if="error" class="sl-form-error" role="alert">{{ error }}</p>
@@ -478,13 +476,12 @@ function onDiscoveryCreated(result: UxExpandedBadcasesResult) {
               <strong>{{ t("cases.items.formPv") }}:</strong>
               {{ item.pv ?? item.affected_pv }}
               <span
-                class="sl-window-badge"
-                :class="{ 'sl-window-badge--snapshot': pvSource === 'stored' }"
+                v-if="pvSource === 'stored'"
+                class="sl-window-badge sl-window-badge--snapshot"
                 data-test="case-detail-pv-source"
               >
-                {{ pvSource === "live" ? t("ux.cases.items.pvSourceLive") : t("ux.cases.items.pvSourceStored") }}
+                {{ t("ux.cases.items.pvSourceStored") }}
               </span>
-              <span class="sl-field__hint">{{ activeWindowLabel }}</span>
             </span>
             <span>
               <strong>{{ t("cases.items.colCluster") }}:</strong>
@@ -516,9 +513,8 @@ function onDiscoveryCreated(result: UxExpandedBadcasesResult) {
         >
           <div class="sl-inline sl-wrap" style="align-items: center; gap: 8px">
             <h3 class="sl-card__title">
-              {{ t("ux.cases.caseDetail.onlineTitle", { window: activeWindowLabel }) }}
+              {{ t("ux.cases.caseDetail.onlineTitle") }}
             </h3>
-            <TimeWindowBadge :label="activeWindowLabel" test-id="case-detail-metrics-window" />
           </div>
           <template v-if="!diagnosisMetrics.known">
             <p class="sl-card__description" data-test="case-metrics-unknown">

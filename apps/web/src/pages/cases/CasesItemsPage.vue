@@ -31,14 +31,12 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
-import TimeWindowBadge from "../../ui-kit/TimeWindowBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import {
   formatPercent,
   formatPv as formatPvValue,
   formatScore,
   pvSourceLabel,
-  resolvedWindowLabel,
 } from "../../utils/casesUx";
 import { formatTime } from "../../utils/format";
 import { normalizeTimeWindowDays } from "../../utils/timeWindow";
@@ -105,9 +103,6 @@ const state = useAsyncData(
 
 const rows = computed<UxCaseItem[]>(() => state.data.value.items ?? []);
 const total = computed(() => state.data.value.total ?? 0);
-const activeWindowLabel = computed(() =>
-  resolvedWindowLabel(t, state.data.value.window, days.value),
-);
 
 const clustersState = useAsyncData(
   () =>
@@ -588,41 +583,29 @@ onMounted(async () => {
       :subtitle="t('cases.items.subtitle')"
     >
       <template #actions>
-        <div class="items-actions sl-inline sl-wrap" style="align-items: center; gap: 8px">
-          <TimeRangeFilter
-            :model-value="days"
-            :presets="windowPresets"
-            :format-preset="presetLabel"
-            :format-window="windowLabel"
-            :aria-label="t('ux.cases.items.windowAria')"
-            size="sm"
-            test-id="cases-items-window"
-            @update:model-value="setDays"
-          />
-          <ElButton data-test="cases-scan-open" @click="openScanDialog">
-            {{ t("cases.governance.scan.action") }}
-          </ElButton>
-          <ElButton
-            :loading="organizing"
-            data-test="cases-organize-button"
-            @click="runOrganize"
-          >
-            {{ organizing ? t("cases.items.organizing") : t("cases.items.organizeAction") }}
-          </ElButton>
-          <ElButton data-test="badcase-import-button" @click="openImportDialog">
-            {{ t("cases.items.importAction") }}
-          </ElButton>
-          <ElButton data-test="badcase-add-button" @click="openAddDialog">
-            {{ t("cases.items.addAction") }}
-          </ElButton>
-          <ElButton
-            type="primary"
-            data-test="badcase-smart-add-button"
-            @click="openSmartAddDialog"
-          >
-            {{ t("cases.items.smartAddAction") }}
-          </ElButton>
-        </div>
+        <ElButton data-test="cases-scan-open" @click="openScanDialog">
+          {{ t("cases.governance.scan.action") }}
+        </ElButton>
+        <ElButton
+          :loading="organizing"
+          data-test="cases-organize-button"
+          @click="runOrganize"
+        >
+          {{ organizing ? t("cases.items.organizing") : t("cases.items.organizeAction") }}
+        </ElButton>
+        <ElButton data-test="badcase-import-button" @click="openImportDialog">
+          {{ t("cases.items.importAction") }}
+        </ElButton>
+        <ElButton data-test="badcase-add-button" @click="openAddDialog">
+          {{ t("cases.items.addAction") }}
+        </ElButton>
+        <ElButton
+          type="primary"
+          data-test="badcase-smart-add-button"
+          @click="openSmartAddDialog"
+        >
+          {{ t("cases.items.smartAddAction") }}
+        </ElButton>
       </template>
     </PageHeader>
 
@@ -699,11 +682,16 @@ onMounted(async () => {
         </select>
       </label>
       <div class="sl-inline sl-wrap items-window-meta" data-test="cases-items-window-meta">
-        <TimeWindowBadge :label="activeWindowLabel" test-id="cases-items-window-badge" />
-        <span class="sl-field__hint">
-          {{ t("ux.cases.items.windowMeta", { window: activeWindowLabel }) }}
-        </span>
-        <span class="sl-field__hint">{{ t("ux.cases.items.windowHint") }}</span>
+        <TimeRangeFilter
+          :model-value="days"
+          :presets="windowPresets"
+          :format-preset="presetLabel"
+          :format-window="windowLabel"
+          :aria-label="t('ux.cases.items.windowAria')"
+          size="sm"
+          test-id="cases-items-window"
+          @update:model-value="setDays"
+        />
       </div>
     </section>
 
@@ -755,8 +743,8 @@ onMounted(async () => {
           @selection-change="onSelectionChange"
           @row-click="openDetail"
         >
-          <ElTableColumn type="selection" width="48" />
-          <ElTableColumn :label="t('cases.items.colQuery')" min-width="200">
+          <ElTableColumn type="selection" width="48" fixed="left" />
+          <ElTableColumn :label="t('cases.items.colQuery')" min-width="200" fixed="left">
             <template #default="{ row }">
               <div class="sl-stack" style="gap: 2px">
                 <strong>{{ row.query }}</strong>
@@ -778,15 +766,15 @@ onMounted(async () => {
             </template>
           </ElTableColumn>
           <ElTableColumn
-            :label="t('ux.cases.items.colPv', { window: activeWindowLabel })"
-            min-width="154"
+            :label="t('ux.cases.items.colPv')"
+            min-width="132"
           >
             <template #default="{ row }">
-              <div class="sl-stack" style="gap: 2px">
+              <div class="sl-inline" style="gap: 6px; align-items: center">
                 <strong>{{ formatPv(displayPv(row as UxCaseItem)) }}</strong>
                 <span
-                  class="sl-window-badge"
-                  :class="{ 'sl-window-badge--snapshot': rowPvSource(row as UxCaseItem) === 'stored' }"
+                  v-if="rowPvSource(row as UxCaseItem) === 'stored'"
+                  class="sl-window-badge sl-window-badge--snapshot"
                   :data-test="`case-pv-source-${row.id}`"
                 >
                   {{ pvSourceLabel(t, rowPvSource(row as UxCaseItem)) }}
@@ -857,7 +845,7 @@ onMounted(async () => {
           <ElTableColumn :label="t('cases.items.colCreatedAt')" width="166">
             <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('cases.items.colActions')" width="104">
+          <ElTableColumn :label="t('cases.items.colActions')" width="104" fixed="right">
             <template #default="{ row }">
               <ElButton
                 size="small"
@@ -1178,10 +1166,6 @@ onMounted(async () => {
 }
 .cases-table-scroll {
   width: 100%;
-  overflow-x: auto;
-}
-.cases-table-scroll :deep(.el-table) {
-  min-width: 1780px;
 }
 .items-window-meta {
   align-items: center;

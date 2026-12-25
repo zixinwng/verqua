@@ -41,7 +41,6 @@ import RulesBlocklistPage from "./pages/rules/RulesBlocklistPage.vue";
 import RulesReleasesPage from "./pages/rules/RulesReleasesPage.vue";
 import ExperimentsListPage from "./pages/experiments/ExperimentsListPage.vue";
 import ExperimentsLayersPage from "./pages/experiments/ExperimentsLayersPage.vue";
-import ExperimentsNewPage from "./pages/experiments/ExperimentsNewPage.vue";
 import ExperimentsDetailPage from "./pages/experiments/ExperimentsDetailPage.vue";
 import ExperimentsGuardrailsPage from "./pages/experiments/ExperimentsGuardrailsPage.vue";
 import AdminModulesPage from "./pages/admin/AdminModulesPage.vue";
@@ -252,7 +251,10 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "experiments/new",
           name: "experiments-new",
-          component: ExperimentsNewPage,
+          redirect: (to) => ({
+            path: "/experiments/list",
+            query: { ...to.query, create: "1" },
+          }),
           meta: { module: "experiments" },
         },
         {

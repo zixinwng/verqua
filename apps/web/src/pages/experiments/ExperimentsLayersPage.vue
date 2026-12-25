@@ -8,6 +8,7 @@ import {
   type ExperimentLayerOccupancy,
   type LayerOccupancySegment,
 } from "../../api/client";
+import ExperimentsCenterTabs from "../../components/experiments/ExperimentsCenterTabs.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
 import AppButton from "../../ui-kit/AppButton.vue";
@@ -169,6 +170,8 @@ onMounted(async () => {
         </AppButton>
       </template>
     </PageHeader>
+
+    <ExperimentsCenterTabs />
 
     <section class="sl-card" data-test="experiment-layers-panel">
       <div v-if="layersState.loading.value" class="sl-field__hint" role="status">

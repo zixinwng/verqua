@@ -993,32 +993,28 @@ describe("cases governance P0 features", () => {
     expect(wrapper.find('[data-test="verification-experiment-link"]').attributes("href")).toBe("/experiments/exp_1");
     expect(wrapper.find('[data-test="verification-trend"]').text()).toContain("300");
     expect(wrapper.find('[data-test="verification-trend"]').text()).toContain("无数据");
-    const verificationFilter = wrapper.find('[data-test="cluster-verification-window"]');
-    expect(verificationFilter.exists()).toBe(true);
-    expect(verificationFilter.find('[data-test="time-range-option-7"]').exists()).toBe(true);
-    expect(verificationFilter.find('[data-test="time-range-option-14"]').exists()).toBe(true);
-    expect(verificationFilter.find('[data-test="time-range-option-30"]').exists()).toBe(true);
-    expect(verificationFilter.find('[data-test="time-range-option-90"]').exists()).toBe(true);
-    expect(verificationFilter.find('[data-test="time-range-option-180"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="cluster-verification-window"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="verification-window-badge"]').exists()).toBe(false);
     expect(
-      wrapper.find('[data-test="verification-window-badge"]').text(),
-    ).toContain("近 7 天");
+      wrapper.find('[data-test="verification-stored-pv"] [data-test="metric-window"]').text(),
+    ).toContain("快照");
     expect(
-      wrapper.find('[data-test="verification-live-pv"] [data-test="metric-window"]').text(),
-    ).toContain("近 7 天");
+      wrapper.find('[data-test="verification-live-pv"] [data-test="metric-window"]').exists(),
+    ).toBe(false);
     expect(calls.some((call) => call.url.includes("/verification?days=7"))).toBe(true);
     expect(calls.some((call) => call.url.endsWith("/verification/serp"))).toBe(true);
     expect(wrapper.find('[data-test="cluster-serp-table"]').text()).toContain("主动降噪耳机");
 
-    await verificationFilter.find('[data-test="time-range-option-14"]').trigger("click");
+    const topFilter = wrapper.find('[data-test="cluster-detail-window"]');
+    await topFilter.find('[data-test="time-range-option-14"]').trigger("click");
     await flushPromises();
     expect(calls.some((call) => call.url.includes("/verification?days=14"))).toBe(true);
     expect(
-      wrapper.find('[data-test="verification-window-badge"]').text(),
+      wrapper.find('[data-test="cluster-detail-window"] [data-test="time-range-window"]').text(),
     ).toContain("近 14 天");
     expect(
-      wrapper.find('[data-test="verification-live-pv"] [data-test="metric-window"]').text(),
-    ).toContain("近 14 天");
+      wrapper.find('[data-test="verification-live-pv"] [data-test="metric-window"]').exists(),
+    ).toBe(false);
 
     await click(wrapper, "cluster-serp-refresh");
     await flushPromises();

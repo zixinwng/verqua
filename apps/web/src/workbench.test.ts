@@ -462,7 +462,11 @@ describe("query workbench page", () => {
     expect(text).toContain("Demo Search");
     expect(text).toContain("蓝牙耳机 Pro");
     expect(text).toContain("降噪耳机");
-    expect(text).toContain("synonym · contains · 耳机");
+    expect(wrapper.find('[data-test="workbench-engine"] .metric-tile').exists()).toBe(false);
+    expect(wrapper.find('[data-test="workbench-summary-bar"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="workbench-rules-toggle"]').text()).toContain("命中 1 条规则");
+    await wrapper.find('[data-test="workbench-rules-toggle"]').trigger("click");
+    expect(wrapper.find('[data-test="workbench-rules-drawer"]').text()).toContain("contains · 耳机");
     expect(text).toContain("同义词排序实验");
     expect(text).toContain("召回偏差");
     expect(wrapper.find('[data-test="workbench-case-item"]').exists()).toBe(true);
@@ -504,17 +508,18 @@ describe("query workbench page", () => {
     await wrapper.find('[data-test="workbench-run"]').trigger("click");
     await flushPromises();
 
-    const combo = wrapper.find('[data-test="workbench-version-combo"]');
-    expect(combo.exists()).toBe(true);
-    expect(combo.text()).toContain("语义重排管线");
-    expect(combo.text()).toContain("pl-semantic-rerank-v1");
-    expect(combo.text()).toContain("主搜核心规则集");
-    expect(combo.text()).toContain("rp-main-search-main-v1");
+    expect(wrapper.find('[data-test="workbench-engine"] .metric-tile').exists()).toBe(false);
+    const summaryBar = wrapper.find('[data-test="workbench-summary-bar"]');
+    expect(summaryBar.exists()).toBe(true);
+    expect(summaryBar.text()).toContain("gb-v1");
+    expect(summaryBar.text()).toContain("命中 2 条规则");
 
     const panel = wrapper.find('[data-test="serp-diff-panel"]');
     expect(panel.exists()).toBe(true);
-    expect(panel.text()).toContain("裸引擎/干预前基线");
-    expect(panel.text()).toContain("策略干预后结果");
+    expect(panel.text()).toContain("版本 A");
+    expect(panel.text()).toContain("版本 B");
+    expect(panel.text()).toContain("semantic-rerank@pl-semantic-rerank-v1");
+    expect(panel.text()).toContain("main@rp-main-search-main-v1");
     const afterRows = panel.findAll('[data-test="serp-after-item"]');
     expect(afterRows[0]?.attributes("data-item-id")).toBe("sku_2");
     expect(afterRows[0]?.text()).toContain("↑1");
@@ -555,7 +560,27 @@ describe("query workbench page", () => {
         const parsed = new URL(url, "http://localhost");
         const diagnosis = buildRichDiagnosis();
         const selection = diagnosis.engine.selection;
-        if (parsed.searchParams.get("pipeline_profile_id") === "rpp_demo_semantic") {
+        const baselineSelection = {
+          mode: "custom" as const,
+          pipeline: {
+            profile_id: null,
+            profile_slug: "default",
+            profile_name: null,
+            version: "v1",
+            status: "system_preset",
+            source: "default" as const,
+          },
+          ruleset: {
+            ruleset_id: null,
+            ruleset_slug: null,
+            ruleset_name: null,
+            version: null,
+            status: "bare",
+            source: "none" as const,
+          },
+          applied_rulesets: [],
+        };
+        if (parsed.searchParams.get("candidate_pipeline_profile_id") === "rpp_demo_semantic") {
           selection.pipeline = {
             profile_id: "rpp_demo_semantic",
             profile_slug: "semantic-rerank",
@@ -565,7 +590,7 @@ describe("query workbench page", () => {
             source: "draft",
           } as never;
         }
-        if (parsed.searchParams.get("pipeline_version") === "pl-semantic-rerank-v3") {
+        if (parsed.searchParams.get("candidate_pipeline_version") === "pl-semantic-rerank-v3") {
           selection.pipeline = {
             profile_id: "rpp_demo_semantic",
             profile_slug: "semantic-rerank",
@@ -575,7 +600,10 @@ describe("query workbench page", () => {
             source: "version",
           } as never;
         }
-        if (parsed.searchParams.get("ruleset_id") === "rs_demo_main" && parsed.searchParams.get("ruleset_mode") === "draft") {
+        if (
+          parsed.searchParams.get("candidate_ruleset_id") === "rs_demo_main" &&
+          parsed.searchParams.get("candidate_ruleset_mode") === "draft"
+        ) {
           selection.ruleset = {
             ruleset_id: "rs_demo_main",
             ruleset_slug: "main",
@@ -585,7 +613,7 @@ describe("query workbench page", () => {
             source: "draft",
           } as never;
         }
-        if (parsed.searchParams.get("ruleset_version") === "rp-main-search-main-v2") {
+        if (parsed.searchParams.get("candidate_ruleset_version") === "rp-main-search-main-v2") {
           selection.ruleset = {
             ruleset_id: "rs_demo_main",
             ruleset_slug: "main",
@@ -596,6 +624,8 @@ describe("query workbench page", () => {
           } as never;
         }
         diagnosis.selection = selection;
+        (diagnosis.engine as Record<string, unknown>).baseline_selection = baselineSelection;
+        (diagnosis.engine as Record<string, unknown>).candidate_selection = selection;
         return { body: diagnosis };
       }
       return defaultMockHandler(url);
@@ -603,12 +633,14 @@ describe("query workbench page", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/overview/workbench");
     await flushPromises();
-    expect(wrapper.find('[data-test="workbench-pipeline"]').text()).toContain("语义重排管线");
-    expect(wrapper.find('[data-test="workbench-pipeline"]').text()).toContain("pl-semantic-rerank-v3");
-    expect(wrapper.find('[data-test="workbench-ruleset"]').text()).toContain("rp-main-search-main-v2");
+    expect(wrapper.find('[data-test="workbench-candidate-pipeline"]').text()).toContain("语义重排管线");
+    expect(wrapper.find('[data-test="workbench-candidate-pipeline"]').text()).toContain("pl-semantic-rerank-v3");
+    expect(wrapper.find('[data-test="workbench-candidate-ruleset"]').text()).toContain("rp-main-search-main-v2");
+    expect(wrapper.find('[data-test="workbench-baseline-ruleset"]').text()).toContain("无规则裸引擎");
 
     // Selecting a version before running does not trigger a query request.
-    await wrapper.find('[data-test="workbench-pipeline"]').setValue("pipeline:rpp_demo_semantic:draft");
+    await wrapper.find('[data-test="workbench-baseline-ruleset"]').setValue("bare");
+    await wrapper.find('[data-test="workbench-candidate-pipeline"]').setValue("pipeline:rpp_demo_semantic:draft");
     await flushPromises();
     expect(queryCalls).toHaveLength(0);
 
@@ -616,38 +648,31 @@ describe("query workbench page", () => {
     await wrapper.find('[data-test="workbench-run"]').trigger("click");
     await flushPromises();
     expect(queryCalls).toHaveLength(1);
-    expect(queryCalls[0]).toContain("pipeline_profile_id=rpp_demo_semantic");
-    expect(queryCalls[0]).toContain("pipeline_mode=draft");
-    expect(wrapper.find('[data-test="workbench-combo-pipeline"]').text()).toContain(
-      "语义重排管线 · pl-semantic-rerank-v4（草稿）",
-    );
+    expect(queryCalls[0]).toContain("baseline_bare=true");
+    expect(queryCalls[0]).toContain("candidate_pipeline_profile_id=rpp_demo_semantic");
+    expect(queryCalls[0]).toContain("candidate_pipeline_mode=draft");
+    expect(wrapper.find('[data-test="serp-diff-panel"]').text()).toContain("无规则裸引擎");
+    expect(wrapper.find('[data-test="serp-diff-panel"]').text()).toContain("pl-semantic-rerank-v4");
 
-    // Switching the ruleset version reruns immediately and updates the version combination.
-    await wrapper.find('[data-test="workbench-ruleset"]').setValue("ruleset:rs_demo_main:draft");
+    // Switching the candidate ruleset version reruns immediately and updates the column header.
+    await wrapper.find('[data-test="workbench-candidate-ruleset"]').setValue("ruleset:rs_demo_main:draft");
     await flushPromises();
     expect(queryCalls).toHaveLength(2);
-    expect(queryCalls[1]).toContain("ruleset_id=rs_demo_main");
-    expect(queryCalls[1]).toContain("ruleset_mode=draft");
-    expect(wrapper.find('[data-test="workbench-combo-ruleset"]').text()).toContain(
-      "主搜核心规则集 · draft:main（草稿）",
-    );
+    expect(queryCalls[1]).toContain("candidate_ruleset_id=rs_demo_main");
+    expect(queryCalls[1]).toContain("candidate_ruleset_mode=draft");
+    expect(wrapper.find('[data-test="serp-diff-panel"]').text()).toContain("draft:main");
 
-    await wrapper.find('[data-test="workbench-pipeline"]').setValue("version:pl-semantic-rerank-v3");
+    await wrapper.find('[data-test="workbench-candidate-pipeline"]').setValue("version:pl-semantic-rerank-v3");
     await flushPromises();
     expect(queryCalls).toHaveLength(3);
-    expect(queryCalls[2]).toContain("pipeline_version=pl-semantic-rerank-v3");
-    expect(wrapper.find('[data-test="workbench-combo-pipeline"]').text()).toContain(
-      "pl-semantic-rerank-v3",
-    );
+    expect(queryCalls[2]).toContain("candidate_pipeline_version=pl-semantic-rerank-v3");
+    expect(wrapper.find('[data-test="serp-diff-panel"]').text()).toContain("pl-semantic-rerank-v3");
 
-    await wrapper.find('[data-test="workbench-ruleset"]').setValue("release:rs_demo_main:rp-main-search-main-v2");
+    await wrapper.find('[data-test="workbench-candidate-ruleset"]').setValue("release:rs_demo_main:rp-main-search-main-v2");
     await flushPromises();
     expect(queryCalls).toHaveLength(4);
-    expect(queryCalls[3]).toContain("ruleset_version=rp-main-search-main-v2");
-    expect(wrapper.find('[data-test="workbench-combo-ruleset"]').text()).toContain(
-      "rp-main-search-main-v2",
-    );
-    expect(wrapper.find('[data-test="workbench-combo-ruleset"]').text()).toContain("待审批");
+    expect(queryCalls[3]).toContain("candidate_ruleset_version=rp-main-search-main-v2");
+    expect(wrapper.find('[data-test="serp-diff-panel"]').text()).toContain("rp-main-search-main-v2");
   });
 
   it("runs AI diagnosis, archives badcase with AI tags and generates fix rules", async () => {

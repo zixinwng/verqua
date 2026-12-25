@@ -501,4 +501,75 @@ describe("offline eval workbenches, exam & sampling wizard", () => {
     });
     expect(parsed[1]?.items).toEqual([{ item_id: "s2", title: "键盘B", rank: 1 }]);
   });
+
+  it("R2-04: never submits on bare Enter and submits on Cmd/Ctrl+Enter including inside textarea", async () => {
+    const submissions: Array<Record<string, unknown>> = [];
+    installFetchMock((url, init) => {
+      if (url.startsWith("/api/platform/projects")) return { body: { items: [projectItem] } };
+      if (url === "/api/eval/projects/proj-1/config") return { body: evalConfig };
+      if (url === "/api/eval/projects/proj-1/rounds") return { body: { items: [] } };
+      if (url.startsWith("/api/eval/projects/proj-1/tasks/next")) {
+        return {
+          body: {
+            qualification: "qualified",
+            pending_count: 1,
+            task: {
+              assignment_id: "asg-kbd",
+              round_id: "evr-1",
+              round_name: "键盘测试轮次",
+              query: { text: "机械键盘" },
+              product: {
+                item_id: "sku-k1",
+                title: "红轴机械键盘",
+                category: "数码",
+                image_url: null,
+                price: "399",
+                attrs: null,
+              },
+              grading: { levels: 4 },
+            },
+          },
+        };
+      }
+      if (url === "/api/eval/tasks/asg-kbd/submit" && init.method === "POST") {
+        submissions.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return { body: { recorded: true } };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/eval/tasks");
+    document.body.appendChild(wrapper.element);
+    await flushPromises();
+
+    // Select a grade first so submit is enabled.
+    await wrapper.find('[data-test="gwc-grade-btn-3"]').trigger("click");
+    const textarea = wrapper.find('[data-test="gwc-reason-input"]');
+    expect(textarea.exists()).toBe(true);
+
+    // Bare Enter on window or inside textarea must NOT submit.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    textarea.element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flushPromises();
+    expect(submissions).toHaveLength(0);
+
+    // Hint must reflect Cmd/Ctrl+Enter.
+    expect(wrapper.text()).toContain("⌘/Ctrl + Enter");
+
+    // Cmd+Enter inside textarea submits.
+    textarea.element.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }),
+    );
+    await flushPromises();
+    expect(submissions).toHaveLength(1);
+
+    // Ctrl+Enter on window submits.
+    await wrapper.find('[data-test="gwc-grade-btn-2"]').trigger("click");
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }),
+    );
+    await flushPromises();
+    expect(submissions).toHaveLength(2);
+  });
 });

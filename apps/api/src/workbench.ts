@@ -83,6 +83,7 @@ function ruleMatchesQuery(rule: RuleSource, normalizedQuery: string): boolean {
 /* ------------------------------------------------------------------ */
 
 export interface WorkbenchSelectionInput {
+  bare?: boolean;
   pipeline_profile_id?: string;
   pipeline_version?: string;
   pipeline_mode?: "draft" | "active";
@@ -155,6 +156,8 @@ export interface WorkbenchEnginePayload {
   applied_rules: AppliedRuleInfo[];
   applied_rulesets: AppliedRulesetInfo[];
   selection: WorkbenchSelectionInfo;
+  baseline_selection?: WorkbenchSelectionInfo;
+  candidate_selection?: WorkbenchSelectionInfo;
   blocklist_blocked: boolean;
   blocked_item_ids: string[];
   before_items: WorkbenchEngineItem[];
@@ -181,8 +184,11 @@ export function parseWorkbenchSelectionInput(
   raw: Record<string, unknown>,
 ): WorkbenchSelectionInput {
   const out: WorkbenchSelectionInput = {};
+  if (raw.bare === true || raw.bare === "true" || raw.bare === "1") {
+    out.bare = true;
+  }
   const pipelineProfileId =
-    trimmed(raw.pipeline_profile_id) ?? trimmed(raw.pipeline_id);
+    trimmed(raw.pipeline_profile_id) ?? trimmed(raw.pipeline_id) ?? trimmed(raw.pipeline_profile);
   if (pipelineProfileId) out.pipeline_profile_id = pipelineProfileId;
   const pipelineVersion = trimmed(raw.pipeline_version);
   if (pipelineVersion) out.pipeline_version = pipelineVersion;
@@ -205,9 +211,43 @@ export function parseWorkbenchSelectionInput(
   return out;
 }
 
+const SIDE_KEYS = [
+  "bare",
+  "pipeline_profile_id",
+  "pipeline_id",
+  "pipeline_profile",
+  "pipeline_version",
+  "pipeline_mode",
+  "ruleset_id",
+  "ruleset_version",
+  "ruleset_mode",
+] as const;
+
+function parseSideSelection(
+  raw: Record<string, unknown>,
+  side: "baseline" | "candidate",
+): { present: boolean; input: WorkbenchSelectionInput } {
+  const nested = raw[side];
+  if (isRecord(nested)) {
+    return { present: true, input: parseWorkbenchSelectionInput(nested) };
+  }
+  const prefixed: Record<string, unknown> = {};
+  let present = false;
+  for (const key of SIDE_KEYS) {
+    const value = raw[`${side}_${key}`];
+    if (value !== undefined && value !== "") {
+      prefixed[key] = value;
+      present = true;
+    }
+  }
+  if (!present) return { present: false, input: {} };
+  return { present: true, input: parseWorkbenchSelectionInput(prefixed) };
+}
+
 export function hasCustomSelection(input: WorkbenchSelectionInput): boolean {
   return Boolean(
-    input.pipeline_profile_id ||
+    input.bare ||
+      input.pipeline_profile_id ||
       input.pipeline_version ||
       input.ruleset_id ||
       input.ruleset_version,
@@ -755,13 +795,15 @@ export async function executeWorkbenchEngine(
       };
     }
   } else {
-    const rulesetOverride = await resolveRulesetOverride(
-      deps.rulesService,
-      tenantId,
-      project,
-      rulesets,
-      selectionInput,
-    );
+    const rulesetOverride = selectionInput.bare
+      ? null
+      : await resolveRulesetOverride(
+          deps.rulesService,
+          tenantId,
+          project,
+          rulesets,
+          selectionInput,
+        );
     const pipelineOverride = await resolvePipelineOverride(
       deps.rulesService,
       tenantId,
@@ -770,7 +812,17 @@ export async function executeWorkbenchEngine(
     );
     const pipelineInfo = pipelineOverride?.info ?? defaultPipelineSelection();
     let resolvedContext: SandboxPreviewContext;
-    if (rulesetOverride) {
+    if (selectionInput.bare) {
+      resolvedContext = await resolveSandboxPreviewContext(deps.rulesService, tenantId, {
+        project_id: project.id,
+        env,
+        rules: [],
+        ...(pipelineOverride?.body ?? {}),
+      });
+      resolvedContext.appliedRulesets = [];
+      resolvedContext.ruleProvenance = {};
+      resolvedContext.rulesetMeta = {};
+    } else if (rulesetOverride) {
       resolvedContext = await resolveSandboxPreviewContext(deps.rulesService, tenantId, {
         project_id: project.id,
         env,
@@ -794,8 +846,21 @@ export async function executeWorkbenchEngine(
       resolvedContext = await resolveSandboxPreviewContext(deps.rulesService, tenantId, body);
     }
     context = resolvedContext;
-    let rulesetInfo: WorkbenchRulesetSelection | null = rulesetOverride?.info ?? null;
-    if (!rulesetInfo && (context.appliedRulesets?.length ?? 0) > 0) {
+    let rulesetInfo: WorkbenchRulesetSelection | null = selectionInput.bare
+      ? {
+          ruleset_id: null,
+          ruleset_slug: null,
+          ruleset_name: null,
+          version: null,
+          status: "bare",
+          source: "none",
+        }
+      : (rulesetOverride?.info ?? null);
+    if (
+      !selectionInput.bare &&
+      !rulesetInfo &&
+      (context.appliedRulesets?.length ?? 0) > 0
+    ) {
       const primary = context.appliedRulesets[0]!;
       const rs = rulesets.find((entry) => entry.id === primary.ruleset_id);
       const isActive = rs?.active_ruleset_version === primary.ruleset_version;
@@ -812,7 +877,7 @@ export async function executeWorkbenchEngine(
       mode: "custom",
       pipeline: pipelineInfo,
       ruleset: rulesetInfo,
-      applied_rulesets: context.appliedRulesets ?? [],
+      applied_rulesets: selectionInput.bare ? [] : (context.appliedRulesets ?? []),
     };
   }
 
@@ -941,6 +1006,201 @@ export async function executeWorkbenchEngine(
   }
 
   return { engine, selection: selectionInfo, ruleDetails, matchedRules, preview };
+}
+
+type DiffItem = SerpQueryDiff["items"][number];
+type DiffRuleHit = SerpQueryDiff["matched_rules"][number];
+
+function dedupeRuleHits(hits: DiffRuleHit[]): DiffRuleHit[] {
+  const seen = new Set<string>();
+  const out: DiffRuleHit[] = [];
+  for (const hit of hits) {
+    const key = `${hit.rule_id}:${hit.scope}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(hit);
+  }
+  return out;
+}
+
+function buildComparisonSerpDiff(
+  query: string,
+  baselineEngine: WorkbenchEnginePayload,
+  candidateEngine: WorkbenchEnginePayload,
+): SerpQueryDiff {
+  const baseById = new Map(baselineEngine.after_items.map((item) => [item.item_id, item]));
+  const candById = new Map(candidateEngine.after_items.map((item) => [item.item_id, item]));
+  const blockedIds = new Set(candidateEngine.blocked_item_ids ?? []);
+
+  const hitMap = new Map<string, DiffRuleHit[]>();
+  const collectHits = (diff: SerpQueryDiff | null) => {
+    if (!diff) return;
+    for (const item of [...diff.items, ...diff.blocked_items]) {
+      if (!item.item_id) continue;
+      const existing = hitMap.get(item.item_id) ?? [];
+      hitMap.set(item.item_id, dedupeRuleHits([...existing, ...(item.matched_rules ?? [])]));
+    }
+  };
+  collectHits(baselineEngine.serp_diff);
+  collectHits(candidateEngine.serp_diff);
+
+  const items: DiffItem[] = [];
+  const blockedItems: DiffItem[] = [];
+  const seen = new Set<string>();
+
+  const toDiffItem = (
+    item: WorkbenchEngineItem,
+    beforeItem: WorkbenchEngineItem | undefined,
+    afterItem: WorkbenchEngineItem | undefined,
+    movement: DiffItem["movement"],
+  ): DiffItem => {
+    const beforeRank = beforeItem ? beforeItem.rank : null;
+    const afterRank = afterItem ? afterItem.rank : null;
+    const beforeScore = beforeItem ? beforeItem.score : null;
+    const afterScore = afterItem ? afterItem.score : null;
+    return {
+      item_id: item.item_id,
+      title: item.title || item.item_id,
+      category: item.category ?? "",
+      brand: item.brand ?? "",
+      shop_id: item.shop_id ?? "",
+      price: item.price ?? 0,
+      image_url: "",
+      before_rank: beforeRank,
+      after_rank: afterRank,
+      movement,
+      rank_delta:
+        beforeRank !== null && afterRank !== null ? beforeRank - afterRank : null,
+      before_score: beforeScore,
+      after_score: afterScore,
+      score_delta:
+        beforeScore !== null && afterScore !== null
+          ? Math.round((afterScore - beforeScore) * 1_000_000) / 1_000_000
+          : null,
+      matched_rules: hitMap.get(item.item_id) ?? [],
+    };
+  };
+
+  for (const cand of candidateEngine.after_items) {
+    if (seen.has(cand.item_id)) continue;
+    seen.add(cand.item_id);
+    const base = baseById.get(cand.item_id);
+    const movement: DiffItem["movement"] = !base
+      ? "new"
+      : cand.rank < base.rank
+        ? "up"
+        : cand.rank > base.rank
+          ? "down"
+          : "same";
+    items.push(toDiffItem(cand, base, cand, movement));
+  }
+
+  for (const base of baselineEngine.after_items) {
+    if (seen.has(base.item_id) || candById.has(base.item_id)) continue;
+    seen.add(base.item_id);
+    if (blockedIds.has(base.item_id)) {
+      blockedItems.push(toDiffItem(base, base, undefined, "blocked"));
+    } else {
+      items.push(toDiffItem(base, base, undefined, "blocked"));
+    }
+  }
+
+  const matchedRules = dedupeRuleHits([
+    ...(candidateEngine.serp_diff?.matched_rules ?? []),
+    ...(baselineEngine.serp_diff?.matched_rules ?? []),
+  ]);
+
+  return {
+    query,
+    effective_query: candidateEngine.effective_query,
+    expanded_queries: candidateEngine.expanded_queries,
+    items,
+    blocked_items: blockedItems,
+    matched_rules: matchedRules,
+    conflicts: candidateEngine.serp_diff?.conflicts ?? {
+      blocking: [],
+      warnings: [],
+      conflicts: [],
+    },
+    warnings: candidateEngine.serp_diff?.warnings ?? [],
+    policy_blocked: candidateEngine.blocklist_blocked,
+  };
+}
+
+function summarizeSide(execution: WorkbenchEngineExecution) {
+  const { engine, selection, ruleDetails, matchedRules } = execution;
+  return {
+    selection,
+    effective_query: engine.effective_query,
+    expanded_queries: engine.expanded_queries,
+    blocklist_version: engine.blocklist_version,
+    blocklist_blocked: engine.blocklist_blocked,
+    matched_rules: matchedRules,
+    rule_details: ruleDetails,
+    applied_rulesets: engine.applied_rulesets,
+    ...(engine.error ? { error: engine.error, message: engine.message } : {}),
+  };
+}
+
+function mergeRuleDetails(
+  baseDetails: WorkbenchRuleDetail[],
+  candDetails: WorkbenchRuleDetail[],
+): WorkbenchRuleDetail[] {
+  const seen = new Set<string>();
+  const out: WorkbenchRuleDetail[] = [];
+  for (const detail of [...candDetails, ...baseDetails]) {
+    if (seen.has(detail.rule_id)) continue;
+    seen.add(detail.rule_id);
+    out.push(detail);
+  }
+  return out;
+}
+
+function mergeMatchedRules(
+  baseRules: WorkbenchMatchedRule[],
+  candRules: WorkbenchMatchedRule[],
+): WorkbenchMatchedRule[] {
+  const seen = new Set<string>();
+  const out: WorkbenchMatchedRule[] = [];
+  for (const rule of [...candRules, ...baseRules]) {
+    if (seen.has(rule.id)) continue;
+    seen.add(rule.id);
+    out.push(rule);
+  }
+  return out;
+}
+
+function buildDualComparisonEngine(
+  query: string,
+  baseline: WorkbenchEngineExecution,
+  candidate: WorkbenchEngineExecution,
+): WorkbenchEnginePayload {
+  const serpDiff = buildComparisonSerpDiff(query, baseline.engine, candidate.engine);
+  const error = candidate.engine.error ?? baseline.engine.error;
+  const message = candidate.engine.error ? candidate.engine.message : baseline.engine.message;
+  return {
+    ...(error ? { error } : {}),
+    ...(message ? { message } : {}),
+    connector: candidate.engine.connector ?? baseline.engine.connector,
+    ruleset_version: candidate.selection.ruleset?.version ?? null,
+    blocklist_version: candidate.engine.blocklist_version ?? baseline.engine.blocklist_version,
+    matched_rules: mergeMatchedRules(baseline.matchedRules, candidate.matchedRules),
+    rule_details: mergeRuleDetails(baseline.ruleDetails, candidate.ruleDetails),
+    applied_rules: candidate.engine.applied_rules,
+    applied_rulesets: candidate.engine.applied_rulesets,
+    selection: candidate.selection,
+    baseline_selection: baseline.selection,
+    candidate_selection: candidate.selection,
+    blocklist_blocked: candidate.engine.blocklist_blocked,
+    blocked_item_ids: candidate.engine.blocked_item_ids,
+    before_items: baseline.engine.after_items,
+    after_items: candidate.engine.after_items,
+    effective_query: candidate.engine.effective_query,
+    expanded_queries: candidate.engine.expanded_queries,
+    warnings: candidate.engine.warnings,
+    serp_diff: serpDiff,
+    conflicts: candidate.engine.conflicts,
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1705,12 +1965,18 @@ export function registerWorkbenchRoutes(
     if (envParam !== "primary" && envParam !== "staging") {
       return c.json({ error: "invalid_request", field: "env" }, 400);
     }
+    const rawQuery = c.req.query() as Record<string, unknown>;
     let selectionInput: WorkbenchSelectionInput;
+    let baselineSide: { present: boolean; input: WorkbenchSelectionInput };
+    let candidateSide: { present: boolean; input: WorkbenchSelectionInput };
     try {
-      selectionInput = parseWorkbenchSelectionInput(c.req.query() as Record<string, unknown>);
+      selectionInput = parseWorkbenchSelectionInput(rawQuery);
+      baselineSide = parseSideSelection(rawQuery, "baseline");
+      candidateSide = parseSideSelection(rawQuery, "candidate");
     } catch (error) {
       return errorResponse(c, error);
     }
+    const isDualCompare = baselineSide.present || candidateSide.present;
     const project = await resolveTenantProject(
       db,
       tenant.id,
@@ -1724,16 +1990,48 @@ export function registerWorkbenchRoutes(
 
     /* ---------------- Engine + rules + blocklist ---------------- */
     let engine: WorkbenchEnginePayload;
+    let comparison:
+      | {
+          baseline: ReturnType<typeof summarizeSide>;
+          candidate: ReturnType<typeof summarizeSide>;
+        }
+      | undefined;
     try {
-      const execution = await executeWorkbenchEngine(deps, {
-        tenantId: tenant.id,
-        project,
-        query,
-        env: envParam,
-        selection: selectionInput,
-        now,
-      });
-      engine = execution.engine;
+      if (isDualCompare) {
+        const [baselineExec, candidateExec] = await Promise.all([
+          executeWorkbenchEngine(deps, {
+            tenantId: tenant.id,
+            project,
+            query,
+            env: envParam,
+            selection: baselineSide.input,
+            now,
+          }),
+          executeWorkbenchEngine(deps, {
+            tenantId: tenant.id,
+            project,
+            query,
+            env: envParam,
+            selection: candidateSide.present ? candidateSide.input : selectionInput,
+            now,
+          }),
+        ]);
+        engine = buildDualComparisonEngine(query, baselineExec, candidateExec);
+        comparison = {
+          baseline: summarizeSide(baselineExec),
+          candidate: summarizeSide(candidateExec),
+        };
+      } else {
+        const execution = await executeWorkbenchEngine(deps, {
+          tenantId: tenant.id,
+          project,
+          query,
+          env: envParam,
+          selection: selectionInput,
+          now,
+        });
+        engine = execution.engine;
+      }
     } catch (error) {
       return errorResponse(c, error);
     }
@@ -1917,6 +2215,7 @@ export function registerWorkbenchRoutes(
       env: envParam,
       engine,
       selection: engine.selection,
+      ...(comparison ? { comparison } : {}),
       cases,
       experiments,
       eval: evalSection,
@@ -1939,11 +2238,16 @@ export function registerWorkbenchRoutes(
       return c.json({ error: "invalid_request", field: "env" }, 400);
     }
     let selectionInput: WorkbenchSelectionInput;
+    let baselineSide: { present: boolean; input: WorkbenchSelectionInput };
+    let candidateSide: { present: boolean; input: WorkbenchSelectionInput };
     try {
       selectionInput = parseWorkbenchSelectionInput(body);
+      baselineSide = parseSideSelection(body, "baseline");
+      candidateSide = parseSideSelection(body, "candidate");
     } catch (error) {
       return errorResponse(c, error);
     }
+    const isDualCompare = baselineSide.present || candidateSide.present;
     const project = await resolveTenantProject(
       db,
       tenant.id,
@@ -1952,20 +2256,45 @@ export function registerWorkbenchRoutes(
     if (!project) return c.json({ error: "project_not_found" }, 404);
     const now = deps.now ? deps.now() : new Date();
 
-    let execution: WorkbenchEngineExecution;
+    let engine: WorkbenchEnginePayload;
+    let selection: WorkbenchSelectionInfo;
     try {
-      execution = await executeWorkbenchEngine(deps, {
-        tenantId: tenant.id,
-        project,
-        query,
-        env: envParam,
-        selection: selectionInput,
-        now,
-      });
+      if (isDualCompare) {
+        const [baselineExec, candidateExec] = await Promise.all([
+          executeWorkbenchEngine(deps, {
+            tenantId: tenant.id,
+            project,
+            query,
+            env: envParam,
+            selection: baselineSide.input,
+            now,
+          }),
+          executeWorkbenchEngine(deps, {
+            tenantId: tenant.id,
+            project,
+            query,
+            env: envParam,
+            selection: candidateSide.present ? candidateSide.input : selectionInput,
+            now,
+          }),
+        ]);
+        engine = buildDualComparisonEngine(query, baselineExec, candidateExec);
+        selection = candidateExec.selection;
+      } else {
+        const execution = await executeWorkbenchEngine(deps, {
+          tenantId: tenant.id,
+          project,
+          query,
+          env: envParam,
+          selection: selectionInput,
+          now,
+        });
+        engine = execution.engine;
+        selection = execution.selection;
+      }
     } catch (error) {
       return errorResponse(c, error);
     }
-    const engine = execution.engine;
     if (engine.error) {
       return c.json(
         {
@@ -2024,7 +2353,7 @@ export function registerWorkbenchRoutes(
       query,
       query_hash: queryHash(query),
       env: envParam,
-      selection: execution.selection,
+      selection,
       engine,
       diagnosis,
       source,

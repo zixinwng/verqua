@@ -27,7 +27,6 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
-import TimeWindowBadge from "../../ui-kit/TimeWindowBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import {
   clusterStatusLabel,
@@ -37,7 +36,6 @@ import {
   formatScore,
   linkKindLabel,
   pvSourceLabel,
-  resolvedWindowLabel,
   rootCauseLabel,
   severityLabel,
   severityTone,
@@ -153,9 +151,6 @@ const total = computed(() => state.data.value.total ?? 0);
 const queueCounts = computed(() => state.data.value.queue_counts ?? emptyPage.queue_counts);
 const suggestions = computed(() => suggestionsState.data.value.items ?? []);
 const pendingUnclustered = computed(() => state.data.value.pending_unclustered_badcases ?? 0);
-const activeWindowLabel = computed(() =>
-  resolvedWindowLabel(t, state.data.value.window, days.value),
-);
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -431,59 +426,52 @@ onMounted(() => {
       :subtitle="t('cases.clusters.subtitle')"
     >
       <template #actions>
-        <div class="clusters-actions sl-inline sl-wrap" style="align-items: center; gap: 8px">
-          <TimeRangeFilter
-            :model-value="days"
-            :presets="windowPresets"
-            :format-preset="presetLabel"
-            :format-window="windowLabel"
-            :aria-label="t('ux.cases.clusters.windowAria')"
-            size="sm"
-            test-id="cases-clusters-window"
-            @update:model-value="setDays"
-          />
-          <ElButton
-            type="primary"
-            :loading="organizing"
-            data-test="clusters-organize-pending"
-            @click="organizePending"
-          >
-            {{
-              organizing
-                ? t("ux.cases.clusters.pendingOrganizing")
-                : t("ux.cases.clusters.pendingOrganize", { count: pendingUnclustered })
-            }}
-          </ElButton>
-          <ElButton
-            v-if="filters.queue === 'merge_suggestion'"
-            :loading="refreshingSuggestions"
-            data-test="merge-suggestions-refresh"
-            @click="refreshSuggestions"
-          >
-            {{
-              refreshingSuggestions
-                ? t("cases.governance.merge.refreshing")
-                : t("cases.governance.merge.refresh")
-            }}
-          </ElButton>
-          <ElButton
-            :loading="merging"
-            :disabled="selectedIds.length < 2"
-            data-test="cluster-merge-selected"
-            @click="openMergeDialog"
-          >
-            {{ merging ? t("cases.clusters.merging") : t("cases.clusters.mergeSelected") }}
-          </ElButton>
-        </div>
+        <ElButton
+          type="primary"
+          :loading="organizing"
+          data-test="clusters-organize-pending"
+          @click="organizePending"
+        >
+          {{
+            organizing
+              ? t("ux.cases.clusters.pendingOrganizing")
+              : t("ux.cases.clusters.pendingOrganize", { count: pendingUnclustered })
+          }}
+        </ElButton>
+        <ElButton
+          v-if="filters.queue === 'merge_suggestion'"
+          :loading="refreshingSuggestions"
+          data-test="merge-suggestions-refresh"
+          @click="refreshSuggestions"
+        >
+          {{
+            refreshingSuggestions
+              ? t("cases.governance.merge.refreshing")
+              : t("cases.governance.merge.refresh")
+          }}
+        </ElButton>
+        <ElButton
+          :loading="merging"
+          :disabled="selectedIds.length < 2"
+          data-test="cluster-merge-selected"
+          @click="openMergeDialog"
+        >
+          {{ merging ? t("cases.clusters.merging") : t("cases.clusters.mergeSelected") }}
+        </ElButton>
       </template>
     </PageHeader>
 
     <div class="sl-inline sl-wrap clusters-meta" data-test="clusters-window-meta">
-      <TimeWindowBadge
-        :label="activeWindowLabel"
-        test-id="clusters-active-window"
+      <TimeRangeFilter
+        :model-value="days"
+        :presets="windowPresets"
+        :format-preset="presetLabel"
+        :format-window="windowLabel"
+        :aria-label="t('ux.cases.clusters.windowAria')"
+        size="sm"
+        test-id="cases-clusters-window"
+        @update:model-value="setDays"
       />
-      <span class="sl-field__hint">{{ t("ux.cases.clusters.windowMeta", { window: activeWindowLabel }) }}</span>
       <RouterLink
         class="sl-link"
         to="/cases/items"
@@ -701,8 +689,8 @@ onMounted(() => {
             @selection-change="onSelectionChange"
             @row-click="openDetail"
           >
-            <ElTableColumn type="selection" width="48" />
-            <ElTableColumn :label="t('ux.cases.clusters.colId')" min-width="230">
+            <ElTableColumn type="selection" width="48" fixed="left" />
+            <ElTableColumn :label="t('ux.cases.clusters.colId')" min-width="230" fixed="left">
               <template #default="{ row }">
                 <div class="sl-stack" style="gap: 3px">
                   <RouterLink
@@ -731,23 +719,19 @@ onMounted(() => {
               </template>
             </ElTableColumn>
             <ElTableColumn
-              :label="t('ux.cases.clusters.colPv', { window: activeWindowLabel })"
-              min-width="160"
+              :label="t('ux.cases.clusters.colPv')"
+              min-width="140"
             >
               <template #default="{ row }">
-                <div class="sl-stack" style="gap: 2px">
-                  <div class="sl-inline" style="gap: 6px; align-items: center">
-                    <strong>{{ formatPv(displayPv(row as UxCaseCluster)) }}</strong>
-                    <span
-                      class="sl-window-badge"
-                      :class="{ 'sl-window-badge--snapshot': pvSource(row as UxCaseCluster) === 'stored' }"
-                      :data-test="`cluster-pv-source-${row.cluster_id}`"
-                    >
-                      {{ pvSourceLabel(t, pvSource(row as UxCaseCluster)) }}
-                    </span>
-                  </div>
-                  <span v-if="pvSource(row as UxCaseCluster) === 'stored'" class="sl-field__hint">
-                    {{ t("ux.cases.clusters.pvFallbackHint") }}
+                <div class="sl-inline" style="gap: 6px; align-items: center">
+                  <strong>{{ formatPv(displayPv(row as UxCaseCluster)) }}</strong>
+                  <span
+                    v-if="pvSource(row as UxCaseCluster) === 'stored'"
+                    class="sl-window-badge sl-window-badge--snapshot"
+                    :title="t('ux.cases.clusters.pvFallbackHint')"
+                    :data-test="`cluster-pv-source-${row.cluster_id}`"
+                  >
+                    {{ pvSourceLabel(t, pvSource(row as UxCaseCluster)) }}
                   </span>
                 </div>
               </template>
@@ -843,7 +827,7 @@ onMounted(() => {
             <ElTableColumn :label="t('ux.cases.clusters.colUpdatedAt')" width="166">
               <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('ux.cases.clusters.colActions')" width="104">
+            <ElTableColumn :label="t('ux.cases.clusters.colActions')" width="104" fixed="right">
               <template #default="{ row }">
                 <RouterLink
                   class="sl-button sl-button--secondary sl-button--sm"
@@ -977,14 +961,11 @@ onMounted(() => {
 }
 .clusters-meta {
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 .cases-table-scroll {
   width: 100%;
-  overflow-x: auto;
-}
-.cases-table-scroll :deep(.el-table) {
-  min-width: 1480px;
 }
 .cluster-stage-cell {
   gap: 3px;

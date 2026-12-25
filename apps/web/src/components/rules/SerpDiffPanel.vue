@@ -38,6 +38,7 @@ const props = withDefaults(
     movementLabels?: SerpMovementLabels;
     blocklistBlocked?: boolean;
     blocklistVersion?: string | null;
+    selectedRuleId?: string | null;
   }>(),
   {
     title: "",
@@ -49,15 +50,29 @@ const props = withDefaults(
     movementLabels: () => ({}),
     blocklistBlocked: false,
     blocklistVersion: null,
+    selectedRuleId: undefined,
   },
 );
+
+const emit = defineEmits<{
+  "update:selectedRuleId": [value: string | null];
+}>();
 
 const { t, te } = useI18n();
 const selectedIndex = ref(0);
 const hoveredRuleId = ref<string | null>(null);
-const pinnedRuleId = ref<string | null>(null);
+const pinnedRuleId = ref<string | null>(props.selectedRuleId ?? null);
 const hoveredItemId = ref<string | null>(null);
 const pinnedItemId = ref<string | null>(null);
+
+watch(
+  () => props.selectedRuleId,
+  (next) => {
+    if (next !== undefined) {
+      pinnedRuleId.value = next;
+    }
+  },
+);
 
 const BLOCKLIST_RULE_ID = "__blocklist__";
 
@@ -284,7 +299,9 @@ const ruleChips = computed<RuleChip[]>(() => {
 });
 
 function toggleRule(ruleId: string) {
-  pinnedRuleId.value = pinnedRuleId.value === ruleId ? null : ruleId;
+  const next = pinnedRuleId.value === ruleId ? null : ruleId;
+  pinnedRuleId.value = next;
+  emit("update:selectedRuleId", next);
 }
 
 function toggleItem(itemId: string) {

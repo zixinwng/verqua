@@ -783,4 +783,50 @@ describe("workbench heuristic diagnosis signals", () => {
     );
     expect(policyBlocked.root_cause_inclination).toBe("blocklist");
   });
+
+  it("supports dual-version baseline vs candidate comparison including bare engine", async () => {
+    const api = await createApi({
+      sqlite: ":memory:",
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+    });
+    try {
+      const seeded = await seedTenant(api.db);
+      const { headers, project } = await setupProject(api, seeded.token);
+      const ruleset = await createRuleset(api, headers, project.id);
+      await addRule(api, headers, ruleset.id, {
+        type: "synonym",
+        match: { mode: "contains", pattern: "耳机" },
+        priority: 100,
+        payload: { direction: "two_way", terms: ["耳机", "耳麦"] },
+      });
+
+      const res = await getJson(
+        api,
+        `/v1/platform/workbench/query?project_id=${project.id}&query=${encodeURIComponent("蓝牙耳机")}&baseline_bare=true&candidate_ruleset_id=${ruleset.id}&candidate_ruleset_mode=draft`,
+        headers,
+      );
+      expect(res.status).toBe(200);
+      expect(res.body.comparison).toBeTruthy();
+      expect(res.body.comparison.baseline.selection.ruleset).toMatchObject({
+        version: null,
+        source: "none",
+      });
+      expect(res.body.comparison.baseline.matched_rules).toEqual([]);
+      expect(res.body.comparison.candidate.selection.ruleset).toMatchObject({
+        ruleset_id: ruleset.id,
+        source: "draft",
+      });
+      expect(res.body.comparison.candidate.matched_rules.length).toBeGreaterThan(0);
+      expect(res.body.engine.baseline_selection).toEqual(
+        res.body.comparison.baseline.selection,
+      );
+      expect(res.body.engine.candidate_selection).toEqual(
+        res.body.comparison.candidate.selection,
+      );
+      expect(res.body.engine.serp_diff).toBeTruthy();
+    } finally {
+      await api.close();
+    }
+  });
 });

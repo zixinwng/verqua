@@ -115,6 +115,13 @@ function handleSubmit() {
 function onKeydown(event: KeyboardEvent) {
   if (!props.keyboardEnabled || props.submitting) return;
   if (document.querySelector(".el-overlay:not([style*='display: none'])")) return;
+  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    if (selectedGrade.value !== null) {
+      event.preventDefault();
+      handleSubmit();
+    }
+    return;
+  }
   const target = event.target as HTMLElement | null;
   const tagName = target?.tagName?.toLowerCase();
   const isInput =
@@ -123,11 +130,6 @@ function onKeydown(event: KeyboardEvent) {
     tagName === "select" ||
     tagName === "button" ||
     target?.isContentEditable;
-  if (event.key === "Enter" && !event.shiftKey && !isInput && selectedGrade.value !== null) {
-    event.preventDefault();
-    handleSubmit();
-    return;
-  }
   if (isInput || event.metaKey || event.ctrlKey || event.altKey) return;
   if (/^[0-4]$/.test(event.key)) {
     const num = Number(event.key);

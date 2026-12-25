@@ -38,19 +38,17 @@ import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
-import TimeWindowBadge from "../../ui-kit/TimeWindowBadge.vue";
 import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
 import { useTimeWindow } from "../../composables/useTimeWindow";
 import { downloadTextFile } from "../../utils/evalMetrics";
 import { formatTime, prettyJson } from "../../utils/format";
-import { inclusiveUtcWindowDates, normalizeTimeWindowDays } from "../../utils/timeWindow";
+import { normalizeTimeWindowDays } from "../../utils/timeWindow";
 import {
   armLabel,
   attributionModelText,
   formatPercent as formatPercentValue,
   formatScore,
   pvSourceLabel,
-  resolvedWindowLabel,
   stageLabel,
   stageTone,
 } from "../../utils/casesUx";
@@ -107,10 +105,6 @@ async function fetchCluster(): Promise<UxCaseCluster> {
   // Legacy endpoints / mocks may ignore the days query and return an empty page.
   return uxCasesApi.getCluster(clusterId.value);
 }
-
-const detailWindowLabel = computed(() =>
-  resolvedWindowLabel(t, cluster.value?.metrics_window ?? null, days.value),
-);
 
 function scrollToMembers() {
   const el = membersSectionRef.value;
@@ -919,15 +913,6 @@ const showVerificationPanel = computed(() =>
   Boolean(cluster.value && ["fixing", "verified", "closed"].includes(cluster.value.status)),
 );
 
-const verificationWindowText = computed(() => {
-  const window = verification.value?.window;
-  const dates = inclusiveUtcWindowDates(window ?? {});
-  if (window && window.days === days.value && dates) {
-    return windowLabel(dates.from, dates.to, window.days);
-  }
-  return detailWindowLabel.value;
-});
-
 function validVerification(value: unknown): value is ClusterVerificationSummary {
   return Boolean(
     value &&
@@ -1353,10 +1338,6 @@ onMounted(loadAll);
         test-id="cluster-detail-window"
         @update:model-value="setDays"
       />
-      <TimeWindowBadge :label="detailWindowLabel" test-id="cluster-detail-window-badge" />
-      <span class="sl-field__hint">
-        {{ t("ux.cases.common.windowMeta", { window: detailWindowLabel }) }}
-      </span>
     </section>
 
     <ErrorState
@@ -1390,9 +1371,11 @@ onMounted(loadAll);
           <span class="cluster-kpi-clickable__cta">{{ t("ux.cases.detail.viewMembers") }}</span>
         </div>
         <MetricTile
-          :label="t('ux.cases.detail.kpiPv', { window: detailWindowLabel })"
+          :label="t('ux.cases.detail.kpiPv')"
           :value="formatPv(displayPvValue)"
-          :window-label="`${detailWindowLabel} · ${pvSourceLabel(t, displayPvSource)}`"
+          :window-label="
+            displayPvSource === 'stored' ? t('uxStandards.cases.snapshotBadge') : undefined
+          "
           :hint="
             displayPvSource === 'stored'
               ? t('ux.cases.clusters.pvFallbackHint')
@@ -1420,7 +1403,6 @@ onMounted(loadAll);
         <div class="agg-panel sl-stack" data-test="cluster-online-aggregate">
           <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
             <h2 class="agg-panel__title">{{ t("ux.cases.detail.aggregateOnlineTitle") }}</h2>
-            <TimeWindowBadge :label="detailWindowLabel" test-id="cluster-online-window" />
           </div>
           <div v-if="onlineAggregate?.known" class="agg-grid">
             <div class="agg-metric">
@@ -2006,17 +1988,6 @@ onMounted(loadAll);
             <span class="sl-field__hint">{{ t("cases.governance.verification.subtitle") }}</span>
           </div>
           <div class="sl-inline sl-wrap verification-window-tools" style="align-items: center; gap: 10px">
-            <span class="sl-field__label">{{ t("uxStandards.cases.verificationWindow") }}</span>
-            <TimeRangeFilter
-              :model-value="days"
-              :presets="windowPresets"
-              :format-preset="presetLabel"
-              :format-window="windowLabel"
-              :aria-label="t('uxStandards.cases.verificationWindow')"
-              size="sm"
-              test-id="cluster-verification-window"
-              @update:model-value="setDays"
-            />
             <StatusBadge
               v-if="cluster.status === 'closed'"
               :label="t('cases.governance.verification.closedBadge')"
@@ -2083,10 +2054,6 @@ onMounted(loadAll);
                   "
                   :tone="verification.metrics.known ? 'success' : 'neutral'"
                 />
-                <TimeWindowBadge
-                  :label="verificationWindowText"
-                  test-id="verification-window-badge"
-                />
                 <span v-if="verification.metrics.sources.length > 0" class="sl-field__hint">
                   {{ t("cases.governance.verification.sources", { sources: verification.metrics.sources.join(", ") }) }}
                 </span>
@@ -2109,7 +2076,6 @@ onMounted(loadAll);
                 <MetricTile
                   :label="t('cases.governance.verification.livePv')"
                   :value="verification.metrics.known ? formatPv(verification.metrics.pv) : '—'"
-                  :window-label="verificationWindowText"
                   tone="danger"
                   data-test="verification-live-pv"
                 />
@@ -2120,14 +2086,12 @@ onMounted(loadAll);
                       ? formatPercent(verification.metrics.zero_result_rate)
                       : '—'
                   "
-                  :window-label="verificationWindowText"
                   tone="info"
                   data-test="verification-zero-rate"
                 />
                 <MetricTile
                   :label="t('cases.governance.verification.ctr')"
                   :value="verification.metrics.known ? formatPercent(verification.metrics.ctr) : '—'"
-                  :window-label="verificationWindowText"
                   tone="accent"
                   data-test="verification-ctr"
                 />
@@ -2252,9 +2216,6 @@ onMounted(loadAll);
         <div class="sl-inline cluster-section-head">
           <div class="sl-stack" style="gap: 2px">
             <h2 class="sl-card__title">{{ t("ux.cases.detail.membersTitle") }}</h2>
-            <span class="sl-field__hint">
-              {{ t("ux.cases.detail.membersMetricsNote", { window: detailWindowLabel }) }}
-            </span>
           </div>
           <div class="sl-inline">
             <ElButton
@@ -2307,15 +2268,15 @@ onMounted(loadAll);
               <template #default="{ row }">{{ signalLabel(row.signal_type) }}</template>
             </ElTableColumn>
             <ElTableColumn
-              :label="t('ux.cases.detail.colPv', { window: detailWindowLabel })"
-              width="150"
+              :label="t('ux.cases.detail.colPv')"
+              width="132"
             >
               <template #default="{ row }">
-                <div class="sl-stack" style="gap: 2px">
+                <div class="sl-inline" style="gap: 6px; align-items: center">
                   <strong>{{ formatPv(memberPv(row as UxCaseItem)) }}</strong>
                   <span
-                    class="sl-window-badge"
-                    :class="{ 'sl-window-badge--snapshot': row.pv_source !== 'live' }"
+                    v-if="row.pv_source !== 'live'"
+                    class="sl-window-badge sl-window-badge--snapshot"
                   >
                     {{ pvSourceLabel(t, row.pv_source) }}
                   </span>

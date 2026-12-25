@@ -537,14 +537,17 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     expect(
       wrapper.find('[data-test="overview-stage-open"]').attributes("href"),
     ).toBe("/cases/clusters?status=open");
-    expect(wrapper.find('[data-test="overview-pv-source-clu_big"]').text()).toContain("实时指标");
-    expect(wrapper.find('[data-test="overview-pv-source-clu_small"]').text()).toContain("存量 PV");
+    expect(wrapper.find('[data-test="overview-pv-source-clu_big"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="overview-pv-source-clu_small"]').text()).toContain("快照");
     expect(wrapper.find('[data-test="overview-govern-clu_big"]').attributes("href")).toBe(
       "/cases/clusters/clu_big",
     );
 
     const overviewFilter = wrapper.find('[data-test="overview-window"]');
     expect(overviewFilter.exists()).toBe(true);
+    expect(wrapper.find('.sl-page-header__actions [data-test="overview-window"]').exists()).toBe(
+      false,
+    );
     expect(overviewFilter.find('[data-test="time-range-option-7"]').exists()).toBe(true);
     expect(overviewFilter.find('[data-test="time-range-option-14"]').exists()).toBe(true);
     expect(overviewFilter.find('[data-test="time-range-option-30"]').exists()).toBe(true);
@@ -553,8 +556,8 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     expect(overviewFilter.find('[data-test="time-range-window"]').text()).toContain("近 7 天");
     expect(requests.some((url) => url.includes("days=7"))).toBe(true);
     expect(
-      wrapper.find('[data-test="overview-kpi-pv"] [data-test="metric-window"]').text(),
-    ).toContain("近 7 天");
+      wrapper.find('[data-test="overview-kpi-pv"] [data-test="metric-window"]').exists(),
+    ).toBe(false);
 
     await overviewFilter.find('[data-test="time-range-option-30"]').trigger("click");
     await flushPromises();
@@ -563,8 +566,8 @@ describe("cases smart add, structured evidence detail and eval import", () => {
       wrapper.find('[data-test="overview-window"] [data-test="time-range-window"]').text(),
     ).toContain("近 30 天");
     expect(
-      wrapper.find('[data-test="overview-kpi-pv"] [data-test="metric-window"]').text(),
-    ).toContain("近 30 天");
+      wrapper.find('[data-test="overview-kpi-pv"] [data-test="metric-window"]').exists(),
+    ).toBe(false);
   });
 
   it("shows empty overview with discovery and import actions", async () => {

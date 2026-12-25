@@ -8,6 +8,7 @@ import {
   type Experiment,
   type ExperimentAlert,
 } from "../../api/client";
+import ExperimentsCenterTabs from "../../components/experiments/ExperimentsCenterTabs.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -33,6 +34,7 @@ const pauseAlert = ref<ExperimentAlert | null>(null);
 const pauseReason = ref("");
 const pauseError = ref("");
 const pauseSubmitting = ref(false);
+const tabsRefreshKey = ref(0);
 
 interface GuardrailData {
   experiments: Experiment[];
@@ -93,6 +95,7 @@ async function acknowledgeAlert(alert: ExperimentAlert | Record<string, unknown>
   try {
     await experimentsApi.updateAlert(target.id, { status: "acknowledged" });
     ElMessage.success(t("experiments.guardrails.ackDone"));
+    tabsRefreshKey.value += 1;
     await state.run();
   } catch {
     ElMessage.error(t("experiments.guardrails.actionFailed"));
@@ -107,6 +110,7 @@ async function resolveAlert(alert: ExperimentAlert | Record<string, unknown>) {
   try {
     await experimentsApi.updateAlert(target.id, { status: "resolved" });
     ElMessage.success(t("experiments.guardrails.resolveDone"));
+    tabsRefreshKey.value += 1;
     await state.run();
   } catch {
     ElMessage.error(t("experiments.guardrails.actionFailed"));
@@ -136,6 +140,7 @@ async function submitPauseFromAlert() {
     await experimentsApi.pauseExperimentFromAlert(alert.id, { reason });
     pauseDialogVisible.value = false;
     ElMessage.success(t("experiments.guardrails.pauseDone"));
+    tabsRefreshKey.value += 1;
     await state.run();
   } catch {
     pauseError.value = t("experiments.guardrails.pauseFailed");
@@ -168,6 +173,7 @@ onMounted(async () => {
       :title="t('experiments.guardrails.title')"
       :subtitle="t('experiments.guardrails.subtitle')"
     />
+    <ExperimentsCenterTabs :refresh-key="tabsRefreshKey" />
     <section class="sl-card sl-inline" style="flex-wrap: wrap; align-items: flex-end">
       <label class="sl-field">
         <span class="sl-field__label">{{ t("experiments.guardrails.filterStatusLabel") }}</span>
@@ -207,7 +213,7 @@ onMounted(async () => {
       data-test="experiments-guardrails-table"
       style="width: 100%"
     >
-      <ElTableColumn :label="t('experiments.guardrails.colExperiment')" min-width="180">
+      <ElTableColumn :label="t('experiments.guardrails.colExperiment')" min-width="180" fixed="left">
         <template #default="{ row }">
           <RouterLink
             :to="`/experiments/${row.experiment_id}`"
@@ -257,7 +263,7 @@ onMounted(async () => {
       <ElTableColumn :label="t('experiments.guardrails.colCreatedAt')" width="180">
         <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
       </ElTableColumn>
-      <ElTableColumn :label="t('experiments.guardrails.colActions')" min-width="260">
+      <ElTableColumn :label="t('experiments.guardrails.colActions')" min-width="260" fixed="right">
         <template #default="{ row }">
           <div class="sl-inline" style="flex-wrap: wrap; justify-content: flex-end">
             <ElButton

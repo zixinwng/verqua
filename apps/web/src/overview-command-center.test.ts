@@ -283,7 +283,7 @@ describe("Overview command center", () => {
       "较前 7 天（环比）",
     );
     const pvHint = wrapper.find('[data-test="health-pv"] [data-test="metric-hint"]');
-    expect(pvHint.text()).toContain("较前 7 天（环比）");
+    expect(pvHint.text()).not.toContain("较前 7 天（环比）");
     expect(pvHint.attributes("title")).toContain("2026-12-11 ~ 2026-12-17");
     expect(pvHint.attributes("title")).toContain("1,000");
     const ctrHint = wrapper.find('[data-test="health-ctr"] [data-test="metric-hint"]');
@@ -776,8 +776,11 @@ describe("Overview command center", () => {
     expect(filter.find('[data-test="time-range-option-90"]').exists()).toBe(true);
     expect(filter.find('[data-test="time-range-option-180"]').exists()).toBe(false);
     expect(filter.find('[data-test="time-range-window"]').text()).toContain("近 7 天");
-    expect(wrapper.find('[data-test="health-pv"] [data-test="metric-window"]').text()).toContain(
-      "近 7 天",
+    expect(wrapper.find('[data-test="health-pv"] [data-test="metric-window"]').exists()).toBe(
+      false,
+    );
+    expect(wrapper.find('[data-test="kpi-eval"] [data-test="metric-window"]').exists()).toBe(
+      true,
     );
     expect(wrapper.find('[data-test="overview-health-strip"]').text()).toContain("近 7 天");
     expect(wrapper.find('[data-test="overview-health-comparison"]').text()).toContain(
@@ -791,8 +794,8 @@ describe("Overview command center", () => {
     expect(
       wrapper.find('[data-test="overview-time-range"] [data-test="time-range-window"]').text(),
     ).toContain("近 14 天");
-    expect(wrapper.find('[data-test="health-pv"] [data-test="metric-window"]').text()).toContain(
-      "近 14 天",
+    expect(wrapper.find('[data-test="health-pv"] [data-test="metric-window"]').exists()).toBe(
+      false,
     );
     expect(wrapper.find('[data-test="overview-health-strip"]').text()).toContain("近 14 天");
     expect(wrapper.find('[data-test="overview-health-strip"] .sl-card__title').text()).toBe(
@@ -801,7 +804,7 @@ describe("Overview command center", () => {
     expect(wrapper.find('[data-test="overview-health-comparison"]').text()).toContain(
       "较前 14 天（环比）",
     );
-    expect(wrapper.find('[data-test="health-pv"] [data-test="metric-hint"]').text()).toContain(
+    expect(wrapper.find('[data-test="health-pv"] [data-test="metric-hint"]').text()).not.toContain(
       "较前 14 天（环比）",
     );
   });

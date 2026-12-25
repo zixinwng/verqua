@@ -1190,6 +1190,15 @@ function clusterStatusLabel(status: unknown): string {
   return translated === key ? status : translated;
 }
 
+const reportPeriodLabel = computed(() => {
+  const startedAt = experiment.value?.started_at;
+  if (!startedAt) return t("ux.experiments.detail.periodNotStarted");
+  const start = formatTime(startedAt);
+  const concludedAt = experiment.value?.concluded_at;
+  const end = concludedAt ? formatTime(concludedAt) : t("ux.experiments.detail.periodNow");
+  return t("ux.experiments.detail.periodRange", { start, end });
+});
+
 onMounted(loadAll);
 </script>
 
@@ -1496,7 +1505,16 @@ onMounted(loadAll);
 
       <section v-show="activeTab === 'report'" class="sl-stack" data-test="experiment-report">
         <div class="sl-section-head">
-          <h2 class="sl-card__title">{{ t("experiments.detail.reportTitle") }}</h2>
+          <div class="sl-stack" style="gap: 2px">
+            <h2 class="sl-card__title">{{ t("experiments.detail.reportTitle") }}</h2>
+            <span
+              v-if="experiment"
+              class="sl-field__hint"
+              data-test="experiment-report-period"
+            >
+              {{ reportPeriodLabel }}
+            </span>
+          </div>
           <span v-if="report" class="sl-field__hint">
             {{ t("experiments.detail.reportComputedAt", { time: formatTime(report.computed_at) }) }}
           </span>

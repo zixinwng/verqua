@@ -11,11 +11,11 @@ import {
   type WorkbenchDiagnosisParams,
   type WorkbenchOptions,
   type WorkbenchSelectionInfo,
+  type WorkbenchSideSelectionParams,
 } from "../api/ux/workbench";
 import SerpDiffPanel from "../components/rules/SerpDiffPanel.vue";
 import WorkbenchAiSection from "../components/workbench/WorkbenchAiSection.vue";
 import { useProjectStore } from "../stores/project";
-import MetricTile from "../ui-kit/MetricTile.vue";
 import PageHeader from "../ui-kit/PageHeader.vue";
 import StatusBadge from "../ui-kit/StatusBadge.vue";
 import { formatTime } from "../utils/format";
@@ -27,8 +27,10 @@ const projectStore = useProjectStore();
 
 const query = ref("");
 const env = ref<"primary" | "staging">("primary");
-const pipelineSelection = ref("");
-const rulesetSelection = ref("");
+const baselinePipelineSelection = ref("");
+const baselineRulesetSelection = ref("");
+const candidatePipelineSelection = ref("");
+const candidateRulesetSelection = ref("");
 const running = ref(false);
 const errorText = ref("");
 const diagnosis = ref<WorkbenchDiagnosis | null>(null);
@@ -40,6 +42,8 @@ const lastDiagnosisParams = ref<WorkbenchDiagnosisParams>({
 const archiving = ref(false);
 const options = ref<WorkbenchOptions | null>(null);
 const optionsLoading = ref(false);
+const rulesDrawerOpen = ref(false);
+const selectedRuleId = ref<string | null>(null);
 
 const onlinePipelineLabel = computed(() => {
   const online = options.value?.online?.pipeline;
@@ -108,6 +112,7 @@ const pipelineOptions = computed(() => {
 const rulesetOptions = computed(() => {
   const list: Array<{ value: string; label: string }> = [
     { value: "", label: onlineRulesetLabel.value },
+    { value: "bare", label: t("ux.workbench.selector.bareEngineOption") },
   ];
   for (const ruleset of options.value?.rulesets ?? []) {
     const name = ruleset.ruleset_name || ruleset.ruleset_slug;
@@ -138,25 +143,11 @@ const rulesetOptions = computed(() => {
   return list;
 });
 
-function buildSelectionParams(): Pick<
-  WorkbenchDiagnosisParams,
-  | "pipeline_profile_id"
-  | "pipeline_version"
-  | "pipeline_mode"
-  | "ruleset_id"
-  | "ruleset_version"
-  | "ruleset_mode"
-> {
-  const params: Pick<
-    WorkbenchDiagnosisParams,
-    | "pipeline_profile_id"
-    | "pipeline_version"
-    | "pipeline_mode"
-    | "ruleset_id"
-    | "ruleset_version"
-    | "ruleset_mode"
-  > = {};
-  const pipelineValue = pipelineSelection.value;
+function buildSideParams(
+  pipelineValue: string,
+  rulesetValue: string,
+): WorkbenchSideSelectionParams {
+  const params: WorkbenchSideSelectionParams = {};
   if (pipelineValue.startsWith("pipeline:")) {
     const [, profileId, mode] = pipelineValue.split(":");
     if (profileId) {
@@ -166,8 +157,9 @@ function buildSelectionParams(): Pick<
   } else if (pipelineValue.startsWith("version:")) {
     params.pipeline_version = pipelineValue.slice("version:".length);
   }
-  const rulesetValue = rulesetSelection.value;
-  if (rulesetValue.startsWith("ruleset:")) {
+  if (rulesetValue === "bare") {
+    params.bare = true;
+  } else if (rulesetValue.startsWith("ruleset:")) {
     const [, rulesetId, mode] = rulesetValue.split(":");
     if (rulesetId) {
       params.ruleset_id = rulesetId;
@@ -209,75 +201,58 @@ const movementLabels = computed(() => ({
   same: t("ux.workbench.serp.movements.same"),
 }));
 
-const selectionInfo = computed<WorkbenchSelectionInfo | null>(() => {
+const baselineSelection = computed<WorkbenchSelectionInfo | null>(() => {
   const current = diagnosis.value;
   if (!current) return null;
-  return current.engine.selection ?? current.selection ?? null;
+  return (
+    current.comparison?.baseline.selection ??
+    current.engine.baseline_selection ??
+    null
+  );
 });
 
-const pipelineComboLabel = computed(() => {
-  const pipeline = selectionInfo.value?.pipeline;
-  if (!pipeline) return "—";
-  const name = pipeline.profile_name || pipeline.profile_slug;
-  const version = pipeline.version;
-  if (pipeline.source === "default") {
-    return t("ux.workbench.selector.systemDefaultValue", { version });
-  }
-  if (pipeline.source === "online") {
-    return t("ux.workbench.selector.onlinePipelineValue", { name, version });
-  }
-  if (pipeline.source === "draft") {
-    return t("ux.workbench.selector.pipelineDraftValue", { name, version });
-  }
-  if (pipeline.source === "profile_active") {
-    return t("ux.workbench.selector.pipelineActiveValue", { name, version });
-  }
-  return t("ux.workbench.selector.pipelineVersionValue", {
-    name,
-    version,
-    status: statusLabel(pipeline.status),
-  });
+const candidateSelection = computed<WorkbenchSelectionInfo | null>(() => {
+  const current = diagnosis.value;
+  if (!current) return null;
+  return (
+    current.comparison?.candidate.selection ??
+    current.engine.candidate_selection ??
+    current.engine.selection ??
+    current.selection ??
+    null
+  );
 });
 
-const rulesetComboLabel = computed(() => {
-  const ruleset = selectionInfo.value?.ruleset;
-  if (!ruleset || !ruleset.version) {
-    const fallbackVersion = diagnosis.value?.engine.ruleset_version;
-    return fallbackVersion
-      ? t("ux.workbench.selector.rulesetFallbackValue", { version: fallbackVersion })
-      : t("ux.workbench.selector.noRulesetValue");
+function formatSelectionCombo(selection: WorkbenchSelectionInfo | null, fallbackIsBare = false): string {
+  if (!selection) {
+    return fallbackIsBare
+      ? t("ux.workbench.selector.bareEngineOption")
+      : t("ux.workbench.serp.beforeLabel");
   }
-  const name = ruleset.ruleset_name || ruleset.ruleset_slug || "—";
-  if (ruleset.source === "draft") {
-    return t("ux.workbench.selector.rulesetDraftValue", { name, version: ruleset.version });
-  }
-  if (ruleset.source === "online") {
-    return t("ux.workbench.selector.onlineRulesetValue", { name, version: ruleset.version });
-  }
-  return t("ux.workbench.selector.rulesetVersionValue", {
-    name,
-    version: ruleset.version,
-    status: statusLabel(ruleset.status),
-  });
-});
+  const pipelinePart = `${selection.pipeline.profile_slug}@${selection.pipeline.version}`;
+  const ruleset = selection.ruleset;
+  const rulesetPart =
+    ruleset && ruleset.version
+      ? `${ruleset.ruleset_slug ?? "ruleset"}@${ruleset.version}`
+      : t("ux.workbench.selector.bareEngineOption");
+  return `${pipelinePart} + ${rulesetPart}`;
+}
 
-const appliedRulesetChips = computed(() => {
-  const applied = selectionInfo.value?.applied_rulesets ?? [];
-  return applied.map((entry) => ({
-    key: `${entry.ruleset_id}:${entry.ruleset_version}`,
-    label: `${entry.ruleset_slug} · ${entry.ruleset_version}`,
-  }));
-});
-
-const rulesetVersionTile = computed(
-  () => selectionInfo.value?.ruleset?.version ?? diagnosis.value?.engine.ruleset_version ?? "—",
+const versionAColumnLabel = computed(() =>
+  t("ux.workbench.selector.versionAColumn", {
+    combo: formatSelectionCombo(baselineSelection.value, true),
+  }),
 );
 
-const pipelineVersionTile = computed(() => {
-  const pipeline = selectionInfo.value?.pipeline;
-  if (!pipeline) return "—";
-  return `${pipeline.profile_slug} · ${pipeline.version}`;
-});
+const versionBColumnLabel = computed(() =>
+  t("ux.workbench.selector.versionBColumn", {
+    combo: formatSelectionCombo(candidateSelection.value, false),
+  }),
+);
+
+function selectRuleFromSummary(ruleId: string) {
+  selectedRuleId.value = selectedRuleId.value === ruleId ? null : ruleId;
+}
 
 async function loadOptions() {
   optionsLoading.value = true;
@@ -303,13 +278,23 @@ async function runDiagnosis() {
     errorText.value = t("workbench.queryRequired");
     return;
   }
+  const baseline = buildSideParams(
+    baselinePipelineSelection.value,
+    baselineRulesetSelection.value,
+  );
+  const candidate = buildSideParams(
+    candidatePipelineSelection.value,
+    candidateRulesetSelection.value,
+  );
   const params: WorkbenchDiagnosisParams = {
     query: query.value.trim(),
     env: env.value,
     ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
-    ...buildSelectionParams(),
+    baseline,
+    candidate,
   };
   running.value = true;
+  selectedRuleId.value = null;
   try {
     diagnosis.value = await fetchWorkbenchDiagnosis(params);
     lastDiagnosisParams.value = params;
@@ -355,8 +340,10 @@ async function archiveAsBadcase() {
 watch(
   () => projectStore.activeProjectId,
   () => {
-    pipelineSelection.value = "";
-    rulesetSelection.value = "";
+    baselinePipelineSelection.value = "";
+    baselineRulesetSelection.value = "";
+    candidatePipelineSelection.value = "";
+    candidateRulesetSelection.value = "";
     void loadOptions();
   },
 );
@@ -376,7 +363,7 @@ onMounted(() => {
     />
 
     <section class="sl-card sl-stack">
-      <div class="sl-form-grid workbench-input-grid">
+      <div class="workbench-query-row">
         <label class="sl-field workbench-field--query">
           <span class="sl-field__label">{{ t("workbench.queryLabel") }}</span>
           <input
@@ -394,47 +381,88 @@ onMounted(() => {
             <option value="staging">{{ t("workbench.envStaging") }}</option>
           </select>
         </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("ux.workbench.selector.pipelineLabel") }}</span>
-          <select
-            v-model="pipelineSelection"
-            class="sl-select"
-            :disabled="optionsLoading"
-            data-test="workbench-pipeline"
-            @change="onVersionSelectionChange"
-          >
-            <option v-for="option in pipelineOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("ux.workbench.selector.rulesetLabel") }}</span>
-          <select
-            v-model="rulesetSelection"
-            class="sl-select"
-            :disabled="optionsLoading"
-            data-test="workbench-ruleset"
-            @change="onVersionSelectionChange"
-          >
-            <option v-for="option in rulesetOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
-        </label>
-      </div>
-      <div class="sl-inline workbench-actions">
         <button
           type="button"
-          class="sl-button sl-button--primary"
+          class="sl-button sl-button--primary workbench-run-btn"
           :disabled="running"
           data-test="workbench-run"
           @click="runDiagnosis"
         >
           {{ running ? t("workbench.running") : t("workbench.runAction") }}
         </button>
-        <span class="sl-field__hint">{{ t("ux.workbench.selector.hint") }}</span>
       </div>
+
+      <div class="workbench-ab-grid">
+        <div class="sl-surface-muted sl-stack workbench-ab-card" data-test="workbench-side-baseline">
+          <span class="sl-field__label">{{ t("ux.workbench.selector.baselineTitle") }}</span>
+          <div class="sl-form-grid sl-form-grid--two">
+            <label class="sl-field">
+              <span class="sl-field__hint">{{ t("ux.workbench.selector.pipelineLabel") }}</span>
+              <select
+                v-model="baselinePipelineSelection"
+                class="sl-select"
+                :disabled="optionsLoading"
+                data-test="workbench-baseline-pipeline"
+                @change="onVersionSelectionChange"
+              >
+                <option v-for="option in pipelineOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__hint">{{ t("ux.workbench.selector.rulesetLabel") }}</span>
+              <select
+                v-model="baselineRulesetSelection"
+                class="sl-select"
+                :disabled="optionsLoading"
+                data-test="workbench-baseline-ruleset"
+                @change="onVersionSelectionChange"
+              >
+                <option v-for="option in rulesetOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="sl-surface-muted sl-stack workbench-ab-card" data-test="workbench-side-candidate">
+          <span class="sl-field__label">{{ t("ux.workbench.selector.candidateTitle") }}</span>
+          <div class="sl-form-grid sl-form-grid--two">
+            <label class="sl-field">
+              <span class="sl-field__hint">{{ t("ux.workbench.selector.pipelineLabel") }}</span>
+              <select
+                v-model="candidatePipelineSelection"
+                class="sl-select"
+                :disabled="optionsLoading"
+                data-test="workbench-candidate-pipeline"
+                @change="onVersionSelectionChange"
+              >
+                <option v-for="option in pipelineOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+            <label class="sl-field">
+              <span class="sl-field__hint">{{ t("ux.workbench.selector.rulesetLabel") }}</span>
+              <select
+                v-model="candidateRulesetSelection"
+                class="sl-select"
+                :disabled="optionsLoading"
+                data-test="workbench-candidate-ruleset"
+                @change="onVersionSelectionChange"
+              >
+                <option v-for="option in rulesetOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <span class="sl-field__hint">{{ t("ux.workbench.selector.hint") }}</span>
       <p v-if="errorText" class="sl-form-error" role="alert" data-test="workbench-error">
         {{ errorText }}
       </p>
@@ -458,88 +486,71 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="sl-surface-muted sl-stack" data-test="workbench-version-combo">
-          <span class="sl-field__label">{{ t("ux.workbench.selector.comboTitle") }}</span>
-          <div class="workbench-combo">
-            <div class="workbench-combo__item">
-              <span class="sl-field__hint">{{ t("ux.workbench.selector.pipelineLabel") }}</span>
-              <strong data-test="workbench-combo-pipeline">{{ pipelineComboLabel }}</strong>
-            </div>
-            <div class="workbench-combo__item">
-              <span class="sl-field__hint">{{ t("ux.workbench.selector.rulesetLabel") }}</span>
-              <strong data-test="workbench-combo-ruleset">{{ rulesetComboLabel }}</strong>
-            </div>
-          </div>
-          <div
-            v-if="appliedRulesetChips.length > 0"
-            class="sl-inline workbench-badges"
-            data-test="workbench-combo-applied-rulesets"
-          >
-            <span class="sl-field__hint">{{ t("ux.workbench.selector.appliedRulesets") }}</span>
-            <StatusBadge
-              v-for="entry in appliedRulesetChips"
-              :key="entry.key"
-              :label="entry.label"
-              tone="accent"
-            />
-          </div>
-        </div>
-
         <div v-if="diagnosis.engine.error" class="sl-surface-muted sl-stack" data-test="workbench-engine-error">
           <span class="sl-form-error">{{ diagnosis.engine.error }}</span>
         </div>
 
-        <div class="sl-grid">
-          <MetricTile
-            :label="t('ux.workbench.selector.pipelineTile')"
-            :value="pipelineVersionTile"
-          />
-          <MetricTile
-            :label="t('workbench.rulesetVersion')"
-            :value="rulesetVersionTile"
-          />
-          <MetricTile
-            :label="t('workbench.blocklistVersion')"
-            :value="diagnosis.engine.blocklist_version ?? '—'"
-          />
-          <MetricTile
-            :label="t('workbench.matchedRules')"
-            :value="diagnosis.engine.matched_rules.length"
-          />
-        </div>
-
-        <div class="sl-stack" data-test="workbench-effective-query">
-          <span class="sl-field__label">{{ t("workbench.effectiveQuery") }}</span>
-          <span>{{ diagnosis.engine.effective_query }}</span>
-          <div v-if="diagnosis.engine.expanded_queries.length > 0" class="sl-inline workbench-badges">
-            <span class="sl-field__label">{{ t("workbench.expandedQueries") }}:</span>
-            <StatusBadge
-              v-for="term in diagnosis.engine.expanded_queries"
-              :key="term"
-              :label="term"
-              tone="accent"
-            />
+        <div class="sl-surface-muted workbench-summary-bar" data-test="workbench-summary-bar">
+          <div class="workbench-summary-bar__item" data-test="workbench-effective-query">
+            <span class="sl-field__hint">{{ t("workbench.effectiveQuery") }}</span>
+            <strong>{{ diagnosis.engine.effective_query }}</strong>
+            <div v-if="diagnosis.engine.expanded_queries.length > 0" class="sl-inline workbench-badges">
+              <StatusBadge
+                v-for="term in diagnosis.engine.expanded_queries"
+                :key="term"
+                :label="term"
+                tone="accent"
+              />
+            </div>
           </div>
+          <div class="workbench-summary-bar__item" data-test="workbench-blocklist-version">
+            <span class="sl-field__hint">{{ t("workbench.blocklistVersion") }}</span>
+            <strong>{{ diagnosis.engine.blocklist_version ?? "—" }}</strong>
+          </div>
+          <button
+            type="button"
+            class="sl-button sl-button--secondary sl-button--sm workbench-rules-toggle"
+            :aria-expanded="rulesDrawerOpen"
+            data-test="workbench-rules-toggle"
+            @click="rulesDrawerOpen = !rulesDrawerOpen"
+          >
+            {{
+              t("ux.workbench.selector.matchedRulesToggle", {
+                count: diagnosis.engine.matched_rules.length,
+              })
+            }}
+            <span aria-hidden="true">{{ rulesDrawerOpen ? "▴" : "▾" }}</span>
+          </button>
         </div>
 
-        <div class="sl-stack" data-test="workbench-matched-rules">
-          <span class="sl-field__label">{{ t("workbench.matchedRules") }}</span>
-          <div v-if="diagnosis.engine.matched_rules.length > 0" class="sl-inline workbench-badges">
-            <StatusBadge
-              v-for="rule in diagnosis.engine.matched_rules"
-              :key="rule.id"
-              :label="`${rule.type} · ${rule.match_mode} · ${rule.match_pattern}`"
-              tone="accent"
-            />
+        <div
+          v-if="rulesDrawerOpen"
+          class="sl-surface-muted sl-stack workbench-rules-drawer"
+          data-test="workbench-rules-drawer"
+        >
+          <div v-if="ruleDetailsView.chipRules.length > 0" class="sl-inline workbench-badges">
+            <button
+              v-for="rule in ruleDetailsView.chipRules"
+              :key="rule.rule_id"
+              type="button"
+              class="workbench-rule-btn"
+              :class="{ 'is-active': selectedRuleId === rule.rule_id }"
+              :data-test="`workbench-rule-select-${rule.rule_id}`"
+              @click="selectRuleFromSummary(rule.rule_id)"
+            >
+              <span>{{ rule.label }}</span>
+              <span class="sl-field__hint">{{ rule.match_mode }} · {{ rule.match_pattern }}</span>
+            </button>
           </div>
           <span v-else class="sl-field__hint">{{ t("workbench.noMatchedRules") }}</span>
         </div>
 
         <SerpDiffPanel
+          v-model:selected-rule-id="selectedRuleId"
           :queries="serpQueries"
           :title="t('workbench.diffTitle')"
-          :before-label="t('ux.workbench.serp.beforeLabel')"
-          :after-label="t('ux.workbench.serp.afterLabel')"
+          :before-label="versionAColumnLabel"
+          :after-label="versionBColumnLabel"
           :rules="ruleDetailsView.chipRules"
           :rule-details="ruleDetailsView.details"
           :movement-labels="movementLabels"
@@ -641,13 +652,30 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.workbench-input-grid {
-  grid-template-columns: minmax(220px, 1.5fr) repeat(3, minmax(160px, 1fr));
+.workbench-query-row {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) 180px auto;
+  gap: var(--space-3);
   align-items: end;
 }
 
 .workbench-field--query {
   min-width: 0;
+}
+
+.workbench-run-btn {
+  height: var(--control-md);
+}
+
+.workbench-ab-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.workbench-ab-card {
+  gap: var(--space-2);
+  padding: 12px 14px;
 }
 
 .workbench-actions {
@@ -662,22 +690,51 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
+.workbench-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 14px;
+}
+
+.workbench-summary-bar__item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.workbench-rules-toggle {
+  gap: 6px;
+}
+
+.workbench-rules-drawer {
+  padding: 10px 14px;
+}
+
+.workbench-rule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workbench-rule-btn.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+}
+
 .workbench-badges {
   flex-wrap: wrap;
-}
-
-.workbench-combo {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.workbench-combo__item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .workbench-grid {
@@ -691,18 +748,14 @@ onMounted(() => {
 }
 
 @media (max-width: 1080px) {
-  .workbench-input-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
+  .workbench-ab-grid,
   .workbench-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 640px) {
-  .workbench-input-grid,
-  .workbench-combo {
+  .workbench-query-row {
     grid-template-columns: minmax(0, 1fr);
   }
 }

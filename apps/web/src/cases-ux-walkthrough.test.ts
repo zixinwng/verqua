@@ -536,17 +536,19 @@ describe("UX-CA cases walkthrough frontend", () => {
     expect(overview.find('[data-test="overview-all-clusters-link"]').attributes("href")).toBe(
       "/cases/clusters?days=7",
     );
-    expect(overview.find('[data-test="overview-pv-source-clu-1"]').text()).toContain("实时指标");
-    expect(overview.find('[data-test="overview-pv-source-clu-2"]').text()).toContain("存量 PV");
+    expect(overview.find('[data-test="overview-pv-source-clu-1"]').exists()).toBe(false);
+    expect(overview.find('[data-test="overview-pv-source-clu-2"]').text()).toContain("快照");
     expect(overview.find('[data-test="overview-stage-cell-clu-1"]').text()).toContain("离线回归门禁中");
     expect(overview.find('[data-test="overview-stage-cell-clu-2"]').text()).toContain("待人工确认根因");
     expect(overviewRequests.some((url) => url.includes("days=7"))).toBe(true);
 
     const wrapper = await mountAt(ctx, "/cases/clusters");
     await flushPromises();
-    expect(wrapper.find('[data-test="clusters-active-window"]').text()).toContain("近 7 天");
-    expect(wrapper.find('[data-test="cluster-pv-source-clu-1"]').text()).toContain("实时");
-    expect(wrapper.find('[data-test="cluster-pv-source-clu-2"]').text()).toContain("存量");
+    expect(wrapper.find('[data-test="clusters-active-window"]').exists()).toBe(false);
+    expect(wrapper.find('.sl-page-header__actions [data-test="cases-clusters-window"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="cases-clusters-window"] [data-test="time-range-window"]').text()).toContain("近 7 天");
+    expect(wrapper.find('[data-test="cluster-pv-source-clu-1"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="cluster-pv-source-clu-2"]').text()).toContain("快照");
     const stage = wrapper.find('[data-test="cluster-stage-clu-1"]');
     expect(stage.text()).toContain("离线回归门禁中");
     expect(stage.text()).toContain("规则轨");
@@ -795,7 +797,8 @@ describe("UX-CA cases walkthrough frontend", () => {
     await flushPromises();
 
     expect(wrapper.find('[data-test="cluster-detail-window"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="cluster-detail-window-badge"]').text()).toContain("近 7 天");
+    expect(wrapper.find('[data-test="cluster-detail-window-badge"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="cluster-detail-window"] [data-test="time-range-window"]').text()).toContain("近 7 天");
     expect(wrapper.find('[data-test="cluster-online-aggregate"]').text()).toContain("800");
     expect(wrapper.find('[data-test="cluster-online-ctr"]').text()).toBe("8.0%");
     expect(wrapper.find('[data-test="cluster-online-zero"]').text()).toBe("20.0%");
@@ -811,7 +814,7 @@ describe("UX-CA cases walkthrough frontend", () => {
     expect(wrapper.find('[data-test="cluster-provenance-ruleset"]').text()).toContain("rp-main-v1");
     expect(wrapper.find('[data-test="cluster-members-section"]').text()).toContain("降噪耳机");
     expect(wrapper.find('[data-test="cluster-members-section"]').text()).toContain("NDCG 0.82");
-    expect(wrapper.find('[data-test="cluster-verification-window"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="cluster-verification-window"]').exists()).toBe(false);
 
     await wrapper.find('[data-test="cluster-kpi-cases"]').trigger("click");
     expect(scrollMock).toHaveBeenCalled();
@@ -824,8 +827,8 @@ describe("UX-CA cases walkthrough frontend", () => {
     expect(calls.some((url) => url.includes("/clusters/clu-1?days=14"))).toBe(true);
     expect(calls.some((url) => url.includes("/api/cases/cases?") && url.includes("days=14"))).toBe(true);
     expect(calls.some((url) => url.includes("/verification?days=14"))).toBe(true);
-    expect(wrapper.find('[data-test="cluster-detail-window-badge"]').text()).toContain("近 14 天");
-    expect(wrapper.find('[data-test="cluster-online-window"]').text()).toContain("近 14 天");
+    expect(wrapper.find('[data-test="cluster-detail-window"] [data-test="time-range-window"]').text()).toContain("近 14 天");
+    expect(wrapper.find('[data-test="cluster-online-window"]').exists()).toBe(false);
   });
 
   it("CA-04/05/07/08 renders case list online+offline columns, detail window, provenance and case-scoped discovery", async () => {
@@ -865,9 +868,10 @@ describe("UX-CA cases walkthrough frontend", () => {
     const wrapper = await mountAt(ctx, "/cases/items");
     await flushPromises();
     expect(wrapper.find('[data-test="cases-items-window"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="cases-items-window-badge"]').text()).toContain("近 7 天");
+    expect(wrapper.find('[data-test="cases-items-window-badge"]').exists()).toBe(false);
+    expect(wrapper.find('.sl-page-header__actions [data-test="cases-items-window"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="cases-items-table"]').text()).toContain("降噪耳机");
-    expect(wrapper.find('[data-test="case-pv-source-cas_1"]').text()).toContain("实时");
+    expect(wrapper.find('[data-test="case-pv-source-cas_1"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="case-ctr-cas_1"]').text()).toBe("10.0%");
     expect(wrapper.find('[data-test="case-zero-rate-cas_1"]').text()).toBe("20.0%");
     expect(wrapper.find('[data-test="case-ndcg-cas_1"]').text()).toBe("0.82");
@@ -883,7 +887,7 @@ describe("UX-CA cases walkthrough frontend", () => {
     const search = inBody("case-detail-dialog");
     expect(search).not.toBeNull();
     expect(inBody("case-detail-window")).not.toBeNull();
-    expect(inBody("case-detail-metrics")?.textContent ?? "").toContain("近 7 天");
+    expect(inBody("case-detail-window-badge")).toBeNull();
     expect(inBody("case-detail-metrics")?.textContent ?? "").toContain("10.00%");
     expect(inBody("case-detail-offline")?.textContent ?? "").toContain("0.82");
     expect(inBody("case-detail-offline")?.textContent ?? "").toContain("1.50");
@@ -905,7 +909,7 @@ describe("UX-CA cases walkthrough frontend", () => {
     await flushPromises();
     expect(calls.some((url) => url.includes("/api/cases/cases?") && url.includes("days=30"))).toBe(true);
     expect(calls.some((url) => url.includes("/api/cases/cases/cas_1?days=30"))).toBe(true);
-    expect(inBody("case-detail-window-badge")?.textContent ?? "").toContain("近 30 天");
+    expect(inBody("case-detail-window")?.querySelector('[data-test="time-range-window"]')?.textContent ?? "").toContain("近 30 天");
 
     const runButton = inBody("case-detail-discover-similar")?.querySelector(
       '[data-test="similar-run-button"]',

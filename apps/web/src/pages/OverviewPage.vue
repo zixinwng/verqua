@@ -206,15 +206,6 @@ const comparisonLabel = computed(() =>
   t("ux.overview.health.comparisonWindow", { days: comparisonDays.value }),
 );
 
-const healthWindowLabel = computed(() => {
-  const window = data.value.window;
-  const dates = healthWindowDates.value;
-  if (window && window.days === overviewDays.value && dates) {
-    return overviewWindowLabel(dates.from, dates.to, window.days);
-  }
-  return overviewWindowLabel();
-});
-
 const evalSnapshotLabel = computed(() => {
   const createdAt = offlineEval.value.created_at;
   return snapshotLabel(createdAt ? createdAt.slice(0, 10) : undefined);
@@ -403,7 +394,7 @@ function deltaHint(key: HealthDeltaKey): string {
     key === "p95_latency_ms"
       ? `${formatDelta(delta)} ms`
       : formatDelta(delta, asPercent);
-  return `${base} (${deltaPercentText(delta) || "—"}) · ${comparisonLabel.value}`;
+  return `${base} (${deltaPercentText(delta) || "—"})`;
 }
 
 function previousValueLabel(key: HealthDeltaKey): string {
@@ -593,14 +584,7 @@ watch(
           <div>
             <h2 class="sl-card__title">{{ t("ux.overview.health.healthTitle") }}</h2>
             <p class="sl-card__description">
-              {{
-                t("overview.health.healthWindow", {
-                  days: overviewDays,
-                  from: healthWindowDates?.from ?? data.window.from.slice(0, 10),
-                  to: healthWindowDates?.to ?? data.window.to.slice(0, 10),
-                })
-              }}
-              <span data-test="overview-health-comparison"> · {{ comparisonLabel }}</span>
+              <span data-test="overview-health-comparison">{{ comparisonLabel }}</span>
             </p>
           </div>
           <div class="overview__health-tools">
@@ -610,6 +594,8 @@ watch(
             <TimeRangeFilter
               :model-value="overviewDays"
               :presets="overviewWindowPresets"
+              :from="healthWindowDates?.from ?? data.window.from.slice(0, 10)"
+              :to="healthWindowDates?.to ?? data.window.to.slice(0, 10)"
               :format-preset="overviewPresetLabel"
               :format-window="overviewWindowLabel"
               :aria-label="t('common.timeRange.ariaLabel')"
@@ -627,7 +613,6 @@ watch(
               :hint="deltaHint('pv')"
               :hint-title="deltaTooltip('pv')"
               :tone="deltaTone(telemetry.deltas.pv) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.pv)"
-              :window-label="healthWindowLabel"
               data-test="health-pv"
             />
             <MetricTile
@@ -636,7 +621,6 @@ watch(
               :hint="deltaHint('ctr')"
               :hint-title="deltaTooltip('ctr')"
               :tone="deltaTone(telemetry.deltas.ctr) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.ctr)"
-              :window-label="healthWindowLabel"
               data-test="health-ctr"
             >
               <template v-if="alertsForMetric('ctr').length > 0" #footer>
@@ -656,7 +640,6 @@ watch(
               :hint="deltaHint('cvr')"
               :hint-title="deltaTooltip('cvr')"
               :tone="deltaTone(telemetry.deltas.cvr) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.cvr)"
-              :window-label="healthWindowLabel"
               data-test="health-cvr"
             />
             <MetricTile
@@ -665,7 +648,6 @@ watch(
               :hint="deltaHint('zero_result_rate')"
               :hint-title="deltaTooltip('zero_result_rate')"
               :tone="deltaTone(telemetry.deltas.zero_result_rate, true) === 'neutral' ? 'neutral' : deltaTone(telemetry.deltas.zero_result_rate, true)"
-              :window-label="healthWindowLabel"
               data-test="health-zero-result"
             >
               <template v-if="alertsForMetric('zero_result_rate').length > 0" #footer>
@@ -685,7 +667,6 @@ watch(
               :hint="deltaHint('p95_latency_ms')"
               :hint-title="deltaTooltip('p95_latency_ms')"
               :tone="telemetry.deltas.p95_latency_ms.absolute === null ? 'neutral' : deltaTone(telemetry.deltas.p95_latency_ms, true)"
-              :window-label="healthWindowLabel"
               data-test="health-p95-latency"
             >
               <template v-if="alertsForMetric('p95_latency_ms').length > 0" #footer>

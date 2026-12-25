@@ -140,7 +140,7 @@ describe("Experiments new page UX", () => {
     expect(planText).not.toContain("路");
 
     const source = readFileSync(
-      resolve(process.cwd(), "src/pages/experiments/ExperimentsNewPage.vue"),
+      resolve(process.cwd(), "src/components/experiments/ExperimentCreateDialog.vue"),
       "utf8",
     );
     expect(source).toContain("joinWithSeparator");
@@ -307,7 +307,8 @@ describe("Experiments new page UX", () => {
     const wrapper = await mountAt(ctx, "/experiments/new");
     await flushPromises();
 
-    expect(wrapper.find('[data-test="experiments-new-page"]').exists()).toBe(true);
+    expect(ctx.router.currentRoute.value.path).toBe("/experiments/list");
+    expect(wrapper.find('[data-test="experiments-list-page"]').exists()).toBe(true);
     const dialogBody = wrapper.find('[data-test="experiment-new-dialog"]');
     expect(dialogBody.exists()).toBe(true);
     const elDialog = dialogBody.element.closest(".el-dialog");

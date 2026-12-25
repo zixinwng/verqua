@@ -18,7 +18,6 @@ import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import { useTimeWindow } from "../../composables/useTimeWindow";
-import { inclusiveUtcWindowDates } from "../../utils/timeWindow";
 import {
   clusterStatusLabel,
   clusterStatusTone,
@@ -84,14 +83,6 @@ const overview = computed<UxCasesOverviewResult | null>(() => {
   return value && value.kpis ? value : null;
 });
 const hasData = computed(() => Boolean(overview.value && overview.value.kpis.total_clusters > 0));
-const overviewWindowLabel = computed(() => {
-  const window = overview.value?.window;
-  const dates = inclusiveUtcWindowDates(window ?? {});
-  if (window && window.days === days.value && dates) {
-    return windowLabel(dates.from, dates.to, window.days);
-  }
-  return windowLabel();
-});
 const bubbles = computed(() => (overview.value?.top_clusters ?? []).slice(0, 10));
 const maxPv = computed(() =>
   Math.max(1, ...bubbles.value.map((cluster) => cluster.pv)),
@@ -187,29 +178,33 @@ function stageLink(status: string) {
       :subtitle="t('cases.overview.subtitle')"
     >
       <template #actions>
-        <div class="sl-inline" style="align-items: center; gap: 8px; flex-wrap: nowrap">
-          <TimeRangeFilter
-            :model-value="days"
-            :presets="windowPresets"
-            :format-preset="presetLabel"
-            :format-window="windowLabel"
-            :aria-label="t('common.timeRange.ariaLabel')"
-            test-id="overview-window"
-            @update:model-value="setDays"
-          />
-          <ElButton data-test="cases-scan-open" @click="scanVisible = true">
-            {{ t("cases.governance.scan.action") }}
-          </ElButton>
-          <ElButton
-            :loading="state.loading.value"
-            data-test="overview-refresh"
-            @click="state.run"
-          >
-            {{ t("cases.overview.refresh") }}
-          </ElButton>
-        </div>
+        <ElButton data-test="cases-scan-open" @click="scanVisible = true">
+          {{ t("cases.governance.scan.action") }}
+        </ElButton>
+        <ElButton
+          :loading="state.loading.value"
+          data-test="overview-refresh"
+          @click="state.run"
+        >
+          {{ t("cases.overview.refresh") }}
+        </ElButton>
       </template>
     </PageHeader>
+
+    <div class="overview-window-bar">
+      <span class="sl-field__label">{{ t("ux.cases.common.windowAria") }}</span>
+      <TimeRangeFilter
+        :model-value="days"
+        :presets="windowPresets"
+        :from="overview?.window?.from ? overview.window.from.slice(0, 10) : undefined"
+        :to="overview?.window?.to ? overview.window.to.slice(0, 10) : undefined"
+        :format-preset="presetLabel"
+        :format-window="windowLabel"
+        :aria-label="t('common.timeRange.ariaLabel')"
+        test-id="overview-window"
+        @update:model-value="setDays"
+      />
+    </div>
 
     <ErrorState
       v-if="state.error.value"
@@ -254,7 +249,6 @@ function stageLink(status: string) {
             :label="t('cases.overview.kpiActiveClusters')"
             :value="overview.kpis.active_clusters"
             :hint="t('cases.overview.kpiActiveClustersHint', { total: overview.kpis.total_clusters })"
-            :window-label="overviewWindowLabel"
             tone="warning"
             data-test="overview-kpi-clusters"
           />
@@ -262,7 +256,6 @@ function stageLink(status: string) {
             :label="t('cases.overview.kpiActiveBadcases')"
             :value="overview.kpis.active_badcases"
             :hint="t('cases.overview.kpiActiveBadcasesHint', { total: overview.kpis.total_badcases })"
-            :window-label="overviewWindowLabel"
             tone="accent"
             data-test="overview-kpi-badcases"
           />
@@ -272,7 +265,6 @@ function stageLink(status: string) {
             :hint="t('cases.overview.kpiClusteredHint', {
               avg: overview.kpis.average_cases_per_cluster.toFixed(1),
             })"
-            :window-label="overviewWindowLabel"
             tone="info"
             data-test="overview-kpi-clustered"
           />
@@ -283,7 +275,6 @@ function stageLink(status: string) {
               live: overview.kpis.live_metrics_clusters,
               total: overview.kpis.active_clusters,
             })"
-            :window-label="overviewWindowLabel"
             tone="danger"
             data-test="overview-kpi-pv"
           />
@@ -294,7 +285,6 @@ function stageLink(status: string) {
               resolved: overview.kpis.resolved_clusters,
               total: overview.kpis.total_clusters,
             })"
-            :window-label="overviewWindowLabel"
             tone="success"
             data-test="overview-kpi-resolution"
           />
@@ -439,7 +429,7 @@ function stageLink(status: string) {
               style="width: 100%"
               data-test="overview-top-table"
             >
-              <ElTableColumn :label="t('ux.cases.overview.colCluster')" min-width="220">
+              <ElTableColumn :label="t('ux.cases.overview.colCluster')" min-width="220" fixed="left">
                 <template #default="{ row }">
                   <div class="sl-stack" style="gap: 3px">
                     <RouterLink
@@ -468,7 +458,7 @@ function stageLink(status: string) {
                 </template>
               </ElTableColumn>
               <ElTableColumn
-                :label="t('ux.cases.overview.colPv', { window: overviewWindowLabel })"
+                :label="t('ux.cases.overview.colPv')"
                 min-width="180"
               >
                 <template #default="{ row }">
@@ -476,11 +466,12 @@ function stageLink(status: string) {
                     <div class="sl-inline" style="justify-content: space-between">
                       <strong>{{ formatPv(row.pv) }}</strong>
                       <span
-                        class="overview-pv-source"
-                        :class="row.pv_source"
+                        v-if="row.pv_source === 'stored'"
+                        class="overview-pv-source stored"
+                        :title="t('ux.cases.clusters.pvFallbackHint')"
                         :data-test="`overview-pv-source-${row.cluster_id}`"
                       >
-                        {{ pvSourceLabel(row.pv_source) }}
+                        {{ t("ux.cases.items.pvSourceStored") }}
                       </span>
                     </div>
                     <div class="overview-bar-track overview-bar-track--sm">
@@ -519,7 +510,7 @@ function stageLink(status: string) {
                   <span v-else class="sl-field__hint">—</span>
                 </template>
               </ElTableColumn>
-              <ElTableColumn :label="t('ux.cases.overview.colActions')" width="116">
+              <ElTableColumn :label="t('ux.cases.overview.colActions')" width="116" fixed="right">
                 <template #default="{ row }">
                   <RouterLink
                     class="sl-button sl-button--secondary sl-button--sm"
@@ -754,12 +745,15 @@ function stageLink(status: string) {
 .overview-empty {
   align-items: flex-start;
 }
+.overview-window-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
 .overview-top-scroll {
   width: 100%;
-  overflow-x: auto;
-}
-.overview-top-scroll :deep(.el-table) {
-  min-width: 1280px;
 }
 @media (max-width: 1100px) {
   .overview-kpis {

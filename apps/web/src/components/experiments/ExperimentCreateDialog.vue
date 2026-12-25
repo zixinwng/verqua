@@ -2,7 +2,6 @@
 import { ElDialog, ElMessage } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute, useRouter } from "vue-router";
 import {
   ApiError,
   casesApi,
@@ -130,33 +129,50 @@ function buildVariantAlgorithmParams(
   return { ok: true, value };
 }
 
+export interface ExperimentCreateContext {
+  projectId?: string;
+  rulesetVersion?: string;
+  clusterId?: string;
+  querySetId?: string;
+  autopilotRunId?: string;
+  pipelineProfile?: string;
+  pipelineVersion?: string;
+}
+
+const props = withDefaults(
+  defineProps<{
+    modelValue: boolean;
+    initialContext?: ExperimentCreateContext | null;
+  }>(),
+  {
+    initialContext: null,
+  },
+);
+
+const emit = defineEmits<{
+  "update:modelValue": [value: boolean];
+  created: [experiment: { id?: string }];
+}>();
+
 const { t } = useI18n();
-const route = useRoute();
-const router = useRouter();
 const projectStore = useProjectStore();
 const tenantStore = useTenantStore();
 
 const ASSIGNMENT_UNITS = ["user", "session", "query", "request"] as const;
 
-const routeProjectId =
-  typeof route.query.project_id === "string" ? route.query.project_id : "";
-const routeRulesetVersion =
-  typeof route.query.ruleset_version === "string" ? route.query.ruleset_version : "";
-const routeClusterId =
-  typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
-const routeQuerySetId =
-  typeof route.query.query_set_id === "string" ? route.query.query_set_id.trim() : "";
-const routeAutopilotRunId =
-  typeof route.query.autopilot_run_id === "string" ? route.query.autopilot_run_id : "";
-const routePipelineProfile =
-  typeof route.query.pipeline_profile === "string" ? route.query.pipeline_profile : "";
-const routePipelineVersion =
-  typeof route.query.pipeline_version === "string" ? route.query.pipeline_version : "";
-const routePipelineSelection =
-  routePipelineProfile && routePipelineVersion
-    ? `${routePipelineProfile}::${routePipelineVersion}`
-    : "";
-const projectOverride = ref(routeProjectId);
+const routeProjectId = computed(() => props.initialContext?.projectId ?? "");
+const routeRulesetVersion = computed(() => props.initialContext?.rulesetVersion ?? "");
+const routeClusterId = computed(() => props.initialContext?.clusterId ?? "");
+const routeQuerySetId = computed(() => (props.initialContext?.querySetId ?? "").trim());
+const routeAutopilotRunId = computed(() => props.initialContext?.autopilotRunId ?? "");
+const routePipelineProfile = computed(() => props.initialContext?.pipelineProfile ?? "");
+const routePipelineVersion = computed(() => props.initialContext?.pipelineVersion ?? "");
+const routePipelineSelection = computed(() =>
+  routePipelineProfile.value && routePipelineVersion.value
+    ? `${routePipelineProfile.value}::${routePipelineVersion.value}`
+    : "",
+);
+const projectOverride = ref(routeProjectId.value);
 const effectiveProjectId = computed(
   () => projectOverride.value || projectStore.activeProjectId,
 );
@@ -187,7 +203,7 @@ const layersState = useAsyncData(
 );
 
 const goal = ref("");
-const rulesetVersion = ref(routeRulesetVersion);
+const rulesetVersion = ref(routeRulesetVersion.value);
 const primaryMetric = ref("");
 const planResult = ref<ExperimentPlanResult | null>(null);
 const planning = ref(false);
@@ -196,10 +212,9 @@ const planError = ref("");
 const mode = ref<CreationMode>("ai");
 const activeStep = ref<WizardStep>(1);
 const planAppliedHint = ref(false);
-const dialogVisible = ref(true);
-
-watch(dialogVisible, (visible) => {
-  if (!visible) void router.push("/experiments/list");
+const dialogVisible = computed({
+  get: () => props.modelValue,
+  set: (value: boolean) => emit("update:modelValue", value),
 });
 
 function setMode(next: CreationMode) {
@@ -276,7 +291,7 @@ const guardrailErrorRatePct = ref("");
 const guardrailAutoPause = ref(false);
 const analysisParams = ref<ExperimentAnalysisParams | null>(null);
 const querySetText = ref("");
-const querySetId = ref(routeQuerySetId);
+const querySetId = ref(routeQuerySetId.value);
 const querySetMeta = ref<{
   id: string;
   name: string;
@@ -304,16 +319,16 @@ const variants = ref<VariantDraft[]>([
     name: t("experiments.new.defaultTreatmentName"),
     weight: "50",
     is_control: false,
-    ruleset_version: routeRulesetVersion,
+    ruleset_version: routeRulesetVersion.value,
     algorithmParams: "",
-    pipelineProfile: routePipelineSelection,
+    pipelineProfile: routePipelineSelection.value,
     pipelineTunables: [],
   },
 ]);
 const creating = ref(false);
 const createError = ref("");
 const querySets = ref<QuerySet[]>([]);
-const selectedQuerySetId = ref(routeQuerySetId);
+const selectedQuerySetId = ref(routeQuerySetId.value);
 const querySetImporting = ref(false);
 const eligibleOptions = ref<EligibleOptionsResponse>({ pipelines: [], rulesets: [] });
 
@@ -342,10 +357,13 @@ const eligiblePipelineOptions = computed(() => {
   if (!options.some((o) => o.value === "default" || o.value.startsWith("default::"))) {
     options.unshift({ value: "default", label: t("rules.ia.systemDefaultPresetOption") });
   }
-  if (routePipelineProfile && routePipelineVersion) {
-    const pre = `${routePipelineProfile}::${routePipelineVersion}`;
+  if (routePipelineProfile.value && routePipelineVersion.value) {
+    const pre = `${routePipelineProfile.value}::${routePipelineVersion.value}`;
     if (!options.some((o) => o.value === pre)) {
-      options.push({ value: pre, label: `${routePipelineProfile} (${routePipelineVersion})` });
+      options.push({
+        value: pre,
+        label: `${routePipelineProfile.value} (${routePipelineVersion.value})`,
+      });
     }
   }
   return options;
@@ -363,8 +381,14 @@ const eligibleRulesetOptions = computed(() => {
           : t("rules.ia.expPipelineStatusExperiment"),
     }),
   }));
-  if (routeRulesetVersion && !options.some((o) => o.value === routeRulesetVersion)) {
-    options.push({ value: routeRulesetVersion, label: routeRulesetVersion });
+  if (
+    routeRulesetVersion.value &&
+    !options.some((o) => o.value === routeRulesetVersion.value)
+  ) {
+    options.push({
+      value: routeRulesetVersion.value,
+      label: routeRulesetVersion.value,
+    });
   }
   return options;
 });
@@ -488,11 +512,11 @@ function applyPlan() {
     is_control: variant.is_control,
     ruleset_version:
       variant.ruleset_version ??
-      (!variant.is_control && routeRulesetVersion ? routeRulesetVersion : ""),
+      (!variant.is_control && routeRulesetVersion.value ? routeRulesetVersion.value : ""),
     algorithmParams: "",
     pipelineProfile:
       !variant.is_control && index > 0
-        ? routePipelineSelection
+        ? routePipelineSelection.value
         : "",
     pipelineTunables: [],
   }));
@@ -660,7 +684,7 @@ async function createExperiment() {
         errorRateText === "" ? null : Number(errorRateText) / 100,
       guardrail_auto_pause: guardrailAutoPause.value,
       ...(querySetId.value ? { query_set_id: querySetId.value } : {}),
-      ...(routeClusterId ? { cluster_ids: [routeClusterId] } : {}),
+      ...(routeClusterId.value ? { cluster_ids: [routeClusterId.value] } : {}),
       ...(analysisParams.value ? { analysis_params: analysisParams.value } : {}),
       ...(parsedQuerySet.value.value !== null ? { query_set: parsedQuerySet.value.value } : {}),
       variants: variants.value.map((variant) => {
@@ -677,9 +701,9 @@ async function createExperiment() {
     };
     if (rulesetVersion.value.trim()) payload.ruleset_version = rulesetVersion.value.trim();
     const created = await experimentsApi.createExperiment(payload);
-    if (routeAutopilotRunId && created?.id) {
+    if (routeAutopilotRunId.value && created?.id) {
       try {
-        await rulesApi.linkAutopilotExperiment(routeAutopilotRunId, {
+        await rulesApi.linkAutopilotExperiment(routeAutopilotRunId.value, {
           experiment_id: created.id,
           ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
         });
@@ -687,7 +711,8 @@ async function createExperiment() {
         // Linking is best-effort; experiment creation has already succeeded.
       }
     }
-    await router.push("/experiments/list");
+    emit("created", created ?? {});
+    emit("update:modelValue", false);
   } catch (error) {
     if (error instanceof ApiError && error.code === "bucket_conflict") {
       createError.value = t("experiments.new.bucketConflictError");
@@ -751,11 +776,12 @@ async function importQuerySet() {
 }
 
 async function loadRouteQuerySet() {
-  if (!routeQuerySetId) return;
-  selectedQuerySetId.value = routeQuerySetId;
-  querySetId.value = routeQuerySetId;
+  const qsId = routeQuerySetId.value;
+  if (!qsId) return;
+  selectedQuerySetId.value = qsId;
+  querySetId.value = qsId;
   try {
-    const detail = await platformApi.getQuerySet(routeQuerySetId);
+    const detail = await platformApi.getQuerySet(qsId);
     if (effectiveProjectId.value && detail.item.project_id !== effectiveProjectId.value) {
       createError.value = t("experiments.new.querySetLoadFailed");
       selectedQuerySetId.value = "";
@@ -771,10 +797,10 @@ async function loadRouteQuerySet() {
     applyQuerySetDetail(detail);
   } catch {
     createError.value = t("experiments.new.querySetLoadFailed");
-    loadedQuerySetName.value = routeQuerySetId;
+    loadedQuerySetName.value = qsId;
     querySetMeta.value = {
-      id: routeQuerySetId,
-      name: routeQuerySetId,
+      id: qsId,
+      name: qsId,
       version: 0,
       itemCount: queryTags.value.length,
     };
@@ -782,10 +808,11 @@ async function loadRouteQuerySet() {
 }
 
 async function loadClusterContext() {
-  if (!routeClusterId) return;
+  const cid = routeClusterId.value;
+  if (!cid) return;
   if (!tenantStore.isModuleEnabled("cases")) return;
   try {
-    const cluster = await casesApi.getCluster(routeClusterId);
+    const cluster = await casesApi.getCluster(cid);
     clusterContext.value = cluster;
     clusterTitle.value = cluster.title ?? "";
   } catch {
@@ -922,26 +949,85 @@ watch(
   },
 );
 
-onMounted(async () => {
+async function bootstrapDialog() {
+  initializing = true;
+  createError.value = "";
+  planError.value = "";
+  planAppliedHint.value = false;
+  planResult.value = null;
+  activeStep.value = 1;
+  mode.value = "ai";
+  name.value = "";
+  description.value = "";
+  goal.value = "";
+  primaryMetric.value = "";
+  analysisParams.value = null;
+  guardrailZeroResultMax.value = "";
+  guardrailP95LatencyMaxMs.value = "";
+  guardrailCtrDropPct.value = "";
+  guardrailErrorRatePct.value = "";
+  guardrailAutoPause.value = false;
+  rangeStart.value = "0";
+  rangeEnd.value = "10000";
+  rulesetVersion.value = routeRulesetVersion.value;
+  projectOverride.value = routeProjectId.value;
+  selectedQuerySetId.value = routeQuerySetId.value;
+  querySetId.value = routeQuerySetId.value;
+  querySetMeta.value = null;
+  querySetText.value = "";
+  loadedQuerySet.value = null;
+  loadedQuerySetName.value = "";
+  loadedQuerySetCount.value = null;
+  clusterContext.value = null;
+  clusterTitle.value = "";
+  variants.value = [
+    {
+      variant_key: "control",
+      name: t("experiments.new.defaultControlName"),
+      weight: "50",
+      is_control: true,
+      ruleset_version: "",
+      algorithmParams: "",
+      pipelineProfile: "",
+      pipelineTunables: [],
+    },
+    {
+      variant_key: "treatment",
+      name: t("experiments.new.defaultTreatmentName"),
+      weight: "50",
+      is_control: false,
+      ruleset_version: routeRulesetVersion.value,
+      algorithmParams: "",
+      pipelineProfile: routePipelineSelection.value,
+      pipelineTunables: [],
+    },
+  ];
   if (!projectStore.loaded) await projectStore.load();
-  if (routeProjectId) {
+  if (routeProjectId.value) {
     const match = projectStore.projects.find(
-      (project) => project.id === routeProjectId || project.slug === routeProjectId,
+      (project) =>
+        project.id === routeProjectId.value || project.slug === routeProjectId.value,
     );
-    projectOverride.value = match ? match.id : routeProjectId;
+    projectOverride.value = match ? match.id : routeProjectId.value;
     if (match && projectStore.activeProjectId !== match.id) {
       skipNextProjectWatch = true;
       projectStore.setActiveProject(match.id);
     }
   }
-  if (!contextBootstrapped) {
-    contextBootstrapped = true;
-    if (rulesetVersion.value.trim() && variants.value[1] && !variants.value[1]!.ruleset_version) {
-      variants.value[1]!.ruleset_version = rulesetVersion.value.trim();
-    }
-    if (routePipelineSelection && variants.value[1] && !variants.value[1]!.pipelineProfile) {
-      variants.value[1]!.pipelineProfile = routePipelineSelection;
-    }
+  contextBootstrapped = true;
+  if (
+    rulesetVersion.value.trim() &&
+    variants.value[1] &&
+    !variants.value[1]!.ruleset_version
+  ) {
+    variants.value[1]!.ruleset_version = rulesetVersion.value.trim();
+  }
+  if (
+    routePipelineSelection.value &&
+    variants.value[1] &&
+    !variants.value[1]!.pipelineProfile
+  ) {
+    variants.value[1]!.pipelineProfile = routePipelineSelection.value;
   }
   initializing = false;
   await Promise.all([
@@ -953,21 +1039,33 @@ onMounted(async () => {
   ]);
   autoSelectSoleLayer();
   if (layerId.value) await loadOccupancy();
+}
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) void bootstrapDialog();
+  },
+);
+
+onMounted(async () => {
+  if (props.modelValue) {
+    await bootstrapDialog();
+  }
 });
 </script>
 
 <template>
-  <div class="sl-stack" data-test="experiments-new-page">
-    <ElDialog
-      v-model="dialogVisible"
-      :title="t('ux.experiments.dialog.title')"
-      width="820px"
-      align-center
-      :close-on-click-modal="false"
-      class="experiment-new-dialog"
-    >
-      <div class="sl-stack experiment-new-dialog__body" data-test="experiment-new-dialog">
-        <p class="sl-field__hint">{{ t("ux.experiments.dialog.subtitle") }}</p>
+  <ElDialog
+    v-model="dialogVisible"
+    :title="t('ux.experiments.dialog.title')"
+    width="820px"
+    align-center
+    :close-on-click-modal="false"
+    class="experiment-new-dialog"
+  >
+    <div class="sl-stack experiment-new-dialog__body" data-test="experiment-new-dialog">
+      <p class="sl-field__hint">{{ t("ux.experiments.dialog.subtitle") }}</p>
 
         <div
           class="sl-segmented experiment-new-dialog__modes"
@@ -1850,7 +1948,6 @@ onMounted(async () => {
         </div>
       </div>
     </ElDialog>
-  </div>
 </template>
 
 <style scoped>

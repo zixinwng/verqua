@@ -434,7 +434,8 @@ describe("Wave 6E experiments closed-loop flow", () => {
     expect(firstRow.find('[data-test="experiment-detail-link-exp-1"]').attributes("title")).toBe(
       "同义词策略实验",
     );
-    expect(wrapper.find('[data-test="experiment-layers-open"]').attributes("href")).toBe(
+    expect(wrapper.find('[data-test="experiment-layers-open"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="experiments-tab-layers"]').attributes("href")).toBe(
       "/experiments/layers",
     );
 
@@ -443,7 +444,7 @@ describe("Wave 6E experiments closed-loop flow", () => {
     expect(startedIds).toEqual(["exp-1"]);
     expect(wrapper.find('[data-test="experiment-start-exp-1"]').exists()).toBe(false);
 
-    await click(wrapper, "experiment-layers-open");
+    await click(wrapper, "experiments-tab-layers");
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/experiments/layers");
     expect(wrapper.find('[data-test="experiment-layers-page"]').exists()).toBe(true);
@@ -887,5 +888,102 @@ describe("Wave 6E experiments closed-loop flow", () => {
     expect(wrapper.find('[data-test="guardrail-detail-link-alert-1"]').attributes("href")).toBe(
       "/experiments/exp-1",
     );
+  });
+
+  it("R2-05: opens create dialog in-place, filters by guardrail alerts and displays open-alert badge", async () => {
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url.startsWith("/api/experiments/experiments") && method === "GET") {
+        return {
+          body: {
+            items: [
+              experimentFixture({ id: "exp-alert", name: "告警实验", status: "running" }),
+              experimentFixture({ id: "exp-clean", name: "健康实验", status: "running" }),
+            ],
+          },
+        };
+      }
+      if (url.startsWith("/api/experiments/alerts") && method === "GET") {
+        return {
+          body: {
+            items: [
+              { ...alertFixtures[0], id: "alert-open", experiment_id: "exp-alert", status: "open" },
+            ],
+          },
+        };
+      }
+      if (url.startsWith("/api/experiments/layers") && method === "GET") {
+        return { body: { items: [layerFixture] } };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/experiments/list");
+    await flushPromises();
+
+    // Tab bar shows open alert count badge.
+    expect(wrapper.find('[data-test="experiments-tab-guardrails-badge"]').text()).toBe("1");
+
+    // Guardrail-only toggle filters down to the experiment with open alert.
+    expect(wrapper.find('[data-test="data-row-exp-alert"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="data-row-exp-clean"]').exists()).toBe(true);
+    await wrapper.find('[data-test="experiments-guardrail-only"]').setValue(true);
+    await flushPromises();
+    expect(wrapper.find('[data-test="data-row-exp-alert"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="data-row-exp-clean"]').exists()).toBe(false);
+
+    // Clicking create opens ExperimentCreateDialog in-place without leaving /experiments/list.
+    await click(wrapper, "experiment-create-open");
+    await flushPromises();
+    expect(ctx.router.currentRoute.value.path).toBe("/experiments/list");
+    expect(resolveElement(wrapper, "experiment-new-dialog")).not.toBeNull();
+  });
+
+  it("R2-02: displays reporting period once on ExperimentsDetailPage report header with no child metric-window badges", async () => {
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url === "/api/experiments/experiments/exp-1" && method === "GET") {
+        return {
+          body: experimentFixture({
+            id: "exp-1",
+            status: "running",
+            started_at: "2026-12-10T00:00:00.000Z",
+            concluded_at: null,
+          }),
+        };
+      }
+      if (url.startsWith("/api/experiments/experiments/exp-1/report") && method === "GET") {
+        return { body: reportFixture };
+      }
+      if (url.startsWith("/api/experiments/alerts") && method === "GET") {
+        return { body: { items: [] } };
+      }
+      if (url.includes("/interpret")) {
+        return {
+          body: {
+            recommendation: "extend",
+            confidence: "low",
+            variant_key: null,
+            source: "deterministic",
+            reasons: [],
+            metrics_summary: {},
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/experiments/exp-1");
+    await flushPromises();
+
+    const period = wrapper.find('[data-test="experiment-report-period"]');
+    expect(period.exists()).toBe(true);
+    expect(period.text()).toContain("统计周期");
+    expect(period.text()).toContain("当前");
+    expect(
+      wrapper.findAll('[data-test="experiment-report"] [data-test="metric-window"]'),
+    ).toHaveLength(0);
   });
 });

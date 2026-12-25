@@ -1418,7 +1418,7 @@ export default {
       priceLabel: "Price",
       itemIdLabel: "Product ID",
       gradeTitle: "Relevance Grade",
-      shortcutHint: "Shortcuts: press 0-{max} to grade, Enter to submit",
+      shortcutHint: "Shortcuts: 0–{max} to grade · ⌘/Ctrl + Enter to submit",
       symptomTitle: "Issue Symptom Tags",
       symptomRequired: "At least one symptom tag is required for grades below {grade}",
       reasonLabel: "Grading Reason",

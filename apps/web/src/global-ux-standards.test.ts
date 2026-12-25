@@ -359,7 +359,7 @@ describe("global UX source guards", () => {
   it("keeps migrated dialogs free of outer sl-card frames and flattens nested cards in CSS", () => {
     const migrated = [
       "pages/experiments/ExperimentsLayersPage.vue",
-      "pages/experiments/ExperimentsNewPage.vue",
+      "components/experiments/ExperimentCreateDialog.vue",
       "pages/eval/EvalGatesPage.vue",
       "pages/eval/EvalGateDetailPage.vue",
       "pages/eval/EvalRoundDetailPage.vue",
@@ -384,5 +384,67 @@ describe("global UX source guards", () => {
 
     const primitives = readFileSync(join(SRC_ROOT, "ui-kit/primitives.css"), "utf8");
     expect(primitives).toMatch(/\.sl-card \.sl-card[\s\S]*?border:\s*0;/u);
+  });
+
+  it("enforces Round 2 acceptance invariants (R2-01..R2-06)", () => {
+    // R2-01: PageHeader wraps and keeps a flexible main min-basis; no TimeRangeFilter inside #actions
+    const shellCss = readFileSync(join(SRC_ROOT, "ui-kit/shell.css"), "utf8");
+    expect(shellCss).toMatch(/\.sl-page-header\s*\{[^}]*flex-wrap:\s*wrap/u);
+    expect(shellCss).toMatch(/\.sl-page-header__main\s*\{[^}]*flex:\s*1\s+1\s+320px/u);
+    for (const rel of [
+      "pages/cases/CasesOverviewPage.vue",
+      "pages/cases/CasesClustersPage.vue",
+      "pages/cases/CasesItemsPage.vue",
+    ]) {
+      const src = readFileSync(join(SRC_ROOT, rel), "utf8");
+      const actionsBlocks = src.match(/<template\s+#actions>[\s\S]*?<\/template>/gu) ?? [];
+      for (const block of actionsBlocks) {
+        expect(block, rel).not.toContain("TimeRangeFilter");
+      }
+      expect(src, rel).not.toMatch(/:deep\(\.el-table\)\s*\{\s*min-width:/u);
+    }
+
+    // R2-02: CasesClusterDetailPage has exactly 1 TimeRangeFilter; ExperimentsDetailPage has report period
+    const clusterDetail = readFileSync(
+      join(SRC_ROOT, "pages/cases/CasesClusterDetailPage.vue"),
+      "utf8",
+    );
+    expect((clusterDetail.match(/<TimeRangeFilter\b/gu) ?? []).length).toBe(1);
+    const expDetail = readFileSync(
+      join(SRC_ROOT, "pages/experiments/ExperimentsDetailPage.vue"),
+      "utf8",
+    );
+    expect(expDetail).toContain('data-test="experiment-report-period"');
+
+    // R2-03: OverviewWorkbenchPage has no duplicate MetricTiles inside workbench-engine
+    const workbench = readFileSync(join(SRC_ROOT, "pages/OverviewWorkbenchPage.vue"), "utf8");
+    expect(workbench).not.toContain("<MetricTile");
+    expect(workbench).toContain('data-test="workbench-summary-bar"');
+
+    // R2-04: GradingWorkbenchCard requires metaKey/ctrlKey for Enter submit
+    const gwc = readFileSync(
+      join(SRC_ROOT, "components/eval/GradingWorkbenchCard.vue"),
+      "utf8",
+    );
+    expect(gwc).not.toMatch(/event\.key === "Enter" && !event\.shiftKey/u);
+    expect(gwc).toMatch(/\(event\.metaKey \|\| event\.ctrlKey\) && event\.key === "Enter"/u);
+
+    // R2-05: Experiments list has no duplicate layers link and embeds ExperimentCreateDialog
+    const expList = readFileSync(
+      join(SRC_ROOT, "pages/experiments/ExperimentsListPage.vue"),
+      "utf8",
+    );
+    expect(expList).not.toContain("experiment-layers-open");
+    expect(expList).toContain("<ExperimentCreateDialog");
+    const routerSrc = readFileSync(join(SRC_ROOT, "router.ts"), "utf8");
+    expect(routerSrc).toMatch(/path:\s*"experiments\/new"[\s\S]*?redirect:/u);
+
+    // R2-06: Wide Cases tables pin left name/selection and right actions columns
+    const itemsSrc = readFileSync(join(SRC_ROOT, "pages/cases/CasesItemsPage.vue"), "utf8");
+    expect(itemsSrc).toContain('fixed="left"');
+    expect(itemsSrc).toContain('fixed="right"');
+    const clustersSrc = readFileSync(join(SRC_ROOT, "pages/cases/CasesClustersPage.vue"), "utf8");
+    expect(clustersSrc).toContain('fixed="left"');
+    expect(clustersSrc).toContain('fixed="right"');
   });
 });

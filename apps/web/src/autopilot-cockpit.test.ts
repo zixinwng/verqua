@@ -744,7 +744,8 @@ describe("Autopilot cockpit", () => {
     expect(wrapper.find('[data-test="autopilot-create-experiment-run-gate-eligible"]').exists()).toBe(true);
     await click(wrapper, "autopilot-create-experiment-run-gate-eligible");
     await flushPromises();
-    expect(ctx.router.currentRoute.value.path).toBe("/experiments/new");
+    expect(ctx.router.currentRoute.value.path).toBe("/experiments/list");
+    expect(ctx.router.currentRoute.value.query.create).toBe("1");
     expect(ctx.router.currentRoute.value.query.ruleset_version).toBe("rp-main-v1");
     expect(ctx.router.currentRoute.value.query.cluster_id).toBe("clu-syn");
     expect(ctx.router.currentRoute.value.query.query_set_id).toBe("qs_1");

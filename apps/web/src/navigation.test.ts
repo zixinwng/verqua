@@ -57,7 +57,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
       ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "回归门禁"]],
       ["/cases/overview", ["问题概览", "问题簇", "Badcase 明细"]],
       ["/rules/pipeline", ["管线总览", "规则集管理", "沙箱测试", "发布与审批", "全局黑名单"]],
-      ["/experiments/list", ["实验列表", "实验层管理", "AI 建实验向导", "护栏与结题"]],
+      ["/experiments/list", ["流量实验中心"]],
       ["/admin/modules", ["模块开关", "搜索项目", "成员与权限", "连接器", "网关节点", "LLM 提供方", "API Token", "外部 Webhook", "审计日志", "审批队列", "遥测与埋点"]],
     ];
 

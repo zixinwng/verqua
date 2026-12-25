@@ -2,14 +2,19 @@
 import { ElMessage } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   experimentsApi,
   type Experiment,
+  type ExperimentAlert,
   type ExperimentLayer,
   type ExperimentLiftPreview,
   type ExperimentSummary,
 } from "../../api/client";
+import ExperimentCreateDialog, {
+  type ExperimentCreateContext,
+} from "../../components/experiments/ExperimentCreateDialog.vue";
+import ExperimentsCenterTabs from "../../components/experiments/ExperimentsCenterTabs.vue";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AppButton from "../../ui-kit/AppButton.vue";
@@ -21,9 +26,75 @@ import type { DataTableColumn, DataTableRow, StatusTone } from "../../ui-kit/typ
 import { joinWithSeparator } from "../../utils/separator";
 
 const { t } = useI18n();
+const route = useRoute();
+const router = useRouter();
 const projectStore = useProjectStore();
 
 const selectedLayer = ref("");
+const onlyGuardrailAlerts = ref(false);
+const createDialogVisible = ref(false);
+const createDialogContext = ref<ExperimentCreateContext | null>(null);
+const tabsRefreshKey = ref(0);
+const openAlertsState = useAsyncData(
+  async () => {
+    try {
+      return await experimentsApi.listAlerts({
+        ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
+        status: "open",
+      });
+    } catch {
+      return [] as ExperimentAlert[];
+    }
+  },
+  [] as ExperimentAlert[],
+);
+const openAlertExperimentIds = computed(
+  () => new Set(openAlertsState.data.value.map((alert) => alert.experiment_id)),
+);
+
+function extractQueryContext(): ExperimentCreateContext {
+  const str = (key: string) => (typeof route.query[key] === "string" ? route.query[key] as string : undefined);
+  return {
+    projectId: str("project_id"),
+    rulesetVersion: str("ruleset_version"),
+    clusterId: str("cluster_id"),
+    querySetId: str("query_set_id"),
+    autopilotRunId: str("autopilot_run_id"),
+    pipelineProfile: str("pipeline_profile"),
+    pipelineVersion: str("pipeline_version"),
+  };
+}
+
+function openCreateDialog(context: ExperimentCreateContext | null = null) {
+  createDialogContext.value = context;
+  createDialogVisible.value = true;
+}
+
+watch(
+  () => route.query.create,
+  (flag) => {
+    if (flag === "1") {
+      openCreateDialog(extractQueryContext());
+    }
+  },
+  { immediate: true },
+);
+
+watch(createDialogVisible, (visible) => {
+  if (!visible && route.query.create !== undefined) {
+    void router.replace({ path: "/experiments/list", query: {} });
+  }
+});
+
+async function onExperimentCreated() {
+  tabsRefreshKey.value += 1;
+  await Promise.all([
+    layersState.run(),
+    state.run(),
+    summariesState.run(),
+    openAlertsState.run(),
+  ]);
+}
 const layersState = useAsyncData(
   () =>
     experimentsApi.listLayers(
@@ -57,7 +128,13 @@ watch(
   () => projectStore.activeProjectId,
   () => {
     selectedLayer.value = "";
-    void Promise.all([layersState.run(), state.run(), summariesState.run()]);
+    tabsRefreshKey.value += 1;
+    void Promise.all([
+      layersState.run(),
+      state.run(),
+      summariesState.run(),
+      openAlertsState.run(),
+    ]);
   },
 );
 
@@ -166,7 +243,7 @@ function toRows(items: Experiment[]): DataTableRow[] {
   const summaryMap = new Map(
     summariesState.data.value.map((summary) => [summary.experiment_id, summary]),
   );
-  return items.map((item) => {
+  const rows = items.map((item) => {
     const summary = summaryMap.get(item.id);
     const policyVersions = summary
       ? [
@@ -188,6 +265,13 @@ function toRows(items: Experiment[]): DataTableRow[] {
       decision: item.decision ?? "",
     };
   });
+  if (!onlyGuardrailAlerts.value) return rows;
+  return rows.filter(
+    (row) =>
+      row.guardrail_health === "warning" ||
+      row.guardrail_health === "critical" ||
+      openAlertExperimentIds.value.has(String(row.id)),
+  );
 }
 
 function liftMetricLabel(metric: string): string {
@@ -279,7 +363,12 @@ async function startExperiment(id: string) {
 }
 
 onMounted(async () => {
-  await Promise.all([layersState.run(), state.run(), summariesState.run()]);
+  await Promise.all([
+    layersState.run(),
+    state.run(),
+    summariesState.run(),
+    openAlertsState.run(),
+  ]);
 });
 </script>
 
@@ -291,18 +380,20 @@ onMounted(async () => {
       :subtitle="t('experiments.list.subtitle')"
     >
       <template #actions>
-        <RouterLink
-          class="sl-button sl-button--secondary sl-button--md"
-          to="/experiments/layers"
-          data-test="experiment-layers-open"
+        <AppButton
+          variant="primary"
+          test-id="experiment-create-open"
+          @click="openCreateDialog(null)"
         >
-          {{ t("experiments.list.layersAction") }}
-        </RouterLink>
-        <router-link class="sl-button sl-button--primary sl-button--md" to="/experiments/new">
-          {{ t("nav.sidebar.experiments.new") }}
-        </router-link>
+          {{ t("ux.experiments.list.createAction") }}
+        </AppButton>
       </template>
     </PageHeader>
+
+    <ExperimentsCenterTabs
+      :refresh-key="tabsRefreshKey"
+      :open-alert-count="openAlertsState.data.value.length"
+    />
 
     <section class="sl-card sl-inline experiments-layer-filter">
       <label class="sl-field">
@@ -313,6 +404,14 @@ onMounted(async () => {
             {{ layer.name }}
           </option>
         </select>
+      </label>
+      <label class="experiments-guardrail-toggle">
+        <input
+          v-model="onlyGuardrailAlerts"
+          type="checkbox"
+          data-test="experiments-guardrail-only"
+        />
+        <span>{{ t("ux.experiments.list.onlyGuardrailAlerts") }}</span>
       </label>
     </section>
 
@@ -403,6 +502,11 @@ onMounted(async () => {
       </template>
     </DataTable>
 
+    <ExperimentCreateDialog
+      v-model="createDialogVisible"
+      :initial-context="createDialogContext"
+      @created="onExperimentCreated"
+    />
   </div>
 </template>
 
@@ -410,6 +514,17 @@ onMounted(async () => {
 .experiments-layer-filter {
   flex-wrap: wrap;
   align-items: flex-end;
+  gap: 16px;
+}
+
+.experiments-guardrail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-md);
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
 }
 
 .experiments-policy-badges {

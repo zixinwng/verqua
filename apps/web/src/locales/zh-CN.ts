@@ -1420,7 +1420,7 @@ export default {
       priceLabel: "价格",
       itemIdLabel: "商品 ID",
       gradeTitle: "相关性评分",
-      shortcutHint: "快捷键：按数字键 0-{max} 评分，Enter 提交",
+      shortcutHint: "快捷键：数字键 0–{max} 选分 · ⌘/Ctrl + Enter 提交",
       symptomTitle: "问题症状标签",
       symptomRequired: "低于 {grade} 分时必须至少选择一个症状标签",
       reasonLabel: "评分理由",

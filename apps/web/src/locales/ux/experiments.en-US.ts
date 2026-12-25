@@ -74,12 +74,25 @@ export default {
     querySetHint:
       "Import a project query set or paste raw JSON; it is submitted with the experiment.",
   },
+  nav: {
+    center: "Experiment center",
+    tabList: "Experiments",
+    tabGuardrails: "Guardrail alerts & closure",
+    tabLayers: "Layers",
+  },
   list: {
+    createAction: "+ New experiment",
+    onlyGuardrailAlerts: "Guardrail alerts only",
     colStatusGuardrail: "Status & guardrails",
     colTrafficAllocation: "Traffic allocation",
     colRuntime: "Runtime",
     runtime: "Running {days} days · created {date}",
     runtimeNotStarted: "Not started · created {date}",
+  },
+  detail: {
+    periodRange: "Reporting period: {start} ~ {end}",
+    periodNow: "Present",
+    periodNotStarted: "Reporting period: Not started",
   },
   layers: {
     createAction: "+ New layer",

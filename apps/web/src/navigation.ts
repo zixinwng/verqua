@@ -238,28 +238,11 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
     headingKey: "nav.sidebar.experiments.heading",
     items: [
       {
-        id: "experiments-list",
+        id: "experiments-center",
         to: "/experiments/list",
-        labelKey: "nav.sidebar.experiments.list",
+        labelKey: "ux.experiments.nav.center",
         icon: "TrendCharts",
-      },
-      {
-        id: "experiments-layers",
-        to: "/experiments/layers",
-        labelKey: "nav.sidebar.experiments.layers",
-        icon: "Collection",
-      },
-      {
-        id: "experiments-new",
-        to: "/experiments/new",
-        labelKey: "nav.sidebar.experiments.new",
-        icon: "MagicStick",
-      },
-      {
-        id: "experiments-guardrails",
-        to: "/experiments/guardrails",
-        labelKey: "nav.sidebar.experiments.guardrails",
-        icon: "Warning",
+        aliases: ["/experiments/guardrails", "/experiments/layers", "/experiments/new"],
       },
     ],
   },
