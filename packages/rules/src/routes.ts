@@ -85,6 +85,19 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
     tenantId: string,
     projectId?: string,
   ) => Promise<{ config: DeliveredAiAnswerConfig | null; etag: string }>;
+  /** Optional approved/published/active AI Answer versions for opt-in experiments. */
+  listEligibleAiAnswerVersions?: (
+    tenantId: string,
+    projectId?: string | null,
+  ) => Promise<
+    Array<{
+      id: string;
+      profile_id: string;
+      profile_slug: string;
+      version: string;
+      status: string;
+    }>
+  >;
 }
 
 async function readJson(c: Context<PlatformEnv>): Promise<Record<string, unknown>> {
@@ -423,9 +436,12 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   });
 
   app.get("/eligible-options", async (c) => {
-    return c.json(
-      await getEligibleOptions(service.runtime, tenantIdOf(c), c.req.query("project_id") ?? null),
-    );
+    const projectId = c.req.query("project_id") ?? null;
+    const base = await getEligibleOptions(service.runtime, tenantIdOf(c), projectId);
+    if (!deps.listEligibleAiAnswerVersions) return c.json(base);
+    const aiVersions = await deps.listEligibleAiAnswerVersions(tenantIdOf(c), projectId);
+    if (aiVersions.length === 0) return c.json(base);
+    return c.json({ ...base, ai_answer_versions: aiVersions });
   });
 
   app.get("/pipeline/profiles/:id/versions", async (c) => {

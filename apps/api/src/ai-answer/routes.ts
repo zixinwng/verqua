@@ -30,6 +30,18 @@ import {
   updateKnowledgeSource,
   updateProfile,
 } from "./service.js";
+import {
+  approveVersion,
+  createVersion,
+  diffVersions,
+  getVersion,
+  listVersions,
+  publishVersion,
+  rejectVersion,
+  rollbackVersion,
+  submitVersionForApproval,
+} from "./versions.js";
+import { runSandboxCompare } from "./sandbox.js";
 
 export interface AiAnswerRoutesDeps {
   db: PlatformDatabase;
@@ -574,6 +586,309 @@ export function registerAiAnswerRoutes(
           connection: "keep-alive",
         },
       });
+    });
+
+    // Immutable Prompt Version Registry & Approval Flow (AA-03)
+    app.get(
+      `${prefix}/ai-answer/projects/:projectId/profiles/:profileId/versions`,
+      auth,
+      async (c) => {
+        try {
+          const tenantId = c.get("tenant").id;
+          const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+          if (!project) return c.json({ error: "project_not_found" }, 404);
+          const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+          if (!role) return c.json({ error: "forbidden" }, 403);
+          const items = await listVersions(
+            deps.db,
+            tenantId,
+            project.id,
+            c.req.param("profileId"),
+          );
+          return c.json({ items, total: items.length });
+        } catch (err) {
+          return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+        }
+      },
+    );
+
+    app.post(
+      `${prefix}/ai-answer/projects/:projectId/profiles/:profileId/versions`,
+      auth,
+      async (c) => {
+        try {
+          const tenantId = c.get("tenant").id;
+          const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+          if (!project) return c.json({ error: "project_not_found" }, 404);
+          const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+          if (!isEditorOrAdmin(role)) return c.json({ error: "forbidden" }, 403);
+          const denied = await ensureOptIn(
+            tenantId,
+            project.id,
+            c as unknown as { json: (body: unknown, status: number) => Response },
+          );
+          if (denied) return denied;
+          const body = await readJson(c);
+          const actor = c.get("auth");
+          const item = await createVersion(
+            deps.db,
+            tenantId,
+            project.id,
+            c.req.param("profileId"),
+            actor.userId ?? actor.id,
+            body,
+            deps.now ? deps.now() : new Date(),
+          );
+          return c.json({ item }, 201);
+        } catch (err) {
+          return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+        }
+      },
+    );
+
+    app.get(
+      `${prefix}/ai-answer/projects/:projectId/profiles/:profileId/versions/:versionId`,
+      auth,
+      async (c) => {
+        try {
+          const tenantId = c.get("tenant").id;
+          const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+          if (!project) return c.json({ error: "project_not_found" }, 404);
+          const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+          if (!role) return c.json({ error: "forbidden" }, 403);
+          const item = await getVersion(deps.db, tenantId, project.id, c.req.param("versionId"));
+          return c.json({ item });
+        } catch (err) {
+          return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+        }
+      },
+    );
+
+    app.get(
+      `${prefix}/ai-answer/projects/:projectId/profiles/:profileId/versions/:versionId/diff`,
+      auth,
+      async (c) => {
+        try {
+          const tenantId = c.get("tenant").id;
+          const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+          if (!project) return c.json({ error: "project_not_found" }, 404);
+          const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+          if (!role) return c.json({ error: "forbidden" }, 403);
+          const diff = await diffVersions(
+            deps.db,
+            tenantId,
+            project.id,
+            c.req.param("profileId"),
+            c.req.param("versionId"),
+            c.req.query("against") ?? "active",
+          );
+          return c.json(diff);
+        } catch (err) {
+          return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+        }
+      },
+    );
+
+    app.post(
+      `${prefix}/ai-answer/projects/:projectId/profiles/:profileId/versions/:versionId/submit`,
+      auth,
+      async (c) => {
+        try {
+          const tenantId = c.get("tenant").id;
+          const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+          if (!project) return c.json({ error: "project_not_found" }, 404);
+          const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+          if (!isEditorOrAdmin(role)) return c.json({ error: "forbidden" }, 403);
+          const denied = await ensureOptIn(
+            tenantId,
+            project.id,
+            c as unknown as { json: (body: unknown, status: number) => Response },
+          );
+          if (denied) return denied;
+          const actor = c.get("auth");
+          const result = await submitVersionForApproval(
+            deps.db,
+            tenantId,
+            project.id,
+            c.req.param("versionId"),
+            actor.userId ?? actor.id,
+            deps.now ? deps.now() : new Date(),
+          );
+          return c.json(result);
+        } catch (err) {
+          return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+        }
+      },
+    );
+
+    app.post(
+      `${prefix}/ai-answer/projects/:projectId/profiles/:profileId/versions/:versionId/approve`,
+      auth,
+      async (c) => {
+        try {
+          const tenantId = c.get("tenant").id;
+          const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+          if (!project) return c.json({ error: "project_not_found" }, 404);
+          const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+          if (!isEditorOrAdmin(role)) return c.json({ error: "forbidden" }, 403);
+          const denied = await ensureOptIn(
+            tenantId,
+            project.id,
+            c as unknown as { json: (body: unknown, status: number) => Response },
+          );
+          if (denied) return denied;
+          const body = await readJson(c);
+          const actor = c.get("auth");
+          const item = await approveVersion(
+            deps.db,
+            tenantId,
+            project.id,
+            c.req.param("versionId"),
+            actor.userId ?? actor.id,
+            typeof body.review_note === "string" ? body.review_note : null,
+            deps.now ? deps.now() : new Date(),
+          );
+          return c.json({ item });
+        } catch (err) {
+          return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+        }
+      },
+    );
+
+    app.post(
+      `${prefix}/ai-answer/projects/:projectId/profiles/:profileId/versions/:versionId/reject`,
+      auth,
+      async (c) => {
+        try {
+          const tenantId = c.get("tenant").id;
+          const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+          if (!project) return c.json({ error: "project_not_found" }, 404);
+          const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+          if (!isEditorOrAdmin(role)) return c.json({ error: "forbidden" }, 403);
+          const denied = await ensureOptIn(
+            tenantId,
+            project.id,
+            c as unknown as { json: (body: unknown, status: number) => Response },
+          );
+          if (denied) return denied;
+          const body = await readJson(c);
+          const actor = c.get("auth");
+          const item = await rejectVersion(
+            deps.db,
+            tenantId,
+            project.id,
+            c.req.param("versionId"),
+            actor.userId ?? actor.id,
+            typeof body.review_note === "string" ? body.review_note : null,
+            deps.now ? deps.now() : new Date(),
+          );
+          return c.json({ item });
+        } catch (err) {
+          return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+        }
+      },
+    );
+
+    app.post(
+      `${prefix}/ai-answer/projects/:projectId/profiles/:profileId/versions/:versionId/publish`,
+      auth,
+      async (c) => {
+        try {
+          const tenantId = c.get("tenant").id;
+          const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+          if (!project) return c.json({ error: "project_not_found" }, 404);
+          const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+          if (!isEditorOrAdmin(role)) return c.json({ error: "forbidden" }, 403);
+          const denied = await ensureOptIn(
+            tenantId,
+            project.id,
+            c as unknown as { json: (body: unknown, status: number) => Response },
+          );
+          if (denied) return denied;
+          const body = await readJson(c);
+          const target =
+            body.target === "published_experiment" ? "published_experiment" : "active";
+          const actor = c.get("auth");
+          const item = await publishVersion(
+            deps.db,
+            tenantId,
+            project.id,
+            c.req.param("profileId"),
+            c.req.param("versionId"),
+            target,
+            actor.userId ?? actor.id,
+            deps.now ? deps.now() : new Date(),
+          );
+          return c.json({ item });
+        } catch (err) {
+          return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+        }
+      },
+    );
+
+    app.post(
+      `${prefix}/ai-answer/projects/:projectId/profiles/:profileId/versions/:versionId/rollback`,
+      auth,
+      async (c) => {
+        try {
+          const tenantId = c.get("tenant").id;
+          const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+          if (!project) return c.json({ error: "project_not_found" }, 404);
+          const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+          if (!isEditorOrAdmin(role)) return c.json({ error: "forbidden" }, 403);
+          const denied = await ensureOptIn(
+            tenantId,
+            project.id,
+            c as unknown as { json: (body: unknown, status: number) => Response },
+          );
+          if (denied) return denied;
+          const actor = c.get("auth");
+          const item = await rollbackVersion(
+            deps.db,
+            tenantId,
+            project.id,
+            c.req.param("profileId"),
+            c.req.param("versionId"),
+            actor.userId ?? actor.id,
+            deps.now ? deps.now() : new Date(),
+          );
+          return c.json({ item });
+        } catch (err) {
+          return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+        }
+      },
+    );
+
+    // Batch Sandbox A/B Comparison (AA-03)
+    app.post(`${prefix}/ai-answer/projects/:projectId/sandbox/compare`, auth, async (c) => {
+      try {
+        const tenantId = c.get("tenant").id;
+        const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+        if (!project) return c.json({ error: "project_not_found" }, 404);
+        const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+        if (!role) return c.json({ error: "forbidden" }, 403);
+        const denied = await ensureOptIn(
+          tenantId,
+          project.id,
+          c as unknown as { json: (body: unknown, status: number) => Response },
+        );
+        if (denied) return denied;
+        const body = await readJson(c);
+        const result = await runSandboxCompare({
+          db: deps.db,
+          encryptionKey: deps.encryptionKey,
+          tenantId,
+          projectId: project.id,
+          body,
+          adapterResolver: deps.adapterResolver,
+          llmClient: deps.llmClient,
+          fetchImpl: deps.fetchImpl,
+          now: deps.now ? deps.now() : new Date(),
+        });
+        return c.json(result);
+      } catch (err) {
+        return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+      }
     });
   }
 }
