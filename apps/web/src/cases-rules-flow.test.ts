@@ -307,7 +307,7 @@ describe("Cases closed-loop flows (Wave 6D)", () => {
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/cases/items");
     expect(ctx.router.currentRoute.value.query.import).toBe("1");
-    expect(wrapper.find("h1").text()).toBe("发现问题");
+    expect(wrapper.find("h1").text()).toBe("Badcase 明细");
     expect(wrapper.find('[data-test="cases-import-dialog"]').exists()).toBe(true);
     await click(wrapper, "import-source-file");
     await flushPromises();
@@ -1135,7 +1135,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/rules/releases");
     await flushPromises();
-    expect(wrapper.find("h1").text()).toBe("发布与审批");
+    expect(wrapper.find("h1").text()).toBe("版本与发布");
     const rulesetsTab = wrapper.find("#tab-rulesets");
     if (rulesetsTab.exists()) {
       await rulesetsTab.trigger("click");

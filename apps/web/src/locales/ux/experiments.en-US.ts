@@ -75,10 +75,10 @@ export default {
       "Import a project query set or paste raw JSON; it is submitted with the experiment.",
   },
   nav: {
-    center: "Experiment center",
+    center: "Traffic Experiments",
     tabList: "Experiments",
-    tabGuardrails: "Guardrail alerts & closure",
-    tabLayers: "Layers",
+    tabGuardrails: "Guardrails & Closure",
+    tabLayers: "Experiment Layers",
   },
   list: {
     createAction: "+ New experiment",

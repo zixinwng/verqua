@@ -500,39 +500,4 @@ export function flattenSidebarItems(def: SidebarDefinition): SidebarItemDefiniti
   return (def.groups ?? []).flatMap((group) => group.items);
 }
 
-export interface LoopGuidance {
-  stageLabelKey: string;
-  next: { labelKey: string; to: string } | null;
-}
 
-export function getLoopGuidance(
-  area: ModuleArea,
-  isModuleEnabled: (module: EnabledModule) => boolean,
-): LoopGuidance {
-  if (area === "evaluation") {
-    return {
-      stageLabelKey: "loop.guidance.evaluationStage",
-      next: {
-        labelKey: "loop.guidance.evalNext",
-        to: resolveGovernanceLanding(isModuleEnabled),
-      },
-    };
-  }
-  if (area === "governance") {
-    const evaluationEnabled =
-      isModuleEnabled("eval") || isModuleEnabled("experiments");
-    return {
-      stageLabelKey: "loop.guidance.governanceStage",
-      next: evaluationEnabled
-        ? {
-            labelKey: "loop.guidance.governanceNext",
-            to: isModuleEnabled("eval") ? "/eval/rounds" : "/experiments/list",
-          }
-        : null,
-    };
-  }
-  if (area === "admin") {
-    return { stageLabelKey: "loop.guidance.adminStage", next: null };
-  }
-  return { stageLabelKey: "loop.guidance.overviewStage", next: null };
-}

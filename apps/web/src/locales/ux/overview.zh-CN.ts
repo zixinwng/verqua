@@ -43,7 +43,7 @@ export default {
   },
   actionCenter: {
     eyebrow: "立即行动",
-    title: "唯一行动中心",
+    title: "优先行动",
     description: "推荐下一步与全部待办合并呈现，按优先级只展示仍需处理的事项。",
     totalLabel: "待处理合计",
     restClear: "其他事项已清空",

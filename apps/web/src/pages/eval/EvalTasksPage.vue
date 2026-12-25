@@ -112,7 +112,11 @@ onMounted(async () => {
 
 <template>
   <div class="sl-stack" data-test="eval-tasks-page">
-    <PageHeader :title="t('eval.tasks.title')" :subtitle="t('eval.tasks.subtitle')">
+    <PageHeader
+      :eyebrow="t('nav.top.evaluation')"
+      :title="t('eval.tasks.title')"
+      :subtitle="t('eval.tasks.subtitle')"
+    >
       <template #meta>
         <div class="sl-inline" style="flex-wrap: wrap">
           <ElTag :type="qualTagType" data-test="tasks-qual-badge">

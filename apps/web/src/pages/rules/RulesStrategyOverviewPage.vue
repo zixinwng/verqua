@@ -122,6 +122,7 @@ onMounted(overviewState.run);
 <template>
   <div class="sl-stack" data-test="rules-overview-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :title="t('ux.rules.overview.title')"
       :subtitle="t('ux.rules.overview.subtitle')"
     >

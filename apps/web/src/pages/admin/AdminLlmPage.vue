@@ -207,7 +207,7 @@ onMounted(state.run);
 <template>
   <div class="sl-stack" data-test="admin-llm-page">
     <PageHeader
-      :eyebrow="t('admin.llm.eyebrow')"
+      :eyebrow="t('nav.top.admin')"
       :title="t('admin.llm.title')"
       :subtitle="t('admin.llm.subtitle')"
     >

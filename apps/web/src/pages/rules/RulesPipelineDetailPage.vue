@@ -591,6 +591,7 @@ function ruleTypeLabel(type: string): string {
 <template>
   <div class="sl-stack" data-test="rules-pipeline-detail-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :breadcrumbs="breadcrumbs"
       :title="profile?.name ?? t('rules.pipeline.detailTitle')"
       :subtitle="profile?.description ?? t('rules.pipeline.subtitle')"

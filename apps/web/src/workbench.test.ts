@@ -448,7 +448,7 @@ describe("query workbench page", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/overview/workbench");
     expect(wrapper.find('[data-test="workbench-page"]').exists()).toBe(true);
-    expect(wrapper.find("h1").text()).toBe("Query 诊断工作台");
+    expect(wrapper.find("h1").text()).toBe("Query 诊断");
 
     await wrapper.find('[data-test="workbench-query"]').setValue("蓝牙耳机");
     await wrapper.find('[data-test="workbench-run"]').trigger("click");

@@ -115,6 +115,32 @@ textarea {
   flex: 0 0 auto;
 }
 
+@media (min-width: 960px) {
+  .sl-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-4);
+  }
+
+  .sl-header__left {
+    justify-self: start;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .sl-header__center {
+    justify-self: center;
+    min-width: 0;
+  }
+
+  .sl-header__right {
+    justify-self: end;
+    min-width: 0;
+  }
+}
+
 .sl-header__divider {
   width: 1px;
   height: 22px;
@@ -315,37 +341,6 @@ textarea {
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--text-faint);
-}
-
-.sl-loop-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-}
-
-.sl-loop-footer__stage {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  color: var(--text-faint);
-}
-
-.sl-loop-footer__next {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text);
-  text-decoration: none;
-  transition: color var(--motion);
-}
-
-.sl-loop-footer__next:hover {
-  color: var(--accent-on-tint);
 }
 
 .sl-header__slash {
@@ -588,7 +583,7 @@ textarea {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
   font-size: 12px;
   color: var(--text-faint);
 }

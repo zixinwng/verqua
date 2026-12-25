@@ -145,7 +145,7 @@ describe("eval calibration page", () => {
 
     const ctx = createTestApp();
     const wrapper = await mountPage(ctx, "/eval/calibration");
-    expect(wrapper.find("h1").text()).toBe("标准题库与 LLM 校准");
+    expect(wrapper.find("h1").text()).toBe("标准题库与校准");
     expect(wrapper.text()).toContain("蓝牙耳机");
     expect(wrapper.find('[data-test="calibration-top-tabs"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="standard-bank-status-strip"]').text()).toContain("当前标准题 1 题");

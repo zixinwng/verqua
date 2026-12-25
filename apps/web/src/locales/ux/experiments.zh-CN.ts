@@ -66,7 +66,7 @@ export default {
     querySetHint: "可从项目查询集导入或粘贴原始 JSON；随实验一并提交。",
   },
   nav: {
-    center: "流量实验中心",
+    center: "流量实验",
     tabList: "实验列表",
     tabGuardrails: "护栏告警与结题",
     tabLayers: "实验层管理",

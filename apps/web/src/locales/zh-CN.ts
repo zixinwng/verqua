@@ -90,8 +90,8 @@ export default {
       overview: {
         heading: "总览",
         health: "健康度总览",
-        workbench: "Query 诊断工作台",
-        autopilot: "AI 自动修复驾驶舱",
+        workbench: "Query 诊断",
+        autopilot: "AI 自动修复",
       },
       governance: {
         heading: "质量治理",
@@ -107,7 +107,7 @@ export default {
         groups: {
           offline: "离线评估",
           online: "在线实验",
-          gates: "回归门禁",
+          gates: "发布门禁",
           foundations: "基础配置",
         },
         dualDefenseEval: "双层上线防线：发版前在此运行离线回归门禁，放量中在「在线实验」通过护栏实时守护。",
@@ -134,7 +134,7 @@ export default {
       cases: {
         heading: "问题治理",
         overview: "问题概览",
-        items: "发现问题",
+        items: "Badcase 明细",
         clusters: "问题簇",
       },
       rules: {
@@ -143,8 +143,8 @@ export default {
         rulesets: "规则集管理",
         sandbox: "沙箱测试",
         releases: "版本与发布",
-        inboxBanner: "所有待你审批的规则集与管线发布均已汇总至右上角审批与通知中心。",
-        inboxBannerLink: "前往审批通知中心",
+        inboxBanner: "所有待你审批的规则集与管线发布均已汇总至右上角审批与通知。",
+        inboxBannerLink: "前往审批与通知",
         blocklist: "全局黑名单",
       },
       experiments: {
@@ -152,7 +152,7 @@ export default {
         list: "实验列表",
         layers: "实验层管理",
         new: "AI 建实验向导",
-        guardrails: "护栏与结题",
+        guardrails: "护栏告警与结题",
       },
       admin: {
         heading: "系统设置",
@@ -247,7 +247,7 @@ export default {
     },
     overview: {
       name: "总览",
-      description: "平台健康度与 AI 自动修复驾驶舱。",
+      description: "平台健康度与 AI 自动修复。",
     },
     admin: {
       name: "系统设置",
@@ -325,7 +325,7 @@ export default {
   },
   login: {
     title: "登录 Verqua",
-    subtitle: "使用平台账号进入一体化搜索质量工作台",
+    subtitle: "使用平台账号进入一体化搜索质量平台",
     email: "邮箱",
     emailPlaceholder: "name{'@'}example.com",
     password: "密码",
@@ -346,7 +346,7 @@ export default {
     panelEyebrow: "搜索质量闭环",
     panelTitle: "从一条差查询，到一次可验证的上线。",
     panelBody:
-      "登录后进入统一工作台：评测发现问题、归因成簇、规则修复、实验验证，每一步都有记录可追溯。",
+      "登录后即可完成全链路治理：评测发现问题、归因成簇、规则修复、实验验证，每一步都有记录可追溯。",
     panelStep1: "离线评测 · 发现低分查询",
     panelStep2: "问题治理 · 聚类与归因",
     panelStep3: "规则与实验 · 小流量验证",
@@ -380,7 +380,7 @@ export default {
     autopilot: {
       title: "拍板 {count} 项 Autopilot 待决策方案",
       description: "AI 已生成候选规则与 SERP 对比，等待采纳、微调、审批或根因分诊。",
-      cta: "前往决策驾驶舱",
+      cta: "前往 AI 自动修复",
     },
     attributions: {
       title: "确认 {count} 个待归因问题簇",
@@ -560,7 +560,7 @@ export default {
     },
     autopilot: {
       eyebrow: "质量治理",
-      title: "AI 自动修复驾驶舱",
+      title: "AI 自动修复",
       subtitle: "跟踪自动修复运行、规则建议与待人工确认的处理项。",
       runsTitle: "自动修复运行",
       suggestionsTitle: "AI 规则建议",
@@ -862,7 +862,7 @@ export default {
   },
   eval: {
     settings: {
-      eyebrow: "离线评测",
+      eyebrow: "效果评估",
       title: "评测设置",
       subtitle: "配置当前搜索项目的评分等级、抽检比例、指纹字段与症状标签。",
       currentProjectLabel: "当前项目",
@@ -882,7 +882,7 @@ export default {
       qcInvalid: "质检比例需为 0 到 1 之间的数字",
     },
     projects: {
-      eyebrow: "离线评测",
+      eyebrow: "效果评估",
       title: "评测项目",
       subtitle: "管理评测项目、评分等级、指纹字段与症状标签配置。",
       createTitle: "新建评测项目",
@@ -919,7 +919,7 @@ export default {
       createFailed: "保存评测项目失败，请稍后重试",
     },
     rounds: {
-      eyebrow: "离线评测",
+      eyebrow: "效果评估",
       title: "评测轮次",
       subtitle: "跨项目查看评测轮次的标注进度、判定模式与低分查询。",
       createAction: "新建评测轮次",
@@ -1093,7 +1093,7 @@ export default {
       experimentPrefillHint: "已从实验护栏上下文预填 {count} 个查询",
     },
     roundDetail: {
-      eyebrow: "离线评测",
+      eyebrow: "效果评估",
       title: "轮次详情",
       backList: "返回轮次列表",
       loadFailed: "轮次详情加载失败，请稍后重试",
@@ -1295,7 +1295,7 @@ export default {
       },
     },
     gates: {
-      eyebrow: "离线评测",
+      eyebrow: "效果评估",
       title: "回归门禁",
       subtitle: "查看回归门禁运行结论、来源引用、指标与回退查询。",
       createAction: "创建门禁运行",
@@ -1311,8 +1311,8 @@ export default {
       colSource: "来源引用",
       colMetrics: "指标",
       passActionsTitle: "门禁已通过：下一步",
-      passActionsHint: "可前往发布与审批提交/完成人工审批，或携带上下文发起线上流量实验。",
-      goApprovalAction: "前往发布审批",
+      passActionsHint: "可前往版本与发布提交/完成人工审批，或携带上下文发起线上流量实验。",
+      goApprovalAction: "前往版本与发布",
       createExperimentAction: "创建流量实验",
       serpDiffAction: "查看 SERP 对比",
       pushRegressedAction: "推送至问题治理",
@@ -1397,7 +1397,7 @@ export default {
       explainerTitle: "什么是回归门禁？",
       explainerSummary: "规则发布前自动回放查询集，校验 NDCG、单查询回退与零结果率。",
       explainerBody: "回归门禁是在规则发布前自动执行的合成评测轮次：它会使用项目搜索引擎回放同一份查询集在基线与候选规则下的结果，按 NDCG、单查询回退、零结果率和目标词提升比例给出通过/失败结论。支持快速 LLM（fast_llm）与混合异步（hybrid_async）两种模式。",
-      explainerTrigger: "触发来源：可在规则集「发布与审批」点击「请求门禁」自动触发，也可以在此手动发起。",
+      explainerTrigger: "触发来源：可在规则集「版本与发布」点击「请求门禁」自动触发，也可以在此手动发起。",
       explainerExpand: "展开说明",
       explainerCollapse: "收起说明",
       viewBaselineRound: "查看基线轮次",
@@ -1620,7 +1620,7 @@ export default {
       },
     },
     standardBank: {
-      title: "标准题库与 LLM 校准",
+      title: "标准题库与校准",
       tabStandard: "标准题库",
       tabReuse: "历史复用标签",
       promoteBtn: "加入标准题库",
@@ -1743,7 +1743,7 @@ export default {
   },
   cases: {
     overview: {
-      eyebrow: "问题治理",
+      eyebrow: "质量治理",
       title: "问题概览",
       subtitle: "总览当前在线问题规模、实时影响 PV、问题簇归纳情况与治理进度。",
       windowLabel: "指标窗口",
@@ -1785,8 +1785,8 @@ export default {
       pvSourceLive: "实时指标",
       pvSourceStored: "存量 PV",
       emptyTitle: "暂无问题概览数据",
-      emptyHint: "还没有问题簇。先到「发现问题」导入或智能诊断 Badcase，系统会自动归纳问题簇。",
-      goDiscover: "去发现问题",
+      emptyHint: "还没有问题簇。先到「Badcase 明细」导入或智能诊断 Badcase，系统会自动归纳问题簇。",
+      goDiscover: "前往 Badcase 明细",
       goImport: "多源导入",
       severity: {
         low: "低",
@@ -1796,14 +1796,14 @@ export default {
       },
     },
     stages: {
-      discover: "发现问题",
+      discover: "Badcase 明细",
       clusters: "归纳与治理问题",
-      hint: "问题治理按「发现问题 → 归纳与治理问题」推进：先收录 Badcase，再在问题簇工作台完成归并、归因、移交与验证闭环。",
+      hint: "问题治理按「Badcase 明细 → 问题簇」推进：先收录 Badcase，再在问题簇完成归并、归因、移交与验证闭环。",
       goClusters: "下一步：归纳与治理 →",
-      backDiscover: "返回发现问题",
+      backDiscover: "返回 Badcase 明细",
     },
     clusters: {
-      eyebrow: "问题治理",
+      eyebrow: "质量治理",
       title: "问题簇",
       subtitle: "完成问题簇归纳整理与归因、移交、验证闭环。",
       searchPlaceholder: "搜索问题簇标题或代表查询…",
@@ -1881,7 +1881,7 @@ export default {
       loadFailed: "问题簇加载失败，请稍后重试",
     },
     clusterDetail: {
-      eyebrow: "问题治理",
+      eyebrow: "质量治理",
       title: "问题簇详情",
       back: "返回问题簇",
       changeStatusAction: "变更状态",
@@ -1931,7 +1931,7 @@ export default {
       handoffNotPublished: "交接已记录，但事件未发布（请检查规则模块是否启用）",
       handoffFailed: "移交至规则模块失败，请稍后重试",
       handoffSandboxLink: "前往沙箱生成规则建议",
-      handoffAutopilotLink: "前往自动修复驾驶舱",
+      handoffAutopilotLink: "前往 AI 自动修复",
       evalAction: "创建回归评测轮次",
       evalHint: "将携带该问题簇的代表查询跳转至评测轮次创建向导。",
       membersTitle: "成员 Badcase",
@@ -1992,8 +1992,8 @@ export default {
       },
     },
     items: {
-      eyebrow: "问题治理",
-      title: "发现问题",
+      eyebrow: "质量治理",
+      title: "Badcase 明细",
       subtitle: "汇总多源 Badcase 与智能诊断结果，支持一键取证与 AI 归簇整理。",
       searchPlaceholder: "搜索查询词或标题…",
       filterSignal: "信号类型",
@@ -2107,7 +2107,7 @@ export default {
       loadFailed: "Badcase 列表加载失败，请稍后重试",
     },
     import: {
-      eyebrow: "阶段 1 · 发现问题",
+      eyebrow: "阶段 1 · 收录 Badcase",
       title: "多源导入",
       subtitle: "从离线评测低分查询、搜索日志或外部文件批量导入 Badcase，并自动整理问题簇。",
       dialogTitle: "多源导入 Badcase",
@@ -2357,7 +2357,7 @@ export default {
         },
         ruleActions: "规则处置",
         sandboxLink: "前往沙箱生成规则建议",
-        autopilotLink: "前往自动修复驾驶舱",
+        autopilotLink: "前往 AI 自动修复",
         handoffAction: "移交至规则",
         handoffActionMitigation: "先加临时止血规则",
         modelBriefTitle: "算法优化任务单 Brief",
@@ -2518,7 +2518,7 @@ export default {
       any: "任意匹配",
     },
     rulesets: {
-      eyebrow: "干预与规则",
+      eyebrow: "质量治理",
       title: "规则集管理",
       subtitle: "创建规则集并维护改写、同义词、加权与屏蔽等规则。",
       createTitle: "新建规则集",
@@ -2544,6 +2544,7 @@ export default {
       emptyHint: "创建规则集后即可添加规则并进行沙箱预览。",
       loadFailed: "规则集加载失败，请稍后重试",
       detailTitle: "规则集详情 · {name}",
+      detailFallback: "规则集详情",
       detailSubtitle: "维护规则、启停与优先级，修改后创建版本快照提交审批。",
       detailLoadFailed: "规则列表加载失败，请稍后重试",
       rulesTitle: "规则列表",
@@ -2559,7 +2560,7 @@ export default {
       formStartsAt: "生效开始时间（可选）",
       formExpiresAt: "生效结束时间（可选）",
       locateRule: "定位规则",
-      goReleasesAction: "前往发布与审批",
+      goReleasesAction: "前往版本与发布",
       colRuleType: "类型",
       colHook: "执行 Hook",
       hookHint: "规则类型固定落到管线 Hook：改写/同义词→召回前，屏蔽/兜底→召回后，加权/降权→排序调权，置顶→收尾。若管线未配置某个 Hook，对应规则会被跳过。",
@@ -2815,7 +2816,7 @@ export default {
       expRulesetOption: "{name} · {version} ({status})",
     },
     pipeline: {
-      eyebrow: "干预与规则",
+      eyebrow: "质量治理",
       title: "管线总览",
       subtitle: "查看线上流量与管线运作状态，点击管线、阶段、规则集或规则下钻查看与治理。",
       readOnly: "只读",
@@ -2858,7 +2859,7 @@ export default {
       submitApprovalAction: "提交审批",
       submittedApproval: "已提交审批：{version}",
       submitApprovalFailed: "提交审批失败",
-      goApprovalsAction: "前往审批中心",
+      goApprovalsAction: "前往审批与通知",
       statusDraft: "草稿",
       statusPendingApproval: "待审批",
       statusPublishedExperiment: "实验可用",
@@ -2992,7 +2993,7 @@ export default {
       },
     },
     sandbox: {
-      eyebrow: "干预与规则",
+      eyebrow: "质量治理",
       title: "沙箱预览",
       subtitle: "在发布前验证规则集对查询重写与结果排序的影响。",
       hint: "沙箱预览不会影响线上流量。",
@@ -3179,11 +3180,11 @@ export default {
         success: "已生成发布草稿 {version}（{status}），并已请求离线门禁",
         alreadyRequested: "该版本已在等待门禁：{version}",
         reused: "已复用未变更的草稿 {version}",
-        viewReleases: "查看发布与审批",
+        viewReleases: "查看版本与发布",
       },
     },
     blocklist: {
-      eyebrow: "干预与规则",
+      eyebrow: "质量治理",
       title: "全局黑名单",
       subtitle: "管理全局屏蔽条目，实时下发至运行时内核。",
       activeTitle: "当前生效黑名单",
@@ -3234,8 +3235,8 @@ export default {
       invalidJson: "请输入合法的 JSON 数组",
     },
     releases: {
-      eyebrow: "干预与规则",
-      title: "发布与审批",
+      eyebrow: "质量治理",
+      title: "版本与发布",
       subtitle: "管理规则版本发布、审批、激活与回滚。",
       colVersion: "版本",
       colRuleset: "规则集",
@@ -3340,7 +3341,7 @@ export default {
   },
   experiments: {
     list: {
-      eyebrow: "流量实验",
+      eyebrow: "效果评估",
       title: "实验列表",
       subtitle: "查看实验状态、分流范围与关联规则版本。",
       colName: "实验名称",
@@ -3406,7 +3407,7 @@ export default {
       },
     },
     new: {
-      eyebrow: "流量实验",
+      eyebrow: "效果评估",
       title: "AI 建实验向导",
       subtitle: "描述实验目标，由 AI 生成实验配置草案并创建实验。",
       goalLabel: "实验目标",
@@ -3541,7 +3542,7 @@ export default {
       },
     },
     detail: {
-      eyebrow: "流量实验",
+      eyebrow: "效果评估",
       titleFallback: "实验详情",
       subtitle: "查看实验报告、护栏告警，并由 AI 辅助人工确认结题结论。",
       loadFailed: "实验详情加载失败，请稍后重试",
@@ -3607,7 +3608,7 @@ export default {
       closurePipeline: "管线版本",
       closureClusters: "关联问题簇",
       closureActivateAction: "一键全量生效",
-      closureGoReleases: "前往发布与审批",
+      closureGoReleases: "前往版本与发布",
       closureAdvanceClustersAction: "标记关联簇为待验证",
       closureActivateDone: "版本 {version} 已全量生效",
       closureActivateFailed: "全量生效失败，请检查版本审批状态",
@@ -3742,8 +3743,8 @@ export default {
       eventsNotPublished: "未发布关联事件",
     },
     guardrails: {
-      eyebrow: "流量实验",
-      title: "护栏与结题",
+      eyebrow: "效果评估",
+      title: "护栏告警与结题",
       subtitle: "查看实验护栏告警，并确认实验结论。",
       colId: "实验 ID",
       colExperiment: "实验名称",
@@ -3805,7 +3806,7 @@ export default {
   admin: {
     projects: {
       eyebrow: "系统设置",
-      title: "搜索项目管理",
+      title: "搜索项目",
       subtitle: "集中管理多搜索场景项目、绑定主/预发引擎连接器与默认项目。",
       createAction: "新建搜索项目",
       createTitle: "新建搜索项目",
@@ -4224,7 +4225,7 @@ export default {
     },
     telemetry: {
       eyebrow: "系统设置",
-      title: "遥测与埋点管理",
+      title: "遥测与埋点",
       subtitle: "管理项目埋点密钥、外部 HTTP 拉数源并探查查询指标溯源。",
       tabs: {
         keys: "埋点密钥",
@@ -4435,7 +4436,7 @@ export default {
   },
   workbench: {
     eyebrow: "质量治理",
-    title: "Query 诊断工作台",
+    title: "Query 诊断",
     subtitle: "输入一条查询，查看实时引擎结果、规则干预前后差异、关联 Badcase、生效实验与最新评测判定。",
     queryLabel: "查询词",
     queryPlaceholder: "例如：蓝牙耳机",
@@ -4475,7 +4476,7 @@ export default {
     loadFailed: "诊断数据加载失败",
   },
   querySets: {
-    eyebrow: "离线评测",
+    eyebrow: "效果评估",
     title: "查询集",
     subtitle: "管理可复用的 Head / Torso / Tail / 零结果 / 回归查询集，并导入到评测轮次与流量实验中。",
     createTitle: "新建查询集",
@@ -4541,8 +4542,8 @@ export default {
     lockFailed: "锁定 Prompt 版本失败，请稍后重试",
     lockStatusText: "当前锁定 Prompt 版本 {version} · 模型 {model} · Kappa {kappa}",
     managePromptLink: "管理评分规范与 Prompt",
-    eyebrow: "离线评测",
-    title: "标准题库与 LLM 校准",
+    eyebrow: "效果评估",
+    title: "标准题库与校准",
     subtitle: "维护项目标准题库，运行 LLM 判定校准并查看 Kappa、ECE、准确率与混淆矩阵。",
     projectLabel: "评测项目",
     projectPlaceholder: "请选择评测项目",
@@ -4727,7 +4728,7 @@ export default {
       backToList: "返回列表",
     },
     experiments: {
-      layersPageEyebrow: "流量实验",
+      layersPageEyebrow: "效果评估",
       layersPageTitle: "实验层管理",
       layersPageSubtitle: "管理流量分层与分流盐值，查看各层运行中实验与桶位占用；新建实验层通过居中弹窗完成。",
       layersCreateTitle: "新建实验层",
@@ -4754,7 +4755,7 @@ export default {
       },
     },
     eval: {
-      gateDetailEyebrow: "离线评测 · 回归门禁",
+      gateDetailEyebrow: "效果评估",
       gateDetailTitle: "门禁运行详情",
       gateDetailBack: "返回回归门禁",
       gateDetailLoadFailed: "加载门禁详情失败，请稍后重试",

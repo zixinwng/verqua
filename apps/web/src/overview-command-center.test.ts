@@ -420,7 +420,7 @@ describe("Overview command center", () => {
 
     // OV-05: top-1 lives only in the hero; remaining non-zero items follow in priority order.
     const inbox = wrapper.find('[data-test="ai-action-inbox"]');
-    expect(inbox.text()).toContain("唯一行动中心");
+    expect(inbox.text()).toContain("优先行动");
     expect(wrapper.find('[data-test="inbox-pending-approvals"]').attributes("class")).toContain(
       "queue-row--warning",
     );

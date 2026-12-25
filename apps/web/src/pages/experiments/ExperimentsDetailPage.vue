@@ -36,7 +36,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
-import type { StatusTone } from "../../ui-kit/types";
+import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
 import { formatTime, prettyJson } from "../../utils/format";
 import { joinWithSeparator } from "../../utils/separator";
 import {
@@ -52,6 +52,10 @@ const projectStore = useProjectStore();
 const tenantStore = useTenantStore();
 
 const experimentId = computed(() => String(route.params.id ?? ""));
+const breadcrumbs = computed<BreadcrumbItem[]>(() => [
+  { label: t("experiments.list.title"), to: "/experiments/list" },
+  { label: experiment.value?.name ?? t("experiments.detail.titleFallback") },
+]);
 const DECISIONS: readonly ExperimentConclusionDecision[] = [
   "rollout",
   "rollback",
@@ -1230,9 +1234,11 @@ onMounted(loadAll);
 <template>
   <div class="sl-stack" data-test="experiment-detail-page">
     <PageHeader
-      :eyebrow="t('experiments.detail.eyebrow')"
+      :eyebrow="t('nav.top.evaluation')"
+      :breadcrumbs="breadcrumbs"
       :title="experiment?.name ?? t('experiments.detail.titleFallback')"
       :subtitle="t('experiments.detail.subtitle')"
+      @navigate="router.push"
     >
       <template #meta>
         <div v-if="experiment" class="sl-inline" style="flex-wrap: wrap; gap: 12px">

@@ -550,7 +550,7 @@ watch(
 <template>
   <div class="overview" data-test="overview-page">
     <PageHeader
-      :eyebrow="t('overview.health.eyebrow')"
+      :eyebrow="t('nav.top.overview')"
       :title="t('overview.health.title')"
       :subtitle="t('overview.health.subtitle')"
     >

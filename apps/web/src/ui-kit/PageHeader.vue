@@ -16,6 +16,10 @@ const emit = defineEmits<{
 <template>
   <header class="sl-page-header">
     <div class="sl-page-header__main">
+      <span v-if="props.eyebrow" class="sl-page-header__eyebrow">
+        {{ props.eyebrow }}
+      </span>
+
       <nav
         v-if="props.breadcrumbs && props.breadcrumbs.length > 0"
         class="sl-page-header__breadcrumbs"
@@ -34,10 +38,6 @@ const emit = defineEmits<{
           <span v-if="index < props.breadcrumbs.length - 1" aria-hidden="true">/</span>
         </template>
       </nav>
-
-      <span v-if="props.eyebrow" class="sl-page-header__eyebrow">
-        {{ props.eyebrow }}
-      </span>
 
       <h1 class="sl-page-header__title">{{ props.title }}</h1>
 

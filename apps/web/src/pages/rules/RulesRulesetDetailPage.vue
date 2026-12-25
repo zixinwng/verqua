@@ -334,7 +334,7 @@ const latestReleaseVersion = ref("");
 
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
   { label: t("rules.rulesets.title"), to: "/rules/rulesets" },
-  { label: ruleset.value?.name ?? t("rules.rulesets.title") },
+  { label: ruleset.value?.name ?? t("rules.rulesets.detailFallback") },
 ]);
 
 const filteredRules = computed(() => {
@@ -1376,8 +1376,9 @@ function rowClassName({ row }: { row: RuleItem }): string {
 <template>
   <div class="sl-stack" data-test="rules-ruleset-detail-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :breadcrumbs="breadcrumbs"
-      :title="ruleset?.name ?? t('rules.rulesets.title')"
+      :title="ruleset?.name ?? t('rules.rulesets.detailFallback')"
       :subtitle="t('rules.rulesets.detailSubtitle')"
       @navigate="router.push"
     >

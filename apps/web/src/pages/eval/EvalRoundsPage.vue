@@ -146,7 +146,7 @@ onMounted(loadAll);
 <template>
   <div class="sl-stack" data-test="eval-rounds-page">
     <PageHeader
-      :eyebrow="t('eval.rounds.eyebrow')"
+      :eyebrow="t('nav.top.evaluation')"
       :title="t('eval.rounds.title')"
       :subtitle="t('eval.rounds.subtitle')"
     >

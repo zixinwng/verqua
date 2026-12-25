@@ -69,9 +69,9 @@ export default {
     guideStep1: "Pick the version under review and core regression query set",
     guideStep2: "Automatically compare against the online baseline and regression red lines",
     guideStep3: "Pass releases online / regression blocks and returns for fixes",
-    guidePrimaryPath: "Primary path: launch gates in one click from Releases & Approvals or the AI Auto-Fix Cockpit without manual input.",
-    guideReleasesLink: "Releases & Approvals",
-    guideAutopilotLink: "AI Auto-Fix Cockpit",
+    guidePrimaryPath: "Primary path: launch gates in one click from Versions & Releases or AI Auto-Fix without manual input.",
+    guideReleasesLink: "Versions & Releases",
+    guideAutopilotLink: "AI Auto-Fix",
     mode: {
       fast_llm: {
         title: "Fast LLM gate",
@@ -234,7 +234,7 @@ export default {
     },
     qcPresetApplied: "Applied the \"{preset}\" preset. Remember to save.",
     qcFieldHints: {
-      requireExam: "When enabled, annotators must pass the qualification exam before entering the rating workbench.",
+      requireExam: "When enabled, annotators must pass the qualification exam before entering the rating queue.",
       examSize: "Number of questions in a new annotator's qualification exam.",
       examPassScore: "Minimum score ratio (0-1) required to pass the qualification exam.",
       goldenMixRatio: "Share of standard questions mixed into tasks to monitor quality and trigger the circuit breaker.",

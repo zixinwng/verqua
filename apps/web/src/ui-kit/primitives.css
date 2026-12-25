@@ -52,7 +52,7 @@ a:hover {
   color: var(--text-muted);
   font-family: var(--font-display);
   font-size: 13.5px;
-  font-weight: 450;
+  font-weight: 500;
   letter-spacing: -0.01em;
   text-decoration: none;
   white-space: nowrap;
@@ -73,7 +73,7 @@ a:hover {
 .sl-topnav__link.is-active {
   background: transparent;
   color: var(--text);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .sl-topnav__link.is-active::after {
@@ -656,6 +656,7 @@ html.dark .sl-select,
   border-color: var(--line);
   background-color: var(--surface);
   background-position: right 7px center;
+  overflow: hidden;
   text-overflow: ellipsis;
   flex: 0 1 auto;
 }

@@ -1105,7 +1105,7 @@ onBeforeUnmount(stopPolling);
 <template>
   <div class="sl-stack" data-test="autopilot-page">
     <PageHeader
-      :eyebrow="t('overview.autopilot.eyebrow')"
+      :eyebrow="t('nav.top.governance')"
       :title="t('overview.autopilot.title')"
       :subtitle="t('overview.autopilot.subtitle')"
     >

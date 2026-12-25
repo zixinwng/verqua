@@ -1,7 +1,7 @@
 export default {
   nav: {
-    clusters: "Issue clusters",
-    items: "Badcase details",
+    clusters: "Issue Clusters",
+    items: "Badcase Details",
   },
   common: {
     windowAria: "Statistics time window",

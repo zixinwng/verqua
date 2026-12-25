@@ -69,9 +69,9 @@ export default {
     guideStep1: "选待验收版本与核心回归词集",
     guideStep2: "自动对比线上基线与退化红线",
     guideStep3: "达标放行上线 / 退化拦截回修",
-    guidePrimaryPath: "日常主路径：在「发布与审批」或「AI 自动修复驾驶舱」一键发起门禁，无需手动填写。",
-    guideReleasesLink: "发布与审批",
-    guideAutopilotLink: "AI 自动修复驾驶舱",
+    guidePrimaryPath: "日常主路径：在「版本与发布」或「AI 自动修复」一键发起门禁，无需手动填写。",
+    guideReleasesLink: "版本与发布",
+    guideAutopilotLink: "AI 自动修复",
     mode: {
       fast_llm: {
         title: "快速 LLM 门禁",
