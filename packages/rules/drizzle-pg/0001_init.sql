@@ -4,6 +4,14 @@ CREATE TABLE IF NOT EXISTS "rule_sets" (
   "project_id" text NOT NULL,
   "slug" text NOT NULL,
   "name" text NOT NULL,
+  "kind" text NOT NULL DEFAULT 'overlay',
+  "lifecycle_status" text NOT NULL DEFAULT 'active',
+  "base_main_version" text,
+  "absorbed_into_version" text,
+  "absorbed_batch_id" text,
+  "absorbed_at" text,
+  "is_ephemeral" boolean NOT NULL DEFAULT false,
+  "expires_at" text,
   "active_ruleset_version" text,
   "next_seq" integer NOT NULL DEFAULT 1,
   "created_at" text NOT NULL,
@@ -26,6 +34,10 @@ CREATE TABLE IF NOT EXISTS "rule_items" (
   "starts_at" text,
   "expires_at" text,
   "enabled" boolean NOT NULL DEFAULT true,
+  "op" text NOT NULL DEFAULT 'add',
+  "target_main_rule_id" text,
+  "source_batch_id" text,
+  "source_overlay_ruleset_id" text,
   "source_cluster_id" text,
   "source_case_id" text,
   "created_at" text NOT NULL,
@@ -52,6 +64,8 @@ CREATE TABLE IF NOT EXISTS "rule_releases" (
   "gate_verdict" text,
   "gate_result_json" text,
   "linked_experiment_id" text,
+  "merge_plan_json" text,
+  "merge_batch_id" text,
   "approval_requested_by" text,
   "approved_by" text,
   "published_by" text,
@@ -148,6 +162,7 @@ CREATE TABLE IF NOT EXISTS "rule_pipeline_profiles" (
   "description" text,
   "draft_definition_json" text NOT NULL,
   "active_version" text,
+  "is_default" boolean NOT NULL DEFAULT false,
   "next_seq" integer NOT NULL DEFAULT 1,
   "created_by" text,
   "created_at" text NOT NULL,
@@ -185,21 +200,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_versions_tenant_profile_seq_uni
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "rule_pipeline_versions_tenant_project_idx" ON "rule_pipeline_versions" ("tenant_id", "project_id");
 --> statement-breakpoint
-CREATE TABLE IF NOT EXISTS "rule_pipeline_ruleset_bindings" (
+CREATE TABLE IF NOT EXISTS "rule_merge_batches" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
   "project_id" text NOT NULL,
-  "profile_id" text NOT NULL,
-  "ruleset_id" text NOT NULL,
-  "priority_order" integer NOT NULL DEFAULT 0,
+  "main_ruleset_id" text NOT NULL,
+  "target_main_version" text NOT NULL,
+  "base_main_version" text,
+  "source_overlay_ruleset_id" text,
+  "source_overlay_version" text,
+  "linked_experiment_id" text,
+  "action_type" text NOT NULL,
+  "diff_summary_json" text NOT NULL DEFAULT '{}',
+  "merged_by" text NOT NULL,
+  "approved_by" text,
   "created_at" text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile_ruleset_unique" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "profile_id", "ruleset_id");
+CREATE INDEX IF NOT EXISTS "rule_merge_batches_tenant_project_idx" ON "rule_merge_batches" ("tenant_id", "project_id");
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_profile_order_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "profile_id", "priority_order");
---> statement-breakpoint
-CREATE INDEX IF NOT EXISTS "rule_pipeline_ruleset_bindings_tenant_ruleset_idx" ON "rule_pipeline_ruleset_bindings" ("tenant_id", "ruleset_id");
+CREATE INDEX IF NOT EXISTS "rule_merge_batches_tenant_main_created_idx" ON "rule_merge_batches" ("tenant_id", "main_ruleset_id", "created_at");
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "rule_autopilot_settings" (
   "id" text PRIMARY KEY NOT NULL,

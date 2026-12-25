@@ -32,10 +32,16 @@ import {
 import { compileRuleset, type RuleSource } from "./rules/compiler.js";
 import { detectConflicts, type ConflictSummary } from "./rules/conflicts.js";
 import {
+  assertRulesetWritable,
   getActiveBlocklistEnvelope,
   getRulesetRow,
   loadRulesetItemRows,
 } from "./rulesets.js";
+import {
+  createAbsorbRelease,
+  executeMergePlanInTx,
+  type MergePlan,
+} from "./merge.js";
 
 export async function getReleaseRow(
   runtime: RulesRuntime,
@@ -162,6 +168,7 @@ export async function createReleaseDraft(
   } = {},
 ) {
   const ruleset = await getRulesetRow(runtime, tenantId, rulesetId);
+  assertRulesetWritable(ruleset);
   const project = await resolveRulesProject(runtime.db, tenantId, ruleset.project_id);
   const itemRows = await loadRulesetItemRows(runtime, tenantId, rulesetId);
   const sources: RuleSource[] = itemRows.map(rowToRuleSource);
@@ -178,6 +185,8 @@ export async function createReleaseDraft(
     status,
     compiled_at: nowIso,
     rules: sources,
+    ruleset_kind: ruleset.kind ?? "overlay",
+    base_main_version: ruleset.base_main_version ?? null,
   });
   const blocklist = await getActiveBlocklistEnvelope(runtime, tenantId, ruleset.project_id);
   const conflicts = detectConflicts(
@@ -365,6 +374,7 @@ async function autoAdmitRelease(
   const version = row.ruleset_version;
   const effectiveGateRunId = gateRunId || row.gate_run_id || "";
   const requestedBy = row.approval_requested_by ?? "system";
+  const mergePlan = row.merge_plan_json ? safeJson<MergePlan | null>(row.merge_plan_json, null) : null;
   await runtime.db.transaction(async (tx) => {
     await tx.run(
       `UPDATE rule_releases SET
@@ -383,6 +393,15 @@ async function autoAdmitRelease(
         version,
       ],
     );
+    if (mergePlan && !row.merge_batch_id) {
+      await executeMergePlanInTx(tx, {
+        tenantId,
+        releaseRow: row,
+        plan: mergePlan,
+        approvedBy: null,
+        nowIso,
+      });
+    }
     const existing = await tx.get<RuleApprovalRow>(
       "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
       [tenantId, version],
@@ -573,6 +592,57 @@ export async function applyGateCompleted(
   return { release: await getRelease(runtime, event.tenantId, updated.ruleset_version), verdict };
 }
 
+export async function submitReleaseForApproval(
+  runtime: RulesRuntime,
+  tenantId: string,
+  version: string,
+  actorId: string,
+) {
+  const row = await getReleaseRow(runtime, tenantId, version);
+  if (row.status === "pending_approval") {
+    return getRelease(runtime, tenantId, version);
+  }
+  assertReleaseTransition(row.status, "pending_approval");
+  const conflicts = safeJson<ConflictSummary>(row.conflict_summary_json, {
+    blocking: [],
+    warnings: [],
+    conflicts: [],
+  });
+  if ((conflicts.blocking?.length ?? 0) > 0) {
+    throw new RulesError(409, "blocking_conflicts", "Release has blocking conflicts", conflicts);
+  }
+  const now = rulesNowIso(runtime);
+  await runtime.db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE rule_releases
+       SET status = 'pending_approval', approval_requested_by = COALESCE(approval_requested_by, ?)
+       WHERE tenant_id = ? AND ruleset_version = ?`,
+      [actorId, tenantId, version],
+    );
+    const existing = await tx.get<RuleApprovalRow>(
+      "SELECT * FROM rule_approvals WHERE tenant_id = ? AND ruleset_version = ?",
+      [tenantId, version],
+    );
+    if (!existing) {
+      await tx.run(
+        `INSERT INTO rule_approvals (
+           id, tenant_id, project_id, ruleset_id, ruleset_version, status, requested_by, requested_at,
+           approver_id, decided_at, comment
+         ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL, NULL, NULL)`,
+        [randomId("apr"), tenantId, row.project_id, row.ruleset_id, version, actorId, now],
+      );
+    } else if (existing.status !== "pending") {
+      await tx.run(
+        `UPDATE rule_approvals
+         SET status = 'pending', requested_by = ?, requested_at = ?, approver_id = NULL, decided_at = NULL, comment = NULL
+         WHERE tenant_id = ? AND ruleset_version = ?`,
+        [actorId, now, tenantId, version],
+      );
+    }
+  });
+  return getRelease(runtime, tenantId, version);
+}
+
 export async function approveRelease(
   runtime: RulesRuntime,
   tenantId: string,
@@ -617,6 +687,7 @@ export async function approveRelease(
     );
   }
   const now = rulesNowIso(runtime);
+  const mergePlan = row.merge_plan_json ? safeJson<MergePlan | null>(row.merge_plan_json, null) : null;
   await runtime.db.transaction(async (tx) => {
     await tx.run(
       `UPDATE rule_approvals SET status = 'approved', approver_id = ?, decided_at = ?, comment = ?
@@ -629,6 +700,15 @@ export async function approveRelease(
          published_at = ? WHERE tenant_id = ? AND ruleset_version = ?`,
       [approverId, approverId, now, tenantId, version],
     );
+    if (mergePlan && !row.merge_batch_id) {
+      await executeMergePlanInTx(tx, {
+        tenantId,
+        releaseRow: row,
+        plan: mergePlan,
+        approvedBy: approverId,
+        nowIso: now,
+      });
+    }
   });
   const refs = await collectSourceRefs(runtime, tenantId, row.ruleset_id);
   let eventId: string | undefined;
@@ -723,7 +803,18 @@ export async function activateRelease(
   }
   assertReleaseTransition(row.status, "active");
   const now = rulesNowIso(runtime);
+  const mergePlan = row.merge_plan_json ? safeJson<MergePlan | null>(row.merge_plan_json, null) : null;
   await runtime.db.transaction(async (tx) => {
+    if (mergePlan && !row.merge_batch_id) {
+      await executeMergePlanInTx(tx, {
+        tenantId,
+        releaseRow: row,
+        plan: mergePlan,
+        approvedBy: row.approved_by,
+        nowIso: now,
+      });
+      return;
+    }
     await tx.run(
       `UPDATE rule_releases SET status = 'superseded'
        WHERE tenant_id = ? AND ruleset_id = ? AND status = 'active' AND ruleset_version <> ?`,
@@ -837,8 +928,14 @@ export async function applyExperimentConcluded(
   if (decision !== "rollout" && decision !== "rollback") return;
   const experimentId =
     typeof payload.experiment_id === "string" ? payload.experiment_id : "";
+  const overlayVersion =
+    typeof payload.overlay_ruleset_version === "string" &&
+    payload.overlay_ruleset_version.trim() !== ""
+      ? payload.overlay_ruleset_version.trim()
+      : "";
   const version =
-    typeof payload.ruleset_version === "string" ? payload.ruleset_version : "";
+    overlayVersion ||
+    (typeof payload.ruleset_version === "string" ? payload.ruleset_version : "");
   let row: RuleReleaseRow | undefined;
   if (version) {
     row = await runtime.db.get<RuleReleaseRow>(
@@ -855,10 +952,25 @@ export async function applyExperimentConcluded(
     );
   }
   if (!row) return;
+  const ruleset = await runtime.db.get<RuleSetRow>(
+    "SELECT * FROM rule_sets WHERE tenant_id = ? AND id = ?",
+    [event.tenantId, row.ruleset_id],
+  );
   if (decision === "rollout") {
     await updateReleaseFields(runtime, event.tenantId, row.ruleset_version, {
       linked_experiment_id: experimentId || row.linked_experiment_id,
     });
+    if (ruleset && (ruleset.kind ?? "overlay") === "overlay") {
+      // Ephemeral campaign packs are archived instead of polluting Main.
+      // Non-ephemeral active overlays generate an absorb candidate draft (never bypassing approval).
+      if (!Boolean(ruleset.is_ephemeral) && (ruleset.lifecycle_status ?? "active") === "active") {
+        await createAbsorbRelease(runtime, event.tenantId, ruleset.id, "system", {
+          linked_experiment_id: experimentId || null,
+          submit_approval: false,
+        }).catch(() => undefined);
+      }
+      return;
+    }
     if (payload.activate_winner !== false && row.status === "published_experiment") {
       await activateRelease(runtime, event.tenantId, row.ruleset_version);
     }

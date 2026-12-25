@@ -5,6 +5,7 @@ export { SearchError } from "./errors.js";
 export {
   BLOCKLIST_VERSION_PATTERN,
   RULESET_VERSION_PATTERN,
+  composeMainWithOverlays,
   isValidBlocklistVersion,
   isValidRulesetVersion,
   itemMatchesFields,

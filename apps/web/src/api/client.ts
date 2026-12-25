@@ -97,6 +97,12 @@ import type {
   PipelineDefinition,
   PipelineOverviewResponse,
   PipelineProfile,
+  AbsorbPreviewResponse,
+  RevertBatchPreviewResponse,
+  RuleMergeBatch,
+  RulesetKind,
+  RulesetLifecycleStatus,
+  RulePatchOp,
   PipelineRulesetBinding,
   PipelineStageDefinition,
   PipelineVersion,
@@ -1485,6 +1491,8 @@ export interface RuleInputBody {
   starts_at?: string | null;
   expires_at?: string | null;
   enabled?: boolean;
+  op?: RulePatchOp;
+  target_main_rule_id?: string | null;
   source_cluster_id?: string | null;
   source_case_id?: string | null;
 }
@@ -1509,6 +1517,8 @@ export const rulesApi = {
     slug: string;
     name?: string;
     description?: string | null;
+    template_id?: string;
+    is_default?: boolean;
     stages?: PipelineStageDefinition[];
     budget?: PipelineDefinition["budget"];
     ruleset_ids?: string[];
@@ -1517,6 +1527,12 @@ export const rulesApi = {
       method: "POST",
       body,
     });
+  },
+  setDefaultPipelineProfile(profileId: string) {
+    return apiRequest<PipelineProfile>(
+      `/api/rules/pipeline/profiles/${seg(profileId)}/set-default`,
+      { method: "POST" },
+    );
   },
   updatePipelineProfile(
     profileId: string,
@@ -1537,19 +1553,6 @@ export const rulesApi = {
     return apiRequest<{ deleted: boolean }>(
       `/api/rules/pipeline/profiles/${seg(profileId)}`,
       { method: "DELETE" },
-    );
-  },
-  async getPipelineRulesets(profileId: string) {
-    return unwrapItems<PipelineRulesetBinding>(
-      await apiRequest(`/api/rules/pipeline/profiles/${seg(profileId)}/rulesets`),
-    );
-  },
-  async setPipelineRulesets(profileId: string, rulesetIds: string[]) {
-    return unwrapItems<PipelineRulesetBinding>(
-      await apiRequest(`/api/rules/pipeline/profiles/${seg(profileId)}/rulesets`, {
-        method: "PUT",
-        body: { ruleset_ids: rulesetIds },
-      }),
     );
   },
   createPipelineRelease(profileId: string) {
@@ -1614,14 +1617,94 @@ export const rulesApi = {
       { method: "POST" },
     );
   },
-  async listRulesets(query: { project_id?: string } = {}) {
+  async listRulesets(
+    query: {
+      project_id?: string;
+      kind?: RulesetKind;
+      lifecycle_status?: RulesetLifecycleStatus;
+    } = {},
+  ) {
     return unwrapItems<RuleSet>(await apiRequest("/api/rules/rulesets", { query }));
   },
   getRuleset(rulesetId: string) {
     return apiRequest<RuleSet>(`/api/rules/rulesets/${seg(rulesetId)}`);
   },
-  createRuleset(body: { project_id?: string; name: string; slug?: string }) {
+  createRuleset(body: {
+    project_id?: string;
+    name: string;
+    slug?: string;
+    kind?: RulesetKind;
+    base_main_version?: string | null;
+    is_ephemeral?: boolean;
+    expires_at?: string | null;
+  }) {
     return apiRequest<RuleSet>("/api/rules/rulesets", { method: "POST", body });
+  },
+  archiveRuleset(rulesetId: string) {
+    return apiRequest<RuleSet>(`/api/rules/rulesets/${seg(rulesetId)}/archive`, {
+      method: "POST",
+    });
+  },
+  previewAbsorbOverlay(rulesetId: string) {
+    return apiRequest<AbsorbPreviewResponse>(
+      `/api/rules/rulesets/${seg(rulesetId)}/absorb/preview`,
+      { method: "POST" },
+    );
+  },
+  absorbOverlay(
+    rulesetId: string,
+    body: { linked_experiment_id?: string; submit_approval?: boolean; target?: string } = {},
+  ) {
+    return apiRequest<{ release: RuleRelease; preview: AbsorbPreviewResponse }>(
+      `/api/rules/rulesets/${seg(rulesetId)}/absorb`,
+      { method: "POST", body },
+    );
+  },
+  async listMergeBatches(rulesetId: string) {
+    return unwrapItems<RuleMergeBatch>(
+      await apiRequest(`/api/rules/rulesets/${seg(rulesetId)}/merge-batches`),
+    );
+  },
+  previewRevertMergeBatch(rulesetId: string, batchId: string) {
+    return apiRequest<RevertBatchPreviewResponse>(
+      `/api/rules/rulesets/${seg(rulesetId)}/merge-batches/${seg(batchId)}/revert/preview`,
+      { method: "POST" },
+    );
+  },
+  revertMergeBatch(
+    rulesetId: string,
+    batchId: string,
+    body: {
+      conflict_resolutions?: Record<string, "keep_current" | "restore_before">;
+      submit_approval?: boolean;
+      target?: string;
+    } = {},
+  ) {
+    return apiRequest<{ release: RuleRelease; diff_summary: unknown; conflicts: unknown }>(
+      `/api/rules/rulesets/${seg(rulesetId)}/merge-batches/${seg(batchId)}/revert`,
+      { method: "POST", body },
+    );
+  },
+  splitMergeBatch(
+    rulesetId: string,
+    batchId: string,
+    body: {
+      drop_rule_ids?: string[];
+      edit_rules?: Array<{ rule_id: string; patch: Record<string, unknown> }>;
+      submit_approval?: boolean;
+      target?: string;
+    },
+  ) {
+    return apiRequest<{ release: RuleRelease; diff_summary: unknown; conflicts: unknown }>(
+      `/api/rules/rulesets/${seg(rulesetId)}/merge-batches/${seg(batchId)}/split`,
+      { method: "POST", body },
+    );
+  },
+  submitReleaseForApproval(version: string) {
+    return apiRequest<{ release: RuleRelease }>(
+      `/api/rules/releases/${seg(version)}/submit-approval`,
+      { method: "POST" },
+    );
   },
   async listRules(rulesetId: string) {
     return unwrapItems<RuleItem>(await apiRequest(`/api/rules/rulesets/${seg(rulesetId)}/rules`));
@@ -1774,6 +1857,12 @@ export const rulesApi = {
     rules?: RuleInputBody[];
     ruleset_id?: string;
     rulesetId?: string;
+    ruleset_version?: string;
+    ruleset_mode?: "draft" | "active";
+    main_ruleset_version?: string;
+    overlay_ruleset_id?: string;
+    overlay_ruleset_version?: string;
+    compose_with_main?: boolean;
     ruleset_ids?: string[];
     pipeline_profile_id?: string;
     pipeline_mode?: "draft" | "active";
@@ -1795,6 +1884,12 @@ export const rulesApi = {
     pipeline_mode?: "draft" | "active";
     pipeline_version?: string;
     ruleset_id?: string;
+    ruleset_version?: string;
+    ruleset_mode?: "draft" | "active";
+    main_ruleset_version?: string;
+    overlay_ruleset_id?: string;
+    overlay_ruleset_version?: string;
+    compose_with_main?: boolean;
     ruleset_ids?: string[];
     rules?: RuleInputBody[];
     cluster_id?: string;

@@ -1381,11 +1381,24 @@ export interface ReferencingPipelineRef {
   priority_order: number;
 }
 
+export type RulesetKind = "main" | "overlay";
+export type RulesetLifecycleStatus = "active" | "absorbed" | "archived";
+export type RulePatchOp = "add" | "override" | "disable";
+export type MergeBatchActionType = "absorb" | "revert_batch" | "split_edit";
+
 export interface RuleSet {
   id: string;
   project_id?: string;
   slug: string;
   name: string;
+  kind?: RulesetKind;
+  lifecycle_status?: RulesetLifecycleStatus;
+  base_main_version?: string | null;
+  absorbed_into_version?: string | null;
+  absorbed_batch_id?: string | null;
+  absorbed_at?: string | null;
+  is_ephemeral?: boolean;
+  expires_at?: string | null;
   active_ruleset_version: string | null;
   next_seq: number;
   rule_count?: number;
@@ -1406,10 +1419,101 @@ export interface RuleItem {
   starts_at: string | null;
   expires_at: string | null;
   enabled: boolean;
+  op?: RulePatchOp;
+  target_main_rule_id?: string | null;
+  source_batch_id?: string | null;
+  source_overlay_ruleset_id?: string | null;
   source_cluster_id: string | null;
   source_case_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface RuleMergeRuleSnapshot {
+  rule_id: string;
+  type: RuleType;
+  match_mode: string;
+  match_pattern: string;
+  priority: number;
+  payload: Record<string, unknown>;
+  group_name: string | null;
+  conditions: Record<string, string[]>;
+  starts_at: string | null;
+  expires_at: string | null;
+  enabled: boolean;
+  source_cluster_id: string | null;
+  source_case_id: string | null;
+  source_batch_id: string | null;
+  source_overlay_ruleset_id: string | null;
+}
+
+export interface RuleMergeDiffEntry {
+  rule_id: string;
+  op: RulePatchOp;
+  before: RuleMergeRuleSnapshot | null;
+  after: RuleMergeRuleSnapshot | null;
+}
+
+export interface RuleMergeDiffSummary {
+  added: RuleMergeDiffEntry[];
+  overridden: RuleMergeDiffEntry[];
+  disabled: RuleMergeDiffEntry[];
+}
+
+export interface RuleMergeBatch {
+  id: string;
+  project_id: string;
+  main_ruleset_id: string;
+  target_main_version: string;
+  base_main_version: string | null;
+  source_overlay_ruleset_id: string | null;
+  source_overlay_version: string | null;
+  linked_experiment_id: string | null;
+  action_type: MergeBatchActionType;
+  diff_summary: RuleMergeDiffSummary;
+  merged_by: string;
+  approved_by: string | null;
+  created_at: string;
+}
+
+export interface AbsorbPreviewResponse {
+  overlay_ruleset_id: string;
+  overlay_slug: string;
+  overlay_name: string;
+  overlay_version: string | null;
+  main_ruleset_id: string;
+  main_slug: string;
+  current_main_version: string | null;
+  base_main_version: string | null;
+  drifted: boolean;
+  drift_warnings: string[];
+  diff_summary: RuleMergeDiffSummary;
+  conflicts: {
+    blocking: Array<Record<string, unknown>>;
+    warnings: Array<Record<string, unknown>>;
+    conflicts: Array<Record<string, unknown>>;
+  };
+  next_main_count: number;
+}
+
+export interface SubsequentBatchConflict {
+  rule_id: string;
+  op: RulePatchOp;
+  reason: "modified_by_later_batch" | "deleted_by_later_batch" | "diverged_from_batch";
+  batch_after: RuleMergeRuleSnapshot | null;
+  current: RuleMergeRuleSnapshot | null;
+  restore_before: RuleMergeRuleSnapshot | null;
+}
+
+export interface RevertBatchPreviewResponse {
+  batch: RuleMergeBatch;
+  subsequent_conflicts: SubsequentBatchConflict[];
+  diff_summary: RuleMergeDiffSummary;
+  conflicts: {
+    blocking: Array<Record<string, unknown>>;
+    warnings: Array<Record<string, unknown>>;
+    conflicts: Array<Record<string, unknown>>;
+  };
 }
 
 export interface RuleRelease {
@@ -1440,6 +1544,13 @@ export interface RuleRelease {
   gate_verdict: GateVerdict | null;
   gate_result: unknown;
   linked_experiment_id: string | null;
+  merge_plan?: {
+    action_type: MergeBatchActionType;
+    source_overlay_ruleset_id?: string | null;
+    source_overlay_version?: string | null;
+    diff_summary?: RuleMergeDiffSummary;
+  } | null;
+  merge_batch_id?: string | null;
   approval_requested_by: string | null;
   approved_by: string | null;
   published_by: string | null;
@@ -1733,10 +1844,19 @@ export interface PipelineDefinition {
   ruleset_bindings?: string[];
 }
 
+export interface PipelineTemplate {
+  id: string;
+  name: string;
+  description: string;
+  readonly: true;
+  definition: PipelineDefinition;
+}
+
 export interface PipelineCatalogResponse {
   source: "builtin";
   default_profile: string;
   profiles: PipelineDefinition[];
+  templates?: PipelineTemplate[];
   stage_kinds: string[];
   hooks: Array<{ hook: string; rule_types: RuleType[] }>;
   rule_hook_for_type: Record<RuleType, string>;
@@ -1761,6 +1881,7 @@ export interface PipelineProfile {
   name: string;
   description: string | null;
   active_version: string | null;
+  is_default?: boolean;
   draft_version: string;
   next_seq: number;
   draft: PipelineDefinition;
@@ -1776,6 +1897,7 @@ export interface EligiblePipelineOption {
   version: string;
   status: string;
   is_system_preset: boolean;
+  is_default?: boolean;
   tunables_by_stage: Record<string, Record<string, unknown>>;
 }
 
@@ -1785,9 +1907,22 @@ export interface EligibleRulesetOption {
   ruleset_name: string;
   ruleset_version: string;
   status: string;
+  kind?: RulesetKind;
+  lifecycle_status?: RulesetLifecycleStatus;
+  base_main_version?: string | null;
+  is_ephemeral?: boolean;
+  expires_at?: string | null;
 }
 
 export interface EligibleOptionsResponse {
+  default_pipeline?: {
+    profile_id: string | null;
+    slug: string;
+    name: string;
+    version: string;
+    is_system_preset: boolean;
+  };
+  main_active_version?: string | null;
   pipelines: EligiblePipelineOption[];
   rulesets: EligibleRulesetOption[];
 }
@@ -1799,12 +1934,15 @@ export interface PipelineOverviewRuleSummary {
   match_pattern: string;
   priority: number;
   group_name: string | null;
+  source?: "main" | "overlay";
+  source_ruleset_version?: string | null;
 }
 
 export interface PipelineOverviewStageRules {
   ruleset_id?: string | null;
   ruleset_name?: string | null;
   ruleset_version: string;
+  source?: "main" | "overlay";
   rules: PipelineOverviewRuleSummary[];
 }
 
@@ -1834,12 +1972,46 @@ export interface PipelineOverviewSkippedHook {
   rules: PipelineOverviewRuleSummary[];
 }
 
+export interface PipelineOverviewHookBreakdown {
+  hook: string;
+  main_count: number;
+  overlay_count: number;
+  total_count: number;
+}
+
+export interface PipelineOverviewDefaultPipeline {
+  profile_id: string | null;
+  slug: string;
+  name: string;
+  version: string;
+  origin: "system_preset" | "control_plane";
+  is_system_preset: boolean;
+  stages: PipelineOverviewStage[];
+  skipped_hooks: PipelineOverviewSkippedHook[];
+}
+
+export interface PipelineOverviewMainRuleset {
+  ruleset_id: string | null;
+  slug: string | null;
+  name: string | null;
+  active_version: string | null;
+  rule_count: number;
+}
+
+export interface PipelineOverviewBlocklistSummary {
+  total_entries: number;
+  org_entries: number;
+  project_entries: number;
+  updated_at: string | null;
+}
+
 export interface PipelineOverviewPipeline {
   profile_id?: string | null;
   slug: string;
   name: string;
   origin: "system_preset" | "control_plane" | "draft_only";
   is_system_preset: boolean;
+  is_default?: boolean;
   overrides_system_default: boolean;
   pipeline_version: string;
   active_version: string | null;
@@ -1870,12 +2042,17 @@ export interface PipelineOverviewBranch {
   pipeline_version: string;
   pipeline_name: string;
   pipeline_origin: "system_preset" | "control_plane";
+  reuses_default_pipeline?: boolean;
   fallback_reason: string | null;
   ruleset_id?: string | null;
   ruleset_version: string | null;
+  main_ruleset_version?: string | null;
+  overlay_ruleset_version?: string | null;
+  overlay_ruleset_name?: string | null;
   ruleset_versions?: string[];
   ruleset_source: "variant" | "active_ruleset" | "bound_rulesets" | "none";
   ruleset_rule_count: number;
+  stage_rule_counts?: PipelineOverviewHookBreakdown[];
 }
 
 export interface PipelineOverviewLayer {
@@ -1888,6 +2065,9 @@ export interface PipelineOverviewResponse {
   project_id: string;
   generated_at: string;
   active_ruleset_version: string | null;
+  default_pipeline?: PipelineOverviewDefaultPipeline;
+  main_ruleset?: PipelineOverviewMainRuleset;
+  blocklist_summary?: PipelineOverviewBlocklistSummary;
   layers: PipelineOverviewLayer[];
   branches: PipelineOverviewBranch[];
   pipelines: PipelineOverviewPipeline[];
@@ -2649,6 +2829,7 @@ export interface ExperimentConclusion {
 export interface ExperimentConclusionClosure {
   variant_key: string | null;
   ruleset_version: string | null;
+  overlay_ruleset_version?: string | null;
   pipeline_version: string | null;
   cluster_ids: string[];
   activate_winner: boolean;

@@ -21,10 +21,137 @@ export interface PipelineCatalogProviderSlot {
   external: string[];
 }
 
+export interface PipelineTemplate {
+  id:
+    | "ecommerce-standard"
+    | "content-retrieval"
+    | "multi-recall-fusion"
+    | "ad-mix-search";
+  name: string;
+  description: string;
+  readonly: true;
+  definition: PipelineDefinition;
+}
+
+export const PIPELINE_TEMPLATES: readonly PipelineTemplate[] = [
+  {
+    id: "ecommerce-standard",
+    name: "电商标准模板",
+    description: "标准电商检索管线：查询改写 → 召回 → 后置过滤 → 调权 → 基础排序 → 置顶收口",
+    readonly: true,
+    definition: {
+      schema_version: "1.0",
+      pipeline_id: "ecommerce-standard",
+      pipeline_version: "pl-ecommerce-standard-v1",
+      stages: [
+        { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
+        { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
+        { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
+        { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
+        { stage_id: "baseline_rank", kind: "rank", provider: "baseline" },
+        { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
+      ],
+    },
+  },
+  {
+    id: "content-retrieval",
+    name: "内容检索模板",
+    description: "偏向相关度与语义重排的内容/文档检索管线，无商品强属性预设",
+    readonly: true,
+    definition: {
+      schema_version: "1.0",
+      pipeline_id: "content-retrieval",
+      pipeline_version: "pl-content-retrieval-v1",
+      stages: [
+        { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
+        { stage_id: "content_recall", kind: "recall", provider: "adapter" },
+        { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
+        {
+          stage_id: "semantic_rerank",
+          kind: "rerank",
+          provider: "rest_json",
+          failure_policy: "fail_open",
+          timeout_ms: 350,
+          tunables: {
+            blend_weight: { type: "number", default: 0.6, min: 0, max: 1 },
+          },
+        },
+        { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
+        { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
+      ],
+    },
+  },
+  {
+    id: "multi-recall-fusion",
+    name: "多路召回融合模板",
+    description: "预留主路与语义副路召回 + RRF 融合结构占位，兼容现有单路检索适配器",
+    readonly: true,
+    definition: {
+      schema_version: "1.0",
+      pipeline_id: "multi-recall-fusion",
+      pipeline_version: "pl-multi-recall-fusion-v1",
+      stages: [
+        { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
+        { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
+        {
+          stage_id: "semantic_recall",
+          kind: "recall",
+          provider: "adapter",
+          failure_policy: "fail_open",
+          config: { channel: "semantic", fusion: "rrf" },
+        },
+        { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
+        { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
+        { stage_id: "baseline_rank", kind: "rank", provider: "baseline" },
+        { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
+      ],
+    },
+  },
+  {
+    id: "ad-mix-search",
+    name: "含广告混排模板",
+    description: "在排序与 finalize Hook 之间插入可 fail-open 降级的广告混排阶段",
+    readonly: true,
+    definition: {
+      schema_version: "1.0",
+      pipeline_id: "ad-mix-search",
+      pipeline_version: "pl-ad-mix-search-v1",
+      stages: [
+        { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
+        { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
+        { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
+        { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
+        { stage_id: "baseline_rank", kind: "rank", provider: "baseline" },
+        {
+          stage_id: "ad_mix_stage",
+          kind: "ad_mix",
+          provider: "rest_json",
+          failure_policy: "fail_open",
+          timeout_ms: 200,
+          tunables: {
+            max_ads: { type: "number", default: 2, min: 0, max: 6 },
+          },
+        },
+        { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
+      ],
+    },
+  },
+];
+
+export function findPipelineTemplate(templateId: string): PipelineTemplate | null {
+  const found = PIPELINE_TEMPLATES.find((entry) => entry.id === templateId);
+  if (!found) return null;
+  return {
+    ...found,
+    definition: clonePipelineDefinition(found.definition),
+  };
+}
+
 export interface PipelineCatalogResponse {
   source: "builtin";
   default_profile: string;
   profiles: PipelineDefinition[];
+  templates: PipelineTemplate[];
   stage_kinds: string[];
   hooks: PipelineCatalogHook[];
   rule_hook_for_type: Record<RuleType, RuleHookName>;
@@ -44,6 +171,10 @@ export function buildPipelineCatalog(): PipelineCatalogResponse {
     source: "builtin",
     default_profile: DEFAULT_PIPELINE.pipeline_id,
     profiles: [clonePipelineDefinition(DEFAULT_PIPELINE)],
+    templates: PIPELINE_TEMPLATES.map((tpl) => ({
+      ...tpl,
+      definition: clonePipelineDefinition(tpl.definition),
+    })),
     stage_kinds: [...STAGE_KINDS],
     hooks,
     rule_hook_for_type: { ...RULE_HOOK_FOR_TYPE },

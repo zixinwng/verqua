@@ -42,6 +42,8 @@ interface VariantDraft {
   weight: string;
   is_control: boolean;
   ruleset_version: string;
+  overlayRulesetVersion: string;
+  reuseOnlinePipeline: boolean;
   algorithmParams: string;
   pipelineProfile: string;
   pipelineTunables: VariantTunableDraft[];
@@ -86,14 +88,18 @@ function buildVariantAlgorithmParams(
     }
     value = { ...parsed };
   }
-  const structured =
-    String(variant.pipelineProfile ?? "").trim() !== "" || variant.pipelineTunables.length > 0;
+  if (variant.overlayRulesetVersion.trim()) {
+    value.overlay_ruleset_version = variant.overlayRulesetVersion.trim();
+  }
+  const hasExplicitPipeline =
+    !variant.reuseOnlinePipeline && String(variant.pipelineProfile ?? "").trim() !== "";
+  const structured = hasExplicitPipeline || variant.pipelineTunables.length > 0;
   if (!structured) {
     return { ok: true, value: Object.keys(value).length > 0 ? value : null };
   }
   const existingPipeline = isPlainRecord(value.pipeline) ? { ...value.pipeline } : {};
   const pipeline: Record<string, unknown> = { ...existingPipeline };
-  if (String(variant.pipelineProfile ?? "").trim()) {
+  if (hasExplicitPipeline) {
     const rawSelection = String(variant.pipelineProfile ?? "").trim();
     const sep = rawSelection.indexOf("::");
     if (sep >= 0) {
@@ -132,6 +138,8 @@ function buildVariantAlgorithmParams(
 export interface ExperimentCreateContext {
   projectId?: string;
   rulesetVersion?: string;
+  mainRulesetVersion?: string;
+  overlayRulesetVersion?: string;
   clusterId?: string;
   querySetId?: string;
   autopilotRunId?: string;
@@ -161,7 +169,12 @@ const tenantStore = useTenantStore();
 const ASSIGNMENT_UNITS = ["user", "session", "query", "request"] as const;
 
 const routeProjectId = computed(() => props.initialContext?.projectId ?? "");
-const routeRulesetVersion = computed(() => props.initialContext?.rulesetVersion ?? "");
+const routeRulesetVersion = computed(
+  () => props.initialContext?.mainRulesetVersion || props.initialContext?.rulesetVersion || "",
+);
+const routeOverlayRulesetVersion = computed(
+  () => props.initialContext?.overlayRulesetVersion ?? "",
+);
 const routeClusterId = computed(() => props.initialContext?.clusterId ?? "");
 const routeQuerySetId = computed(() => (props.initialContext?.querySetId ?? "").trim());
 const routeAutopilotRunId = computed(() => props.initialContext?.autopilotRunId ?? "");
@@ -310,6 +323,8 @@ const variants = ref<VariantDraft[]>([
     weight: "50",
     is_control: true,
     ruleset_version: "",
+    overlayRulesetVersion: "",
+    reuseOnlinePipeline: true,
     algorithmParams: "",
     pipelineProfile: "",
     pipelineTunables: [],
@@ -320,6 +335,8 @@ const variants = ref<VariantDraft[]>([
     weight: "50",
     is_control: false,
     ruleset_version: routeRulesetVersion.value,
+    overlayRulesetVersion: routeOverlayRulesetVersion.value,
+    reuseOnlinePipeline: !routePipelineSelection.value,
     algorithmParams: "",
     pipelineProfile: routePipelineSelection.value,
     pipelineTunables: [],
@@ -370,17 +387,19 @@ const eligiblePipelineOptions = computed(() => {
 });
 
 const eligibleRulesetOptions = computed(() => {
-  const options = eligibleOptions.value.rulesets.map((entry) => ({
-    value: entry.ruleset_version,
-    label: t("rules.ia.expRulesetOption", {
-      name: entry.ruleset_name,
-      version: entry.ruleset_version,
-      status:
-        entry.status === "active"
-          ? t("rules.ia.expPipelineStatusActive")
-          : t("rules.ia.expPipelineStatusExperiment"),
-    }),
-  }));
+  const options = eligibleOptions.value.rulesets
+    .filter((entry) => entry.kind !== "overlay")
+    .map((entry) => ({
+      value: entry.ruleset_version,
+      label: t("rules.ia.expRulesetOption", {
+        name: entry.ruleset_name,
+        version: entry.ruleset_version,
+        status:
+          entry.status === "active"
+            ? t("rules.ia.expPipelineStatusActive")
+            : t("rules.ia.expPipelineStatusExperiment"),
+      }),
+    }));
   if (
     routeRulesetVersion.value &&
     !options.some((o) => o.value === routeRulesetVersion.value)
@@ -388,6 +407,25 @@ const eligibleRulesetOptions = computed(() => {
     options.push({
       value: routeRulesetVersion.value,
       label: routeRulesetVersion.value,
+    });
+  }
+  return options;
+});
+
+const eligibleOverlayOptions = computed(() => {
+  const options = eligibleOptions.value.rulesets
+    .filter((entry) => entry.kind === "overlay")
+    .map((entry) => ({
+      value: entry.ruleset_version,
+      label: `${entry.ruleset_name} (${entry.ruleset_version})`,
+    }));
+  if (
+    routeOverlayRulesetVersion.value &&
+    !options.some((o) => o.value === routeOverlayRulesetVersion.value)
+  ) {
+    options.push({
+      value: routeOverlayRulesetVersion.value,
+      label: routeOverlayRulesetVersion.value,
     });
   }
   return options;
@@ -513,6 +551,11 @@ function applyPlan() {
     ruleset_version:
       variant.ruleset_version ??
       (!variant.is_control && routeRulesetVersion.value ? routeRulesetVersion.value : ""),
+    overlayRulesetVersion:
+      !variant.is_control && routeOverlayRulesetVersion.value
+        ? routeOverlayRulesetVersion.value
+        : "",
+    reuseOnlinePipeline: !(!variant.is_control && index > 0 && routePipelineSelection.value),
     algorithmParams: "",
     pipelineProfile:
       !variant.is_control && index > 0
@@ -545,6 +588,8 @@ function addVariant() {
     weight: "0",
     is_control: false,
     ruleset_version: "",
+    overlayRulesetVersion: "",
+    reuseOnlinePipeline: true,
     algorithmParams: "",
     pipelineProfile: "",
     pipelineTunables: [],
@@ -987,6 +1032,8 @@ async function bootstrapDialog() {
       weight: "50",
       is_control: true,
       ruleset_version: "",
+      overlayRulesetVersion: "",
+      reuseOnlinePipeline: true,
       algorithmParams: "",
       pipelineProfile: "",
       pipelineTunables: [],
@@ -997,6 +1044,8 @@ async function bootstrapDialog() {
       weight: "50",
       is_control: false,
       ruleset_version: routeRulesetVersion.value,
+      overlayRulesetVersion: routeOverlayRulesetVersion.value,
+      reuseOnlinePipeline: !routePipelineSelection.value,
       algorithmParams: "",
       pipelineProfile: routePipelineSelection.value,
       pipelineTunables: [],
@@ -1648,12 +1697,44 @@ onMounted(async () => {
                         </option>
                       </select>
                     </label>
-                    <label
-                      class="sl-field"
+                    <label class="sl-field">
+                      <span class="sl-field__label">{{ t("ux.rules.experiments.overlayVersionLabel") }}</span>
+                      <select
+                        v-model="variant.overlayRulesetVersion"
+                        class="sl-select"
+                        :data-test="`experiment-variant-overlay-${index}`"
+                      >
+                        <option value="">{{ t("ux.rules.workbench.overlayNone") }}</option>
+                        <option
+                          v-for="opt in eligibleOverlayOptions"
+                          :key="opt.value"
+                          :value="opt.value"
+                        >
+                          {{ opt.label }}
+                        </option>
+                      </select>
+                    </label>
+                    <div
+                      class="sl-field sl-form-field--full"
                       :data-test="`experiment-variant-pipeline-${index}`"
                     >
-                      <span class="sl-field__label">{{ t("ux.experiments.wizard.variantPipelineLabel") }}</span>
+                      <label class="sl-inline experiment-control-toggle">
+                        <input
+                          type="checkbox"
+                          :checked="!variant.reuseOnlinePipeline"
+                          :data-test="`experiment-variant-override-pipeline-${index}`"
+                          @change="variant.reuseOnlinePipeline = !($event.target as HTMLInputElement).checked"
+                        />
+                        <span>
+                          {{
+                            variant.reuseOnlinePipeline
+                              ? t("ux.rules.experiments.reuseOnlinePipeline")
+                              : t("ux.rules.experiments.overridePipeline")
+                          }}
+                        </span>
+                      </label>
                       <select
+                        v-if="!variant.reuseOnlinePipeline"
                         v-model="variant.pipelineProfile"
                         class="sl-select"
                         :data-test="`experiment-variant-pipeline-profile-${index}`"
@@ -1668,7 +1749,7 @@ onMounted(async () => {
                         </option>
                       </select>
                       <span class="sl-field__hint">{{ t("rules.ia.expEligibleHint") }}</span>
-                    </label>
+                    </div>
                     <label class="sl-inline sl-form-field--full experiment-control-toggle">
                       <input
                         type="radio"

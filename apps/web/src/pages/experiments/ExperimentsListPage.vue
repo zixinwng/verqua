@@ -57,6 +57,8 @@ function extractQueryContext(): ExperimentCreateContext {
   return {
     projectId: str("project_id"),
     rulesetVersion: str("ruleset_version"),
+    mainRulesetVersion: str("main_ruleset_version"),
+    overlayRulesetVersion: str("overlay_ruleset_version"),
     clusterId: str("cluster_id"),
     querySetId: str("query_set_id"),
     autopilotRunId: str("autopilot_run_id"),

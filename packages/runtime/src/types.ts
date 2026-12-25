@@ -56,6 +56,10 @@ export interface RuntimeSearchRequest extends SearchRequest {
   trace_id?: string;
   /** Internal-only override; validated as `rp-<slug>-v<seq>`. */
   override_ruleset_version?: string;
+  /** Optional single overlay patch version composed on top of Main. */
+  override_overlay_ruleset_version?: string;
+  /** Optional ordered overlay patch versions composed on top of Main. */
+  override_overlay_ruleset_versions?: string[];
 }
 
 export type SearchAdapterItem = Partial<Omit<SearchItem, "item_id">> & { item_id: string };
@@ -94,6 +98,8 @@ export interface SearchMeta {
   experiment_id: string | null;
   variant_key: string | null;
   ruleset_version: string | null;
+  main_ruleset_version?: string | null;
+  overlay_ruleset_versions?: string[];
   blocklist_version: string | null;
   policy_blocked: boolean;
   applied_rules_count: number;
@@ -146,6 +152,7 @@ export interface VariantConfig {
   sub_end?: number;
   is_control?: boolean;
   ruleset_version?: string | null;
+  overlay_ruleset_version?: string | null;
   payload?: Record<string, unknown> | null;
   algorithm_params?: Record<string, unknown> | null;
 }
@@ -182,6 +189,7 @@ export interface LocalAssignment {
   layer_id: string;
   bucket: number;
   ruleset_version: string | null;
+  overlay_ruleset_version?: string | null;
   payload: Record<string, unknown> | null;
   algorithm_params?: Record<string, unknown> | null;
   requiresServerResolve: boolean;

@@ -67,8 +67,8 @@ async function seedRulesetWithRule(
   return { ruleset: rs, version: rel.ruleset_version as string };
 }
 
-describe("pipeline M:N ruleset bindings", () => {
-  it("supports ordered M:N bindings, cross-project rejection, bidirectional lookup, and version snapshots", async () => {
+describe("decoupled pipelines and default selection", () => {
+  it("stores pipelines without ruleset_bindings, rejects removed bindings endpoint, and enforces unique project default", async () => {
     const db = await setupRulesDb();
     const app = createRulesRoutes({ db, sessionSecret: TEST_SESSION_SECRET });
     await createSecondProject(db);
@@ -79,24 +79,6 @@ describe("pipeline M:N ruleset bindings", () => {
       priority: 10,
       payload: { target_query: "降噪耳机" },
     });
-    const { ruleset: rsB } = await seedRulesetWithRule(app, "promo", "Promo Rules", {
-      type: "synonym",
-      match: { mode: "contains", pattern: "耳机" },
-      priority: 20,
-      payload: { direction: "two_way", terms: ["耳机", "耳麦"] },
-    });
-    const { ruleset: rsOther } = await seedRulesetWithRule(
-      app,
-      "other",
-      "Other Project Rules",
-      {
-        type: "rewrite",
-        match: { mode: "exact", pattern: "a" },
-        priority: 1,
-        payload: { target_query: "b" },
-      },
-      PROJECT_ID_2,
-    );
 
     const createMain = await app.request("/pipeline/profiles", {
       method: "POST",
@@ -105,24 +87,28 @@ describe("pipeline M:N ruleset bindings", () => {
         project_id: PROJECT_ID,
         slug: "main",
         name: "Main Pipeline",
-        ruleset_ids: [rsA.id, rsB.id],
+        ruleset_ids: [rsA.id],
       }),
     });
     expect(createMain.status).toBe(201);
     const plMain = (await createMain.json()) as any;
-    expect(plMain.ruleset_bindings.map((b: any) => b.ruleset_id)).toEqual([rsA.id, rsB.id]);
-    expect(plMain.ruleset_bindings.map((b: any) => b.priority_order)).toEqual([0, 1]);
+    expect(plMain.ruleset_bindings).toBeUndefined();
 
-    // Cross-project binding rejected
-    const cross = await app.request(`/pipeline/profiles/${plMain.id}/rulesets`, {
+    // Removed bindings endpoint returns 404
+    const removedPut = await app.request(`/pipeline/profiles/${plMain.id}/rulesets`, {
       method: "PUT",
       headers: headers(),
-      body: JSON.stringify({ ruleset_ids: [rsOther.id] }),
+      body: JSON.stringify({ ruleset_ids: [rsA.id] }),
     });
-    expect(cross.status).toBe(400);
-    expect(((await cross.json()) as any).error).toBe("cross_project_operation_forbidden");
+    expect(removedPut.status).toBe(404);
 
-    // Create second pipeline reusing rsA
+    // No referencing_pipelines on GET /rulesets/:id
+    const rsADetailRes = await app.request(`/rulesets/${rsA.id}`, { headers: headers() });
+    expect(rsADetailRes.status).toBe(200);
+    const rsADetail = (await rsADetailRes.json()) as any;
+    expect(rsADetail.referencing_pipelines).toBeUndefined();
+
+    // Create second pipeline & verify version snapshot excludes ruleset_bindings
     const createPromo = await app.request("/pipeline/profiles", {
       method: "POST",
       headers: headers(),
@@ -130,59 +116,40 @@ describe("pipeline M:N ruleset bindings", () => {
         project_id: PROJECT_ID,
         slug: "promo",
         name: "Promo Pipeline",
-        ruleset_ids: [rsA.id],
       }),
     });
     expect(createPromo.status).toBe(201);
     const plPromo = (await createPromo.json()) as any;
 
-    // Bidirectional lookup on GET /rulesets/:id
-    const rsADetailRes = await app.request(`/rulesets/${rsA.id}`, { headers: headers() });
-    expect(rsADetailRes.status).toBe(200);
-    const rsADetail = (await rsADetailRes.json()) as any;
-    expect(rsADetail.referencing_pipelines.map((p: any) => p.slug).sort()).toEqual([
-      "main",
-      "promo",
-    ]);
-
-    // Snapshot bindings inside created pipeline release even if draft bindings change later
     const relRes = await app.request(`/pipeline/profiles/${plMain.id}/releases`, {
       method: "POST",
       headers: headers(OWNER_ID),
     });
     expect(relRes.status).toBe(201);
     const rel = (await relRes.json()) as any;
-    expect(rel.version.definition.ruleset_bindings).toEqual([rsA.id, rsB.id]);
+    expect(rel.version.definition.ruleset_bindings).toBeUndefined();
 
-    const reorder = await app.request(`/pipeline/profiles/${plMain.id}/rulesets`, {
-      method: "PUT",
-      headers: headers(),
-      body: JSON.stringify({ ruleset_ids: [rsB.id] }),
+    // Set default switches uniquely within project
+    const def1 = await app.request(`/pipeline/profiles/${plMain.id}/set-default`, {
+      method: "POST",
+      headers: headers(OWNER_ID),
     });
-    expect(reorder.status).toBe(200);
-    const afterChange = (await reorder.json()) as any;
-    expect(afterChange.items.map((b: any) => b.ruleset_id)).toEqual([rsB.id]);
+    expect(def1.status).toBe(200);
+    expect(((await def1.json()) as any).is_default).toBe(true);
 
-    const versionsRes = await app.request(`/pipeline/profiles/${plMain.id}/versions`, {
-      headers: headers(),
+    const def2 = await app.request(`/pipeline/profiles/${plPromo.id}/set-default`, {
+      method: "POST",
+      headers: headers(OWNER_ID),
     });
-    const versions = ((await versionsRes.json()) as any).items as any[];
-    expect(versions[0].definition.ruleset_bindings).toEqual([rsA.id, rsB.id]);
+    expect(def2.status).toBe(200);
+    expect(((await def2.json()) as any).is_default).toBe(true);
 
-    // Delete promo cascades bindings
-    const delRes = await app.request(`/pipeline/profiles/${plPromo.id}`, {
-      method: "DELETE",
+    const listRes = await app.request(`/pipeline/profiles?project_id=${PROJECT_ID}`, {
       headers: headers(),
     });
-    expect(delRes.status).toBe(200);
-    const rsAAfterDel = (await (
-      await app.request(`/rulesets/${rsA.id}`, { headers: headers() })
-    ).json()) as any;
-    expect(rsAAfterDel.referencing_pipelines).toEqual([]);
-    const rsBAfterDel = (await (
-      await app.request(`/rulesets/${rsB.id}`, { headers: headers() })
-    ).json()) as any;
-    expect(rsBAfterDel.referencing_pipelines.map((p: any) => p.slug)).toEqual(["main"]);
+    const listBody = (await listRes.json()) as { items: Array<{ id: string; is_default: boolean }> };
+    expect(listBody.items.find((p) => p.id === plMain.id)?.is_default).toBe(false);
+    expect(listBody.items.find((p) => p.id === plPromo.id)?.is_default).toBe(true);
   });
 });
 
@@ -333,7 +300,7 @@ describe("pipeline approval lifecycle, delivery, events & eligible options", () 
 });
 
 describe("sandbox preview with selected pipeline", () => {
-  it("runs draft pipeline with bound rulesets automatically and returns applied_rulesets and stage_traces", async () => {
+  it("runs pipeline-only with no implicit rules and composes explicitly supplied rulesets", async () => {
     const db = await setupRulesDb();
     const app = createRulesRoutes({ db, sessionSecret: TEST_SESSION_SECRET });
 
@@ -358,7 +325,6 @@ describe("sandbox preview with selected pipeline", () => {
           project_id: PROJECT_ID,
           slug: "test-pl",
           name: "Test Pipeline",
-          ruleset_ids: [rsA.id, rsB.id],
           stages: [
             { stage_id: "q_rules", kind: "rule_hook", hook: "pre_recall" },
             { stage_id: "recall", kind: "recall", provider: "adapter" },
@@ -368,7 +334,7 @@ describe("sandbox preview with selected pipeline", () => {
       })
     ).json()) as any;
 
-    const previewRes = await app.request("/sandbox/preview", {
+    const bareRes = await app.request("/sandbox/preview", {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({
@@ -379,14 +345,31 @@ describe("sandbox preview with selected pipeline", () => {
         top_k: 5,
       }),
     });
-    expect(previewRes.status).toBe(200);
-    const preview = (await previewRes.json()) as any;
-    expect(preview.result.pipeline_id).toBe("test-pl");
-    expect(preview.result.stage_traces.map((s: any) => s.stage_id)).toEqual([
+    expect(bareRes.status).toBe(200);
+    const barePreview = (await bareRes.json()) as any;
+    expect(barePreview.result.pipeline_id).toBe("test-pl");
+    expect(barePreview.result.stage_traces.map((s: any) => s.stage_id)).toEqual([
       "q_rules",
       "recall",
       "fin",
     ]);
+    expect(barePreview.applied_rulesets).toEqual([]);
+
+    const explicitRes = await app.request("/sandbox/preview", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        project_id: PROJECT_ID,
+        pipeline_profile_id: pl.id,
+        pipeline_mode: "draft",
+        ruleset_ids: [rsA.id, rsB.id],
+        query: "耳机",
+        top_k: 5,
+      }),
+    });
+    expect(explicitRes.status).toBe(200);
+    const preview = (await explicitRes.json()) as any;
+    expect(preview.result.pipeline_id).toBe("test-pl");
     expect(preview.applied_rulesets.map((r: any) => r.ruleset_version)).toEqual([vA, vB]);
   });
 

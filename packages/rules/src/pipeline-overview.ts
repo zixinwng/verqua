@@ -5,21 +5,16 @@ export interface PipelineOverviewRuleSummary {
   match_pattern: string;
   priority: number;
   group_name: string | null;
+  source?: "main" | "overlay";
+  source_ruleset_version?: string | null;
 }
 
 export interface PipelineOverviewStageRules {
   ruleset_id?: string | null;
   ruleset_name?: string | null;
   ruleset_version: string;
+  source?: "main" | "overlay";
   rules: PipelineOverviewRuleSummary[];
-}
-
-export interface PipelineOverviewBoundRuleset {
-  ruleset_id: string;
-  ruleset_slug: string;
-  ruleset_name: string;
-  active_ruleset_version: string | null;
-  priority_order: number;
 }
 
 export interface PipelineOverviewStage {
@@ -40,17 +35,50 @@ export interface PipelineOverviewSkippedHook {
   rules: PipelineOverviewRuleSummary[];
 }
 
+export interface PipelineOverviewHookBreakdown {
+  hook: string;
+  main_count: number;
+  overlay_count: number;
+  total_count: number;
+}
+
+export interface PipelineOverviewDefaultPipeline {
+  profile_id: string | null;
+  slug: string;
+  name: string;
+  version: string;
+  origin: "system_preset" | "control_plane";
+  is_system_preset: boolean;
+  stages: PipelineOverviewStage[];
+  skipped_hooks: PipelineOverviewSkippedHook[];
+}
+
+export interface PipelineOverviewMainRuleset {
+  ruleset_id: string | null;
+  slug: string | null;
+  name: string | null;
+  active_version: string | null;
+  rule_count: number;
+}
+
+export interface PipelineOverviewBlocklistSummary {
+  total_entries: number;
+  org_entries: number;
+  project_entries: number;
+  updated_at: string | null;
+}
+
 export interface PipelineOverviewPipeline {
   profile_id?: string | null;
   slug: string;
   name: string;
   origin: "system_preset" | "control_plane" | "draft_only";
   is_system_preset: boolean;
+  is_default?: boolean;
   overrides_system_default: boolean;
   pipeline_version: string;
   active_version: string | null;
   draft_version: string | null;
-  bound_rulesets?: PipelineOverviewBoundRuleset[];
   pending_versions_count?: number;
   stages: PipelineOverviewStage[];
   skipped_hooks: PipelineOverviewSkippedHook[];
@@ -76,12 +104,17 @@ export interface PipelineOverviewBranch {
   pipeline_version: string;
   pipeline_name: string;
   pipeline_origin: "system_preset" | "control_plane";
+  reuses_default_pipeline: boolean;
   fallback_reason: string | null;
   ruleset_id?: string | null;
   ruleset_version: string | null;
+  main_ruleset_version: string | null;
+  overlay_ruleset_version: string | null;
+  overlay_ruleset_name: string | null;
   ruleset_versions?: string[];
-  ruleset_source: "variant" | "active_ruleset" | "bound_rulesets" | "none";
+  ruleset_source: "variant" | "active_ruleset" | "none";
   ruleset_rule_count: number;
+  stage_rule_counts?: PipelineOverviewHookBreakdown[];
 }
 
 export interface PipelineOverviewLayer {
@@ -94,6 +127,9 @@ export interface PipelineOverviewResponse {
   project_id: string;
   generated_at: string;
   active_ruleset_version: string | null;
+  default_pipeline: PipelineOverviewDefaultPipeline;
+  main_ruleset: PipelineOverviewMainRuleset;
+  blocklist_summary: PipelineOverviewBlocklistSummary;
   layers: PipelineOverviewLayer[];
   branches: PipelineOverviewBranch[];
   pipelines: PipelineOverviewPipeline[];

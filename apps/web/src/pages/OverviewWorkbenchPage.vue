@@ -29,8 +29,10 @@ const query = ref("");
 const env = ref<"primary" | "staging">("primary");
 const baselinePipelineSelection = ref("");
 const baselineRulesetSelection = ref("");
+const baselineOverlaySelection = ref("");
 const candidatePipelineSelection = ref("");
 const candidateRulesetSelection = ref("");
+const candidateOverlaySelection = ref("");
 const running = ref(false);
 const errorText = ref("");
 const diagnosis = ref<WorkbenchDiagnosis | null>(null);
@@ -143,9 +145,36 @@ const rulesetOptions = computed(() => {
   return list;
 });
 
+const overlayOptions = computed(() => {
+  const list: Array<{ value: string; label: string }> = [
+    { value: "", label: t("ux.rules.workbench.overlayNone") },
+  ];
+  for (const ruleset of options.value?.rulesets ?? []) {
+    if ((ruleset.kind ?? "overlay") !== "overlay") continue;
+    if ((ruleset.lifecycle_status ?? "active") !== "active") continue;
+    const name = ruleset.ruleset_name || ruleset.ruleset_slug;
+    list.push({
+      value: `ruleset:${ruleset.ruleset_id}:draft`,
+      label: t("ux.workbench.selector.rulesetDraftOption", { name }),
+    });
+    for (const version of ruleset.versions ?? []) {
+      list.push({
+        value: `release:${ruleset.ruleset_id}:${version.version}`,
+        label: t("ux.workbench.selector.rulesetVersionOption", {
+          name,
+          version: version.version,
+          status: statusLabel(version.status),
+        }),
+      });
+    }
+  }
+  return list;
+});
+
 function buildSideParams(
   pipelineValue: string,
   rulesetValue: string,
+  overlayValue = "",
 ): WorkbenchSideSelectionParams {
   const params: WorkbenchSideSelectionParams = {};
   if (pipelineValue.startsWith("pipeline:")) {
@@ -171,6 +200,22 @@ function buildSideParams(
     if (separator > 0) {
       params.ruleset_id = rest.slice(0, separator);
       params.ruleset_version = rest.slice(separator + 1);
+    }
+  }
+  if (rulesetValue !== "bare" && overlayValue) {
+    if (overlayValue.startsWith("ruleset:")) {
+      const [, rulesetId, mode] = overlayValue.split(":");
+      if (rulesetId) {
+        params.overlay_ruleset_id = rulesetId;
+        params.overlay_ruleset_mode = mode === "active" ? "active" : "draft";
+      }
+    } else if (overlayValue.startsWith("release:")) {
+      const rest = overlayValue.slice("release:".length);
+      const separator = rest.indexOf(":");
+      if (separator > 0) {
+        params.overlay_ruleset_id = rest.slice(0, separator);
+        params.overlay_ruleset_version = rest.slice(separator + 1);
+      }
     }
   }
   return params;
@@ -235,7 +280,11 @@ function formatSelectionCombo(selection: WorkbenchSelectionInfo | null, fallback
     ruleset && ruleset.version
       ? `${ruleset.ruleset_slug ?? "ruleset"}@${ruleset.version}`
       : t("ux.workbench.selector.bareEngineOption");
-  return `${pipelinePart} + ${rulesetPart}`;
+  const overlayPart =
+    selection.overlay_ruleset && selection.overlay_ruleset.version
+      ? ` + Overlay ${selection.overlay_ruleset.ruleset_name || selection.overlay_ruleset.version}`
+      : "";
+  return `${pipelinePart} + ${rulesetPart}${overlayPart}`;
 }
 
 const versionAColumnLabel = computed(() =>
@@ -281,10 +330,12 @@ async function runDiagnosis() {
   const baseline = buildSideParams(
     baselinePipelineSelection.value,
     baselineRulesetSelection.value,
+    baselineOverlaySelection.value,
   );
   const candidate = buildSideParams(
     candidatePipelineSelection.value,
     candidateRulesetSelection.value,
+    candidateOverlaySelection.value,
   );
   const params: WorkbenchDiagnosisParams = {
     query: query.value.trim(),
@@ -342,8 +393,10 @@ watch(
   () => {
     baselinePipelineSelection.value = "";
     baselineRulesetSelection.value = "";
+    baselineOverlaySelection.value = "";
     candidatePipelineSelection.value = "";
     candidateRulesetSelection.value = "";
+    candidateOverlaySelection.value = "";
     void loadOptions();
   },
 );
@@ -424,6 +477,20 @@ onMounted(() => {
                 </option>
               </select>
             </label>
+            <label v-if="baselineRulesetSelection !== 'bare'" class="sl-field">
+              <span class="sl-field__hint">{{ t("ux.rules.workbench.overlayLabel") }}</span>
+              <select
+                v-model="baselineOverlaySelection"
+                class="sl-select"
+                :disabled="optionsLoading"
+                data-test="workbench-baseline-overlay"
+                @change="onVersionSelectionChange"
+              >
+                <option v-for="option in overlayOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
           </div>
         </div>
 
@@ -454,6 +521,20 @@ onMounted(() => {
                 @change="onVersionSelectionChange"
               >
                 <option v-for="option in rulesetOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+            <label v-if="candidateRulesetSelection !== 'bare'" class="sl-field">
+              <span class="sl-field__hint">{{ t("ux.rules.workbench.overlayLabel") }}</span>
+              <select
+                v-model="candidateOverlaySelection"
+                class="sl-select"
+                :disabled="optionsLoading"
+                data-test="workbench-candidate-overlay"
+                @change="onVersionSelectionChange"
+              >
+                <option v-for="option in overlayOptions" :key="option.value" :value="option.value">
                   {{ option.label }}
                 </option>
               </select>
@@ -503,14 +584,11 @@ onMounted(() => {
               />
             </div>
           </div>
-          <div class="workbench-summary-bar__item" data-test="workbench-blocklist-version">
-            <span class="sl-field__hint">{{ t("workbench.blocklistVersion") }}</span>
-            <strong>{{ diagnosis.engine.blocklist_version ?? "—" }}</strong>
-          </div>
           <button
             type="button"
             class="sl-button sl-button--secondary sl-button--sm workbench-rules-toggle"
             :aria-expanded="rulesDrawerOpen"
+            :title="diagnosis.engine.blocklist_version ? `${t('ux.rules.blocklist.fingerprintLabel')}: ${diagnosis.engine.blocklist_version}` : undefined"
             data-test="workbench-rules-toggle"
             @click="rulesDrawerOpen = !rulesDrawerOpen"
           >

@@ -302,19 +302,16 @@ export async function enrichRun(
       )) ?? null;
   }
   let pipeline = { profile: "default", version: "pl-default-v1" };
-  if (row.ruleset_id) {
-    const bound = await runtime.db.get<{ slug: string; active_version: string | null }>(
-      `SELECT p.slug, p.active_version
-       FROM rule_pipeline_ruleset_bindings b
-       INNER JOIN rule_pipeline_profiles p ON p.id = b.profile_id
-       WHERE b.tenant_id = ? AND b.project_id = ? AND b.ruleset_id = ?
-         AND p.active_version IS NOT NULL
-       ORDER BY b.priority_order ASC, b.created_at ASC LIMIT 1`,
-      [tenantId, row.project_id, row.ruleset_id],
+  try {
+    const { resolveProjectDefaultPipeline } = await import("../pipelines.js");
+    const resolvedDefault = await resolveProjectDefaultPipeline(
+      runtime,
+      tenantId,
+      row.project_id,
     );
-    if (bound?.active_version) {
-      pipeline = { profile: bound.slug, version: bound.active_version };
-    }
+    pipeline = { profile: resolvedDefault.slug, version: resolvedDefault.version };
+  } catch {
+    // fallback to system preset default
   }
   const releaseStatus = release?.status ?? null;
   const eligible = releaseStatus === "published_experiment" || releaseStatus === "active";

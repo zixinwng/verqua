@@ -98,7 +98,7 @@ describe("rules dual-dialect schema and migrations", () => {
       "rule_autopilot_settings",
       "rule_pipeline_profiles",
       "rule_pipeline_versions",
-      "rule_pipeline_ruleset_bindings",
+      "rule_merge_batches",
     ];
     for (const sql of [RULES_SQLITE_SQL, RULES_PG_SQL]) {
       const parsed = parseSql(sql);

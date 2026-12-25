@@ -51,7 +51,7 @@ The Web console `/rules/pipeline` page SHALL let users create and edit profiles 
 - **THEN** the `finalize` hook row lists that matched rule (or its readable type/match) and the ruleset detail links to `/rules/pipeline`
 
 ### Requirement: Pipeline Traffic Overview Read Model
-`GET /rules/pipeline/overview` SHALL return per-layer traffic branches computed from running experiments' ranges and variant weights plus default residual traffic, resolving each branch's effective pipeline/version/ruleset via runtime fallback semantics and exposing per-hook rule penetration (and skipped hooks) for every pipeline.
+`GET /rules/pipeline/overview` SHALL return `default_pipeline`, `main_ruleset`, `blocklist_summary` (org/project/total entry counts and latest update timestamp), and per-layer running experiment branches showing `reuses_default_pipeline`, `main_ruleset_version`, `overlay_ruleset_version`, `overlay_ruleset_name`, and per-hook `stage_rule_counts` grouped by source (`main` vs `overlay`).
 
 #### Scenario: Branch maps experiment variant and traffic share to a custom pipeline
 - **WHEN** a running experiment has a treatment variant with 50% sub-range and `algorithm_params.pipeline.profile` targeting a published control-plane profile
@@ -64,6 +64,10 @@ The Web console `/rules/pipeline` page SHALL let users create and edit profiles 
 #### Scenario: Remaining layer traffic enters the default pipeline
 - **WHEN** running experiments in a layer cover 60% of bucket ranges
 - **THEN** the layer includes a default-source branch with 40% share using the active ruleset version
+
+#### Scenario: Overview flags experiments reusing vs diverging from the default pipeline
+- **WHEN** variant A uses the project default pipeline and variant B overrides `algorithm_params.pipeline` to `semantic-rerank`
+- **THEN** variant A has `reuses_default_pipeline: true` and variant B has `reuses_default_pipeline: false` with its effective pipeline version
 
 ### Requirement: Pipeline Flow Visualization and Profile Status
 The `/rules/pipeline` page SHALL render the traffic overview as a flow board: per-layer distribution bar, experiment/variant/group source cards with ruleset version and share, arrow-connected resolved pipeline stage chains with hook rules for that branch's ruleset version and skipped-hook warnings, plus a pipeline status strip distinguishing 系统预设, 自定义, 覆盖系统默认 and 草稿未生效.
@@ -86,3 +90,17 @@ Pipeline persistence tables MUST exist with equivalent columns, types, constrain
 #### Scenario: Existing golden vectors stay unchanged
 - **WHEN** the runtime test suite runs with no delivered pipeline profiles
 - **THEN** all existing golden vector expectations pass without modification
+
+### Requirement: Project Default Pipeline Selection
+Each project SHALL designate one default online pipeline profile via `rule_pipeline_profiles.is_default` managed through `POST /pipeline/profiles/:id/set-default`. When no explicit default profile is active, resolution falls back to an active `slug = "default"` profile and then the built-in system preset `pl-default-v1`.
+
+#### Scenario: Setting a custom profile as project default updates overview baseline
+- **WHEN** an operator sets profile `ecommerce-v2` as default via `POST /pipeline/profiles/:id/set-default`
+- **THEN** sibling profiles in the same project have `is_default = false` and `GET /rules/pipeline/overview` reports `ecommerce-v2` as `default_pipeline`
+
+### Requirement: Built-In Business Pipeline Templates
+`GET /rules/pipeline/catalog` SHALL expose 4 read-only built-in business templates (`ecommerce-standard`, `content-retrieval`, `multi-recall-fusion`, and `ad-mix-search`). `POST /pipeline/profiles` SHALL accept an optional `template_id` to clone a template's stages and budget without attaching any ruleset bindings.
+
+#### Scenario: Creating a pipeline from the ad-mix template
+- **WHEN** a user creates a pipeline profile with `template_id: "ad-mix-search"`
+- **THEN** the new profile draft contains an `ad_mix` stage between ranking and `finalize` and carries no `ruleset_bindings`

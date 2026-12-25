@@ -3,8 +3,10 @@ import type {
   CompiledRulesetEnvelope,
   MatchMode,
   RuleConditions,
+  RulePatchOp,
   RulePayload,
   RuleType,
+  RulesetKind,
 } from "@verqua/shared";
 import type {
   AuthoringPayload,
@@ -28,6 +30,8 @@ export interface RuleSource {
   expires_at: string | null;
   enabled: boolean;
   conditions?: RuleConditions | null;
+  op?: RulePatchOp;
+  target_main_rule_id?: string | null;
 }
 
 function unique(values: readonly string[] | undefined): string[] {
@@ -231,6 +235,10 @@ export function compilePayload(
 }
 
 export function compileRule(source: RuleSource): CompiledRule {
+  const payload =
+    source.op === "disable"
+      ? ((source.payload ?? {}) as RulePayload)
+      : (compilePayload(source.type, source.payload) as RulePayload);
   return {
     rule_id: source.id,
     type: source.type,
@@ -238,9 +246,13 @@ export function compileRule(source: RuleSource): CompiledRule {
     priority: source.priority,
     starts_at: source.starts_at,
     expires_at: source.expires_at,
-    payload: compilePayload(source.type, source.payload) as RulePayload,
+    payload,
     ...(source.conditions && Object.keys(source.conditions).length > 0
       ? { conditions: source.conditions }
+      : {}),
+    ...(source.op && source.op !== "add" ? { op: source.op } : {}),
+    ...(source.target_main_rule_id
+      ? { target_main_rule_id: source.target_main_rule_id }
       : {}),
   };
 }
@@ -252,6 +264,8 @@ export interface CompileRulesetInput {
   status: string;
   compiled_at: string;
   rules: RuleSource[];
+  ruleset_kind?: RulesetKind;
+  base_main_version?: string | null;
 }
 
 /** Stable order is priority desc, rule_id asc. Disabled rules never ship. */
@@ -271,5 +285,7 @@ export function compileRuleset(input: CompileRulesetInput): CompiledRulesetEnvel
     status: input.status,
     compiled_at: input.compiled_at,
     rules,
+    ...(input.ruleset_kind ? { ruleset_kind: input.ruleset_kind } : {}),
+    ...(input.base_main_version ? { base_main_version: input.base_main_version } : {}),
   };
 }

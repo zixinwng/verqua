@@ -140,6 +140,10 @@ export interface RuleConditions {
   user_segment?: string[];
 }
 
+export type RulePatchOp = "add" | "override" | "disable";
+
+export type RulesetKind = "main" | "overlay";
+
 export interface CompiledRule {
   rule_id: string;
   type: RuleType;
@@ -150,6 +154,8 @@ export interface CompiledRule {
   payload: RulePayload;
   conditions?: RuleConditions;
   source_ruleset_version?: string;
+  op?: RulePatchOp;
+  target_main_rule_id?: string | null;
 }
 
 export interface CompiledRulesetEnvelope {
@@ -160,6 +166,10 @@ export interface CompiledRulesetEnvelope {
   status: string;
   compiled_at: string;
   rules: CompiledRule[];
+  ruleset_kind?: RulesetKind;
+  base_main_version?: string | null;
+  main_version?: string | null;
+  overlay_versions?: string[];
 }
 
 export interface BlockedQueryEntry {

@@ -65,7 +65,7 @@ const SNAPSHOT_TABLES = [
   "rule_autopilot_runs",
   "rule_pipeline_profiles",
   "rule_pipeline_versions",
-  "rule_pipeline_ruleset_bindings",
+  "rule_merge_batches",
   "exp_layers",
   "exp_experiments",
   "exp_events",
@@ -430,14 +430,14 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(clusterBody.queue_counts.to_verify).toBe(3);
 
       /* Rules / pipelines / autopilot --------------------------------- */
-      expect(await count(api.db, "rule_sets", tenantId)).toBe(2);
-      expect(await count(api.db, "rule_items", tenantId)).toBe(13);
-      expect(await count(api.db, "rule_releases", tenantId)).toBe(4);
+      expect(await count(api.db, "rule_sets", tenantId)).toBe(5);
+      expect(await count(api.db, "rule_items", tenantId)).toBe(16);
+      expect(await count(api.db, "rule_releases", tenantId)).toBe(5);
       expect(await count(api.db, "rule_approvals", tenantId)).toBe(3);
       expect(await count(api.db, "rule_blocklist_entries", tenantId)).toBe(4);
       expect(await count(api.db, "rule_pipeline_profiles", tenantId)).toBe(2);
       expect(await count(api.db, "rule_pipeline_versions", tenantId)).toBe(4);
-      expect(await count(api.db, "rule_pipeline_ruleset_bindings", tenantId)).toBe(2);
+      expect(await count(api.db, "rule_merge_batches", tenantId)).toBe(1);
       expect(await count(api.db, "rule_autopilot_runs", tenantId)).toBe(5);
 
       const mainRuleTypes = await api.db.all<{ type: string; group_name: string | null }>(
@@ -473,6 +473,7 @@ describe("Demo v2 rich idempotent seed", () => {
         "rp-main-search-main-v1": "active",
         "rp-main-search-main-v2": "pending_approval",
         "rp-main-search-main-v3": "draft",
+        "rp-main-search-ov-phone-v1": "published_experiment",
         "rp-shop-search-default-v1": "active",
       });
       const v3Release = releases.find((row) => row.ruleset_version === "rp-main-search-main-v3");
@@ -711,7 +712,7 @@ describe("Demo v2 rich idempotent seed", () => {
       ]);
       expect(((await projectsRes.json()) as { items: unknown[] }).items).toHaveLength(2);
       expect(((await clustersRes.json()) as { items: unknown[] }).items).toHaveLength(9);
-      expect(((await rulesetsRes.json()) as { items: unknown[] }).items).toHaveLength(2);
+      expect(((await rulesetsRes.json()) as { items: unknown[] }).items).toHaveLength(5);
       expect(((await experimentsRes.json()) as { items: unknown[] }).items).toHaveLength(5);
     } finally {
       await api.close();

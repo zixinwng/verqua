@@ -51,6 +51,7 @@ export interface WorkbenchSelectionInfo {
   mode: "online" | "custom";
   pipeline: WorkbenchPipelineSelection;
   ruleset: WorkbenchRulesetSelection | null;
+  overlay_ruleset?: WorkbenchRulesetSelection | null;
   applied_rulesets: AppliedRulesetInfo[];
 }
 
@@ -98,6 +99,9 @@ export interface WorkbenchSideSelectionParams {
   ruleset_id?: string;
   ruleset_version?: string;
   ruleset_mode?: "draft" | "active";
+  overlay_ruleset_id?: string;
+  overlay_ruleset_version?: string;
+  overlay_ruleset_mode?: "draft" | "active";
 }
 
 export interface WorkbenchDiagnosisParams {
@@ -110,6 +114,9 @@ export interface WorkbenchDiagnosisParams {
   ruleset_id?: string;
   ruleset_version?: string;
   ruleset_mode?: "draft" | "active";
+  overlay_ruleset_id?: string;
+  overlay_ruleset_version?: string;
+  overlay_ruleset_mode?: "draft" | "active";
   baseline?: WorkbenchSideSelectionParams;
   candidate?: WorkbenchSideSelectionParams;
 }
@@ -128,6 +135,7 @@ export interface WorkbenchOptionsPipeline {
   profile_slug: string;
   profile_name: string;
   description?: string | null;
+  is_default?: boolean;
   active_version: string | null;
   draft_version: string;
   versions: WorkbenchOptionsPipelineVersion[];
@@ -145,6 +153,10 @@ export interface WorkbenchOptionsRuleset {
   ruleset_id: string;
   ruleset_slug: string;
   ruleset_name: string;
+  kind?: "main" | "overlay";
+  lifecycle_status?: "active" | "absorbed" | "archived";
+  base_main_version?: string | null;
+  is_ephemeral?: boolean;
   active_ruleset_version: string | null;
   versions: WorkbenchOptionsRulesetVersion[];
 }
@@ -230,6 +242,9 @@ function appendSideQuery(
   if (params.ruleset_id) target[`${side}_ruleset_id`] = params.ruleset_id;
   if (params.ruleset_version) target[`${side}_ruleset_version`] = params.ruleset_version;
   if (params.ruleset_mode) target[`${side}_ruleset_mode`] = params.ruleset_mode;
+  if (params.overlay_ruleset_id) target[`${side}_overlay_ruleset_id`] = params.overlay_ruleset_id;
+  if (params.overlay_ruleset_version) target[`${side}_overlay_ruleset_version`] = params.overlay_ruleset_version;
+  if (params.overlay_ruleset_mode) target[`${side}_overlay_ruleset_mode`] = params.overlay_ruleset_mode;
 }
 
 function toQuery(params: WorkbenchDiagnosisParams) {
@@ -243,6 +258,9 @@ function toQuery(params: WorkbenchDiagnosisParams) {
     ruleset_id: params.ruleset_id,
     ruleset_version: params.ruleset_version,
     ruleset_mode: params.ruleset_mode,
+    overlay_ruleset_id: params.overlay_ruleset_id,
+    overlay_ruleset_version: params.overlay_ruleset_version,
+    overlay_ruleset_mode: params.overlay_ruleset_mode,
   };
   appendSideQuery(query, "baseline", params.baseline);
   appendSideQuery(query, "candidate", params.candidate);
@@ -259,6 +277,9 @@ function compactSide(params: WorkbenchSideSelectionParams | undefined) {
   if (params.ruleset_id) out.ruleset_id = params.ruleset_id;
   if (params.ruleset_version) out.ruleset_version = params.ruleset_version;
   if (params.ruleset_mode) out.ruleset_mode = params.ruleset_mode;
+  if (params.overlay_ruleset_id) out.overlay_ruleset_id = params.overlay_ruleset_id;
+  if (params.overlay_ruleset_version) out.overlay_ruleset_version = params.overlay_ruleset_version;
+  if (params.overlay_ruleset_mode) out.overlay_ruleset_mode = params.overlay_ruleset_mode;
   return out;
 }
 
@@ -277,6 +298,11 @@ function toBody(params: WorkbenchDiagnosisParams) {
     ...(params.ruleset_id ? { ruleset_id: params.ruleset_id } : {}),
     ...(params.ruleset_version ? { ruleset_version: params.ruleset_version } : {}),
     ...(params.ruleset_mode ? { ruleset_mode: params.ruleset_mode } : {}),
+    ...(params.overlay_ruleset_id ? { overlay_ruleset_id: params.overlay_ruleset_id } : {}),
+    ...(params.overlay_ruleset_version
+      ? { overlay_ruleset_version: params.overlay_ruleset_version }
+      : {}),
+    ...(params.overlay_ruleset_mode ? { overlay_ruleset_mode: params.overlay_ruleset_mode } : {}),
     ...(baseline ? { baseline } : {}),
     ...(candidate ? { candidate } : {}),
   };

@@ -372,6 +372,17 @@ export function validateRuleset(
       }
     }
     const parsedConditions = parseRuleConditions(entry.conditions, entry.rule_id);
+    const rawOp = entry.op;
+    const op =
+      rawOp === "add" || rawOp === "override" || rawOp === "disable" ? rawOp : undefined;
+    const targetMainRuleId =
+      typeof entry.target_main_rule_id === "string" && entry.target_main_rule_id.trim() !== ""
+        ? entry.target_main_rule_id.trim()
+        : undefined;
+    const payload =
+      op === "disable" && isRecord(entry.payload)
+        ? (entry.payload as CompiledRule["payload"])
+        : validatePayload(type as RuleType, entry.payload);
     const rule: CompiledRule = {
       rule_id: entry.rule_id,
       type: type as RuleType,
@@ -379,15 +390,24 @@ export function validateRuleset(
       priority: entry.priority,
       starts_at: (entry.starts_at as string | null | undefined) ?? null,
       expires_at: (entry.expires_at as string | null | undefined) ?? null,
-      payload: validatePayload(type as RuleType, entry.payload),
+      payload,
       ...(parsedConditions ? { conditions: parsedConditions } : {}),
+      ...(op ? { op } : {}),
+      ...(targetMainRuleId ? { target_main_rule_id: targetMainRuleId } : {}),
     };
     if (isRuleActive(rule, nowMs)) {
       rules.push(rule);
     }
   }
 
-  checkRewriteConflicts(rules);
+  checkRewriteConflicts(rules.filter((rule) => rule.op !== "disable"));
+
+  const rulesetKind =
+    raw.ruleset_kind === "main" || raw.ruleset_kind === "overlay" ? raw.ruleset_kind : undefined;
+  const baseMainVersion =
+    typeof raw.base_main_version === "string" && raw.base_main_version.trim() !== ""
+      ? raw.base_main_version.trim()
+      : null;
 
   return {
     schema_version: "2.0",
@@ -397,6 +417,8 @@ export function validateRuleset(
     status: typeof raw.status === "string" ? raw.status : "active",
     compiled_at: typeof raw.compiled_at === "string" ? raw.compiled_at : "",
     rules,
+    ...(rulesetKind ? { ruleset_kind: rulesetKind } : {}),
+    ...(baseMainVersion ? { base_main_version: baseMainVersion } : {}),
   };
 }
 
@@ -560,9 +582,121 @@ export interface BoundRulesetEntry {
 }
 
 /**
+ * Deterministically composes a `Main` compiled ruleset with one or more
+ * ordered `Overlay` patch rulesets (`disable` / `override` / `add`).
+ * Surviving rules carry `source_ruleset_version` and are ordered by
+ * `priority DESC, overlayOrder ASC, rule_id ASC`.
+ */
+export function composeMainWithOverlays(
+  main: CompiledRuleset | null,
+  overlays: readonly CompiledRuleset[],
+): CompiledRuleset | null {
+  if (!main && overlays.length === 0) return null;
+
+  const active = new Map<string, { rule: CompiledRule; overlayOrder: number }>();
+  if (main) {
+    for (const rule of main.rules) {
+      const sourceVersion = rule.source_ruleset_version ?? main.ruleset_version;
+      active.set(rule.rule_id, {
+        rule: { ...rule, source_ruleset_version: sourceVersion },
+        overlayOrder: 0,
+      });
+    }
+  }
+
+  for (let index = 0; index < overlays.length; index += 1) {
+    const overlay = overlays[index]!;
+    const overlayOrder = index + 1;
+    const version = overlay.ruleset_version;
+    for (const rule of overlay.rules) {
+      const op = rule.op ?? "add";
+      const targetId =
+        typeof rule.target_main_rule_id === "string" && rule.target_main_rule_id.trim() !== ""
+          ? rule.target_main_rule_id.trim()
+          : null;
+      if (op === "disable") {
+        if (targetId) active.delete(targetId);
+        continue;
+      }
+      if (op === "override" && targetId) {
+        active.set(targetId, {
+          rule: {
+            ...rule,
+            rule_id: targetId,
+            source_ruleset_version: rule.source_ruleset_version ?? version,
+          },
+          overlayOrder,
+        });
+        continue;
+      }
+      const key = `${version}\u0000${rule.rule_id}`;
+      active.set(key, {
+        rule: {
+          ...rule,
+          source_ruleset_version: rule.source_ruleset_version ?? version,
+        },
+        overlayOrder,
+      });
+    }
+  }
+
+  const combined = [...active.values()].sort(
+    (left, right) =>
+      right.rule.priority - left.rule.priority ||
+      left.overlayOrder - right.overlayOrder ||
+      left.rule.rule_id.localeCompare(right.rule.rule_id),
+  );
+
+  const mainVersion = main?.ruleset_version ?? null;
+  const overlayVersions = overlays.map((overlay) => overlay.ruleset_version);
+  const allVersions = [
+    ...(mainVersion ? [mainVersion] : []),
+    ...overlayVersions,
+  ];
+  const uniqueVersions = [...new Set(allVersions)];
+
+  if (!main && overlays.length === 1) {
+    const single = overlays[0]!;
+    return {
+      ...single,
+      rules: combined.map((entry) => entry.rule),
+      main_version: null,
+      overlay_versions: overlayVersions,
+    };
+  }
+  if (main && overlays.length === 0) {
+    return {
+      ...main,
+      rules: combined.map((entry) => entry.rule),
+      main_version: mainVersion,
+      overlay_versions: [],
+    };
+  }
+
+  const primary = main ?? overlays[0]!;
+  return {
+    schema_version: "2.0",
+    ruleset_id: [
+      ...(main ? [main.ruleset_id] : []),
+      ...overlays.map((overlay) => overlay.ruleset_id),
+    ].join("+"),
+    ruleset_slug: [
+      ...(main ? [main.ruleset_slug] : []),
+      ...overlays.map((overlay) => overlay.ruleset_slug),
+    ].join("+"),
+    ruleset_version: uniqueVersions.join("+"),
+    status: "active",
+    compiled_at: primary.compiled_at,
+    rules: combined.map((entry) => entry.rule),
+    main_version: mainVersion,
+    overlay_versions: overlayVersions,
+  };
+}
+
+/**
  * Deterministically merges multiple compiled rulesets into one envelope.
- * Rules are deduplicated by `(source_ruleset_version, rule_id)` and ordered by
- * `priority DESC, binding_order ASC, rule_id ASC`.
+ * Kept for backwards compatibility; prefer `composeMainWithOverlays` for
+ * Main + Overlay patch semantics.
  */
 export function mergeCompiledRulesets(
   entries: readonly BoundRulesetEntry[],

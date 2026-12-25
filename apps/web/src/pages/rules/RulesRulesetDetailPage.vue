@@ -19,10 +19,14 @@ import { useI18n } from "vue-i18n";
 import {
   casesApi,
   rulesApi,
+  type AbsorbPreviewResponse,
   type CaseCluster,
+  type RevertBatchPreviewResponse,
   type RuleDiagnostics,
   type RuleInputBody,
   type RuleItem,
+  type RuleMergeBatch,
+  type RulePatchOp,
   type RuleSet,
 } from "../../api/client";
 import { rulesUxApi, type RuleScopeOptionsResponse } from "../../api/ux/rules";
@@ -102,8 +106,35 @@ const loading = ref(false);
 const loadError = ref("");
 const ruleset = ref<RuleSet | null>(null);
 const rules = ref<RuleItem[]>([]);
+const mainRules = ref<RuleItem[]>([]);
+const mainRulesetRef = ref<RuleSet | null>(null);
+const mergeBatches = ref<RuleMergeBatch[]>([]);
 const activeIntentFilter = ref<"all" | RuleIntentGroup>("all");
 const searchKeyword = ref("");
+
+const isMainRuleset = computed(() => (ruleset.value?.kind ?? "overlay") === "main");
+const isOverlayRuleset = computed(() => ruleset.value !== null && !isMainRuleset.value);
+const isReadOnlyRuleset = computed(() => {
+  const status = ruleset.value?.lifecycle_status ?? "active";
+  return status === "absorbed" || status === "archived";
+});
+
+const absorbVisible = ref(false);
+const absorbLoading = ref(false);
+const absorbSubmitting = ref(false);
+const absorbPreview = ref<AbsorbPreviewResponse | null>(null);
+const absorbError = ref("");
+
+const archiveVisible = ref(false);
+const archiving = ref(false);
+
+const batchDialogVisible = ref(false);
+const activeBatch = ref<RuleMergeBatch | null>(null);
+const revertPreview = ref<RevertBatchPreviewResponse | null>(null);
+const revertResolutions = reactive<Record<string, "keep_current" | "restore_before">>({});
+const splitDropRuleIds = ref<string[]>([]);
+const batchBusy = ref(false);
+const batchError = ref("");
 
 const emptyScopeOptions = (): RuleScopeOptionsResponse => ({ shops: [], categories: [] });
 const scopeOptions = ref<RuleScopeOptionsResponse>(emptyScopeOptions());
@@ -113,6 +144,8 @@ const editingRuleId = ref<string | null>(null);
 const savingRule = ref(false);
 const ruleError = ref("");
 const ruleForm = reactive({
+  op: "add" as RulePatchOp,
+  targetMainRuleId: "",
   type: "synonym" as RulesetRuleType,
   matchMode: "contains",
   pattern: "",
@@ -479,10 +512,141 @@ async function loadAll() {
     ]);
     ruleset.value = detail;
     rules.value = items;
+    if ((detail.kind ?? "overlay") === "main") {
+      mainRulesetRef.value = detail;
+      mainRules.value = items;
+      mergeBatches.value = await rulesApi.listMergeBatches(detail.id).catch(() => []);
+    } else {
+      mergeBatches.value = [];
+      const projectId = detail.project_id ?? projectStore.activeProjectId;
+      const all = await rulesApi
+        .listRulesets(projectId ? { project_id: projectId, kind: "main" } : { kind: "main" })
+        .catch(() => [] as RuleSet[]);
+      const foundMain = all[0] ?? null;
+      mainRulesetRef.value = foundMain;
+      mainRules.value = foundMain
+        ? await rulesApi.listRules(foundMain.id).catch(() => [])
+        : [];
+    }
   } catch {
     loadError.value = t("rules.rulesets.detailLoadFailed");
   } finally {
     loading.value = false;
+  }
+}
+
+async function openAbsorbDialog() {
+  if (!ruleset.value) return;
+  absorbVisible.value = true;
+  absorbLoading.value = true;
+  absorbError.value = "";
+  absorbPreview.value = null;
+  try {
+    absorbPreview.value = await rulesApi.previewAbsorbOverlay(ruleset.value.id);
+  } catch {
+    absorbError.value = t("rules.rulesets.detailLoadFailed");
+  } finally {
+    absorbLoading.value = false;
+  }
+}
+
+async function submitAbsorb(submitApproval: boolean) {
+  if (!ruleset.value) return;
+  absorbSubmitting.value = true;
+  absorbError.value = "";
+  try {
+    const res = await rulesApi.absorbOverlay(ruleset.value.id, {
+      submit_approval: submitApproval,
+    });
+    ElMessage.success(
+      t("ux.rules.rulesets.absorbSuccess", { version: res.release.ruleset_version }),
+    );
+    absorbVisible.value = false;
+    await loadAll();
+    await router.push(`/rules/releases?ruleset_version=${encodeURIComponent(res.release.ruleset_version)}`);
+  } catch {
+    absorbError.value = t("ux.rules.rulesets.absorbBlockingError");
+  } finally {
+    absorbSubmitting.value = false;
+  }
+}
+
+async function confirmArchive() {
+  if (!ruleset.value) return;
+  archiving.value = true;
+  try {
+    await rulesApi.archiveRuleset(ruleset.value.id);
+    ElMessage.success(t("ux.rules.rulesets.archiveDone"));
+    archiveVisible.value = false;
+    await loadAll();
+  } finally {
+    archiving.value = false;
+  }
+}
+
+async function openBatchDialog(batch: RuleMergeBatch) {
+  if (!ruleset.value) return;
+  activeBatch.value = batch;
+  batchDialogVisible.value = true;
+  batchError.value = "";
+  splitDropRuleIds.value = [];
+  for (const key of Object.keys(revertResolutions)) delete revertResolutions[key];
+  revertPreview.value = null;
+  try {
+    revertPreview.value = await rulesApi.previewRevertMergeBatch(ruleset.value.id, batch.id);
+  } catch {
+    batchError.value = t("rules.rulesets.detailLoadFailed");
+  }
+}
+
+function batchCandidateRuleIds(batch: RuleMergeBatch | null): string[] {
+  if (!batch) return [];
+  const ids = new Set<string>();
+  for (const entry of batch.diff_summary.added ?? []) ids.add(entry.rule_id);
+  for (const entry of batch.diff_summary.overridden ?? []) ids.add(entry.rule_id);
+  for (const entry of batch.diff_summary.disabled ?? []) ids.add(entry.rule_id);
+  return [...ids];
+}
+
+async function submitRevertBatch() {
+  if (!ruleset.value || !activeBatch.value) return;
+  batchBusy.value = true;
+  batchError.value = "";
+  try {
+    const res = await rulesApi.revertMergeBatch(ruleset.value.id, activeBatch.value.id, {
+      conflict_resolutions: { ...revertResolutions },
+      submit_approval: true,
+    });
+    ElMessage.success(
+      t("ux.rules.rulesets.revertSuccess", { version: res.release.ruleset_version }),
+    );
+    batchDialogVisible.value = false;
+    await router.push(`/rules/releases?ruleset_version=${encodeURIComponent(res.release.ruleset_version)}`);
+  } catch {
+    batchError.value = t("ux.rules.rulesets.revertConflictTitle");
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+async function submitSplitBatch() {
+  if (!ruleset.value || !activeBatch.value || splitDropRuleIds.value.length === 0) return;
+  batchBusy.value = true;
+  batchError.value = "";
+  try {
+    const res = await rulesApi.splitMergeBatch(ruleset.value.id, activeBatch.value.id, {
+      drop_rule_ids: splitDropRuleIds.value,
+      submit_approval: true,
+    });
+    ElMessage.success(
+      t("ux.rules.rulesets.splitSuccess", { version: res.release.ruleset_version }),
+    );
+    batchDialogVisible.value = false;
+    await router.push(`/rules/releases?ruleset_version=${encodeURIComponent(res.release.ruleset_version)}`);
+  } catch {
+    batchError.value = t("ux.rules.rulesets.absorbBlockingError");
+  } finally {
+    batchBusy.value = false;
   }
 }
 
@@ -502,6 +666,8 @@ function defaultTypeForTab(): RulesetRuleType {
 }
 
 function resetRuleForm(defaultType: RulesetRuleType = "synonym") {
+  ruleForm.op = "add";
+  ruleForm.targetMainRuleId = "";
   ruleForm.type = defaultType;
   ruleForm.matchMode = "contains";
   ruleForm.pattern = "";
@@ -654,6 +820,8 @@ function inferLegacyScopeValue(payload: Record<string, unknown>): {
 
 function openEditRule(rule: RuleItem) {
   editingRuleId.value = rule.id;
+  ruleForm.op = rule.op ?? "add";
+  ruleForm.targetMainRuleId = rule.target_main_rule_id ?? "";
   ruleForm.type = (RULE_TYPES.includes(rule.type as RulesetRuleType)
     ? rule.type
     : "synonym") as RulesetRuleType;
@@ -998,6 +1166,44 @@ const rawPayloadPreview = computed(() => {
 async function submitRule() {
   if (!ruleset.value) return;
   ruleError.value = "";
+  const patchOp: RulePatchOp = isOverlayRuleset.value ? ruleForm.op : "add";
+  const targetMainRuleId =
+    patchOp === "override" || patchOp === "disable"
+      ? ruleForm.targetMainRuleId.trim()
+      : null;
+  if ((patchOp === "override" || patchOp === "disable") && !targetMainRuleId) {
+    ruleError.value = t("ux.rules.rulesets.targetMainRuleRequired");
+    return;
+  }
+  if (patchOp === "disable" && targetMainRuleId) {
+    savingRule.value = true;
+    try {
+      const target = mainRules.value.find((entry) => entry.id === targetMainRuleId);
+      const body: RuleInputBody = {
+        op: "disable",
+        target_main_rule_id: targetMainRuleId,
+        type: target?.type ?? ruleForm.type,
+        match: target?.match ?? { mode: "any", pattern: "" },
+        priority: target?.priority ?? 0,
+        payload: {},
+        enabled: true,
+      };
+      if (editingRuleId.value) {
+        await rulesApi.updateRule(ruleset.value.id, editingRuleId.value, body);
+        ElMessage.success(t("rules.rulesets.ruleUpdated"));
+      } else {
+        await rulesApi.addRule(ruleset.value.id, body);
+        ElMessage.success(t("rules.rulesets.ruleAdded"));
+      }
+      ruleDialogVisible.value = false;
+      await loadAll();
+    } catch {
+      ruleError.value = t("rules.rulesets.ruleAddFailed");
+    } finally {
+      savingRule.value = false;
+    }
+    return;
+  }
   const patterns = effectiveTriggerPatterns();
   if (ruleForm.matchMode !== "any" && patterns.length === 0) {
     ruleError.value = t("rules.rulesets.patternRequired");
@@ -1051,6 +1257,8 @@ async function submitRule() {
     starts_at: timeResult.starts_at,
     expires_at: timeResult.expires_at,
     enabled: ruleForm.enabled,
+    op: patchOp,
+    target_main_rule_id: targetMainRuleId,
     source_cluster_id: ruleForm.sourceClusterId.trim() || null,
   };
   savingRule.value = true;
@@ -1174,10 +1382,25 @@ function rowClassName({ row }: { row: RuleItem }): string {
       @navigate="router.push"
     >
       <template v-if="ruleset" #meta>
-        <StatusBadge
-          :label="`${ruleset.slug} · ${ruleset.active_ruleset_version ?? t('rules.releases.status.draft')}`"
-          tone="info"
-        />
+        <div class="sl-inline sl-wrap">
+          <StatusBadge
+            :label="
+              isMainRuleset
+                ? t('ux.rules.rulesets.mainBadge')
+                : t('ux.rules.rulesets.overlayBadge')
+            "
+            :tone="isMainRuleset ? 'accent' : 'info'"
+          />
+          <StatusBadge
+            v-if="ruleset.is_ephemeral"
+            :label="t('ux.rules.rulesets.ephemeralBadge')"
+            tone="warning"
+          />
+          <StatusBadge
+            :label="`${ruleset.slug} · ${ruleset.active_ruleset_version ?? t('rules.releases.status.draft')}`"
+            tone="neutral"
+          />
+        </div>
       </template>
       <template #actions>
         <ElButton
@@ -1189,18 +1412,42 @@ function rowClassName({ row }: { row: RuleItem }): string {
         </ElButton>
         <ElButton
           data-test="ruleset-go-sandbox"
-          @click="router.push({ path: '/rules/sandbox', query: { ruleset_id: ruleset?.id } })"
+          @click="
+            router.push({
+              path: '/rules/sandbox',
+              query: isOverlayRuleset
+                ? { overlay_ruleset_id: ruleset?.id }
+                : { ruleset_id: ruleset?.id },
+            })
+          "
         >
           {{ t("rules.ia.goSandboxAction") }}
         </ElButton>
         <ElButton
+          v-if="isOverlayRuleset && !isReadOnlyRuleset"
+          data-test="ruleset-archive-button"
+          @click="archiveVisible = true"
+        >
+          {{ t("ux.rules.rulesets.archiveAction") }}
+        </ElButton>
+        <ElButton
+          v-if="isOverlayRuleset && !isReadOnlyRuleset"
+          type="primary"
+          data-test="ruleset-absorb-button"
+          @click="openAbsorbDialog"
+        >
+          {{ t("ux.rules.rulesets.absorbAction") }}
+        </ElButton>
+        <ElButton
+          v-if="!isReadOnlyRuleset"
           data-test="ruleset-create-release"
           @click="releaseVisible = true"
         >
           {{ t("rules.rulesets.createReleaseAction") }}
         </ElButton>
         <ElButton
-          type="primary"
+          v-if="!isReadOnlyRuleset"
+          :type="isMainRuleset ? 'primary' : 'default'"
           data-test="ruleset-add-rule"
           @click="openAddRule"
         >
@@ -1229,21 +1476,41 @@ function rowClassName({ row }: { row: RuleItem }): string {
     />
 
     <template v-else>
-      <section
-        v-if="(ruleset?.referencing_pipelines ?? []).length > 0"
-        class="sl-card sl-inline sl-wrap"
-        data-test="ruleset-referencing-pipelines"
+      <div
+        v-if="isOverlayRuleset && ruleset?.lifecycle_status === 'absorbed'"
+        class="sl-banner sl-banner--success sl-inline sl-between"
+        data-test="ruleset-absorbed-banner"
       >
-        <span class="sl-field__label">{{ t("rules.pipeline.referencingLabel") }}</span>
+        <span>
+          {{
+            t("ux.rules.rulesets.absorbedBanner", {
+              date: ruleset.absorbed_at ? ruleset.absorbed_at.slice(0, 10) : "—",
+              version: ruleset.absorbed_into_version ?? "—",
+            })
+          }}
+        </span>
         <ElButton
-          v-for="pl in ruleset?.referencing_pipelines ?? []"
-          :key="pl.profile_id"
           size="small"
-          @click="router.push(`/rules/pipelines/${pl.profile_id}`)"
+          link
+          @click="router.push('/rules/rulesets')"
         >
-          {{ pl.name }} ({{ pl.slug }})
+          {{ t("ux.rules.rulesets.newOverlayFromMain") }} →
         </ElButton>
-      </section>
+      </div>
+      <div
+        v-else-if="isOverlayRuleset && ruleset?.lifecycle_status === 'archived'"
+        class="sl-banner sl-inline sl-between"
+        data-test="ruleset-archived-banner"
+      >
+        <span>{{ t("ux.rules.rulesets.archivedBanner") }}</span>
+        <ElButton
+          size="small"
+          link
+          @click="router.push('/rules/rulesets')"
+        >
+          {{ t("ux.rules.rulesets.newOverlayFromMain") }} →
+        </ElButton>
+      </div>
 
       <section class="sl-card sl-stack">
         <div class="sl-inline sl-between">
@@ -1344,6 +1611,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
                 <ElButton
                   size="small"
                   link
+                  :disabled="isReadOnlyRuleset"
                   :data-test="`rule-edit-${row.id}`"
                   @click="openEditRule(row as RuleItem)"
                 >
@@ -1353,12 +1621,79 @@ function rowClassName({ row }: { row: RuleItem }): string {
                   size="small"
                   type="danger"
                   link
+                  :disabled="isReadOnlyRuleset"
                   :data-test="`rule-delete-${row.id}`"
                   @click="openDeleteRule(row as RuleItem)"
                 >
                   {{ t("rules.rulesets.deleteRuleAction") }}
                 </ElButton>
               </div>
+            </template>
+          </ElTableColumn>
+        </ElTable>
+      </section>
+
+      <section
+        v-if="isMainRuleset"
+        class="sl-card sl-stack"
+        data-test="ruleset-merge-history"
+      >
+        <h2 class="sl-card__title">{{ t("ux.rules.rulesets.mergeHistoryTitle") }}</h2>
+        <p v-if="mergeBatches.length === 0" class="sl-field__hint">
+          {{ t("ux.rules.rulesets.mergeHistoryEmpty") }}
+        </p>
+        <ElTable v-else :data="mergeBatches" row-key="id" style="width: 100%" data-test="merge-batches-table">
+          <ElTableColumn :label="t('rules.releases.colVersion')" width="200">
+            <template #default="{ row }">
+              <span class="sl-mono">{{ row.target_main_version }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.rules.rulesets.colLifecycle')" width="120">
+            <template #default="{ row }">
+              <StatusBadge
+                :label="
+                  row.action_type === 'revert_batch'
+                    ? t('ux.rules.rulesets.actionRevert')
+                    : row.action_type === 'split_edit'
+                      ? t('ux.rules.rulesets.actionSplit')
+                      : t('ux.rules.rulesets.actionAbsorb')
+                "
+                :tone="
+                  row.action_type === 'revert_batch'
+                    ? 'warning'
+                    : row.action_type === 'split_edit'
+                      ? 'info'
+                      : 'success'
+                "
+              />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.rules.rulesets.sourceOverlayCol')" min-width="200">
+            <template #default="{ row }">
+              <span class="sl-mono">{{ row.source_overlay_version ?? "—" }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="Diff" min-width="200">
+            <template #default="{ row }">
+              {{
+                t("ux.rules.rulesets.batchDiffSummary", {
+                  added: (row.diff_summary?.added ?? []).length,
+                  overridden: (row.diff_summary?.overridden ?? []).length,
+                  disabled: (row.diff_summary?.disabled ?? []).length,
+                })
+              }}
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('common.actions')" width="120" fixed="right">
+            <template #default="{ row }">
+              <ElButton
+                size="small"
+                link
+                :data-test="`merge-batch-open-${row.id}`"
+                @click="openBatchDialog(row as RuleMergeBatch)"
+              >
+                {{ t("common.view") }}
+              </ElButton>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -1377,6 +1712,34 @@ function rowClassName({ row }: { row: RuleItem }): string {
         <div class="rule-preview-banner" data-test="rule-form-preview" aria-live="polite">
           <span class="sl-field__label">{{ t("ux.rules.form.previewLabel") }}</span>
           <p class="rule-preview-banner__text">{{ rulePreviewSentence }}</p>
+        </div>
+
+        <div v-if="isOverlayRuleset" class="sl-form-grid sl-form-grid--two" data-test="rule-form-patch-section">
+          <label class="sl-field">
+            <span class="sl-field__label">{{ t("ux.rules.rulesets.patchOpLabel") }}</span>
+            <select v-model="ruleForm.op" class="sl-select" data-test="rule-form-op">
+              <option value="add">{{ t("ux.rules.rulesets.patchOpAdd") }}</option>
+              <option value="override">{{ t("ux.rules.rulesets.patchOpOverride") }}</option>
+              <option value="disable">{{ t("ux.rules.rulesets.patchOpDisable") }}</option>
+            </select>
+          </label>
+          <label v-if="ruleForm.op === 'override' || ruleForm.op === 'disable'" class="sl-field">
+            <span class="sl-field__label">{{ t("ux.rules.rulesets.targetMainRuleLabel") }}</span>
+            <ElSelect
+              v-model="ruleForm.targetMainRuleId"
+              filterable
+              style="width: 100%"
+              :placeholder="t('ux.rules.rulesets.targetMainRulePlaceholder')"
+              data-test="rule-form-target-main-rule"
+            >
+              <ElOption
+                v-for="mRule in mainRules"
+                :key="mRule.id"
+                :label="`${mRule.type} · ${mRule.match?.pattern || '*'} (${mRule.id})`"
+                :value="mRule.id"
+              />
+            </ElSelect>
+          </label>
         </div>
 
         <FormSection
@@ -2032,6 +2395,185 @@ function rowClassName({ row }: { row: RuleItem }): string {
           @click="submitRelease"
         >
           {{ t("rules.ia.confirmCreate") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Absorb Overlay into Main Modal -->
+    <ElDialog
+      v-model="absorbVisible"
+      :title="t('ux.rules.rulesets.absorbDialogTitle')"
+      width="680px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="ruleset-absorb-dialog"
+    >
+      <div v-loading="absorbLoading" class="sl-stack">
+        <template v-if="absorbPreview">
+          <div v-if="absorbPreview.drifted" class="sl-banner sl-banner--warning">
+            {{
+              t("ux.rules.rulesets.absorbDriftWarning", {
+                base: absorbPreview.base_main_version ?? "—",
+                current: absorbPreview.current_main_version ?? "—",
+              })
+            }}
+          </div>
+          <div class="sl-inline sl-wrap">
+            <StatusBadge
+              :label="t('ux.rules.rulesets.absorbAdded', { count: absorbPreview.diff_summary.added.length })"
+              tone="success"
+            />
+            <StatusBadge
+              :label="t('ux.rules.rulesets.absorbOverridden', { count: absorbPreview.diff_summary.overridden.length })"
+              tone="info"
+            />
+            <StatusBadge
+              :label="t('ux.rules.rulesets.absorbDisabled', { count: absorbPreview.diff_summary.disabled.length })"
+              tone="warning"
+            />
+          </div>
+          <div v-if="absorbPreview.conflicts.blocking.length > 0" class="sl-form-error">
+            {{ t("ux.rules.rulesets.absorbBlockingError") }}
+          </div>
+          <div v-if="absorbPreview.conflicts.warnings.length > 0" class="sl-surface-muted sl-stack" style="padding: 10px 12px">
+            <span
+              v-for="(warn, idx) in absorbPreview.conflicts.warnings"
+              :key="idx"
+              class="sl-field__hint"
+            >
+              ⚠ {{ warn.code }} · {{ (warn.rule_ids as string[] | undefined)?.join(", ") ?? "" }}
+            </span>
+          </div>
+        </template>
+        <p v-if="absorbError" class="sl-form-error" role="alert">{{ absorbError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="absorbVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          :loading="absorbSubmitting"
+          :disabled="!absorbPreview || absorbPreview.conflicts.blocking.length > 0"
+          data-test="ruleset-absorb-draft"
+          @click="submitAbsorb(false)"
+        >
+          {{ t("ux.rules.rulesets.absorbSaveDraft") }}
+        </ElButton>
+        <ElButton
+          type="primary"
+          :loading="absorbSubmitting"
+          :disabled="!absorbPreview || absorbPreview.conflicts.blocking.length > 0"
+          data-test="ruleset-absorb-submit"
+          @click="submitAbsorb(true)"
+        >
+          {{ t("ux.rules.rulesets.absorbSubmitApproval") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Archive Overlay Confirmation Modal -->
+    <ElDialog
+      v-model="archiveVisible"
+      :title="t('ux.rules.rulesets.archiveTitle')"
+      width="440px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="ruleset-archive-dialog"
+    >
+      <p class="sl-card__description">
+        {{ t("ux.rules.rulesets.archiveDesc", { name: ruleset?.name ?? "" }) }}
+      </p>
+      <template #footer>
+        <ElButton @click="archiveVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="danger"
+          :loading="archiving"
+          data-test="ruleset-archive-confirm"
+          @click="confirmArchive"
+        >
+          {{ t("ux.rules.rulesets.archiveAction") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!-- Merge Batch Inspection, Revert & Cherry-pick Split Modal -->
+    <ElDialog
+      v-model="batchDialogVisible"
+      :title="t('ux.rules.rulesets.batchDialogTitle', { version: activeBatch?.target_main_version ?? '' })"
+      width="700px"
+      align-center
+      :close-on-click-modal="false"
+      data-test="merge-batch-dialog"
+    >
+      <div v-if="activeBatch" class="sl-stack">
+        <div class="sl-inline sl-wrap">
+          <span class="sl-mono">{{ activeBatch.source_overlay_version ?? "—" }}</span>
+          <span class="sl-field__hint">
+            {{
+              t("ux.rules.rulesets.batchDiffSummary", {
+                added: activeBatch.diff_summary.added.length,
+                overridden: activeBatch.diff_summary.overridden.length,
+                disabled: activeBatch.diff_summary.disabled.length,
+              })
+            }}
+          </span>
+        </div>
+
+        <div
+          v-if="(revertPreview?.subsequent_conflicts ?? []).length > 0"
+          class="sl-surface-muted sl-stack"
+          style="padding: 12px"
+          data-test="merge-batch-conflicts"
+        >
+          <span class="sl-field__label">{{ t("ux.rules.rulesets.revertConflictTitle") }}</span>
+          <div
+            v-for="conflict in revertPreview?.subsequent_conflicts ?? []"
+            :key="conflict.rule_id"
+            class="sl-inline sl-between"
+          >
+            <span class="sl-mono">{{ conflict.rule_id }} ({{ conflict.reason }})</span>
+            <select v-model="revertResolutions[conflict.rule_id]" class="sl-select">
+              <option value="keep_current">{{ t("ux.rules.rulesets.keepCurrent") }}</option>
+              <option value="restore_before">{{ t("ux.rules.rulesets.restoreBefore") }}</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("ux.rules.rulesets.selectDropPlaceholder") }}</span>
+          <ElSelect
+            v-model="splitDropRuleIds"
+            multiple
+            filterable
+            style="width: 100%"
+            data-test="merge-batch-split-select"
+          >
+            <ElOption
+              v-for="rid in batchCandidateRuleIds(activeBatch)"
+              :key="rid"
+              :label="rid"
+              :value="rid"
+            />
+          </ElSelect>
+        </label>
+
+        <p v-if="batchError" class="sl-form-error" role="alert">{{ batchError }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="batchDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          :loading="batchBusy"
+          :disabled="splitDropRuleIds.length === 0"
+          data-test="merge-batch-split-submit"
+          @click="submitSplitBatch"
+        >
+          {{ t("ux.rules.rulesets.splitBatchAction") }}
+        </ElButton>
+        <ElButton
+          type="danger"
+          :loading="batchBusy"
+          data-test="merge-batch-revert-submit"
+          @click="submitRevertBatch"
+        >
+          {{ t("ux.rules.rulesets.revertBatchAction") }}
         </ElButton>
       </template>
     </ElDialog>

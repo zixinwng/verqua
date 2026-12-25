@@ -34,7 +34,8 @@ import CasesClusterDetailPage from "./pages/cases/CasesClusterDetailPage.vue";
 import CasesItemsPage from "./pages/cases/CasesItemsPage.vue";
 import RulesRulesetsPage from "./pages/rules/RulesRulesetsPage.vue";
 import RulesRulesetDetailPage from "./pages/rules/RulesRulesetDetailPage.vue";
-import RulesPipelinePage from "./pages/rules/RulesPipelinePage.vue";
+import RulesStrategyOverviewPage from "./pages/rules/RulesStrategyOverviewPage.vue";
+import RulesPipelinesPage from "./pages/rules/RulesPipelinesPage.vue";
 import RulesPipelineDetailPage from "./pages/rules/RulesPipelineDetailPage.vue";
 import RulesSandboxPage from "./pages/rules/RulesSandboxPage.vue";
 import RulesBlocklistPage from "./pages/rules/RulesBlocklistPage.vue";
@@ -207,9 +208,21 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { module: "rules" },
         },
         {
+          path: "rules/overview",
+          name: "rules-overview",
+          component: RulesStrategyOverviewPage,
+          meta: { module: "rules" },
+        },
+        {
           path: "rules/pipeline",
           name: "rules-pipeline",
-          component: RulesPipelinePage,
+          redirect: "/rules/overview",
+          meta: { module: "rules" },
+        },
+        {
+          path: "rules/pipelines",
+          name: "rules-pipelines",
+          component: RulesPipelinesPage,
           meta: { module: "rules" },
         },
         {

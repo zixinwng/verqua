@@ -19,6 +19,7 @@ import {
 import {
   addBlocklistVersion,
   addRule,
+  archiveRuleset,
   createRuleset,
   deleteRule,
   getActiveBlocklistEnvelope,
@@ -31,6 +32,14 @@ import {
   updateRule,
 } from "./rulesets.js";
 import {
+  createAbsorbRelease,
+  createRevertBatchRelease,
+  createSplitBatchRelease,
+  listMergeBatches,
+  previewAbsorbOverlay,
+  previewRevertMergeBatch,
+} from "./merge.js";
+import {
   activateRelease,
   approveRelease,
   createReleaseDraft,
@@ -39,6 +48,7 @@ import {
   rejectRelease,
   requestGate,
   rollbackRelease,
+  submitReleaseForApproval,
 } from "./releases.js";
 import {
   getActiveDeliveryRuleset,
@@ -123,12 +133,84 @@ export class RulesService {
     this.started = false;
   }
 
-  createRuleset(tenantId: string, input?: { project_id?: string; slug?: string; name?: string }) {
+  createRuleset(
+    tenantId: string,
+    input?: {
+      project_id?: string;
+      slug?: string;
+      name?: string;
+      kind?: "main" | "overlay";
+      base_main_version?: string | null;
+      is_ephemeral?: boolean;
+      expires_at?: string | null;
+    },
+  ) {
     return createRuleset(this.runtime, tenantId, input);
   }
 
-  listRulesets(tenantId: string, filters?: { project_id?: string }) {
+  archiveRuleset(tenantId: string, rulesetId: string) {
+    return archiveRuleset(this.runtime, tenantId, rulesetId);
+  }
+
+  listRulesets(
+    tenantId: string,
+    filters?: { project_id?: string; kind?: "main" | "overlay"; lifecycle_status?: string },
+  ) {
     return listRulesets(this.runtime, tenantId, filters);
+  }
+
+  previewAbsorbOverlay(tenantId: string, overlayRulesetId: string) {
+    return previewAbsorbOverlay(this.runtime, tenantId, overlayRulesetId);
+  }
+
+  createAbsorbRelease(
+    tenantId: string,
+    overlayRulesetId: string,
+    actorId: string,
+    options?: { linked_experiment_id?: string | null; submit_approval?: boolean; target?: string },
+  ) {
+    return createAbsorbRelease(this.runtime, tenantId, overlayRulesetId, actorId, options);
+  }
+
+  listMergeBatches(tenantId: string, mainRulesetId: string) {
+    return listMergeBatches(this.runtime, tenantId, mainRulesetId);
+  }
+
+  previewRevertMergeBatch(tenantId: string, mainRulesetId: string, batchId: string) {
+    return previewRevertMergeBatch(this.runtime, tenantId, mainRulesetId, batchId);
+  }
+
+  createRevertBatchRelease(
+    tenantId: string,
+    mainRulesetId: string,
+    batchId: string,
+    actorId: string,
+    options?: {
+      conflict_resolutions?: Record<string, "keep_current" | "restore_before">;
+      submit_approval?: boolean;
+      target?: string;
+    },
+  ) {
+    return createRevertBatchRelease(this.runtime, tenantId, mainRulesetId, batchId, actorId, options);
+  }
+
+  createSplitBatchRelease(
+    tenantId: string,
+    mainRulesetId: string,
+    batchId: string,
+    actorId: string,
+    options?: {
+      drop_rule_ids?: string[];
+      edit_rules?: Array<{ rule_id: string; patch: Record<string, unknown> }>;
+      submit_approval?: boolean;
+      target?: string;
+    },
+  ) {
+    return createSplitBatchRelease(this.runtime, tenantId, mainRulesetId, batchId, actorId, options);
+  }
+
+  submitReleaseForApproval(tenantId: string, version: string, actorId: string) {
+    return submitReleaseForApproval(this.runtime, tenantId, version, actorId);
   }
 
   getRuleset(tenantId: string, rulesetId: string): Promise<RuleSetRow> {

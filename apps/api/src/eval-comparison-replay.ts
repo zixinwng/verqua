@@ -13,6 +13,8 @@ import {
   compiledPayloadToRuleSources,
 } from "./gate-replay.js";
 import {
+  composeRuleSourcesWithOverlay,
+  getMainRulesetRow,
   getPipelineVersionByVersion,
   type RuleSource,
   type RulesService,
@@ -42,45 +44,35 @@ function mapPreviewItems(items: Array<Record<string, unknown>>): RoundInputItem[
   });
 }
 
-async function loadPipelineRules(
+async function loadActiveMainRules(
   rulesService: RulesService,
   tenantId: string,
-  definition: PipelineDefinition,
+  projectId: string,
 ): Promise<RuleSource[]> {
-  const merged: RuleSource[] = [];
-  const bindings = Array.isArray(definition.ruleset_bindings)
-    ? definition.ruleset_bindings
-    : [];
-  for (const rulesetId of bindings) {
-    try {
-      const detail = await rulesService.getRuleset(tenantId, rulesetId);
-      const activeVersion = detail.active_ruleset_version;
-      if (activeVersion) {
-        const release = await rulesService.getRelease(tenantId, activeVersion);
-        merged.push(...compiledPayloadToRuleSources(release.compiled_payload));
-      } else {
-        const items = await rulesService.listRules(tenantId, rulesetId);
-        for (const item of items) {
-          if (!item.enabled) continue;
-          merged.push({
-            id: item.id,
-            type: item.type,
-            match_mode: item.match.mode as RuleSource["match_mode"],
-            match_pattern: item.match.pattern,
-            priority: item.priority,
-            payload: item.payload,
-            starts_at: item.starts_at,
-            expires_at: item.expires_at,
-            enabled: item.enabled,
-          });
-        }
-      }
-    } catch {
-      // Skip unavailable bound rulesets; pipeline validation handles target status.
+  try {
+    const main = await getMainRulesetRow(rulesService.runtime, tenantId, projectId);
+    if (!main) return [];
+    if (main.active_ruleset_version) {
+      const release = await rulesService.getRelease(tenantId, main.active_ruleset_version);
+      return compiledPayloadToRuleSources(release.compiled_payload);
     }
+    const items = await rulesService.listRules(tenantId, main.id);
+    return items
+      .filter((item) => item.enabled)
+      .map((item) => ({
+        id: item.id,
+        type: item.type,
+        match_mode: item.match.mode as RuleSource["match_mode"],
+        match_pattern: item.match.pattern,
+        priority: item.priority,
+        payload: item.payload,
+        starts_at: item.starts_at,
+        expires_at: item.expires_at,
+        enabled: item.enabled,
+      }));
+  } catch {
+    return [];
   }
-  merged.sort((left, right) => right.priority - left.priority || left.id.localeCompare(right.id));
-  return merged;
 }
 
 export function createEvalComparisonReplay(deps: {
@@ -146,8 +138,24 @@ export function createEvalComparisonReplay(deps: {
           `ruleset version ${rulesetVersion} must be published_experiment or active (current: ${release.status})`,
         );
       }
+      let compiledRules = compiledPayloadToRuleSources(release.compiled_payload);
+      try {
+        const rs = await deps.rulesService.getRuleset(input.tenantId, release.ruleset_id);
+        if ((rs.kind ?? "overlay") === "overlay") {
+          const mainRules = await loadActiveMainRules(
+            deps.rulesService,
+            input.tenantId,
+            input.projectId,
+          );
+          if (mainRules.length > 0) {
+            compiledRules = composeRuleSourcesWithOverlay(mainRules, compiledRules);
+          }
+        }
+      } catch {
+        // Keep target release rules if ruleset metadata is unavailable.
+      }
       return {
-        rules: compiledPayloadToRuleSources(release.compiled_payload),
+        rules: compiledRules,
         meta: {
           ruleset_id: release.ruleset_id,
           ruleset_slug: release.ruleset_slug,
@@ -221,7 +229,7 @@ export function createEvalComparisonReplay(deps: {
       rulesetMeta = resolved.meta;
     } else if (target.type === "pipeline") {
       pipeline = await resolvePipeline(target.profile, target.version);
-      rules = await loadPipelineRules(deps.rulesService, input.tenantId, pipeline);
+      rules = await loadActiveMainRules(deps.rulesService, input.tenantId, input.projectId);
     } else {
       // Joint override: candidate pipeline structure + candidate ruleset payload.
       // The ruleset's compiled rules take precedence over the pipeline's own bindings.

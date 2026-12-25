@@ -631,9 +631,6 @@ onMounted(async () => {
               <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.ia.releasesBoundCountCol')" width="120">
-            <template #default="{ row }">{{ (row.ruleset_bindings ?? []).length }}</template>
-          </ElTableColumn>
           <ElTableColumn :label="t('rules.ia.createdAtLabel')" width="170">
             <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </ElTableColumn>
@@ -767,10 +764,25 @@ onMounted(async () => {
           <ElTableColumn :label="t('rules.releases.colRuleset')" min-width="150">
             <template #default="{ row }">{{ row.ruleset_slug }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.releases.colStatus')" width="190">
+          <ElTableColumn :label="t('rules.releases.colStatus')" width="220">
             <template #default="{ row }">
               <div class="sl-inline sl-wrap">
                 <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+                <StatusBadge
+                  v-if="row.merge_plan?.action_type === 'absorb'"
+                  :label="t('ux.rules.releases.mergeBadgeAbsorb')"
+                  tone="accent"
+                />
+                <StatusBadge
+                  v-else-if="row.merge_plan?.action_type === 'revert_batch'"
+                  :label="t('ux.rules.releases.mergeBadgeRevert')"
+                  tone="warning"
+                />
+                <StatusBadge
+                  v-else-if="row.merge_plan?.action_type === 'split_edit'"
+                  :label="t('ux.rules.releases.mergeBadgeSplit')"
+                  tone="info"
+                />
                 <StatusBadge
                   v-if="row.auto_admitted"
                   :label="t('rules.releases.autoAdmittedBadge')"

@@ -511,7 +511,7 @@ describe("query workbench page", () => {
     expect(wrapper.find('[data-test="workbench-engine"] .metric-tile').exists()).toBe(false);
     const summaryBar = wrapper.find('[data-test="workbench-summary-bar"]');
     expect(summaryBar.exists()).toBe(true);
-    expect(summaryBar.text()).toContain("gb-v1");
+    expect(summaryBar.text()).not.toContain("gb-v1");
     expect(summaryBar.text()).toContain("命中 2 条规则");
 
     const panel = wrapper.find('[data-test="serp-diff-panel"]');

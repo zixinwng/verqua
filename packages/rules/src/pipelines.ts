@@ -29,9 +29,9 @@ import {
   rulesNowIso,
   safeJson,
   type RuleReleaseRow,
-  type RuleSetRow,
   type RulesRuntime,
 } from "./model.js";
+import { findPipelineTemplate } from "./pipeline-catalog.js";
 
 export interface PipelineProfileRow {
   id: string;
@@ -42,6 +42,7 @@ export interface PipelineProfileRow {
   description: string | null;
   draft_definition_json: string;
   active_version: string | null;
+  is_default?: number | boolean;
   next_seq: number;
   created_by: string | null;
   created_at: string;
@@ -71,24 +72,6 @@ export interface PipelineVersionRow {
   activated_at: string | null;
 }
 
-export interface PipelineRulesetBindingView {
-  id: string;
-  ruleset_id: string;
-  ruleset_slug: string;
-  ruleset_name: string;
-  active_ruleset_version: string | null;
-  rule_count: number;
-  priority_order: number;
-}
-
-export interface ReferencingPipelineView {
-  profile_id: string;
-  slug: string;
-  name: string;
-  active_version: string | null;
-  priority_order: number;
-}
-
 export interface PipelineProfileView {
   id: string;
   project_id: string;
@@ -96,10 +79,10 @@ export interface PipelineProfileView {
   name: string;
   description: string | null;
   active_version: string | null;
+  is_default: boolean;
   draft_version: string;
   next_seq: number;
   draft: PipelineDefinition;
-  ruleset_bindings: PipelineRulesetBindingView[];
   created_at: string;
   updated_at: string;
 }
@@ -114,7 +97,6 @@ export interface PipelineVersionView {
   seq: number;
   status: string;
   definition: PipelineDefinition;
-  ruleset_bindings: string[];
   approval_requested_by: string | null;
   approved_by: string | null;
   approval_comment: string | null;
@@ -135,6 +117,7 @@ export interface EligiblePipelineOption {
   version: string;
   status: string;
   is_system_preset: boolean;
+  is_default: boolean;
   tunables_by_stage: Record<string, Record<string, unknown>>;
 }
 
@@ -144,9 +127,25 @@ export interface EligibleRulesetOption {
   ruleset_name: string;
   ruleset_version: string;
   status: string;
+  kind: "main" | "overlay";
+  lifecycle_status: "active" | "absorbed" | "archived";
+  base_main_version: string | null;
+  is_ephemeral: boolean;
+  expires_at: string | null;
+}
+
+export interface ResolvedDefaultPipeline {
+  profile_id: string | null;
+  slug: string;
+  name: string;
+  version: string;
+  is_system_preset: boolean;
+  definition: PipelineDefinition;
 }
 
 export interface EligibleOptionsResponse {
+  default_pipeline: Omit<ResolvedDefaultPipeline, "definition">;
+  main_active_version: string | null;
   pipelines: EligiblePipelineOption[];
   rulesets: EligibleRulesetOption[];
 }
@@ -172,7 +171,6 @@ function assertValidPipeline(
   version: string,
   stages: unknown,
   budget: unknown,
-  rulesetBindings?: unknown,
 ): PipelineDefinition {
   try {
     return validatePipelineDefinition({
@@ -181,9 +179,6 @@ function assertValidPipeline(
       pipeline_version: version,
       stages,
       ...(budget !== undefined && budget !== null ? { budget } : {}),
-      ...(rulesetBindings !== undefined && rulesetBindings !== null
-        ? { ruleset_bindings: rulesetBindings }
-        : {}),
     });
   } catch (error) {
     if (error instanceof PipelineDefinitionError) {
@@ -201,15 +196,11 @@ function definitionFromRow(row: PipelineProfileRow): PipelineDefinition {
     ? raw.stages
     : clonePipelineDefinition(DEFAULT_PIPELINE).stages;
   const budget = raw.budget;
-  const rulesetBindings = Array.isArray(raw.ruleset_bindings)
-    ? raw.ruleset_bindings
-    : undefined;
   return assertValidPipeline(
     row.slug,
     candidateVersion(row.slug, Number(row.next_seq ?? 1)),
     stages,
     budget,
-    rulesetBindings,
   );
 }
 
@@ -241,7 +232,6 @@ function serializeVersion(
     seq: Number(row.seq),
     status: row.status,
     definition,
-    ruleset_bindings: definition.ruleset_bindings ? [...definition.ruleset_bindings] : [],
     approval_requested_by: row.approval_requested_by ?? null,
     approved_by: row.approved_by ?? null,
     approval_comment: row.approval_comment ?? null,
@@ -302,205 +292,10 @@ function extractStagesAndBudget(
   };
 }
 
-function normalizeRulesetIds(raw: unknown): string[] {
-  if (!Array.isArray(raw)) {
-    throw new RulesError(422, "invalid_params", "ruleset_ids must be an array of strings");
-  }
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const entry of raw) {
-    if (typeof entry !== "string" || entry.trim() === "") {
-      throw new RulesError(422, "invalid_params", "ruleset_ids entries must be non-empty strings");
-    }
-    const id = entry.trim();
-    if (!seen.has(id)) {
-      seen.add(id);
-      out.push(id);
-    }
-  }
-  return out;
-}
-
-async function loadProfileBindings(
-  runtime: RulesRuntime,
-  tenantId: string,
-  profileId: string,
-): Promise<PipelineRulesetBindingView[]> {
-  const rows = await runtime.db.all<{
-    id: string;
-    ruleset_id: string;
-    priority_order: number;
-    ruleset_slug: string;
-    ruleset_name: string;
-    active_ruleset_version: string | null;
-  }>(
-    `SELECT b.id, b.ruleset_id, b.priority_order,
-            r.slug AS ruleset_slug, r.name AS ruleset_name, r.active_ruleset_version
-     FROM rule_pipeline_ruleset_bindings b
-     INNER JOIN rule_sets r ON r.id = b.ruleset_id AND r.tenant_id = b.tenant_id
-     WHERE b.tenant_id = ? AND b.profile_id = ?
-     ORDER BY b.priority_order ASC, b.created_at ASC`,
-    [tenantId, profileId],
-  );
-  const out: PipelineRulesetBindingView[] = [];
-  for (const row of rows) {
-    const count = await runtime.db.get<{ total: number | string }>(
-      "SELECT COUNT(*) AS total FROM rule_items WHERE tenant_id = ? AND ruleset_id = ?",
-      [tenantId, row.ruleset_id],
-    );
-    out.push({
-      id: row.id,
-      ruleset_id: row.ruleset_id,
-      ruleset_slug: row.ruleset_slug,
-      ruleset_name: row.ruleset_name,
-      active_ruleset_version: row.active_ruleset_version,
-      rule_count: Number(count?.total ?? 0),
-      priority_order: Number(row.priority_order ?? 0),
-    });
-  }
-  return out;
-}
-
-export async function listReferencingPipelinesForRuleset(
-  runtime: RulesRuntime,
-  tenantId: string,
-  rulesetId: string,
-): Promise<ReferencingPipelineView[]> {
-  const rows = await runtime.db.all<{
-    profile_id: string;
-    slug: string;
-    name: string;
-    active_version: string | null;
-    priority_order: number;
-  }>(
-    `SELECT p.id AS profile_id, p.slug, p.name, p.active_version, b.priority_order
-     FROM rule_pipeline_ruleset_bindings b
-     INNER JOIN rule_pipeline_profiles p ON p.id = b.profile_id AND p.tenant_id = b.tenant_id
-     WHERE b.tenant_id = ? AND b.ruleset_id = ?
-     ORDER BY p.slug ASC`,
-    [tenantId, rulesetId],
-  );
-  return rows.map((row) => ({
-    profile_id: row.profile_id,
-    slug: row.slug,
-    name: row.name,
-    active_version: row.active_version,
-    priority_order: Number(row.priority_order ?? 0),
-  }));
-}
-
-export async function listReferencingPipelinesMap(
-  runtime: RulesRuntime,
-  tenantId: string,
-  projectId?: string,
-): Promise<Map<string, ReferencingPipelineView[]>> {
-  const rows = projectId
-    ? await runtime.db.all<{
-        ruleset_id: string;
-        profile_id: string;
-        slug: string;
-        name: string;
-        active_version: string | null;
-        priority_order: number;
-      }>(
-        `SELECT b.ruleset_id, p.id AS profile_id, p.slug, p.name, p.active_version, b.priority_order
-         FROM rule_pipeline_ruleset_bindings b
-         INNER JOIN rule_pipeline_profiles p ON p.id = b.profile_id AND p.tenant_id = b.tenant_id
-         WHERE b.tenant_id = ? AND b.project_id = ?
-         ORDER BY p.slug ASC`,
-        [tenantId, projectId],
-      )
-    : await runtime.db.all<{
-        ruleset_id: string;
-        profile_id: string;
-        slug: string;
-        name: string;
-        active_version: string | null;
-        priority_order: number;
-      }>(
-        `SELECT b.ruleset_id, p.id AS profile_id, p.slug, p.name, p.active_version, b.priority_order
-         FROM rule_pipeline_ruleset_bindings b
-         INNER JOIN rule_pipeline_profiles p ON p.id = b.profile_id AND p.tenant_id = b.tenant_id
-         WHERE b.tenant_id = ?
-         ORDER BY p.slug ASC`,
-        [tenantId],
-      );
-  const map = new Map<string, ReferencingPipelineView[]>();
-  for (const row of rows) {
-    const list = map.get(row.ruleset_id) ?? [];
-    list.push({
-      profile_id: row.profile_id,
-      slug: row.slug,
-      name: row.name,
-      active_version: row.active_version,
-      priority_order: Number(row.priority_order ?? 0),
-    });
-    map.set(row.ruleset_id, list);
-  }
-  return map;
-}
-
-async function replaceProfileBindings(
-  runtime: RulesRuntime,
-  tenantId: string,
-  projectId: string,
-  profileId: string,
-  rulesetIds: string[],
-): Promise<void> {
-  const normalized = normalizeRulesetIds(rulesetIds);
-  for (const rulesetId of normalized) {
-    const rs = await runtime.db.get<RuleSetRow>(
-      "SELECT * FROM rule_sets WHERE tenant_id = ? AND id = ?",
-      [tenantId, rulesetId],
-    );
-    if (!rs) {
-      throw new RulesError(404, "ruleset_not_found", `Ruleset not found: ${rulesetId}`);
-    }
-    if (rs.project_id !== projectId) {
-      throw new RulesError(
-        400,
-        "cross_project_operation_forbidden",
-        "Ruleset belongs to a different project",
-      );
-    }
-  }
-  const now = rulesNowIso(runtime);
-  await runtime.db.transaction(async (tx) => {
-    await tx.run(
-      "DELETE FROM rule_pipeline_ruleset_bindings WHERE tenant_id = ? AND profile_id = ?",
-      [tenantId, profileId],
-    );
-    for (let index = 0; index < normalized.length; index += 1) {
-      await tx.run(
-        `INSERT INTO rule_pipeline_ruleset_bindings
-          (id, tenant_id, project_id, profile_id, ruleset_id, priority_order, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [
-          randomId("rpb"),
-          tenantId,
-          projectId,
-          profileId,
-          normalized[index]!,
-          index,
-          now,
-        ],
-      );
-    }
-  });
-}
-
 async function serializeProfile(
-  runtime: RulesRuntime,
   row: PipelineProfileRow,
 ): Promise<PipelineProfileView> {
-  const bindings = await loadProfileBindings(runtime, row.tenant_id, row.id);
-  const rawDraft = definitionFromRow(row);
-  const draft: PipelineDefinition = {
-    ...rawDraft,
-    ...(bindings.length > 0
-      ? { ruleset_bindings: bindings.map((binding) => binding.ruleset_id) }
-      : {}),
-  };
+  const draft = definitionFromRow(row);
   return {
     id: row.id,
     project_id: row.project_id,
@@ -508,10 +303,10 @@ async function serializeProfile(
     name: row.name,
     description: row.description,
     active_version: row.active_version,
+    is_default: Boolean(row.is_default),
     draft_version: draft.pipeline_version,
     next_seq: Number(row.next_seq ?? 1),
     draft,
-    ruleset_bindings: bindings,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -526,12 +321,12 @@ export async function listPipelineProfiles(
   const rows = await runtime.db.all<PipelineProfileRow>(
     `SELECT * FROM rule_pipeline_profiles
      WHERE tenant_id = ? AND project_id = ?
-     ORDER BY created_at ASC, id ASC`,
+     ORDER BY is_default DESC, created_at ASC, id ASC`,
     [tenantId, project.id],
   );
   const out: PipelineProfileView[] = [];
   for (const row of rows) {
-    out.push(await serializeProfile(runtime, row));
+    out.push(await serializeProfile(row));
   }
   return out;
 }
@@ -546,7 +341,7 @@ export async function getPipelineProfile(
     [tenantId, profileId],
   );
   if (!row) throw new RulesError(404, "pipeline_profile_not_found", "Pipeline profile not found");
-  return serializeProfile(runtime, row);
+  return serializeProfile(row);
 }
 
 export async function resolvePipelineProfileByIdOrSlug(
@@ -559,7 +354,7 @@ export async function resolvePipelineProfileByIdOrSlug(
     "SELECT * FROM rule_pipeline_profiles WHERE tenant_id = ? AND id = ?",
     [tenantId, idOrSlug],
   );
-  if (byId) return serializeProfile(runtime, byId);
+  if (byId) return serializeProfile(byId);
   let bySlug: PipelineProfileRow | undefined;
   if (projectId) {
     bySlug = await runtime.db.get<PipelineProfileRow>(
@@ -581,49 +376,79 @@ export async function resolvePipelineProfileByIdOrSlug(
     bySlug = rows[0];
   }
   if (!bySlug) throw new RulesError(404, "pipeline_profile_not_found", "Pipeline profile not found");
-  return serializeProfile(runtime, bySlug);
+  return serializeProfile(bySlug);
 }
 
-export async function getPipelineRulesets(
+export async function setDefaultPipelineProfile(
   runtime: RulesRuntime,
   tenantId: string,
   profileId: string,
-): Promise<PipelineRulesetBindingView[]> {
+): Promise<PipelineProfileView> {
   const row = await runtime.db.get<PipelineProfileRow>(
     "SELECT * FROM rule_pipeline_profiles WHERE tenant_id = ? AND id = ?",
     [tenantId, profileId],
   );
   if (!row) throw new RulesError(404, "pipeline_profile_not_found", "Pipeline profile not found");
-  return loadProfileBindings(runtime, tenantId, profileId);
-}
-
-export async function setPipelineRulesets(
-  runtime: RulesRuntime,
-  tenantId: string,
-  profileId: string,
-  rulesetIds: unknown,
-): Promise<PipelineRulesetBindingView[]> {
-  const row = await runtime.db.get<PipelineProfileRow>(
-    "SELECT * FROM rule_pipeline_profiles WHERE tenant_id = ? AND id = ?",
-    [tenantId, profileId],
-  );
-  if (!row) throw new RulesError(404, "pipeline_profile_not_found", "Pipeline profile not found");
-  const normalized = normalizeRulesetIds(rulesetIds);
-  await replaceProfileBindings(runtime, tenantId, row.project_id, profileId, normalized);
-  const existing = definitionFromRow(row);
-  const updatedDraft = assertValidPipeline(
-    row.slug,
-    candidateVersion(row.slug, Number(row.next_seq ?? 1)),
-    existing.stages,
-    existing.budget,
-    normalized.length > 0 ? normalized : undefined,
-  );
   const now = rulesNowIso(runtime);
-  await runtime.db.run(
-    "UPDATE rule_pipeline_profiles SET draft_definition_json = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
-    [JSON.stringify(updatedDraft), now, tenantId, profileId],
+  await runtime.db.transaction(async (tx) => {
+    await tx.run(
+      "UPDATE rule_pipeline_profiles SET is_default = ?, updated_at = ? WHERE tenant_id = ? AND project_id = ? AND id <> ?",
+      [false, now, tenantId, row.project_id, profileId],
+    );
+    await tx.run(
+      "UPDATE rule_pipeline_profiles SET is_default = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
+      [true, now, tenantId, profileId],
+    );
+  });
+  const updated = await runtime.db.get<PipelineProfileRow>(
+    "SELECT * FROM rule_pipeline_profiles WHERE tenant_id = ? AND id = ?",
+    [tenantId, profileId],
   );
-  return loadProfileBindings(runtime, tenantId, profileId);
+  return serializeProfile(updated!);
+}
+
+export async function resolveProjectDefaultPipeline(
+  runtime: RulesRuntime,
+  tenantId: string,
+  projectId: string,
+): Promise<ResolvedDefaultPipeline> {
+  const profiles = await runtime.db.all<PipelineProfileRow>(
+    `SELECT * FROM rule_pipeline_profiles
+     WHERE tenant_id = ? AND project_id = ?
+     ORDER BY is_default DESC, CASE WHEN slug = 'default' THEN 0 ELSE 1 END ASC, created_at ASC`,
+    [tenantId, projectId],
+  );
+  const explicitDefault = profiles.find((row) => Boolean(row.is_default) && row.active_version);
+  const slugDefault = profiles.find((row) => row.slug === DEFAULT_PIPELINE_ID && row.active_version);
+  const chosen = explicitDefault ?? slugDefault;
+  if (chosen?.active_version) {
+    try {
+      const versionRow = await getPipelineVersionByVersion(
+        runtime,
+        tenantId,
+        chosen.active_version,
+      );
+      const definition = parseVersionDefinition(versionRow);
+      return {
+        profile_id: chosen.id,
+        slug: chosen.slug,
+        name: chosen.name,
+        version: versionRow.pipeline_version,
+        is_system_preset: false,
+        definition,
+      };
+    } catch {
+      // fall through to system preset
+    }
+  }
+  return {
+    profile_id: null,
+    slug: DEFAULT_PIPELINE_ID,
+    name: "系统默认管线",
+    version: DEFAULT_PIPELINE_VERSION,
+    is_system_preset: true,
+    definition: clonePipelineDefinition(DEFAULT_PIPELINE),
+  };
 }
 
 export async function createPipelineProfile(
@@ -647,34 +472,23 @@ export async function createPipelineProfile(
     throw new RulesError(409, "pipeline_profile_exists", `pipeline profile ${slug} already exists`);
   }
   const source = isRecord(input.definition) ? input.definition : input;
-  const stages =
-    source.stages !== undefined ? source.stages : clonePipelineDefinition(DEFAULT_PIPELINE).stages;
-  const budget = source.budget;
-  const rulesetIds =
-    input.ruleset_ids !== undefined ? normalizeRulesetIds(input.ruleset_ids) : [];
-  for (const rulesetId of rulesetIds) {
-    const rs = await runtime.db.get<RuleSetRow>(
-      "SELECT * FROM rule_sets WHERE tenant_id = ? AND id = ?",
-      [tenantId, rulesetId],
-    );
-    if (!rs) {
-      throw new RulesError(404, "ruleset_not_found", `Ruleset not found: ${rulesetId}`);
-    }
-    if (rs.project_id !== project.id) {
-      throw new RulesError(
-        400,
-        "cross_project_operation_forbidden",
-        "Ruleset belongs to a different project",
-      );
-    }
+  const templateId =
+    typeof input.template_id === "string" && input.template_id.trim() !== ""
+      ? input.template_id.trim()
+      : null;
+  const template = templateId ? findPipelineTemplate(templateId) : null;
+  if (templateId && !template) {
+    throw new RulesError(422, "invalid_template", `Unknown pipeline template: ${templateId}`);
   }
-  const draft = assertValidPipeline(
-    slug,
-    candidateVersion(slug, 1),
-    stages,
-    budget,
-    rulesetIds.length > 0 ? rulesetIds : undefined,
-  );
+  const stages =
+    source.stages !== undefined
+      ? source.stages
+      : template
+        ? template.definition.stages
+        : clonePipelineDefinition(DEFAULT_PIPELINE).stages;
+  const budget = source.budget !== undefined ? source.budget : template?.definition.budget;
+  const draft = assertValidPipeline(slug, candidateVersion(slug, 1), stages, budget);
+  const isDefault = Boolean(input.is_default);
   const now = rulesNowIso(runtime);
   const row: PipelineProfileRow = {
     id: randomId("rpp"),
@@ -682,37 +496,44 @@ export async function createPipelineProfile(
     project_id: project.id,
     slug,
     name,
-    description,
+    description: description ?? template?.description ?? null,
     draft_definition_json: JSON.stringify(draft),
     active_version: null,
+    is_default: isDefault,
     next_seq: 1,
     created_by: typeof input.created_by === "string" ? input.created_by : null,
     created_at: now,
     updated_at: now,
   };
-  await runtime.db.run(
-    `INSERT INTO rule_pipeline_profiles
-      (id, tenant_id, project_id, slug, name, description, draft_definition_json, active_version, next_seq, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      row.id,
-      row.tenant_id,
-      row.project_id,
-      row.slug,
-      row.name,
-      row.description,
-      row.draft_definition_json,
-      row.active_version,
-      row.next_seq,
-      row.created_by,
-      row.created_at,
-      row.updated_at,
-    ],
-  );
-  if (rulesetIds.length > 0) {
-    await replaceProfileBindings(runtime, tenantId, project.id, row.id, rulesetIds);
-  }
-  return serializeProfile(runtime, row);
+  await runtime.db.transaction(async (tx) => {
+    if (isDefault) {
+      await tx.run(
+        "UPDATE rule_pipeline_profiles SET is_default = ?, updated_at = ? WHERE tenant_id = ? AND project_id = ?",
+        [false, now, tenantId, project.id],
+      );
+    }
+    await tx.run(
+      `INSERT INTO rule_pipeline_profiles
+        (id, tenant_id, project_id, slug, name, description, draft_definition_json, active_version, is_default, next_seq, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        row.id,
+        row.tenant_id,
+        row.project_id,
+        row.slug,
+        row.name,
+        row.description,
+        row.draft_definition_json,
+        row.active_version,
+        row.is_default,
+        row.next_seq,
+        row.created_by,
+        row.created_at,
+        row.updated_at,
+      ],
+    );
+  });
+  return serializeProfile(row);
 }
 
 export async function updatePipelineProfile(
@@ -726,16 +547,6 @@ export async function updatePipelineProfile(
     [tenantId, profileId],
   );
   if (!row) throw new RulesError(404, "pipeline_profile_not_found", "Pipeline profile not found");
-  if (input.ruleset_ids !== undefined) {
-    await replaceProfileBindings(
-      runtime,
-      tenantId,
-      row.project_id,
-      profileId,
-      normalizeRulesetIds(input.ruleset_ids),
-    );
-  }
-  const bindings = await loadProfileBindings(runtime, tenantId, profileId);
   const existing = definitionFromRow(row);
   const { stages, budget } = extractStagesAndBudget(input, {
     stages: existing.stages,
@@ -746,7 +557,6 @@ export async function updatePipelineProfile(
     candidateVersion(row.slug, Number(row.next_seq ?? 1)),
     stages,
     budget,
-    bindings.length > 0 ? bindings.map((binding) => binding.ruleset_id) : undefined,
   );
   const name = validateName(input.name, row.name);
   const description = validateDescription(input.description, row.description);
@@ -757,7 +567,7 @@ export async function updatePipelineProfile(
      WHERE tenant_id = ? AND id = ?`,
     [name, description, JSON.stringify(draft), now, tenantId, profileId],
   );
-  return serializeProfile(runtime, {
+  return serializeProfile({
     ...row,
     name,
     description,
@@ -777,10 +587,6 @@ export async function deletePipelineProfile(
   );
   if (!row) throw new RulesError(404, "pipeline_profile_not_found", "Pipeline profile not found");
   await runtime.db.transaction(async (tx) => {
-    await tx.run(
-      "DELETE FROM rule_pipeline_ruleset_bindings WHERE tenant_id = ? AND profile_id = ?",
-      [tenantId, profileId],
-    );
     await tx.run("DELETE FROM rule_pipeline_versions WHERE tenant_id = ? AND profile_id = ?", [
       tenantId,
       profileId,
@@ -868,18 +674,10 @@ export async function createPipelineRelease(
     [tenantId, profileId],
   );
   if (!row) throw new RulesError(404, "pipeline_profile_not_found", "Pipeline profile not found");
-  const bindings = await loadProfileBindings(runtime, tenantId, profileId);
   const seq = Number(row.next_seq ?? 1);
   const version = candidateVersion(row.slug, seq);
   const draft = definitionFromRow(row);
-  const bindingIds = bindings.map((binding) => binding.ruleset_id);
-  const definition = assertValidPipeline(
-    row.slug,
-    version,
-    draft.stages,
-    draft.budget,
-    bindingIds.length > 0 ? bindingIds : undefined,
-  );
+  const definition = assertValidPipeline(row.slug, version, draft.stages, draft.budget);
   const now = rulesNowIso(runtime);
   const versionRow: PipelineVersionRow = {
     id: randomId("rpv"),
@@ -908,7 +706,6 @@ export async function createPipelineRelease(
     candidateVersion(row.slug, seq + 1),
     draft.stages,
     draft.budget,
-    bindingIds.length > 0 ? bindingIds : undefined,
   );
   const updatedProfile: PipelineProfileRow = {
     ...row,
@@ -945,7 +742,7 @@ export async function createPipelineRelease(
     );
   });
   return {
-    profile: await serializeProfile(runtime, updatedProfile),
+    profile: await serializeProfile(updatedProfile),
     version: serializeVersion(versionRow, { profile_name: row.name }),
   };
 }
@@ -1108,7 +905,7 @@ export async function activatePipelineVersion(
     );
   });
   return {
-    profile: await serializeProfile(runtime, {
+    profile: await serializeProfile({
       ...profileRow,
       active_version: version,
       updated_at: now,
@@ -1138,7 +935,7 @@ export async function rollbackPipelineVersion(
   }
   if (target.status === "rolled_back") {
     return {
-      profile: await serializeProfile(runtime, profileRow),
+      profile: await serializeProfile(profileRow),
       version: serializeVersion(target),
       reverted_to: null,
     };
@@ -1202,7 +999,7 @@ export async function rollbackPipelineVersion(
     eventId = result.event.id;
   }
   return {
-    profile: await serializeProfile(runtime, updatedProfile),
+    profile: await serializeProfile(updatedProfile),
     version: serializeVersion(updatedTarget),
     reverted_to: revertedTo,
     ...(eventId ? { event_id: eventId } : {}),
@@ -1298,7 +1095,6 @@ export async function deliveryActivePipelineProfiles(
         pipeline_version: profile.pipeline_version,
         stages: profile.stages,
         budget: profile.budget ?? null,
-        ruleset_bindings: profile.ruleset_bindings ?? [],
       }))
       .sort(
         (left, right) =>
@@ -1314,7 +1110,6 @@ export async function deliveryActivePipelineProfiles(
           pipeline_version: def.pipeline_version,
           stages: def.stages,
           budget: def.budget ?? null,
-          ruleset_bindings: def.ruleset_bindings ?? [],
         };
       }),
   };
@@ -1338,12 +1133,15 @@ export async function getEligibleOptions(
   projectId?: string | null,
 ): Promise<EligibleOptionsResponse> {
   const project = await resolveRulesProject(runtime.db, tenantId, projectId ?? null);
-  const pipelineRows = await runtime.db.all<PipelineVersionRow & { profile_name: string }>(
-    `SELECT v.*, p.name AS profile_name
+  const defaultPipeline = await resolveProjectDefaultPipeline(runtime, tenantId, project.id);
+  const pipelineRows = await runtime.db.all<
+    PipelineVersionRow & { profile_name: string; is_default: number | boolean }
+  >(
+    `SELECT v.*, p.name AS profile_name, p.is_default AS is_default
      FROM rule_pipeline_versions v
      LEFT JOIN rule_pipeline_profiles p ON p.id = v.profile_id AND p.tenant_id = v.tenant_id
      WHERE v.tenant_id = ? AND v.project_id = ? AND v.status IN ('published_experiment', 'active')
-     ORDER BY v.slug ASC, v.seq DESC`,
+     ORDER BY p.is_default DESC, v.slug ASC, v.seq DESC`,
     [tenantId, project.id],
   );
   const pipelines: EligiblePipelineOption[] = [];
@@ -1358,6 +1156,7 @@ export async function getEligibleOptions(
       version: DEFAULT_PIPELINE_VERSION,
       status: "system_preset",
       is_system_preset: true,
+      is_default: defaultPipeline.is_system_preset,
       tunables_by_stage: extractTunablesByStage(DEFAULT_PIPELINE),
     });
   }
@@ -1370,16 +1169,30 @@ export async function getEligibleOptions(
       version: row.pipeline_version,
       status: row.status,
       is_system_preset: false,
+      is_default: Boolean(row.is_default),
       tunables_by_stage: extractTunablesByStage(def),
     });
   }
 
-  const releaseRows = await runtime.db.all<RuleReleaseRow & { ruleset_name: string }>(
-    `SELECT r.*, s.name AS ruleset_name
+  const releaseRows = await runtime.db.all<
+    RuleReleaseRow & {
+      ruleset_name: string;
+      ruleset_kind: string | null;
+      lifecycle_status: string | null;
+      base_main_version: string | null;
+      is_ephemeral: number | boolean | null;
+      expires_at: string | null;
+    }
+  >(
+    `SELECT r.*, s.name AS ruleset_name, s.kind AS ruleset_kind,
+            s.lifecycle_status AS lifecycle_status, s.base_main_version AS base_main_version,
+            s.is_ephemeral AS is_ephemeral, s.expires_at AS expires_at
      FROM rule_releases r
      LEFT JOIN rule_sets s ON s.id = r.ruleset_id AND s.tenant_id = r.tenant_id
-     WHERE r.tenant_id = ? AND r.project_id = ? AND r.status IN ('published_experiment', 'active')
-     ORDER BY r.ruleset_slug ASC, r.seq DESC`,
+     WHERE r.tenant_id = ? AND r.project_id = ?
+       AND r.status IN ('published_experiment', 'active')
+       AND COALESCE(s.lifecycle_status, 'active') = 'active'
+     ORDER BY CASE WHEN COALESCE(s.kind, 'overlay') = 'main' THEN 0 ELSE 1 END ASC, r.ruleset_slug ASC, r.seq DESC`,
     [tenantId, project.id],
   );
   const rulesets: EligibleRulesetOption[] = releaseRows.map((row) => ({
@@ -1388,6 +1201,28 @@ export async function getEligibleOptions(
     ruleset_name: row.ruleset_name ?? row.ruleset_slug,
     ruleset_version: row.ruleset_version,
     status: row.status,
+    kind: row.ruleset_kind === "main" ? "main" : "overlay",
+    lifecycle_status: (row.lifecycle_status ?? "active") as "active" | "absorbed" | "archived",
+    base_main_version: row.base_main_version ?? null,
+    is_ephemeral: Boolean(row.is_ephemeral),
+    expires_at: row.expires_at ?? null,
   }));
-  return { pipelines, rulesets };
+  const mainRow = await runtime.db.get<{ active_ruleset_version: string | null }>(
+    `SELECT active_ruleset_version FROM rule_sets
+     WHERE tenant_id = ? AND project_id = ? AND kind = 'main'
+     ORDER BY created_at ASC LIMIT 1`,
+    [tenantId, project.id],
+  );
+  return {
+    default_pipeline: {
+      profile_id: defaultPipeline.profile_id,
+      slug: defaultPipeline.slug,
+      name: defaultPipeline.name,
+      version: defaultPipeline.version,
+      is_system_preset: defaultPipeline.is_system_preset,
+    },
+    main_active_version: mainRow?.active_ruleset_version ?? null,
+    pipelines,
+    rulesets,
+  };
 }

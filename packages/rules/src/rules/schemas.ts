@@ -1,4 +1,4 @@
-import type { MatchMode, RuleConditions, RuleType } from "@verqua/shared";
+import type { MatchMode, RuleConditions, RulePatchOp, RuleType } from "@verqua/shared";
 import { inspectRegex } from "@verqua/runtime";
 import { RulesError } from "../errors.js";
 
@@ -98,6 +98,8 @@ export interface RuleInput {
   source_case_id: string | null;
   group_name: string | null;
   conditions: RuleConditions;
+  op: RulePatchOp;
+  target_main_rule_id: string | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -524,7 +526,27 @@ export function parseRuleInput(raw: unknown): RuleInput {
     typeof raw.source_case_id === "string" && raw.source_case_id.trim()
       ? raw.source_case_id.trim()
       : null;
-  const payload = parseAuthoringPayload(type, raw.payload);
+  const rawOp = raw.op;
+  let op: RulePatchOp = "add";
+  if (rawOp !== undefined && rawOp !== null && rawOp !== "") {
+    if (rawOp !== "add" && rawOp !== "override" && rawOp !== "disable") {
+      throw invalid("op must be add, override, or disable");
+    }
+    op = rawOp;
+  }
+  const targetMainRuleId =
+    typeof raw.target_main_rule_id === "string" && raw.target_main_rule_id.trim() !== ""
+      ? raw.target_main_rule_id.trim()
+      : null;
+  if ((op === "override" || op === "disable") && !targetMainRuleId) {
+    throw invalid("target_main_rule_id is required for override and disable ops");
+  }
+  const payload =
+    op === "disable" && isRecord(raw.payload) && Object.keys(raw.payload).length === 0
+      ? ({} as AuthoringPayload)
+      : op === "disable" && (raw.payload === undefined || raw.payload === null)
+        ? ({} as AuthoringPayload)
+        : parseAuthoringPayload(type, raw.payload);
   const groupName =
     typeof raw.group_name === "string" && raw.group_name.trim() !== ""
       ? raw.group_name.trim().slice(0, 120)
@@ -565,6 +587,8 @@ export function parseRuleInput(raw: unknown): RuleInput {
     source_case_id: sourceCaseId,
     group_name: groupName,
     conditions,
+    op,
+    target_main_rule_id: targetMainRuleId,
   };
 }
 

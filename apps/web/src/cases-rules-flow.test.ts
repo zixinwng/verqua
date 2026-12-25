@@ -1262,7 +1262,9 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     const wrapper = await mountAt(ctx, "/rules/blocklist");
     expect(wrapper.find("h1").text()).toBe("全局黑名单");
     const activeText = wrapper.find('[data-test="blocklist-active"]').text();
-    expect(activeText).toContain("gb-v1");
+    expect(activeText).not.toContain("gb-v1");
+    expect(activeText).toContain("4");
+    expect(wrapper.find('[data-test="blocklist-fingerprint-disclosure"]').text()).toContain("gb-v1");
     expect(wrapper.text()).toContain("违规查询");
 
     // Four dimension tabs switch the displayed entries.

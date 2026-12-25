@@ -56,7 +56,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const expectations: Array<[string, string[]]> = [
       ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "回归门禁"]],
       ["/cases/overview", ["问题概览", "问题簇", "Badcase 明细"]],
-      ["/rules/pipeline", ["管线总览", "规则集管理", "沙箱测试", "发布与审批", "全局黑名单"]],
+      ["/rules/overview", ["策略生效总览", "规则集管理", "沙箱测试", "发布与审批", "全局黑名单", "搜索管线"]],
       ["/experiments/list", ["流量实验中心"]],
       ["/admin/modules", ["模块开关", "搜索项目", "成员与权限", "连接器", "网关节点", "LLM 提供方", "API Token", "外部 Webhook", "审计日志", "审批队列", "遥测与埋点"]],
     ];
@@ -83,7 +83,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
 
     await wrapper.find('[data-test="topnav-rules"]').trigger("click");
     await flushPromises();
-    expect(ctx.router.currentRoute.value.path).toBe("/rules/pipeline");
+    expect(ctx.router.currentRoute.value.path).toBe("/rules/overview");
     expect(wrapper.findAll(".sl-nav__link").map((l) => l.text())).toContain("沙箱测试");
   });
 

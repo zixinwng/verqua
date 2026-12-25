@@ -5,7 +5,14 @@ import {
   type RuleItemRow,
   type RulesRuntime,
 } from "./model.js";
-import { getRulesetRow, loadRulesetItemRows } from "./rulesets.js";
+import {
+  getActiveBlocklistEnvelope,
+  getMainRulesetRow,
+  getRulesetRow,
+  loadRulesetItemRows,
+} from "./rulesets.js";
+import { applyOverlayPatchToMainItems, snapshotToConflictRule } from "./merge.js";
+import { detectConflicts, type ConflictSummary } from "./rules/conflicts.js";
 import { BLOCKLIST_DIMENSIONS, type BlocklistDimension } from "./db/schema.shared.js";
 
 export interface RuleDiagnosticItem {
@@ -26,11 +33,14 @@ export interface RulesetDiagnostics {
   expired_rules: RuleDiagnosticItem[];
   shadowed_rules: RuleDiagnosticItem[];
   disabled_rules: RuleDiagnosticItem[];
+  conflicts?: ConflictSummary;
   summary: {
     total_rules: number;
     expired_count: number;
     shadowed_count: number;
     disabled_count: number;
+    blocking_conflict_count?: number;
+    warning_conflict_count?: number;
     healthy: boolean;
   };
 }
@@ -52,9 +62,10 @@ export async function diagnoseRuleset(
   tenantId: string,
   rulesetId: string,
 ): Promise<RulesetDiagnostics> {
-  await getRulesetRow(runtime, tenantId, rulesetId);
+  const ruleset = await getRulesetRow(runtime, tenantId, rulesetId);
   const rows = await loadRulesetItemRows(runtime, tenantId, rulesetId);
-  const nowMs = rulesNow(runtime).getTime();
+  const now = rulesNow(runtime);
+  const nowMs = now.getTime();
   const expired: RuleDiagnosticItem[] = [];
   const disabled: RuleDiagnosticItem[] = [];
   const shadowed: RuleDiagnosticItem[] = [];
@@ -80,6 +91,7 @@ export async function diagnoseRuleset(
         });
       }
     }
+    if ((row.op ?? "add") !== "add") continue;
     const key = `${row.type}\u0000${row.match_mode}\u0000${row.match_pattern}`;
     const previous = seen.get(key);
     if (previous) {
@@ -93,18 +105,53 @@ export async function diagnoseRuleset(
     }
   }
 
+  let conflicts: ConflictSummary | undefined;
+  const blocklist = await getActiveBlocklistEnvelope(runtime, tenantId, ruleset.project_id);
+  if ((ruleset.kind ?? "overlay") === "overlay") {
+    const main = await getMainRulesetRow(runtime, tenantId, ruleset.project_id);
+    if (main) {
+      const mainRows = await loadRulesetItemRows(runtime, tenantId, main.id);
+      const { nextItems } = applyOverlayPatchToMainItems(mainRows, rows, {
+        ruleset_id: ruleset.id,
+      });
+      conflicts = detectConflicts(nextItems.map(snapshotToConflictRule), { now, blocklist });
+    }
+  }
+  if (!conflicts) {
+    conflicts = detectConflicts(
+      rows.map((row) => ({
+        id: row.id,
+        type: row.type,
+        match_mode: row.match_mode,
+        match_pattern: row.match_pattern,
+        priority: Number(row.priority ?? 0),
+        payload: JSON.parse(row.payload_json || "{}"),
+        starts_at: row.starts_at,
+        expires_at: row.expires_at,
+        enabled: Boolean(row.enabled),
+      })),
+      { now, blocklist },
+    );
+  }
+
   return {
     ruleset_id: rulesetId,
     expired_rules: expired,
     shadowed_rules: shadowed,
     disabled_rules: disabled,
+    conflicts,
     summary: {
       total_rules: rows.length,
       expired_count: expired.length,
       shadowed_count: shadowed.length,
       disabled_count: disabled.length,
+      blocking_conflict_count: conflicts.blocking.length,
+      warning_conflict_count: conflicts.warnings.length,
       healthy:
-        expired.length === 0 && shadowed.length === 0 && disabled.length === 0,
+        expired.length === 0 &&
+        shadowed.length === 0 &&
+        disabled.length === 0 &&
+        conflicts.blocking.length === 0,
     },
   };
 }

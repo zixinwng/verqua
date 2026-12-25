@@ -939,10 +939,35 @@ const closureInfo = computed<ExperimentConclusionClosure | null>(() => {
   return {
     variant_key: variantKey,
     ruleset_version: conclusion.ruleset_version ?? variant?.ruleset_version ?? null,
+    overlay_ruleset_version:
+      (evidence && typeof evidence === "object" && !Array.isArray(evidence)
+        ? typeof (evidence as { overlay_ruleset_version?: unknown }).overlay_ruleset_version === "string"
+          ? ((evidence as { overlay_ruleset_version: string }).overlay_ruleset_version)
+          : null
+        : null) ??
+      (variant?.algorithm_params && typeof variant.algorithm_params === "object" && !Array.isArray(variant.algorithm_params)
+        ? typeof (variant.algorithm_params as { overlay_ruleset_version?: unknown }).overlay_ruleset_version === "string"
+          ? ((variant.algorithm_params as { overlay_ruleset_version: string }).overlay_ruleset_version)
+          : null
+        : null),
     pipeline_version: variant ? pipelineVersionOf(variant) : null,
     cluster_ids: linkedIds,
     activate_winner: true,
   };
+});
+
+const closureOverlayVersion = computed(() => {
+  const fromClosure = closureInfo.value?.overlay_ruleset_version;
+  if (typeof fromClosure === "string" && fromClosure.trim()) return fromClosure.trim();
+  const variant = (experiment.value?.variants ?? []).find(
+    (entry) => entry.variant_key === lastConclusion.value?.variant_key,
+  );
+  const params = variant?.algorithm_params;
+  if (params && typeof params === "object" && !Array.isArray(params)) {
+    const raw = (params as { overlay_ruleset_version?: unknown }).overlay_ruleset_version;
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+  }
+  return null;
 });
 
 async function loadClosureStatus() {
@@ -1332,6 +1357,17 @@ onMounted(loadAll);
         data-test="experiment-closure-panel"
       >
         <h2 class="sl-card__title">{{ t("experiments.detail.closureTitle") }}</h2>
+        <div
+          v-if="lastConclusion.decision === 'rollout' && closureOverlayVersion"
+          class="sl-surface-muted sl-inline"
+          style="justify-content: space-between; flex-wrap: wrap"
+          data-test="closure-overlay-rollout-banner"
+        >
+          <span>{{ t("ux.rules.experiments.overlayRolloutBanner", { version: closureOverlayVersion }) }}</span>
+          <RouterLink class="sl-button sl-button--secondary sl-button--sm" to="/rules/releases">
+            {{ t("ux.rules.experiments.overlayRolloutLink") }}
+          </RouterLink>
+        </div>
         <p class="sl-card__description">{{ t("experiments.detail.closureHint") }}</p>
         <div class="sl-form-grid">
           <div class="sl-field">

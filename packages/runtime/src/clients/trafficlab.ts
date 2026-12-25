@@ -264,6 +264,17 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
       );
     }
     const isControl = firstBoolean(variant, ["is_control", "isControl"]);
+    const algorithmParams = isRecord(variant.algorithm_params)
+      ? variant.algorithm_params
+      : isRecord(variant.algorithmParams)
+        ? variant.algorithmParams
+        : null;
+    const overlayRulesetVersion =
+      firstString(variant, ["overlay_ruleset_version", "overlayRulesetVersion"]) ??
+      (algorithmParams
+        ? firstString(algorithmParams, ["overlay_ruleset_version", "overlayRulesetVersion"])
+        : undefined) ??
+      null;
     return {
       variant_key: key,
       ...(weight === undefined ? {} : { weight }),
@@ -271,12 +282,9 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
       ...(subEnd === undefined ? {} : { sub_end: subEnd }),
       ...(isControl === undefined ? {} : { is_control: isControl }),
       ruleset_version: firstString(variant, ["ruleset_version", "rulesetVersion"]) ?? null,
+      ...(overlayRulesetVersion ? { overlay_ruleset_version: overlayRulesetVersion } : {}),
       payload: isRecord(variant.payload) ? variant.payload : null,
-      algorithm_params: isRecord(variant.algorithm_params)
-        ? variant.algorithm_params
-        : isRecord(variant.algorithmParams)
-          ? variant.algorithmParams
-          : null,
+      algorithm_params: algorithmParams,
     };
   }
 
@@ -489,6 +497,9 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
         layer_id: experiment.layer_id,
         bucket,
         ruleset_version: variant.ruleset_version ?? null,
+        ...(variant.overlay_ruleset_version
+          ? { overlay_ruleset_version: variant.overlay_ruleset_version }
+          : {}),
         payload: variant.payload ?? null,
         algorithm_params: variant.algorithm_params ?? null,
         requiresServerResolve: Boolean(experiment.requiresServerResolve),
@@ -503,6 +514,7 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
       ...local,
       variant_key: "control",
       ruleset_version: null,
+      overlay_ruleset_version: null,
       algorithm_params: null,
       source: "fallback",
     };
@@ -562,6 +574,12 @@ export function createTrafficLabClient(options: TrafficLabClientOptions): Traffi
           typeof assignment.ruleset_version === "string"
             ? assignment.ruleset_version
             : local.ruleset_version,
+        overlay_ruleset_version:
+          typeof assignment.overlay_ruleset_version === "string"
+            ? assignment.overlay_ruleset_version
+            : typeof assignment.overlayRulesetVersion === "string"
+              ? assignment.overlayRulesetVersion
+              : local.overlay_ruleset_version ?? null,
         payload: isRecord(assignment.payload) ? assignment.payload : local.payload,
         algorithm_params: isRecord(assignment.algorithm_params)
           ? assignment.algorithm_params

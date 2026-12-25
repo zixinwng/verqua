@@ -48,6 +48,7 @@ export interface ConfirmConclusionInput {
 export interface ConclusionClosureSummary {
   variant_key: string | null;
   ruleset_version: string | null;
+  overlay_ruleset_version?: string | null;
   pipeline_version: string | null;
   cluster_ids: string[];
   activate_winner: boolean;
@@ -122,6 +123,7 @@ export async function confirmConclusion(
   if (!experiment) throw new ExperimentError(404, "not_found");
 
   let rulesetVersion: string | null = null;
+  let overlayRulesetVersion: string | null = null;
   let pipelineVersion: string | null = null;
   const variantKey = input.variantKey ?? null;
   if (variantKey !== null) {
@@ -137,13 +139,20 @@ export async function confirmConclusion(
     if (variant.algorithm_params_json) {
       try {
         const params = JSON.parse(variant.algorithm_params_json) as unknown;
-        if (
-          isRecord(params) &&
-          isRecord(params.pipeline) &&
-          typeof params.pipeline.version === "string" &&
-          params.pipeline.version.trim() !== ""
-        ) {
-          pipelineVersion = params.pipeline.version.trim();
+        if (isRecord(params)) {
+          if (
+            isRecord(params.pipeline) &&
+            typeof params.pipeline.version === "string" &&
+            params.pipeline.version.trim() !== ""
+          ) {
+            pipelineVersion = params.pipeline.version.trim();
+          }
+          if (
+            typeof params.overlay_ruleset_version === "string" &&
+            params.overlay_ruleset_version.trim() !== ""
+          ) {
+            overlayRulesetVersion = params.overlay_ruleset_version.trim();
+          }
         }
       } catch {
         pipelineVersion = null;
@@ -259,6 +268,7 @@ export async function confirmConclusion(
       decision: input.decision,
       variant_key: variantKey,
       ruleset_version: rulesetVersion,
+      ...(overlayRulesetVersion ? { overlay_ruleset_version: overlayRulesetVersion } : {}),
       ...(pipelineVersion ? { pipeline_version: pipelineVersion } : {}),
       cluster_ids: clusterIds,
       activate_winner: activateWinner,
@@ -306,6 +316,7 @@ export async function confirmConclusion(
         decision: input.decision,
         variant_key: variantKey,
         ruleset_version: rulesetVersion,
+        ...(overlayRulesetVersion ? { overlay_ruleset_version: overlayRulesetVersion } : {}),
         ...(pipelineVersion ? { pipeline_version: pipelineVersion } : {}),
         reason: row.reason,
         config_version: experiment.config_version,
@@ -328,6 +339,7 @@ export async function confirmConclusion(
     closure: {
       variant_key: variantKey,
       ruleset_version: rulesetVersion,
+      ...(overlayRulesetVersion ? { overlay_ruleset_version: overlayRulesetVersion } : {}),
       pipeline_version: pipelineVersion,
       cluster_ids: clusterIds,
       activate_winner: activateWinner,

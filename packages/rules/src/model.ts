@@ -7,7 +7,13 @@ import {
   type ProjectRow,
 } from "@verqua/platform";
 import { RulesError } from "./errors.js";
-import type { MatchMode, RuleType } from "@verqua/shared";
+import type {
+  MatchMode,
+  RulePatchOp,
+  RuleType,
+  RulesetKind,
+} from "@verqua/shared";
+import type { MergeBatchActionType, RulesetLifecycleStatus } from "./db/schema.shared.js";
 import type { SearchAdapter } from "@verqua/runtime";
 import type { RuleSource } from "./rules/compiler.js";
 import type { AuthoringPayload } from "./rules/schemas.js";
@@ -71,6 +77,14 @@ export interface RuleSetRow {
   project_id: string;
   slug: string;
   name: string;
+  kind?: RulesetKind;
+  lifecycle_status?: RulesetLifecycleStatus;
+  base_main_version?: string | null;
+  absorbed_into_version?: string | null;
+  absorbed_batch_id?: string | null;
+  absorbed_at?: string | null;
+  is_ephemeral?: number | boolean;
+  expires_at?: string | null;
   active_ruleset_version: string | null;
   next_seq: number;
   created_at: string;
@@ -91,6 +105,10 @@ export interface RuleItemRow {
   starts_at: string | null;
   expires_at: string | null;
   enabled: number | boolean;
+  op?: RulePatchOp;
+  target_main_rule_id?: string | null;
+  source_batch_id?: string | null;
+  source_overlay_ruleset_id?: string | null;
   source_cluster_id: string | null;
   source_case_id: string | null;
   created_at: string;
@@ -115,12 +133,31 @@ export interface RuleReleaseRow {
   gate_verdict: string | null;
   gate_result_json: string | null;
   linked_experiment_id: string | null;
+  merge_plan_json?: string | null;
+  merge_batch_id?: string | null;
   approval_requested_by: string | null;
   approved_by: string | null;
   published_by: string | null;
   created_at: string;
   published_at: string | null;
   rolled_back_at: string | null;
+}
+
+export interface RuleMergeBatchRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  main_ruleset_id: string;
+  target_main_version: string;
+  base_main_version: string | null;
+  source_overlay_ruleset_id: string | null;
+  source_overlay_version: string | null;
+  linked_experiment_id: string | null;
+  action_type: MergeBatchActionType | string;
+  diff_summary_json: string;
+  merged_by: string;
+  approved_by: string | null;
+  created_at: string;
 }
 
 export interface RuleBlocklistEntryRow {
@@ -231,6 +268,8 @@ export function rowToRuleSource(row: RuleItemRow): RuleSource {
     expires_at: row.expires_at,
     enabled: Boolean(row.enabled),
     ...(conditions && Object.keys(conditions).length > 0 ? { conditions } : {}),
+    ...(row.op && row.op !== "add" ? { op: row.op } : {}),
+    ...(row.target_main_rule_id ? { target_main_rule_id: row.target_main_rule_id } : {}),
   };
 }
 
@@ -262,6 +301,10 @@ export function serializeRuleItem(row: RuleItemRow) {
     starts_at: row.starts_at,
     expires_at: row.expires_at,
     enabled: Boolean(row.enabled),
+    op: (row.op ?? "add") as RulePatchOp,
+    target_main_rule_id: row.target_main_rule_id ?? null,
+    source_batch_id: row.source_batch_id ?? null,
+    source_overlay_ruleset_id: row.source_overlay_ruleset_id ?? null,
     source_cluster_id: row.source_cluster_id,
     source_case_id: row.source_case_id,
     created_at: row.created_at,
@@ -290,6 +333,14 @@ export function serializeRuleSet(
     project_id: row.project_id,
     slug: row.slug,
     name: row.name,
+    kind: (row.kind ?? "overlay") as RulesetKind,
+    lifecycle_status: (row.lifecycle_status ?? "active") as RulesetLifecycleStatus,
+    base_main_version: row.base_main_version ?? null,
+    absorbed_into_version: row.absorbed_into_version ?? null,
+    absorbed_batch_id: row.absorbed_batch_id ?? null,
+    absorbed_at: row.absorbed_at ?? null,
+    is_ephemeral: Boolean(row.is_ephemeral),
+    expires_at: row.expires_at ?? null,
     active_ruleset_version: row.active_ruleset_version,
     next_seq: Number(row.next_seq ?? 1),
     ...(extra.rule_count === undefined ? {} : { rule_count: extra.rule_count }),
@@ -327,6 +378,8 @@ export function serializeRelease(
       ? safeJson<unknown>(row.gate_result_json, null)
       : null,
     linked_experiment_id: row.linked_experiment_id,
+    merge_plan: row.merge_plan_json ? safeJson<unknown>(row.merge_plan_json, null) : null,
+    merge_batch_id: row.merge_batch_id ?? null,
     approval_requested_by: row.approval_requested_by,
     approved_by: row.approved_by,
     published_by: row.published_by,
@@ -415,5 +468,7 @@ export function toRuleInputFromStored(
     source_case_id: rule.source_case_id,
     group_name: null,
     conditions: {},
+    op: "add",
+    target_main_rule_id: null,
   };
 }

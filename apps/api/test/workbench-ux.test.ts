@@ -247,10 +247,10 @@ describe("diagnostic workbench structured SERP diff and version selection", () =
           status: "active",
           source: "online",
         },
-        ruleset: { ruleset_id: ruleset.id, version: "draft:main", source: "draft" },
+        ruleset: null,
       });
-      expect(res.body.engine.rule_details.map((entry: any) => entry.rule_id)).toEqual([rule.id]);
-      expect(res.body.engine.ruleset_version).toBe("draft:main");
+      expect(res.body.engine.rule_details).toEqual([]);
+      expect(res.body.engine.ruleset_version).toBeNull();
     } finally {
       await api.close();
     }
@@ -328,7 +328,7 @@ describe("diagnostic workbench structured SERP diff and version selection", () =
       const queryPath = (extra: string) =>
         `/v1/platform/workbench/query?project_id=${project.id}&query=${encodeURIComponent("蓝牙耳机")}&${extra}`;
 
-      // Pipeline draft applies bound ruleset draft items (A + B).
+      // Pipeline draft alone runs with zero implicit ruleset bindings (decoupled from rulesets).
       const draftPipeline = await getJson(
         api,
         queryPath(`pipeline_profile_id=${profile.id}&pipeline_mode=draft`),
@@ -342,13 +342,11 @@ describe("diagnostic workbench structured SERP diff and version selection", () =
           source: "draft",
           version: draftProfile.draft_version,
         },
-        ruleset: { ruleset_id: ruleset.id, source: "draft", version: "draft:main" },
+        ruleset: null,
       });
-      expect(
-        draftPipeline.body.engine.rule_details.map((rule: any) => rule.rule_id).sort(),
-      ).toEqual([ruleA.id, ruleB.id].sort());
+      expect(draftPipeline.body.engine.rule_details).toEqual([]);
 
-      // Explicit pipeline version.
+      // Explicit pipeline version alone also runs with no implicit ruleset.
       const versionPipeline = await getJson(
         api,
         queryPath(`pipeline_version=${pipelineVersion}`),
@@ -361,9 +359,7 @@ describe("diagnostic workbench structured SERP diff and version selection", () =
         source: "version",
         status: "draft",
       });
-      expect(
-        versionPipeline.body.engine.rule_details.map((rule: any) => rule.rule_id).sort(),
-      ).toEqual([ruleA.id, ruleB.id].sort());
+      expect(versionPipeline.body.engine.rule_details).toEqual([]);
 
       // Ruleset draft override.
       const draftRuleset = await getJson(

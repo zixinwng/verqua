@@ -19,6 +19,14 @@ export const ruleSets = sqliteTable(
     projectId: text("project_id").notNull(),
     slug: text("slug").notNull(),
     name: text("name").notNull(),
+    kind: text("kind").notNull().default("overlay"),
+    lifecycleStatus: text("lifecycle_status").notNull().default("active"),
+    baseMainVersion: text("base_main_version"),
+    absorbedIntoVersion: text("absorbed_into_version"),
+    absorbedBatchId: text("absorbed_batch_id"),
+    absorbedAt: text("absorbed_at"),
+    isEphemeral: integer("is_ephemeral", { mode: "boolean" }).notNull().default(false),
+    expiresAt: text("expires_at"),
     activeRulesetVersion: text("active_ruleset_version"),
     nextSeq: integer("next_seq").notNull().default(1),
     createdAt: text("created_at").notNull(),
@@ -49,6 +57,10 @@ export const ruleItems = sqliteTable(
     startsAt: text("starts_at"),
     expiresAt: text("expires_at"),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    op: text("op").notNull().default("add"),
+    targetMainRuleId: text("target_main_rule_id"),
+    sourceBatchId: text("source_batch_id"),
+    sourceOverlayRulesetId: text("source_overlay_ruleset_id"),
     sourceClusterId: text("source_cluster_id"),
     sourceCaseId: text("source_case_id"),
     createdAt: text("created_at").notNull(),
@@ -79,6 +91,8 @@ export const ruleReleases = sqliteTable(
     gateVerdict: text("gate_verdict"),
     gateResultJson: text("gate_result_json"),
     linkedExperimentId: text("linked_experiment_id"),
+    mergePlanJson: text("merge_plan_json"),
+    mergeBatchId: text("merge_batch_id"),
     approvalRequestedBy: text("approval_requested_by"),
     approvedBy: text("approved_by"),
     publishedBy: text("published_by"),
@@ -228,6 +242,7 @@ export const rulePipelineProfiles = sqliteTable(
     description: text("description"),
     draftDefinitionJson: text("draft_definition_json").notNull(),
     activeVersion: text("active_version"),
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
     nextSeq: integer("next_seq").notNull().default(1),
     createdBy: text("created_by"),
     createdAt: text("created_at").notNull(),
@@ -280,31 +295,30 @@ export const rulePipelineVersions = sqliteTable(
   ],
 );
 
-export const rulePipelineRulesetBindings = sqliteTable(
-  "rule_pipeline_ruleset_bindings",
+export const ruleMergeBatches = sqliteTable(
+  "rule_merge_batches",
   {
     id: text("id").primaryKey(),
     tenantId: text("tenant_id").notNull(),
     projectId: text("project_id").notNull(),
-    profileId: text("profile_id").notNull(),
-    rulesetId: text("ruleset_id").notNull(),
-    priorityOrder: integer("priority_order").notNull().default(0),
+    mainRulesetId: text("main_ruleset_id").notNull(),
+    targetMainVersion: text("target_main_version").notNull(),
+    baseMainVersion: text("base_main_version"),
+    sourceOverlayRulesetId: text("source_overlay_ruleset_id"),
+    sourceOverlayVersion: text("source_overlay_version"),
+    linkedExperimentId: text("linked_experiment_id"),
+    actionType: text("action_type").notNull(),
+    diffSummaryJson: text("diff_summary_json").notNull().default("{}"),
+    mergedBy: text("merged_by").notNull(),
+    approvedBy: text("approved_by"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
-    uniqueIndex("rule_pipeline_ruleset_bindings_tenant_profile_ruleset_unique").on(
+    index("rule_merge_batches_tenant_project_idx").on(t.tenantId, t.projectId),
+    index("rule_merge_batches_tenant_main_created_idx").on(
       t.tenantId,
-      t.profileId,
-      t.rulesetId,
-    ),
-    index("rule_pipeline_ruleset_bindings_tenant_profile_order_idx").on(
-      t.tenantId,
-      t.profileId,
-      t.priorityOrder,
-    ),
-    index("rule_pipeline_ruleset_bindings_tenant_ruleset_idx").on(
-      t.tenantId,
-      t.rulesetId,
+      t.mainRulesetId,
+      t.createdAt,
     ),
   ],
 );
@@ -312,7 +326,7 @@ export const rulePipelineRulesetBindings = sqliteTable(
 export type RuleSetRow = typeof ruleSets.$inferSelect;
 export type RulePipelineProfileRow = typeof rulePipelineProfiles.$inferSelect;
 export type RulePipelineVersionRow = typeof rulePipelineVersions.$inferSelect;
-export type RulePipelineRulesetBindingRow = typeof rulePipelineRulesetBindings.$inferSelect;
+export type RuleMergeBatchRow = typeof ruleMergeBatches.$inferSelect;
 export type RuleItemRow = typeof ruleItems.$inferSelect;
 export type RuleReleaseRow = typeof ruleReleases.$inferSelect;
 export type RuleBlocklistEntryRow = typeof ruleBlocklistEntries.$inferSelect;

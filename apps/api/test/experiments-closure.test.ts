@@ -65,8 +65,8 @@ async function seedClosureFixtures() {
   // Rulesets + releases
   await api.db.run(
     `INSERT INTO rule_sets
-      (id, tenant_id, project_id, slug, name, active_ruleset_version, next_seq, created_at, updated_at)
-     VALUES (?, ?, ?, 'main', 'Main', NULL, 5, ?, ?)`,
+      (id, tenant_id, project_id, slug, name, kind, active_ruleset_version, next_seq, created_at, updated_at)
+     VALUES (?, ?, ?, 'main', 'Main', 'main', NULL, 5, ?, ?)`,
     ["rs_main", tenantId, PROJECT_ID, at, at],
   );
   for (const [version, seq, status] of [

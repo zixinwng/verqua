@@ -134,6 +134,16 @@ describe("pipeline overview read model", () => {
 
       expect(overview.project_id).toBe(PROJECT_ID);
       expect(overview.active_ruleset_version).toBe("rp-main-search-main-v1");
+      expect(overview.default_pipeline).toMatchObject({
+        slug: "semantic-rerank",
+      });
+      expect(overview.main_ruleset).toMatchObject({
+        slug: "main",
+        active_version: "rp-main-search-main-v1",
+      });
+      expect(overview.blocklist_summary).toMatchObject({
+        total_entries: expect.any(Number),
+      });
 
       const overviewLayer = overview.layers.find((entry: any) => entry.layer_id === layer.id);
       expect(overviewLayer).toBeTruthy();
@@ -150,7 +160,10 @@ describe("pipeline overview read model", () => {
         pipeline_profile: "rerank-v2",
         pipeline_version: "pl-rerank-v2-v1",
         pipeline_origin: "control_plane",
+        reuses_default_pipeline: false,
         ruleset_version: "rp-main-search-main-v2",
+        main_ruleset_version: "rp-main-search-main-v2",
+        overlay_ruleset_version: null,
         ruleset_source: "variant",
       });
       expect(treatment.ruleset_rule_count).toBeGreaterThan(0);
@@ -160,9 +173,8 @@ describe("pipeline overview read model", () => {
       expect(control).toMatchObject({
         variant_key: "control",
         is_control: true,
-        pipeline_profile: "default",
-        pipeline_version: "pl-default-v1",
-        pipeline_origin: "system_preset",
+        pipeline_profile: "semantic-rerank",
+        reuses_default_pipeline: true,
         ruleset_source: "variant",
       });
 
@@ -184,13 +196,11 @@ describe("pipeline overview read model", () => {
       ).toBe(true);
 
       const defaultPipeline = overview.pipelines.find(
-        (pipeline: any) => pipeline.slug === "default",
+        (pipeline: any) => pipeline.slug === "semantic-rerank",
       );
       expect(defaultPipeline).toMatchObject({
-        origin: "system_preset",
-        is_system_preset: true,
-        overrides_system_default: false,
-        pipeline_version: "pl-default-v1",
+        is_default: true,
+        is_system_preset: false,
       });
       expect(defaultPipeline.referenced_branches).toBeGreaterThan(0);
       expect(
@@ -266,8 +276,8 @@ describe("pipeline overview read model", () => {
       );
       expect(branch).toMatchObject({
         requested_profile: "missing-profile",
-        pipeline_profile: "default",
-        pipeline_origin: "system_preset",
+        pipeline_profile: "semantic-rerank",
+        reuses_default_pipeline: true,
       });
       expect(branch.fallback_reason).toContain("missing-profile");
     } finally {

@@ -4,9 +4,14 @@ import {
   type PipelineDefinition,
 } from "@verqua/runtime";
 import { RulesError } from "./errors.js";
-import { getPipelineProfile, getPipelineVersionByVersion, resolvePipelineProfileByIdOrSlug } from "./pipelines.js";
+import {
+  getPipelineProfile,
+  getPipelineVersionByVersion,
+  resolvePipelineProfileByIdOrSlug,
+} from "./pipelines.js";
 import { isRecord, rowToRuleSource, type RuleItemRow } from "./model.js";
-import { loadRulesetItemRows } from "./rulesets.js";
+import { getMainRulesetRow, loadRulesetItemRows } from "./rulesets.js";
+import { composeRuleSourcesWithOverlay } from "./merge.js";
 import { parseRuleInput } from "./rules/schemas.js";
 import type { RuleSource } from "./rules/compiler.js";
 import type { RulesService } from "./service.js";
@@ -32,9 +37,114 @@ export interface SandboxPreviewContext {
   };
 }
 
+type SourcedRule = RuleSource & {
+  ruleset_id?: string;
+  ruleset_slug?: string;
+  ruleset_version?: string;
+  group_name?: string | null;
+};
+
+async function loadReleaseSourcedRules(
+  service: RulesService,
+  tenantId: string,
+  version: string,
+): Promise<{
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_version: string;
+  project_id: string;
+  rules: SourcedRule[];
+}> {
+  const release = await service.getRelease(tenantId, version);
+  const payload = release.compiled_payload as { rules?: Array<Record<string, unknown>> } | null;
+  const rules: SourcedRule[] = [];
+  if (payload && Array.isArray(payload.rules)) {
+    for (const rawRule of payload.rules) {
+      const match = isRecord(rawRule.match) ? rawRule.match : {};
+      const ruleId = String(rawRule.rule_id ?? rawRule.id ?? "");
+      if (!ruleId) continue;
+      rules.push({
+        id: ruleId,
+        type: rawRule.type as RuleSource["type"],
+        match_mode: String(match.mode ?? "any") as RuleSource["match_mode"],
+        match_pattern: String(match.pattern ?? ""),
+        priority: Number(rawRule.priority ?? 0),
+        payload: (rawRule.payload ?? {}) as RuleSource["payload"],
+        starts_at: typeof rawRule.starts_at === "string" ? rawRule.starts_at : null,
+        expires_at: typeof rawRule.expires_at === "string" ? rawRule.expires_at : null,
+        enabled: true,
+        ...(isRecord(rawRule.conditions)
+          ? { conditions: rawRule.conditions as Record<string, string[]> }
+          : {}),
+        ...(rawRule.op === "add" || rawRule.op === "override" || rawRule.op === "disable"
+          ? { op: rawRule.op }
+          : {}),
+        ...(typeof rawRule.target_main_rule_id === "string"
+          ? { target_main_rule_id: rawRule.target_main_rule_id }
+          : {}),
+        ruleset_id: release.ruleset_id,
+        ruleset_slug: release.ruleset_slug,
+        ruleset_version: release.ruleset_version,
+        group_name: typeof rawRule.group_name === "string" ? rawRule.group_name : null,
+      });
+    }
+  }
+  return {
+    ruleset_id: release.ruleset_id,
+    ruleset_slug: release.ruleset_slug,
+    ruleset_version: release.ruleset_version,
+    project_id: release.project_id,
+    rules,
+  };
+}
+
+async function loadRulesetDraftSourcedRules(
+  service: RulesService,
+  tenantId: string,
+  rulesetId: string,
+  mode: "draft" | "active" = "draft",
+): Promise<{
+  ruleset_id: string;
+  ruleset_slug: string;
+  ruleset_version: string;
+  project_id: string;
+  kind: "main" | "overlay";
+  rules: SourcedRule[];
+}> {
+  const rs = await service.getRuleset(tenantId, rulesetId);
+  if (mode === "active" && rs.active_ruleset_version) {
+    try {
+      const loaded = await loadReleaseSourcedRules(service, tenantId, rs.active_ruleset_version);
+      return { ...loaded, kind: rs.kind ?? "overlay" };
+    } catch (err) {
+      if (!(err instanceof RulesError && err.status === 404)) {
+        throw err;
+      }
+    }
+  }
+  const rows = await loadRulesetItemRows({ db: service.runtime.db }, tenantId, rs.id);
+  const version = rs.active_ruleset_version ?? `draft:${rs.slug}`;
+  return {
+    ruleset_id: rs.id,
+    ruleset_slug: rs.slug,
+    ruleset_version: mode === "draft" ? `draft:${rs.slug}` : version,
+    project_id: rs.project_id,
+    kind: rs.kind ?? "overlay",
+    rules: rows
+      .filter((row: RuleItemRow) => Boolean(row.enabled))
+      .map((row: RuleItemRow) => ({
+        ...rowToRuleSource(row),
+        ruleset_id: rs.id,
+        ruleset_slug: rs.slug,
+        ruleset_version: mode === "draft" ? `draft:${rs.slug}` : version,
+        group_name: row.group_name ?? null,
+      })),
+  };
+}
+
 /**
- * Resolves pipeline, ruleset and rule selection exactly like `POST /sandbox/preview`.
- * Shared by single-query preview and batch preview so both execute the same rules.
+ * Resolves pipeline and rule strategy independently. Pipelines no longer carry
+ * implicit ruleset bindings; Main + Overlay composition is always explicit.
  */
 export async function resolveSandboxPreviewContext(
   service: RulesService,
@@ -43,7 +153,6 @@ export async function resolveSandboxPreviewContext(
 ): Promise<SandboxPreviewContext> {
   let selectedPipeline: PipelineDefinition | undefined;
   let pipelineProjectId: string | undefined;
-  let pipelineBoundRulesetIds: string[] = [];
   const explicitProjectId =
     typeof body.project_id === "string" && body.project_id.trim() !== ""
       ? body.project_id.trim()
@@ -75,33 +184,50 @@ export async function resolveSandboxPreviewContext(
       );
       pipelineProjectId = versionRow.project_id;
       selectedPipeline = validatePipelineDefinition(JSON.parse(versionRow.definition_json));
-      pipelineBoundRulesetIds = selectedPipeline.ruleset_bindings
-        ? [...selectedPipeline.ruleset_bindings]
-        : [];
     }
   } else if (pipelineProfileIdParam) {
-    const profile = explicitProfileIdParam
-      ? await getPipelineProfile(service.runtime, tenantId, explicitProfileIdParam)
-      : await resolvePipelineProfileByIdOrSlug(
+    if (pipelineProfileIdParam === DEFAULT_PIPELINE.pipeline_id && !explicitProfileIdParam) {
+      try {
+        const profile = await resolvePipelineProfileByIdOrSlug(
           service.runtime,
           tenantId,
           pipelineProfileIdParam,
           explicitProjectId,
         );
-    pipelineProjectId = profile.project_id;
-    if (pipelineMode === "active" && profile.active_version) {
-      const versionRow = await getPipelineVersionByVersion(
-        service.runtime,
-        tenantId,
-        profile.active_version,
-      );
-      selectedPipeline = validatePipelineDefinition(JSON.parse(versionRow.definition_json));
-      pipelineBoundRulesetIds = selectedPipeline.ruleset_bindings
-        ? [...selectedPipeline.ruleset_bindings]
-        : [];
+        pipelineProjectId = profile.project_id;
+        if (pipelineMode === "active" && profile.active_version) {
+          const versionRow = await getPipelineVersionByVersion(
+            service.runtime,
+            tenantId,
+            profile.active_version,
+          );
+          selectedPipeline = validatePipelineDefinition(JSON.parse(versionRow.definition_json));
+        } else {
+          selectedPipeline = profile.draft;
+        }
+      } catch {
+        selectedPipeline = DEFAULT_PIPELINE;
+      }
     } else {
-      selectedPipeline = profile.draft;
-      pipelineBoundRulesetIds = profile.ruleset_bindings.map((b) => b.ruleset_id);
+      const profile = explicitProfileIdParam
+        ? await getPipelineProfile(service.runtime, tenantId, explicitProfileIdParam)
+        : await resolvePipelineProfileByIdOrSlug(
+            service.runtime,
+            tenantId,
+            pipelineProfileIdParam,
+            explicitProjectId,
+          );
+      pipelineProjectId = profile.project_id;
+      if (pipelineMode === "active" && profile.active_version) {
+        const versionRow = await getPipelineVersionByVersion(
+          service.runtime,
+          tenantId,
+          profile.active_version,
+        );
+        selectedPipeline = validatePipelineDefinition(JSON.parse(versionRow.definition_json));
+      } else {
+        selectedPipeline = profile.draft;
+      }
     }
   }
 
@@ -110,6 +236,43 @@ export async function resolveSandboxPreviewContext(
   const appliedRulesets: AppliedRulesetInfo[] = [];
   const ruleProvenance: Record<string, RuleProvenance> = {};
 
+  const recordComposedRules = (composed: SourcedRule[]) => {
+    for (const rule of composed) {
+      ruleProvenance[rule.id] = {
+        ...(rule.ruleset_id ? { ruleset_id: rule.ruleset_id } : {}),
+        ...(rule.ruleset_slug ? { ruleset_slug: rule.ruleset_slug } : {}),
+        ...(rule.ruleset_version ? { ruleset_version: rule.ruleset_version } : {}),
+        group_name: rule.group_name ?? null,
+      };
+    }
+    return composed.map((rule) => ({
+      id: rule.id,
+      type: rule.type,
+      match_mode: rule.match_mode,
+      match_pattern: rule.match_pattern,
+      priority: rule.priority,
+      payload: rule.payload,
+      starts_at: rule.starts_at,
+      expires_at: rule.expires_at,
+      enabled: rule.enabled,
+      ...(rule.conditions ? { conditions: rule.conditions } : {}),
+    }));
+  };
+
+  const mainRulesetVersion =
+    typeof body.main_ruleset_version === "string" && body.main_ruleset_version.trim() !== ""
+      ? body.main_ruleset_version.trim()
+      : undefined;
+  const overlayRulesetVersion =
+    typeof body.overlay_ruleset_version === "string" && body.overlay_ruleset_version.trim() !== ""
+      ? body.overlay_ruleset_version.trim()
+      : undefined;
+  const overlayRulesetId =
+    typeof body.overlay_ruleset_id === "string" && body.overlay_ruleset_id.trim() !== ""
+      ? body.overlay_ruleset_id.trim()
+      : undefined;
+  const rulesetMode = body.ruleset_mode === "active" ? "active" : "draft";
+  const composeWithMain = body.compose_with_main !== false;
   const explicitRulesetIds = Array.isArray(body.ruleset_ids)
     ? body.ruleset_ids.filter((id): id is string => typeof id === "string" && id.trim() !== "")
     : undefined;
@@ -143,108 +306,186 @@ export async function resolveSandboxPreviewContext(
       }
       return entry as unknown as RuleSource;
     });
-  } else if (typeof body.ruleset_id === "string" && body.ruleset_id.trim() !== "") {
-    const rulesetRow = await service.getRuleset(tenantId, body.ruleset_id);
-    rulesetProjectId = rulesetRow.project_id;
-    const rows = await loadRulesetItemRows({ db: service.runtime.db }, tenantId, body.ruleset_id);
-    const version = rulesetRow.active_ruleset_version ?? `draft:${rulesetRow.slug}`;
-    rules = rows
-      .filter((row: RuleItemRow) => Boolean(row.enabled))
-      .map((row: RuleItemRow) => {
-        ruleProvenance[row.id] = {
-          ruleset_id: rulesetRow.id,
-          ruleset_slug: rulesetRow.slug,
-          ruleset_version: version,
-          group_name: row.group_name ?? null,
-        };
-        return rowToRuleSource(row);
+  } else if (mainRulesetVersion || overlayRulesetVersion || overlayRulesetId) {
+    let mainRules: SourcedRule[] = [];
+    if (mainRulesetVersion) {
+      const mainLoaded = await loadReleaseSourcedRules(service, tenantId, mainRulesetVersion);
+      rulesetProjectId = mainLoaded.project_id;
+      mainRules = mainLoaded.rules;
+      appliedRulesets.push({
+        ruleset_id: mainLoaded.ruleset_id,
+        ruleset_slug: mainLoaded.ruleset_slug,
+        ruleset_version: mainLoaded.ruleset_version,
+        binding_order: 0,
       });
-    appliedRulesets.push({
-      ruleset_id: rulesetRow.id,
-      ruleset_slug: rulesetRow.slug,
-      ruleset_version: version,
-      binding_order: 0,
-    });
-  } else if (
-    (explicitRulesetIds && explicitRulesetIds.length > 0) ||
-    pipelineProfileIdParam ||
-    pipelineVersionParam
-  ) {
-    const idsToLoad =
-      explicitRulesetIds && explicitRulesetIds.length > 0
-        ? explicitRulesetIds
-        : pipelineBoundRulesetIds;
-    const merged: RuleSource[] = [];
-    for (let bindingOrder = 0; bindingOrder < idsToLoad.length; bindingOrder += 1) {
-      const rsId = idsToLoad[bindingOrder]!;
-      const rsRow = await service.getRuleset(tenantId, rsId);
-      if (!rulesetProjectId) rulesetProjectId = rsRow.project_id;
-      else if (rulesetProjectId !== rsRow.project_id) {
+    } else if (explicitProjectId ?? pipelineProjectId) {
+      const projectMain = await getMainRulesetRow(
+        service.runtime,
+        tenantId,
+        (explicitProjectId ?? pipelineProjectId)!,
+      );
+      if (projectMain?.active_ruleset_version) {
+        const mainLoaded = await loadReleaseSourcedRules(
+          service,
+          tenantId,
+          projectMain.active_ruleset_version,
+        );
+        rulesetProjectId = mainLoaded.project_id;
+        mainRules = mainLoaded.rules;
+        appliedRulesets.push({
+          ruleset_id: mainLoaded.ruleset_id,
+          ruleset_slug: mainLoaded.ruleset_slug,
+          ruleset_version: mainLoaded.ruleset_version,
+          binding_order: 0,
+        });
+      }
+    }
+    let overlayRules: SourcedRule[] = [];
+    if (overlayRulesetVersion) {
+      const ovLoaded = await loadReleaseSourcedRules(service, tenantId, overlayRulesetVersion);
+      if (!rulesetProjectId) rulesetProjectId = ovLoaded.project_id;
+      else if (rulesetProjectId !== ovLoaded.project_id) {
+        throw new RulesError(
+          400,
+          "cross_project_operation_forbidden",
+          "overlay ruleset belongs to a different project",
+        );
+      }
+      overlayRules = ovLoaded.rules;
+      appliedRulesets.push({
+        ruleset_id: ovLoaded.ruleset_id,
+        ruleset_slug: ovLoaded.ruleset_slug,
+        ruleset_version: ovLoaded.ruleset_version,
+        binding_order: appliedRulesets.length,
+      });
+    } else if (overlayRulesetId) {
+      const ovLoaded = await loadRulesetDraftSourcedRules(
+        service,
+        tenantId,
+        overlayRulesetId,
+        rulesetMode,
+      );
+      if (!rulesetProjectId) rulesetProjectId = ovLoaded.project_id;
+      else if (rulesetProjectId !== ovLoaded.project_id) {
+        throw new RulesError(
+          400,
+          "cross_project_operation_forbidden",
+          "overlay ruleset belongs to a different project",
+        );
+      }
+      overlayRules = ovLoaded.rules;
+      appliedRulesets.push({
+        ruleset_id: ovLoaded.ruleset_id,
+        ruleset_slug: ovLoaded.ruleset_slug,
+        ruleset_version: ovLoaded.ruleset_version,
+        binding_order: appliedRulesets.length,
+      });
+    }
+    rules = recordComposedRules(composeRuleSourcesWithOverlay(mainRules, overlayRules));
+  } else if (typeof body.ruleset_id === "string" && body.ruleset_id.trim() !== "") {
+    const loaded = await loadRulesetDraftSourcedRules(
+      service,
+      tenantId,
+      body.ruleset_id.trim(),
+      rulesetMode,
+    );
+    rulesetProjectId = loaded.project_id;
+    if (loaded.kind === "overlay" && composeWithMain) {
+      const mainRow = await getMainRulesetRow(service.runtime, tenantId, loaded.project_id);
+      if (mainRow && mainRow.id !== loaded.ruleset_id && mainRow.active_ruleset_version) {
+        const mainLoaded = await loadReleaseSourcedRules(
+          service,
+          tenantId,
+          mainRow.active_ruleset_version,
+        );
+        appliedRulesets.push({
+          ruleset_id: mainLoaded.ruleset_id,
+          ruleset_slug: mainLoaded.ruleset_slug,
+          ruleset_version: mainLoaded.ruleset_version,
+          binding_order: 0,
+        });
+        appliedRulesets.push({
+          ruleset_id: loaded.ruleset_id,
+          ruleset_slug: loaded.ruleset_slug,
+          ruleset_version: loaded.ruleset_version,
+          binding_order: 1,
+        });
+        rules = recordComposedRules(composeRuleSourcesWithOverlay(mainLoaded.rules, loaded.rules));
+      }
+    }
+    if (!rules) {
+      appliedRulesets.push({
+        ruleset_id: loaded.ruleset_id,
+        ruleset_slug: loaded.ruleset_slug,
+        ruleset_version: loaded.ruleset_version,
+        binding_order: 0,
+      });
+      rules = recordComposedRules(loaded.rules);
+    }
+  } else if (typeof body.ruleset_version === "string" && body.ruleset_version.trim() !== "") {
+    const loaded = await loadReleaseSourcedRules(service, tenantId, body.ruleset_version.trim());
+    rulesetProjectId = loaded.project_id;
+    const rs = await service.getRuleset(tenantId, loaded.ruleset_id);
+    if ((rs.kind ?? "overlay") === "overlay" && composeWithMain) {
+      const mainRow = await getMainRulesetRow(service.runtime, tenantId, loaded.project_id);
+      if (mainRow && mainRow.id !== loaded.ruleset_id && mainRow.active_ruleset_version) {
+        const mainLoaded = await loadReleaseSourcedRules(
+          service,
+          tenantId,
+          mainRow.active_ruleset_version,
+        );
+        appliedRulesets.push({
+          ruleset_id: mainLoaded.ruleset_id,
+          ruleset_slug: mainLoaded.ruleset_slug,
+          ruleset_version: mainLoaded.ruleset_version,
+          binding_order: 0,
+        });
+        appliedRulesets.push({
+          ruleset_id: loaded.ruleset_id,
+          ruleset_slug: loaded.ruleset_slug,
+          ruleset_version: loaded.ruleset_version,
+          binding_order: 1,
+        });
+        rules = recordComposedRules(composeRuleSourcesWithOverlay(mainLoaded.rules, loaded.rules));
+      }
+    }
+    if (!rules) {
+      appliedRulesets.push({
+        ruleset_id: loaded.ruleset_id,
+        ruleset_slug: loaded.ruleset_slug,
+        ruleset_version: loaded.ruleset_version,
+        binding_order: 0,
+      });
+      rules = recordComposedRules(loaded.rules);
+    }
+  } else if (explicitRulesetIds && explicitRulesetIds.length > 0) {
+    const merged: SourcedRule[] = [];
+    for (let bindingOrder = 0; bindingOrder < explicitRulesetIds.length; bindingOrder += 1) {
+      const rsId = explicitRulesetIds[bindingOrder]!;
+      const loaded = await loadRulesetDraftSourcedRules(service, tenantId, rsId, "active");
+      if (!rulesetProjectId) rulesetProjectId = loaded.project_id;
+      else if (rulesetProjectId !== loaded.project_id) {
         throw new RulesError(
           400,
           "cross_project_operation_forbidden",
           "All preview rulesets must belong to the same project",
         );
       }
-      if (rsRow.active_ruleset_version) {
-        const release = await service.getRelease(tenantId, rsRow.active_ruleset_version);
-        const payload = release.compiled_payload as { rules?: Array<Record<string, unknown>> } | null;
-        if (payload && Array.isArray(payload.rules)) {
-          for (const rawRule of payload.rules) {
-            const match = isRecord(rawRule.match) ? rawRule.match : {};
-            const ruleId = String(rawRule.rule_id ?? rawRule.id ?? "");
-            ruleProvenance[ruleId] = {
-              ruleset_id: rsRow.id,
-              ruleset_slug: rsRow.slug,
-              ruleset_version: rsRow.active_ruleset_version,
-              group_name:
-                typeof rawRule.group_name === "string" ? rawRule.group_name : null,
-            };
-            merged.push({
-              id: ruleId,
-              type: rawRule.type as RuleSource["type"],
-              match_mode: String(match.mode ?? "any") as RuleSource["match_mode"],
-              match_pattern: String(match.pattern ?? ""),
-              priority: Number(rawRule.priority ?? 0),
-              payload: (rawRule.payload ?? {}) as RuleSource["payload"],
-              starts_at: typeof rawRule.starts_at === "string" ? rawRule.starts_at : null,
-              expires_at: typeof rawRule.expires_at === "string" ? rawRule.expires_at : null,
-              enabled: true,
-              ...(isRecord(rawRule.conditions)
-                ? { conditions: rawRule.conditions as Record<string, string[]> }
-                : {}),
-            });
-          }
-        }
-        appliedRulesets.push({
-          ruleset_id: rsRow.id,
-          ruleset_slug: rsRow.slug,
-          ruleset_version: rsRow.active_ruleset_version,
-          binding_order: bindingOrder,
-        });
-      } else {
-        const rows = await loadRulesetItemRows({ db: service.runtime.db }, tenantId, rsId);
-        for (const row of rows.filter((entry: RuleItemRow) => Boolean(entry.enabled))) {
-          ruleProvenance[row.id] = {
-            ruleset_id: rsRow.id,
-            ruleset_slug: rsRow.slug,
-            ruleset_version: `draft:${rsRow.slug}`,
-            group_name: row.group_name ?? null,
-          };
-          merged.push(rowToRuleSource(row));
-        }
-        appliedRulesets.push({
-          ruleset_id: rsRow.id,
-          ruleset_slug: rsRow.slug,
-          ruleset_version: `draft:${rsRow.slug}`,
-          binding_order: bindingOrder,
-        });
-      }
+      appliedRulesets.push({
+        ruleset_id: loaded.ruleset_id,
+        ruleset_slug: loaded.ruleset_slug,
+        ruleset_version: loaded.ruleset_version,
+        binding_order: bindingOrder,
+      });
+      merged.push(...loaded.rules);
     }
     merged.sort(
       (left, right) => right.priority - left.priority || left.id.localeCompare(right.id),
     );
-    rules = merged;
+    rules = recordComposedRules(merged);
+  } else if (pipelineProfileIdParam || pipelineVersionParam) {
+    // Pipeline-only preview runs with zero rules (never pulls implicit pipeline bindings).
+    rules = [];
   }
 
   if (!rules) {

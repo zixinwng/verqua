@@ -1,4 +1,24 @@
 
+export const RULESET_KINDS = ["main", "overlay"] as const;
+export type RulesetKind = (typeof RULESET_KINDS)[number];
+
+export const RULESET_LIFECYCLE_STATUSES = [
+  "active",
+  "absorbed",
+  "archived",
+] as const;
+export type RulesetLifecycleStatus = (typeof RULESET_LIFECYCLE_STATUSES)[number];
+
+export const RULE_PATCH_OPS = ["add", "override", "disable"] as const;
+export type RulePatchOp = (typeof RULE_PATCH_OPS)[number];
+
+export const MERGE_BATCH_ACTION_TYPES = [
+  "absorb",
+  "revert_batch",
+  "split_edit",
+] as const;
+export type MergeBatchActionType = (typeof MERGE_BATCH_ACTION_TYPES)[number];
+
 export const RELEASE_STATUSES = [
   "draft",
   "pending_gate",

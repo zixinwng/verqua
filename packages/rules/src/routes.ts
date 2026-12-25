@@ -20,13 +20,12 @@ import {
   deliveryActivePipelineProfiles,
   getEligibleOptions,
   getPipelineProfile,
-  getPipelineRulesets,
   listPipelineProfiles,
   listPipelineReleases,
   listPipelineVersions,
   rejectPipelineVersion,
   rollbackPipelineVersion,
-  setPipelineRulesets,
+  setDefaultPipelineProfile,
   submitPipelineApproval,
   updatePipelineProfile,
 } from "./pipelines.js";
@@ -218,20 +217,10 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     );
   });
 
-  app.get("/pipeline/profiles/:id/rulesets", async (c) => {
-    const items = await getPipelineRulesets(service.runtime, tenantIdOf(c), c.req.param("id"));
-    return c.json({ items });
-  });
-
-  app.put("/pipeline/profiles/:id/rulesets", async (c) => {
-    const body = await readJson(c);
-    const items = await setPipelineRulesets(
-      service.runtime,
-      tenantIdOf(c),
-      c.req.param("id"),
-      body.ruleset_ids ?? [],
+  app.post("/pipeline/profiles/:id/set-default", async (c) => {
+    return c.json(
+      await setDefaultPipelineProfile(service.runtime, tenantIdOf(c), c.req.param("id")),
     );
-    return c.json({ items });
   });
 
   app.get("/pipeline/releases", async (c) => {
@@ -361,8 +350,12 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   });
 
   app.get("/rulesets", async (c) => {
+    const kindParam = c.req.query("kind");
+    const lifecycleParam = c.req.query("lifecycle_status");
     const items = await service.listRulesets(tenantIdOf(c), {
       ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
+      ...(kindParam === "main" || kindParam === "overlay" ? { kind: kindParam } : {}),
+      ...(lifecycleParam ? { lifecycle_status: lifecycleParam } : {}),
     });
     return c.json({ items });
   });
@@ -377,8 +370,113 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       ...(typeof body.project_id === "string" ? { project_id: body.project_id } : {}),
       ...(typeof body.slug === "string" ? { slug: body.slug } : {}),
       ...(typeof body.name === "string" ? { name: body.name } : {}),
+      ...(body.kind === "main" || body.kind === "overlay" ? { kind: body.kind } : {}),
+      ...(typeof body.base_main_version === "string"
+        ? { base_main_version: body.base_main_version }
+        : body.base_main_version === null
+          ? { base_main_version: null }
+          : {}),
+      ...(typeof body.is_ephemeral === "boolean" ? { is_ephemeral: body.is_ephemeral } : {}),
+      ...(typeof body.expires_at === "string"
+        ? { expires_at: body.expires_at }
+        : body.expires_at === null
+          ? { expires_at: null }
+          : {}),
     });
     return c.json(created, 201);
+  });
+
+  app.post("/rulesets/:id/archive", async (c) => {
+    return c.json(await service.archiveRuleset(tenantIdOf(c), c.req.param("id")));
+  });
+
+  app.post("/rulesets/:id/absorb/preview", async (c) => {
+    return c.json(await service.previewAbsorbOverlay(tenantIdOf(c), c.req.param("id")));
+  });
+
+  app.post("/rulesets/:id/absorb", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const record = isRecord(body) ? body : {};
+    const result = await service.createAbsorbRelease(
+      tenantIdOf(c),
+      c.req.param("id"),
+      actorIdOf(c),
+      {
+        ...(typeof record.linked_experiment_id === "string"
+          ? { linked_experiment_id: record.linked_experiment_id }
+          : {}),
+        ...(typeof record.submit_approval === "boolean"
+          ? { submit_approval: record.submit_approval }
+          : {}),
+        ...(typeof record.target === "string" ? { target: record.target } : {}),
+      },
+    );
+    return c.json(result, 201);
+  });
+
+  app.get("/rulesets/:id/merge-batches", async (c) => {
+    const items = await service.listMergeBatches(tenantIdOf(c), c.req.param("id"));
+    return c.json({ items });
+  });
+
+  app.post("/rulesets/:id/merge-batches/:batchId/revert/preview", async (c) => {
+    return c.json(
+      await service.previewRevertMergeBatch(
+        tenantIdOf(c),
+        c.req.param("id"),
+        c.req.param("batchId"),
+      ),
+    );
+  });
+
+  app.post("/rulesets/:id/merge-batches/:batchId/revert", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const record = isRecord(body) ? body : {};
+    const conflictResolutions = isRecord(record.conflict_resolutions)
+      ? (record.conflict_resolutions as Record<string, "keep_current" | "restore_before">)
+      : undefined;
+    const result = await service.createRevertBatchRelease(
+      tenantIdOf(c),
+      c.req.param("id"),
+      c.req.param("batchId"),
+      actorIdOf(c),
+      {
+        ...(conflictResolutions ? { conflict_resolutions: conflictResolutions } : {}),
+        ...(typeof record.submit_approval === "boolean"
+          ? { submit_approval: record.submit_approval }
+          : {}),
+        ...(typeof record.target === "string" ? { target: record.target } : {}),
+      },
+    );
+    return c.json(result, 201);
+  });
+
+  app.post("/rulesets/:id/merge-batches/:batchId/split", async (c) => {
+    const body = await readJson(c);
+    const dropRuleIds = Array.isArray(body.drop_rule_ids)
+      ? body.drop_rule_ids.filter((id): id is string => typeof id === "string")
+      : undefined;
+    const editRules = Array.isArray(body.edit_rules)
+      ? (body.edit_rules.filter(
+          (entry): entry is { rule_id: string; patch: Record<string, unknown> } =>
+            isRecord(entry) && typeof entry.rule_id === "string" && isRecord(entry.patch),
+        ))
+      : undefined;
+    const result = await service.createSplitBatchRelease(
+      tenantIdOf(c),
+      c.req.param("id"),
+      c.req.param("batchId"),
+      actorIdOf(c),
+      {
+        ...(dropRuleIds ? { drop_rule_ids: dropRuleIds } : {}),
+        ...(editRules ? { edit_rules: editRules } : {}),
+        ...(typeof body.submit_approval === "boolean"
+          ? { submit_approval: body.submit_approval }
+          : {}),
+        ...(typeof body.target === "string" ? { target: body.target } : {}),
+      },
+    );
+    return c.json(result, 201);
   });
 
   app.get("/rulesets/:id/diagnostics", async (c) => {
@@ -483,6 +581,15 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   };
   app.post("/releases/:version/gate/request", requestGateHandler);
   app.post("/releases/:version/gate-request", requestGateHandler);
+
+  app.post("/releases/:version/submit-approval", async (c) => {
+    const release = await service.submitReleaseForApproval(
+      tenantIdOf(c),
+      c.req.param("version"),
+      actorIdOf(c),
+    );
+    return c.json({ release });
+  });
 
   app.post("/releases/:version/approve", async (c) => {
     const body = await c.req.json().catch(() => ({}));

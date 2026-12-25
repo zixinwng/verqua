@@ -39,7 +39,7 @@ export const TOP_NAV: readonly TopNavDefinition[] = [
   { id: "overview", to: "/overview", labelKey: "nav.top.overview" },
   { id: "eval", to: "/eval/rounds", labelKey: "nav.top.eval", module: "eval" },
   { id: "cases", to: "/cases/overview", labelKey: "nav.top.cases", module: "cases" },
-  { id: "rules", to: "/rules/pipeline", labelKey: "nav.top.rules", module: "rules" },
+  { id: "rules", to: "/rules/overview", labelKey: "nav.top.rules", module: "rules" },
   {
     id: "experiments",
     to: "/experiments/list",
@@ -203,10 +203,11 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
     headingKey: "nav.sidebar.rules.heading",
     items: [
       {
-        id: "rules-pipeline",
-        to: "/rules/pipeline",
-        labelKey: "nav.sidebar.rules.pipeline",
-        icon: "Connection",
+        id: "rules-overview",
+        to: "/rules/overview",
+        labelKey: "ux.rules.nav.overview",
+        icon: "DataAnalysis",
+        aliases: ["/rules/pipeline"],
       },
       {
         id: "rules-rulesets",
@@ -231,6 +232,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         to: "/rules/blocklist",
         labelKey: "nav.sidebar.rules.blocklist",
         icon: "Warning",
+      },
+      {
+        id: "rules-pipelines",
+        to: "/rules/pipelines",
+        labelKey: "ux.rules.nav.pipelines",
+        icon: "Connection",
       },
     ],
   },
@@ -404,7 +411,7 @@ const LOOP_GUIDANCE_MAP: Record<
   cases: {
     stageLabelKey: "loop.guidance.casesStage",
     nextLabelKey: "loop.guidance.casesNext",
-    nextTo: "/rules/pipeline",
+    nextTo: "/rules/overview",
     nextModule: "rules",
   },
   rules: {

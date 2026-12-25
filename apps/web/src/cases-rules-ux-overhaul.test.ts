@@ -300,7 +300,7 @@ describe("cases & rules UX overhaul (P0-P2)", () => {
     await flushPromises();
     await wrapper.find('[data-test="project-switcher"]').setValue("proj_main");
     await flushPromises();
-    expect(ctx.router.currentRoute.value.path).toBe("/rules/pipeline");
+    expect(ctx.router.currentRoute.value.path).toBe("/rules/pipelines");
   });
 
   it("renders sandbox before_items diff and localized stage kinds and warnings", async () => {

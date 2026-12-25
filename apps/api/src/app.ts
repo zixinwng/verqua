@@ -527,6 +527,49 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       }
     },
     validateVariantBindings: async ({ tenantId, projectId, variants }) => {
+      const checkRulesetVersion = async (rv: string) => {
+        const release = await deps.db.get<{
+          project_id: string;
+          status: string;
+          ruleset_id: string;
+          lifecycle_status: string | null;
+        }>(
+          `SELECT r.project_id, r.status, r.ruleset_id, s.lifecycle_status
+           FROM rule_releases r
+           LEFT JOIN rule_sets s ON s.id = r.ruleset_id AND s.tenant_id = r.tenant_id
+           WHERE r.tenant_id = ? AND r.ruleset_version = ?`,
+          [tenantId, rv],
+        );
+        if (!release) {
+          throw new ExperimentError(
+            422,
+            "ruleset_not_published",
+            `ruleset version ${rv} is not published`,
+          );
+        }
+        if (release.project_id !== projectId) {
+          throw new ExperimentError(
+            400,
+            "cross_project_operation_forbidden",
+            `ruleset version ${rv} belongs to a different project`,
+          );
+        }
+        if (release.status !== "published_experiment" && release.status !== "active") {
+          throw new ExperimentError(
+            422,
+            "ruleset_not_published",
+            `ruleset version ${rv} must be published_experiment or active (current: ${release.status})`,
+          );
+        }
+        if (release.lifecycle_status && release.lifecycle_status !== "active") {
+          throw new ExperimentError(
+            422,
+            "ruleset_not_eligible",
+            `ruleset version ${rv} belongs to an ${release.lifecycle_status} ruleset and cannot be used in new experiments`,
+          );
+        }
+      };
+
       for (const variant of variants) {
         const rv =
           typeof variant.ruleset_version === "string"
@@ -535,33 +578,25 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
               ? variant.rulesetVersion.trim()
               : "";
         if (rv) {
-          const release = await deps.db.get<{ project_id: string; status: string }>(
-            "SELECT project_id, status FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
-            [tenantId, rv],
-          );
-          if (!release) {
-            throw new ExperimentError(
-              422,
-              "ruleset_not_published",
-              `ruleset version ${rv} is not published`,
-            );
-          }
-          if (release.project_id !== projectId) {
-            throw new ExperimentError(
-              400,
-              "cross_project_operation_forbidden",
-              `ruleset version ${rv} belongs to a different project`,
-            );
-          }
-          if (release.status !== "published_experiment" && release.status !== "active") {
-            throw new ExperimentError(
-              422,
-              "ruleset_not_published",
-              `ruleset version ${rv} must be published_experiment or active (current: ${release.status})`,
-            );
-          }
+          await checkRulesetVersion(rv);
         }
         const rawAlg = variant.algorithm_params ?? variant.algorithmParams;
+        if (rawAlg && typeof rawAlg === "object" && !Array.isArray(rawAlg)) {
+          const alg = rawAlg as Record<string, unknown>;
+          if (
+            typeof alg.overlay_ruleset_version === "string" &&
+            alg.overlay_ruleset_version.trim() !== ""
+          ) {
+            await checkRulesetVersion(alg.overlay_ruleset_version.trim());
+          }
+          if (Array.isArray(alg.overlay_ruleset_versions)) {
+            for (const entry of alg.overlay_ruleset_versions) {
+              if (typeof entry === "string" && entry.trim() !== "") {
+                await checkRulesetVersion(entry.trim());
+              }
+            }
+          }
+        }
         if (
           rawAlg &&
           typeof rawAlg === "object" &&

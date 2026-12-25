@@ -50,7 +50,6 @@ export interface PipelineDefinition {
   pipeline_version: string;
   stages: PipelineStageDefinition[];
   budget?: PipelineBudget;
-  ruleset_bindings?: string[];
 }
 
 export interface Candidate {

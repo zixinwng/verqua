@@ -10,6 +10,7 @@ import {
   ElTableColumn,
 } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
+import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
 import {
   rulesApi,
@@ -181,6 +182,20 @@ const activeRows = computed<BlocklistRow[]>(() => rowsByDimension.value[activeTa
 const totalEntries = computed(() =>
   DIMENSIONS.reduce((sum, dimension) => sum + rowsByDimension.value[dimension].length, 0),
 );
+const orgEntriesCount = computed(() =>
+  DIMENSIONS.reduce(
+    (sum, dimension) =>
+      sum + rowsByDimension.value[dimension].filter((row) => row.scope === "org").length,
+    0,
+  ),
+);
+const projectEntriesCount = computed(() =>
+  DIMENSIONS.reduce(
+    (sum, dimension) =>
+      sum + rowsByDimension.value[dimension].filter((row) => row.scope === "project").length,
+    0,
+  ),
+);
 
 const version = computed(() => state.data.value.blocklist_version ?? "—");
 const compiledAt = computed(() => state.data.value.compiled_at ?? "");
@@ -342,23 +357,26 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
     <template v-else>
       <section class="sl-grid blocklist-kpis" data-test="blocklist-active">
         <MetricTile
-          :label="t('rules.blocklist.versionLabel')"
-          :value="version"
-          tone="accent"
-          data-test="blocklist-version"
-        />
-        <MetricTile
-          :label="t('rules.blocklist.colEntries')"
+          :label="t('ux.rules.blocklist.activeTotalLabel')"
           :value="totalEntries"
+          :hint="t('ux.rules.blocklist.breakdownHint', { org: orgEntriesCount, project: projectEntriesCount })"
           tone="warning"
+          data-test="blocklist-active-total"
         />
         <MetricTile
-          :label="t('rules.blocklist.compiledAtLabel')"
+          :label="t('ux.rules.blocklist.updatedAtLabel')"
           :value="formatTime(compiledAt)"
+          :hint="t('ux.rules.blocklist.instantHint')"
           tone="info"
           data-test="blocklist-compiled-at"
         />
       </section>
+      <div class="sl-inline sl-wrap blocklist-audit-hint">
+        <span class="sl-field__hint">{{ t("ux.rules.blocklist.instantHint") }}</span>
+        <RouterLink class="sl-field__hint" to="/admin/audit">
+          {{ t("ux.rules.blocklist.auditLink") }} →
+        </RouterLink>
+      </div>
 
       <section class="sl-card sl-stack">
         <ElTabs v-model="activeTab" data-test="blocklist-tabs">
@@ -418,6 +436,14 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
           :description="t('rules.blocklist.empty')"
         />
       </section>
+
+      <details class="sl-surface-muted blocklist-debug" data-test="blocklist-fingerprint-disclosure">
+        <summary class="sl-field__hint">{{ t("ux.rules.blocklist.debugDisclosureTitle") }}</summary>
+        <div class="sl-inline" style="margin-top: 8px">
+          <span class="sl-field__hint">{{ t("ux.rules.blocklist.fingerprintLabel") }}:</span>
+          <span class="sl-mono" data-test="blocklist-version">{{ version }}</span>
+        </div>
+      </details>
     </template>
 
     <ElDialog
@@ -545,7 +571,14 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
 
 <style scoped>
 .blocklist-kpis {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.blocklist-audit-hint {
+  justify-content: space-between;
+}
+.blocklist-debug {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
 }
 @media (max-width: 720px) {
   .blocklist-kpis {

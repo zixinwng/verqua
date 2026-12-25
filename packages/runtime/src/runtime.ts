@@ -1,6 +1,9 @@
 import { normalizeQuery, queryHash } from "./query-hash.js";
 import { SearchError } from "./errors.js";
-import { isValidRulesetVersion, mergeCompiledRulesets, type BoundRulesetEntry } from "./rules.js";
+import {
+  composeMainWithOverlays,
+  isValidRulesetVersion,
+} from "./rules.js";
 import {
   createCaseLoopClient,
   type CaseLoopClient,
@@ -167,13 +170,70 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     }
   }
 
+  function collectOverlayVersions(
+    request: RuntimeSearchRequest,
+    assignment: LocalAssignment | null,
+    warnings: SearchWarning[],
+  ): string[] {
+    const raw: string[] = [];
+    if (Array.isArray(request.override_overlay_ruleset_versions)) {
+      raw.push(...request.override_overlay_ruleset_versions);
+    }
+    if (request.override_overlay_ruleset_version) {
+      raw.push(request.override_overlay_ruleset_version);
+    }
+    if (raw.length === 0) {
+      if (assignment?.overlay_ruleset_version) {
+        raw.push(assignment.overlay_ruleset_version);
+      }
+      const algParams = assignment?.algorithm_params;
+      if (algParams && typeof algParams === "object" && !Array.isArray(algParams)) {
+        const record = algParams as Record<string, unknown>;
+        if (Array.isArray(record.overlay_ruleset_versions)) {
+          for (const entry of record.overlay_ruleset_versions) {
+            if (typeof entry === "string" && entry.trim() !== "") raw.push(entry.trim());
+          }
+        }
+        if (
+          typeof record.overlay_ruleset_version === "string" &&
+          record.overlay_ruleset_version.trim() !== ""
+        ) {
+          raw.push(record.overlay_ruleset_version.trim());
+        }
+      }
+    }
+    const valid: string[] = [];
+    const seen = new Set<string>();
+    for (const candidate of raw) {
+      const ver = candidate.trim();
+      if (!ver || seen.has(ver)) continue;
+      if (!isValidRulesetVersion(ver)) {
+        warnings.push(
+          normalizeWarning(
+            "INVALID_RULESET_VERSION",
+            `overlay ruleset_version is not rp-<slug>-v<seq>: ${ver}`,
+          ),
+        );
+        continue;
+      }
+      seen.add(ver);
+      valid.push(ver);
+    }
+    return valid;
+  }
+
   async function resolveRuleset(
     request: RuntimeSearchRequest,
     assignment: LocalAssignment | null,
     warnings: SearchWarning[],
-    boundRulesetIds?: readonly string[],
-  ): Promise<CompiledRuleset | null> {
-    if (!rulepilot) return null;
+  ): Promise<{
+    ruleset: CompiledRuleset | null;
+    mainVersion: string | null;
+    overlayVersions: string[];
+  }> {
+    if (!rulepilot) {
+      return { ruleset: null, mainVersion: null, overlayVersions: [] };
+    }
 
     let overrideVersion: string | null = null;
     if (request.override_ruleset_version) {
@@ -186,7 +246,7 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
             `override_ruleset_version is not rp-<slug>-v<seq>: ${request.override_ruleset_version}`,
           ),
         );
-        return null;
+        return { ruleset: null, mainVersion: null, overlayVersions: [] };
       }
     }
     if (!overrideVersion && assignment?.ruleset_version) {
@@ -199,57 +259,19 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
             `experiment variant ruleset_version is invalid: ${assignment.ruleset_version}`,
           ),
         );
-        return null;
+        return { ruleset: null, mainVersion: null, overlayVersions: [] };
       }
     }
 
-    if (boundRulesetIds && boundRulesetIds.length > 0) {
-      const boundEntries = await Promise.all(
-        boundRulesetIds.map(async (rulesetId, bindingOrder): Promise<BoundRulesetEntry | null> => {
-          const activeVer = await rulepilot.getActiveRulesetVersionFor({ rulesetId });
-          if (!activeVer) return null;
-          try {
-            const loaded = await rulepilot.getRuleset(activeVer, { fallbackToLatest: false });
-            return { binding_order: bindingOrder, ruleset: loaded };
-          } catch (error) {
-            const code = error instanceof SearchError ? error.code : "RULESET_UNAVAILABLE";
-            warnings.push(
-              normalizeWarning(
-                code === "RULESET_INVALID" || code === "RULE_CONFLICT"
-                  ? "RULESET_INVALID"
-                  : "RULESET_UNAVAILABLE",
-                `ruleset ${activeVer} could not be used: ${error instanceof Error ? error.message : String(error)}`,
-              ),
-            );
-            logger?.warn?.("runtime.ruleset_skipped", { version: activeVer, code });
-            return null;
-          }
-        }),
-      );
-      const resolvedEntries = boundEntries.filter(
-        (entry): entry is BoundRulesetEntry => entry !== null,
-      );
-      if (overrideVersion) {
+    const explicitOverlayVersions = collectOverlayVersions(request, assignment, warnings);
+    if (explicitOverlayVersions.length > 0) {
+      const mainVersion = overrideVersion ?? (await rulepilot.getActiveRulesetVersion());
+      let mainRuleset: CompiledRuleset | null = null;
+      if (mainVersion) {
         try {
-          const overrideEnvelope = await rulepilot.getRuleset(overrideVersion, {
-            fallbackToLatest: false,
+          mainRuleset = await rulepilot.getRuleset(mainVersion, {
+            fallbackToLatest: !overrideVersion,
           });
-          const matchIndex = resolvedEntries.findIndex(
-            (entry) =>
-              entry.ruleset.ruleset_id === overrideEnvelope.ruleset_id ||
-              entry.ruleset.ruleset_slug === overrideEnvelope.ruleset_slug,
-          );
-          if (matchIndex >= 0) {
-            resolvedEntries[matchIndex] = {
-              binding_order: resolvedEntries[matchIndex]!.binding_order,
-              ruleset: overrideEnvelope,
-            };
-          } else {
-            resolvedEntries.push({
-              binding_order: boundRulesetIds.length,
-              ruleset: overrideEnvelope,
-            });
-          }
         } catch (error) {
           const code = error instanceof SearchError ? error.code : "RULESET_UNAVAILABLE";
           warnings.push(
@@ -257,23 +279,50 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
               code === "RULESET_INVALID" || code === "RULE_CONFLICT"
                 ? "RULESET_INVALID"
                 : "RULESET_UNAVAILABLE",
-              `ruleset ${overrideVersion} could not be used: ${error instanceof Error ? error.message : String(error)}`,
+              `ruleset ${mainVersion} could not be used: ${error instanceof Error ? error.message : String(error)}`,
             ),
           );
-          logger?.warn?.("runtime.ruleset_skipped", { version: overrideVersion, code });
+          logger?.warn?.("runtime.ruleset_skipped", { version: mainVersion, code });
         }
       }
-      return mergeCompiledRulesets(resolvedEntries);
+      const overlays: CompiledRuleset[] = [];
+      for (const ovVersion of explicitOverlayVersions) {
+        if (mainRuleset && ovVersion === mainRuleset.ruleset_version) continue;
+        try {
+          const loaded = await rulepilot.getRuleset(ovVersion, { fallbackToLatest: false });
+          overlays.push(loaded);
+        } catch (error) {
+          const code = error instanceof SearchError ? error.code : "RULESET_UNAVAILABLE";
+          warnings.push(
+            normalizeWarning(
+              code === "RULESET_INVALID" || code === "RULE_CONFLICT"
+                ? "RULESET_INVALID"
+                : "RULESET_UNAVAILABLE",
+              `overlay ruleset ${ovVersion} could not be used: ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          );
+          logger?.warn?.("runtime.overlay_ruleset_skipped", { version: ovVersion, code });
+        }
+      }
+      const composed = composeMainWithOverlays(mainRuleset, overlays);
+      return {
+        ruleset: composed,
+        mainVersion: mainRuleset?.ruleset_version ?? null,
+        overlayVersions: overlays.map((ov) => ov.ruleset_version),
+      };
     }
 
     let version = overrideVersion;
     if (!version) {
       version = await rulepilot.getActiveRulesetVersion();
     }
-    if (!version) return null;
+    if (!version) {
+      return { ruleset: null, mainVersion: null, overlayVersions: [] };
+    }
 
+    let loaded: CompiledRuleset;
     try {
-      return await rulepilot.getRuleset(version, { fallbackToLatest: true });
+      loaded = await rulepilot.getRuleset(version, { fallbackToLatest: true });
     } catch (error) {
       const code = error instanceof SearchError ? error.code : "RULESET_UNAVAILABLE";
       warnings.push(
@@ -285,8 +334,42 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
         ),
       );
       logger?.warn?.("runtime.ruleset_skipped", { version, code });
-      return null;
+      return { ruleset: null, mainVersion: null, overlayVersions: [] };
     }
+
+    if (loaded.ruleset_kind === "overlay") {
+      const activeMainVersion = await rulepilot.getActiveRulesetVersion();
+      if (activeMainVersion && activeMainVersion !== loaded.ruleset_version) {
+        try {
+          const activeMain = await rulepilot.getRuleset(activeMainVersion, {
+            fallbackToLatest: false,
+          });
+          if (activeMain.ruleset_id !== loaded.ruleset_id) {
+            const composed = composeMainWithOverlays(activeMain, [loaded]);
+            return {
+              ruleset: composed,
+              mainVersion: activeMain.ruleset_version,
+              overlayVersions: [loaded.ruleset_version],
+            };
+          }
+        } catch (error) {
+          logger?.warn?.("runtime.active_main_unavailable", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      return {
+        ruleset: loaded,
+        mainVersion: null,
+        overlayVersions: [loaded.ruleset_version],
+      };
+    }
+
+    return {
+      ruleset: loaded,
+      mainVersion: loaded.ruleset_version,
+      overlayVersions: [],
+    };
   }
 
   async function search(request: RuntimeSearchRequest): Promise<SearchResponse> {
@@ -341,6 +424,8 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
 
     let policyBlocked = false;
     let ruleset: CompiledRuleset | null = null;
+    let mainRulesetVersion: string | null = null;
+    let overlayRulesetVersions: string[] = [];
     let expandedQueries: string[] = [];
     let items: SearchItem[] = [];
     let stageTraces: StageTrace[] = [];
@@ -348,12 +433,10 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     if (blocklist && isBlockedQuery(blocklist, normalizedQuery)) {
       policyBlocked = true;
     } else {
-      ruleset = await resolveRuleset(
-        request,
-        assignment,
-        warnings,
-        pipelineResolution.definition.ruleset_bindings,
-      );
+      const resolvedRuleset = await resolveRuleset(request, assignment, warnings);
+      ruleset = resolvedRuleset.ruleset;
+      mainRulesetVersion = resolvedRuleset.mainVersion;
+      overlayRulesetVersions = resolvedRuleset.overlayVersions;
       const result = await executePipeline({
         definition: pipelineResolution.definition,
         request,
@@ -386,6 +469,8 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
       experiment_id: assignment?.experiment_id ?? null,
       variant_key: assignment?.variant_key ?? null,
       ruleset_version: ruleset?.ruleset_version ?? null,
+      main_ruleset_version: mainRulesetVersion,
+      overlay_ruleset_versions: overlayRulesetVersions,
       blocklist_version: blocklistVersion,
       policy_blocked: policyBlocked,
       applied_rules_count: applied.size,

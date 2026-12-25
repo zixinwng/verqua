@@ -272,7 +272,7 @@ watch(accountDialogOpen, (open) => {
 const DETAIL_LIST_REDIRECTS: Record<string, string> = {
   "eval-round-detail": "/eval/rounds",
   "cases-cluster-detail": "/cases/clusters",
-  "rules-pipeline-detail": "/rules/pipeline",
+  "rules-pipeline-detail": "/rules/pipelines",
   "rules-ruleset-detail": "/rules/rulesets",
   "experiments-detail": "/experiments/list",
 };

@@ -74,7 +74,7 @@ interface StageDraft {
 let nextStageUid = 1;
 
 const profileId = computed(() => String(route.params.id ?? ""));
-const activeTab = ref<"stages" | "bindings" | "versions">("stages");
+const activeTab = ref<"stages" | "versions">("stages");
 const loading = ref(false);
 const loadError = ref("");
 const saving = ref(false);
@@ -113,7 +113,7 @@ const rollbackReason = ref("");
 const rollbackBusy = ref(false);
 
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
-  { label: t("rules.pipeline.title"), to: "/rules/pipeline" },
+  { label: t("ux.rules.pipelines.title"), to: "/rules/pipelines" },
   { label: profile.value?.name ?? t("rules.pipeline.detailTitle") },
 ]);
 
@@ -466,25 +466,8 @@ function removeBinding(index: number) {
 }
 
 async function saveBindings(): Promise<boolean> {
-  if (!profile.value) return false;
-  bindingsSaving.value = true;
-  actionError.value = "";
-  try {
-    const saved = await rulesApi.setPipelineRulesets(
-      profile.value.id,
-      boundRulesets.value.map((b) => b.ruleset_id),
-    );
-    boundRulesets.value = saved;
-    savedBindingsSignature.value = bindingsSignature();
-    await loadBoundRulesPreview();
-    ElMessage.success(t("rules.pipeline.bindingsSaved"));
-    return true;
-  } catch {
-    actionError.value = t("rules.pipeline.bindingsSaveFailed");
-    return false;
-  } finally {
-    bindingsSaving.value = false;
-  }
+  savedBindingsSignature.value = bindingsSignature();
+  return true;
 }
 
 async function submitCreateRelease(saveFirst = false) {
@@ -494,7 +477,6 @@ async function submitCreateRelease(saveFirst = false) {
   try {
     if (saveFirst) {
       if (isStagesDirty.value && !(await saveDraft())) return;
-      if (isBindingsDirty.value && !(await saveBindings())) return;
     }
     const res = await rulesApi.createPipelineRelease(profile.value.id);
     releaseModalVisible.value = false;
@@ -625,12 +607,6 @@ function ruleTypeLabel(type: string): string {
             :label="t('rules.ia.dirtyStagesBadge')"
             tone="warning"
             data-test="pipeline-dirty-stages"
-          />
-          <StatusBadge
-            v-if="isBindingsDirty"
-            :label="t('rules.ia.dirtyBindingsBadge')"
-            tone="warning"
-            data-test="pipeline-dirty-bindings"
           />
         </div>
       </template>
@@ -844,103 +820,7 @@ function ruleTypeLabel(type: string): string {
           </div>
         </ElTabPane>
 
-        <!-- Tab 2: Bound Rulesets & Hook Hits -->
-        <ElTabPane :label="t('rules.pipeline.tabBindings')" name="bindings">
-          <div class="sl-stack" data-test="pipeline-bindings-panel">
-            <div>
-              <h3 class="sl-card__title">{{ t("rules.pipeline.bindingsTitle") }}</h3>
-              <p class="sl-card__description">{{ t("rules.pipeline.bindingsHint") }}</p>
-            </div>
-
-            <div class="sl-inline sl-wrap">
-              <ElSelect
-                v-model="addRulesetId"
-                filterable
-                :placeholder="t('rules.pipeline.bindingsAddPlaceholder')"
-                style="min-width: 260px"
-                data-test="pipeline-binding-select"
-              >
-                <ElOption
-                  v-for="rs in availableRulesets"
-                  :key="rs.id"
-                  :label="`${rs.name} (${rs.slug})`"
-                  :value="rs.id"
-                />
-              </ElSelect>
-              <ElButton data-test="pipeline-binding-add" @click="addRulesetBinding">
-                {{ t("rules.pipeline.bindingsAddAction") }}
-              </ElButton>
-              <ElButton
-                type="primary"
-                :loading="bindingsSaving"
-                data-test="pipeline-binding-save"
-                @click="saveBindings"
-              >
-                {{ t("rules.pipeline.bindingsSaveAction") }}
-              </ElButton>
-            </div>
-
-            <p v-if="boundRulesets.length === 0" class="sl-field__hint">
-              {{ t("rules.pipeline.bindingsEmpty") }}
-            </p>
-            <ElTable v-else :data="boundRulesets" row-key="ruleset_id" data-test="pipeline-bindings-table">
-              <ElTableColumn :label="t('rules.ia.orderLabel')" width="80">
-                <template #default="{ $index }">{{ $index + 1 }}</template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('rules.ia.rulesetLabel')" min-width="200">
-                <template #default="{ row }">
-                  <ElButton link @click="router.push(`/rules/rulesets/${row.ruleset_id}`)">
-                    {{ row.ruleset_name }} ({{ row.ruleset_slug }})
-                  </ElButton>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('rules.ia.activeVersionLabel')" width="200">
-                <template #default="{ row }">
-                  <code>{{ row.active_ruleset_version ?? t("rules.ia.unpublishedLabel") }}</code>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('rules.ia.ruleCountLabel')" width="90">
-                <template #default="{ row }">{{ row.rule_count }}</template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('rules.ia.actionsLabel')" width="180">
-                <template #default="{ $index }">
-                  <div class="sl-inline">
-                    <ElButton size="small" @click="moveBinding($index, -1)">↑</ElButton>
-                    <ElButton size="small" @click="moveBinding($index, 1)">↓</ElButton>
-                    <ElButton size="small" type="danger" link @click="removeBinding($index)">{{ t("rules.ia.removeAction") }}</ElButton>
-                  </div>
-                </template>
-              </ElTableColumn>
-            </ElTable>
-
-            <h3 class="sl-card__title">{{ t("rules.ia.hookPreviewTitle") }}</h3>
-            <div class="sl-grid sl-grid--2">
-              <div v-for="hook in HOOKS" :key="hook" class="sl-card sl-stack">
-                <div class="sl-inline sl-between">
-                  <strong>{{ hookLabel(hook) }}</strong>
-                  <StatusBadge
-                    :label="presentHooks.has(hook) ? t('rules.ia.hookMounted') : t('rules.ia.hookSkipped')"
-                    :tone="presentHooks.has(hook) ? 'success' : 'warning'"
-                  />
-                </div>
-                <p v-if="(rulesByHook[hook] ?? []).length === 0" class="sl-field__hint">
-                  {{ t("rules.pipeline.noMatchedRules") }}
-                </p>
-                <div
-                  v-for="entry in rulesByHook[hook] ?? []"
-                  :key="entry.rule.id"
-                  class="sl-inline sl-wrap"
-                >
-                  <StatusBadge :label="ruleTypeLabel(entry.rule.type)" tone="info" />
-                  <span class="sl-field__hint">{{ entry.rulesetName }}</span>
-                  <code>{{ entry.rule.match?.pattern || "*" }}</code>
-                </div>
-              </div>
-            </div>
-          </div>
-        </ElTabPane>
-
-        <!-- Tab 3: Versions & Releases -->
+        <!-- Tab 2: Versions & Releases -->
         <ElTabPane :label="t('rules.pipeline.tabVersions')" name="versions">
           <div class="sl-stack" data-test="pipeline-versions">
             <div class="sl-inline sl-between">
@@ -959,9 +839,6 @@ function ruleTypeLabel(type: string): string {
                 <template #default="{ row }">
                   <StatusBadge :label="versionStatusLabel(row.status)" :tone="versionStatusTone(row.status)" />
                 </template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('rules.ia.snapshotBindingsLabel')" width="140">
-                <template #default="{ row }">{{ (row.ruleset_bindings ?? []).length }}</template>
               </ElTableColumn>
               <ElTableColumn :label="t('rules.ia.createdAtLabel')" width="180">
                 <template #default="{ row }">{{ formatTime(row.created_at) }}</template>

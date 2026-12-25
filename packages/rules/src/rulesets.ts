@@ -10,6 +10,7 @@ import {
   serializeRuleSet,
   type RuleBlocklistEntryRow,
   type RuleItemRow,
+  type RuleReleaseRow,
   type RuleSetRow,
   type RulesRuntime,
 } from "./model.js";
@@ -18,19 +19,54 @@ import {
   emptyBlocklistEnvelope,
   type BlocklistEntrySnapshot,
 } from "./rules/blocklist.js";
-import {
-  listReferencingPipelinesForRuleset,
-  listReferencingPipelinesMap,
-} from "./pipelines.js";
 import { parseRuleInput } from "./rules/schemas.js";
-import { BLOCKLIST_DIMENSIONS, type BlocklistDimension } from "./db/schema.shared.js";
+import {
+  BLOCKLIST_DIMENSIONS,
+  RULESET_KINDS,
+  type BlocklistDimension,
+  type RulesetKind,
+} from "./db/schema.shared.js";
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
+
+export async function getMainRulesetRow(
+  runtime: RulesRuntime,
+  tenantId: string,
+  projectId: string,
+): Promise<RuleSetRow | null> {
+  const row = await runtime.db.get<RuleSetRow>(
+    `SELECT * FROM rule_sets
+     WHERE tenant_id = ? AND project_id = ? AND kind = 'main'
+     ORDER BY created_at ASC LIMIT 1`,
+    [tenantId, projectId],
+  );
+  return row ?? null;
+}
+
+export function assertRulesetWritable(ruleset: RuleSetRow): void {
+  const lifecycle = ruleset.lifecycle_status ?? "active";
+  if (lifecycle === "absorbed" || lifecycle === "archived") {
+    throw new RulesError(
+      409,
+      "ruleset_readonly",
+      `Ruleset is ${lifecycle} and read-only`,
+      { lifecycle_status: lifecycle },
+    );
+  }
+}
 
 export async function createRuleset(
   runtime: RulesRuntime,
   tenantId: string,
-  input: { project_id?: string; slug?: string; name?: string } = {},
+  input: {
+    project_id?: string;
+    slug?: string;
+    name?: string;
+    kind?: RulesetKind;
+    base_main_version?: string | null;
+    is_ephemeral?: boolean;
+    expires_at?: string | null;
+  } = {},
 ): Promise<ReturnType<typeof serializeRuleSet>> {
   const project = await resolveRulesProject(runtime.db, tenantId, input.project_id);
   const slug = (input.slug ?? "main").trim().toLowerCase();
@@ -43,15 +79,98 @@ export async function createRuleset(
     [tenantId, project.id, slug],
   );
   if (existing) throw new RulesError(409, "ruleset_exists", "Ruleset slug already exists");
+
+  const existingMain = await getMainRulesetRow(runtime, tenantId, project.id);
+  let kind: RulesetKind;
+  if (input.kind !== undefined) {
+    if (!RULESET_KINDS.includes(input.kind)) {
+      throw new RulesError(422, "invalid_params", "kind must be main or overlay");
+    }
+    kind = input.kind;
+  } else {
+    kind = slug === "main" && !existingMain ? "main" : "overlay";
+  }
+
+  if (kind === "main" && existingMain) {
+    throw new RulesError(
+      409,
+      "main_ruleset_exists",
+      "Each project can only have one main ruleset",
+      { existing_main_ruleset_id: existingMain.id },
+    );
+  }
+
+  const isEphemeral = kind === "overlay" ? Boolean(input.is_ephemeral) : false;
+  const expiresAt =
+    kind === "overlay" && typeof input.expires_at === "string" && input.expires_at.trim() !== ""
+      ? input.expires_at.trim()
+      : null;
+  if (expiresAt && Number.isNaN(Date.parse(expiresAt))) {
+    throw new RulesError(422, "invalid_params", "expires_at must be ISO-8601");
+  }
+  const baseMainVersion =
+    kind === "overlay"
+      ? typeof input.base_main_version === "string" && input.base_main_version.trim() !== ""
+        ? input.base_main_version.trim()
+        : existingMain?.active_ruleset_version ?? null
+      : null;
+
   const now = rulesNowIso(runtime);
   const id = randomId("rs");
   await runtime.db.run(
-    `INSERT INTO rule_sets (id, tenant_id, project_id, slug, name, active_ruleset_version, next_seq, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?)`,
-    [id, tenantId, project.id, slug, name, now, now],
+    `INSERT INTO rule_sets (
+       id, tenant_id, project_id, slug, name, kind, lifecycle_status,
+       base_main_version, absorbed_into_version, absorbed_batch_id, absorbed_at,
+       is_ephemeral, expires_at, active_ruleset_version, next_seq, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, NULL, ?, ?, NULL, 1, ?, ?)`,
+    [
+      id,
+      tenantId,
+      project.id,
+      slug,
+      name,
+      kind,
+      baseMainVersion,
+      isEphemeral,
+      expiresAt,
+      now,
+      now,
+    ],
   );
   const row = await getRulesetRow(runtime, tenantId, id);
   return serializeRuleSet(row);
+}
+
+export async function archiveRuleset(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rulesetId: string,
+): Promise<ReturnType<typeof serializeRuleSet>> {
+  const row = await getRulesetRow(runtime, tenantId, rulesetId);
+  if ((row.kind ?? "overlay") === "main") {
+    throw new RulesError(
+      409,
+      "main_ruleset_immutable_lifecycle",
+      "The main ruleset cannot be archived or absorbed",
+    );
+  }
+  if ((row.lifecycle_status ?? "active") === "absorbed") {
+    throw new RulesError(
+      409,
+      "ruleset_already_absorbed",
+      "Ruleset has already been absorbed into main",
+    );
+  }
+  if ((row.lifecycle_status ?? "active") === "archived") {
+    return serializeRuleSet(row);
+  }
+  const now = rulesNowIso(runtime);
+  await runtime.db.run(
+    "UPDATE rule_sets SET lifecycle_status = 'archived', updated_at = ? WHERE id = ? AND tenant_id = ?",
+    [now, rulesetId, tenantId],
+  );
+  const updated = await getRulesetRow(runtime, tenantId, rulesetId);
+  return serializeRuleSet(updated);
 }
 
 export async function getRulesetRow(
@@ -70,7 +189,11 @@ export async function getRulesetRow(
 export async function listRulesets(
   runtime: RulesRuntime,
   tenantId: string,
-  filters: { project_id?: string } = {},
+  filters: {
+    project_id?: string;
+    kind?: RulesetKind;
+    lifecycle_status?: string;
+  } = {},
 ) {
   const clauses = ["tenant_id = ?"];
   const params: unknown[] = [tenantId];
@@ -78,21 +201,26 @@ export async function listRulesets(
     clauses.push("project_id = ?");
     params.push(filters.project_id);
   }
+  if (filters.kind) {
+    clauses.push("kind = ?");
+    params.push(filters.kind);
+  }
+  if (filters.lifecycle_status) {
+    clauses.push("lifecycle_status = ?");
+    params.push(filters.lifecycle_status);
+  }
   const rows = await runtime.db.all<RuleSetRow>(
-    `SELECT * FROM rule_sets WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC`,
+    `SELECT * FROM rule_sets WHERE ${clauses.join(" AND ")}
+     ORDER BY CASE WHEN kind = 'main' THEN 0 ELSE 1 END ASC, created_at ASC, id ASC`,
     params,
   );
-  const refMap = await listReferencingPipelinesMap(runtime, tenantId, filters.project_id);
   const out = [];
   for (const row of rows) {
     const count = await runtime.db.get<{ total: number | string }>(
       "SELECT COUNT(*) AS total FROM rule_items WHERE tenant_id = ? AND ruleset_id = ?",
       [tenantId, row.id],
     );
-    out.push({
-      ...serializeRuleSet(row, { rule_count: Number(count?.total ?? 0) }),
-      referencing_pipelines: refMap.get(row.id) ?? [],
-    });
+    out.push(serializeRuleSet(row, { rule_count: Number(count?.total ?? 0) }));
   }
   return out;
 }
@@ -107,15 +235,69 @@ export async function getRulesetDetail(
     "SELECT COUNT(*) AS total FROM rule_items WHERE tenant_id = ? AND ruleset_id = ?",
     [tenantId, row.id],
   );
-  const referencing_pipelines = await listReferencingPipelinesForRuleset(
-    runtime,
-    tenantId,
-    row.id,
+  return serializeRuleSet(row, { rule_count: Number(count?.total ?? 0) });
+}
+
+async function resolveTargetMainRuleForOverlay(
+  runtime: RulesRuntime,
+  tenantId: string,
+  projectId: string,
+  targetMainRuleId: string,
+): Promise<{
+  id: string;
+  type: RuleItemRow["type"];
+  match_mode: RuleItemRow["match_mode"];
+  match_pattern: string;
+  priority: number;
+  payload: unknown;
+}> {
+  const main = await getMainRulesetRow(runtime, tenantId, projectId);
+  if (!main) {
+    throw new RulesError(404, "main_ruleset_not_found", "Project has no main ruleset");
+  }
+  const liveItem = await runtime.db.get<RuleItemRow>(
+    "SELECT * FROM rule_items WHERE tenant_id = ? AND ruleset_id = ? AND id = ?",
+    [tenantId, main.id, targetMainRuleId],
   );
-  return {
-    ...serializeRuleSet(row, { rule_count: Number(count?.total ?? 0) }),
-    referencing_pipelines,
-  };
+  if (liveItem) {
+    return {
+      id: liveItem.id,
+      type: liveItem.type,
+      match_mode: liveItem.match_mode,
+      match_pattern: liveItem.match_pattern,
+      priority: Number(liveItem.priority ?? 0),
+      payload: safeJson(liveItem.payload_json, {}),
+    };
+  }
+  if (main.active_ruleset_version) {
+    const release = await runtime.db.get<RuleReleaseRow>(
+      "SELECT * FROM rule_releases WHERE tenant_id = ? AND ruleset_version = ?",
+      [tenantId, main.active_ruleset_version],
+    );
+    const compiled = safeJson<{ rules?: Array<Record<string, unknown>> }>(
+      release?.compiled_payload_json,
+      {},
+    );
+    const matched = (compiled.rules ?? []).find(
+      (entry) => String(entry.rule_id ?? entry.id ?? "") === targetMainRuleId,
+    );
+    if (matched) {
+      const m = isRecord(matched.match) ? matched.match : {};
+      return {
+        id: targetMainRuleId,
+        type: matched.type as RuleItemRow["type"],
+        match_mode: String(m.mode ?? "any") as RuleItemRow["match_mode"],
+        match_pattern: String(m.pattern ?? ""),
+        priority: Number(matched.priority ?? 0),
+        payload: matched.payload ?? {},
+      };
+    }
+  }
+  throw new RulesError(
+    404,
+    "target_main_rule_not_found",
+    `Target main rule not found: ${targetMainRuleId}`,
+  );
 }
 
 export async function addRule(
@@ -124,16 +306,65 @@ export async function addRule(
   rulesetId: string,
   rawRule: unknown,
 ) {
-  await getRulesetRow(runtime, tenantId, rulesetId);
-  const input = parseRuleInput(rawRule);
+  const ruleset = await getRulesetRow(runtime, tenantId, rulesetId);
+  assertRulesetWritable(ruleset);
+
+  let normalizedRaw: unknown = rawRule;
+  const rawRecord = isRecord(rawRule) ? rawRule : null;
+  if (
+    rawRecord &&
+    rawRecord.op === "disable" &&
+    typeof rawRecord.target_main_rule_id === "string" &&
+    rawRecord.target_main_rule_id.trim() !== ""
+  ) {
+    if ((ruleset.kind ?? "overlay") === "main") {
+      throw new RulesError(
+        422,
+        "invalid_params",
+        "Patch operations (override/disable) are only allowed on overlay rulesets",
+      );
+    }
+    const target = await resolveTargetMainRuleForOverlay(
+      runtime,
+      tenantId,
+      ruleset.project_id,
+      rawRecord.target_main_rule_id.trim(),
+    );
+    normalizedRaw = {
+      type: rawRecord.type ?? target.type,
+      match: rawRecord.match ?? { mode: target.match_mode, pattern: target.match_pattern },
+      priority: rawRecord.priority ?? target.priority,
+      payload: rawRecord.payload ?? {},
+      ...rawRecord,
+    };
+  }
+
+  const input = parseRuleInput(normalizedRaw);
+  if ((ruleset.kind ?? "overlay") === "main" && input.op !== "add") {
+    throw new RulesError(
+      422,
+      "invalid_params",
+      "Patch operations (override/disable) are only allowed on overlay rulesets",
+    );
+  }
+  if (input.op === "override" && input.target_main_rule_id) {
+    await resolveTargetMainRuleForOverlay(
+      runtime,
+      tenantId,
+      ruleset.project_id,
+      input.target_main_rule_id,
+    );
+  }
+
   const now = rulesNowIso(runtime);
   const id = randomId("rul");
   await runtime.db.run(
     `INSERT INTO rule_items (
        id, tenant_id, ruleset_id, type, match_mode, match_pattern, priority,
        payload_json, group_name, conditions_json, starts_at, expires_at, enabled,
+       op, target_main_rule_id, source_batch_id, source_overlay_ruleset_id,
        source_cluster_id, source_case_id, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
     [
       id,
       tenantId,
@@ -148,6 +379,8 @@ export async function addRule(
       input.starts_at,
       input.expires_at,
       input.enabled,
+      input.op,
+      input.target_main_rule_id,
       input.source_cluster_id,
       input.source_case_id,
       now,
@@ -195,6 +428,8 @@ export async function deleteRule(
   rulesetId: string,
   ruleId: string,
 ): Promise<boolean> {
+  const ruleset = await getRulesetRow(runtime, tenantId, rulesetId);
+  assertRulesetWritable(ruleset);
   const result = await runtime.db.run(
     "DELETE FROM rule_items WHERE tenant_id = ? AND ruleset_id = ? AND id = ?",
     [tenantId, rulesetId, ruleId],
@@ -209,7 +444,8 @@ export async function updateRule(
   ruleId: string,
   rawPatch: unknown,
 ) {
-  await getRulesetRow(runtime, tenantId, rulesetId);
+  const ruleset = await getRulesetRow(runtime, tenantId, rulesetId);
+  assertRulesetWritable(ruleset);
   const existingRow = await runtime.db.get<RuleItemRow>(
     "SELECT * FROM rule_items WHERE tenant_id = ? AND ruleset_id = ? AND id = ?",
     [tenantId, rulesetId, ruleId],
@@ -229,18 +465,39 @@ export async function updateRule(
     starts_at: patch.starts_at !== undefined ? patch.starts_at : current.starts_at,
     expires_at: patch.expires_at !== undefined ? patch.expires_at : current.expires_at,
     enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
+    op: patch.op !== undefined ? patch.op : current.op,
+    target_main_rule_id:
+      patch.target_main_rule_id !== undefined
+        ? patch.target_main_rule_id
+        : current.target_main_rule_id,
     source_cluster_id:
       patch.source_cluster_id !== undefined ? patch.source_cluster_id : current.source_cluster_id,
     source_case_id:
       patch.source_case_id !== undefined ? patch.source_case_id : current.source_case_id,
   };
   const input = parseRuleInput(merged);
+  if ((ruleset.kind ?? "overlay") === "main" && input.op !== "add") {
+    throw new RulesError(
+      422,
+      "invalid_params",
+      "Patch operations (override/disable) are only allowed on overlay rulesets",
+    );
+  }
+  if ((input.op === "override" || input.op === "disable") && input.target_main_rule_id) {
+    await resolveTargetMainRuleForOverlay(
+      runtime,
+      tenantId,
+      ruleset.project_id,
+      input.target_main_rule_id,
+    );
+  }
   const now = rulesNowIso(runtime);
   await runtime.db.run(
     `UPDATE rule_items
      SET type = ?, match_mode = ?, match_pattern = ?, priority = ?,
          payload_json = ?, group_name = ?, conditions_json = ?,
          starts_at = ?, expires_at = ?, enabled = ?,
+         op = ?, target_main_rule_id = ?,
          source_cluster_id = ?, source_case_id = ?, updated_at = ?
      WHERE tenant_id = ? AND ruleset_id = ? AND id = ?`,
     [
@@ -254,6 +511,8 @@ export async function updateRule(
       input.starts_at,
       input.expires_at,
       input.enabled,
+      input.op,
+      input.target_main_rule_id,
       input.source_cluster_id,
       input.source_case_id,
       now,

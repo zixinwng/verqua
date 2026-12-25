@@ -45,6 +45,10 @@ const routePipelineMode =
 const routePipelineVersion =
   typeof route.query.pipeline_version === "string" ? route.query.pipeline_version : "";
 const routeRulesetId = typeof route.query.ruleset_id === "string" ? route.query.ruleset_id : "";
+const routeOverlayRulesetId =
+  typeof route.query.overlay_ruleset_id === "string" ? route.query.overlay_ruleset_id : "";
+const routeMainRulesetVersion =
+  typeof route.query.main_ruleset_version === "string" ? route.query.main_ruleset_version : "";
 const routeQuery = typeof route.query.query === "string" ? route.query.query : "";
 
 const activeTab = ref<"replay" | "ai">(routeClusterId ? "ai" : "replay");
@@ -91,8 +95,10 @@ const selectedPipelineKey = ref(
       ? `profile:${routePipelineProfileId}:${routePipelineMode}`
       : "builtin:default",
 );
-const rulesetMode = ref<"bound" | "override" | "json">(routeRulesetId ? "override" : "bound");
-const overrideRulesetIds = ref<string[]>(routeRulesetId ? [routeRulesetId] : []);
+const rulesetMode = ref<"main" | "main_overlay" | "json">(
+  routeOverlayRulesetId ? "main_overlay" : "main",
+);
+const selectedOverlayRulesetId = ref(routeOverlayRulesetId);
 const rulesJsonText = ref("");
 const liveQuery = ref(routeQuery);
 const topK = ref("10");
@@ -100,7 +106,9 @@ const previewing = ref(false);
 const previewError = ref("");
 const previewResult = ref<SandboxPreviewResult | null>(null);
 const previewedQuery = ref("");
-const userSelectedRulesetMode = ref(Boolean(routeRulesetId || routePipelineProfileId || routePipelineVersion));
+const userSelectedRulesetMode = ref(
+  Boolean(routeRulesetId || routeOverlayRulesetId || routePipelineProfileId || routePipelineVersion),
+);
 
 // Batch replay state
 const batchClusterId = ref(routeClusterId);
@@ -258,6 +266,15 @@ const batchAutoLoadedCount = computed(() => {
   return Array.isArray(representatives) ? Math.min(representatives.length, 10) : 0;
 });
 
+const mainRuleset = computed(
+  () => rulesetsState.data.value.find((rs) => rs.kind === "main") ?? null,
+);
+const overlayRulesets = computed(() =>
+  rulesetsState.data.value.filter(
+    (rs) => rs.kind === "overlay" && (rs.lifecycle_status ?? "active") === "active",
+  ),
+);
+
 async function loadBase() {
   await Promise.all([
     rulesetsState.run(),
@@ -267,13 +284,18 @@ async function loadBase() {
   ]);
   const first = rulesetsState.data.value[0]?.id ?? "";
   if (!aiRulesetId.value && first) aiRulesetId.value = first;
-  if (
-    !userSelectedRulesetMode.value &&
-    selectedPipelineKey.value === "builtin:default" &&
-    first
-  ) {
-    rulesetMode.value = "override";
-    overrideRulesetIds.value = [first];
+  if (!userSelectedRulesetMode.value && routeRulesetId) {
+    const matched = rulesetsState.data.value.find((rs) => rs.id === routeRulesetId);
+    if (matched?.kind === "overlay") {
+      rulesetMode.value = "main_overlay";
+      selectedOverlayRulesetId.value = matched.id;
+    }
+  } else if (routeRulesetId && !selectedOverlayRulesetId.value) {
+    const matched = rulesetsState.data.value.find((rs) => rs.id === routeRulesetId);
+    if (matched?.kind === "overlay") {
+      rulesetMode.value = "main_overlay";
+      selectedOverlayRulesetId.value = matched.id;
+    }
   }
 }
 
@@ -306,12 +328,16 @@ function appendRulesetSelection(body: Record<string, unknown>): string | null {
     const parsed = parseRulesJson();
     if (parsed.error || !parsed.rules) return parsed.error ?? t("rules.sandbox.rulesJsonInvalid");
     body.rules = parsed.rules as never;
-  } else if (rulesetMode.value === "override") {
-    if (overrideRulesetIds.value.length === 0) return t("rules.sandbox.rulesetRequired");
-    if (overrideRulesetIds.value.length === 1) {
-      body.ruleset_id = overrideRulesetIds.value[0];
-    } else {
-      body.ruleset_ids = overrideRulesetIds.value;
+  } else if (rulesetMode.value === "main_overlay") {
+    if (!selectedOverlayRulesetId.value) return t("rules.sandbox.rulesetRequired");
+    if (routeMainRulesetVersion) body.main_ruleset_version = routeMainRulesetVersion;
+    body.overlay_ruleset_id = selectedOverlayRulesetId.value;
+    body.compose_with_main = true;
+  } else {
+    if (routeMainRulesetVersion) {
+      body.main_ruleset_version = routeMainRulesetVersion;
+    } else if (mainRuleset.value) {
+      body.ruleset_id = mainRuleset.value.id;
     }
   }
   return null;
@@ -956,8 +982,14 @@ async function acceptSelected() {
 
 function jumpToReplayWithAccepted() {
   if (acceptedRulesetId.value) {
-    rulesetMode.value = "override";
-    overrideRulesetIds.value = [acceptedRulesetId.value];
+    const matched = rulesetsState.data.value.find((rs) => rs.id === acceptedRulesetId.value);
+    if (matched?.kind === "overlay") {
+      rulesetMode.value = "main_overlay";
+      selectedOverlayRulesetId.value = matched.id;
+    } else {
+      rulesetMode.value = "main";
+    }
+    userSelectedRulesetMode.value = true;
   }
   if (suggestion.value?.source_query) {
     liveQuery.value = suggestion.value.source_query;
@@ -1036,7 +1068,7 @@ onMounted(async () => {
             </label>
 
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.ia.sandboxPipelineLabel") }}</span>
+              <span class="sl-field__label">{{ t("ux.rules.sandbox.pipelineLabel") }}</span>
               <ElSelect
                 v-model="selectedPipelineKey"
                 style="width: 100%"
@@ -1049,36 +1081,34 @@ onMounted(async () => {
                   :value="opt.key"
                 />
               </ElSelect>
-              <span v-if="selectedProfile" class="sl-field__hint">
-                {{ t("rules.ia.sandboxBoundCount", { count: (selectedProfile.ruleset_bindings ?? []).length }) }}
-              </span>
+              <span class="sl-field__hint">{{ t("ux.rules.sandbox.decoupledHint") }}</span>
             </label>
 
             <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.ia.sandboxRulesSourceLabel") }}</span>
+              <span class="sl-field__label">{{ t("ux.rules.sandbox.strategyLabel") }}</span>
               <select
                 v-model="rulesetMode"
                 class="sl-select"
                 data-test="sandbox-ruleset-mode"
                 @change="userSelectedRulesetMode = true"
               >
-                <option value="bound">{{ t("rules.ia.sandboxSourceBound") }}</option>
-                <option value="override">{{ t("rules.ia.sandboxSourceOverride") }}</option>
+                <option value="main">{{ t("ux.rules.sandbox.strategyMainOnly") }}</option>
+                <option value="main_overlay">{{ t("ux.rules.sandbox.strategyMainPlusOverlay") }}</option>
                 <option value="json">{{ t("rules.ia.sandboxSourceJson") }}</option>
               </select>
             </label>
 
-            <label v-if="rulesetMode === 'override'" class="sl-field">
-              <span class="sl-field__label">{{ t("rules.sandbox.rulesetLabel") }}</span>
+            <label v-if="rulesetMode === 'main_overlay'" class="sl-field">
+              <span class="sl-field__label">{{ t("ux.rules.sandbox.overlayLabel") }}</span>
               <ElSelect
-                v-model="overrideRulesetIds"
-                multiple
+                v-model="selectedOverlayRulesetId"
                 filterable
                 style="width: 100%"
-                data-test="sandbox-ruleset"
+                :placeholder="t('ux.rules.sandbox.overlayPlaceholder')"
+                data-test="sandbox-overlay-select"
               >
                 <ElOption
-                  v-for="rs in rulesetsState.data.value"
+                  v-for="rs in overlayRulesets"
                   :key="rs.id"
                   :label="`${rs.name} (${rs.slug})`"
                   :value="rs.id"

@@ -12,6 +12,7 @@ import {
 } from "@verqua/platform";
 import {
   buildSandboxPreviewInput,
+  composeRuleSourcesWithOverlay,
   getPipelineProfile,
   getPipelineVersionByVersion,
   listPipelineProfiles,
@@ -90,6 +91,9 @@ export interface WorkbenchSelectionInput {
   ruleset_id?: string;
   ruleset_version?: string;
   ruleset_mode?: "draft" | "active";
+  overlay_ruleset_id?: string;
+  overlay_ruleset_version?: string;
+  overlay_ruleset_mode?: "draft" | "active";
 }
 
 export interface WorkbenchPipelineSelection {
@@ -114,6 +118,7 @@ export interface WorkbenchSelectionInfo {
   mode: "online" | "custom";
   pipeline: WorkbenchPipelineSelection;
   ruleset: WorkbenchRulesetSelection | null;
+  overlay_ruleset?: WorkbenchRulesetSelection | null;
   applied_rulesets: AppliedRulesetInfo[];
 }
 
@@ -208,6 +213,16 @@ export function parseWorkbenchSelectionInput(
     }
     out.ruleset_mode = raw.ruleset_mode;
   }
+  const overlayRulesetId = trimmed(raw.overlay_ruleset_id);
+  if (overlayRulesetId) out.overlay_ruleset_id = overlayRulesetId;
+  const overlayRulesetVersion = trimmed(raw.overlay_ruleset_version);
+  if (overlayRulesetVersion) out.overlay_ruleset_version = overlayRulesetVersion;
+  if (raw.overlay_ruleset_mode !== undefined && raw.overlay_ruleset_mode !== "") {
+    if (raw.overlay_ruleset_mode !== "draft" && raw.overlay_ruleset_mode !== "active") {
+      throw new RulesError(400, "invalid_request", "overlay_ruleset_mode must be draft or active");
+    }
+    out.overlay_ruleset_mode = raw.overlay_ruleset_mode;
+  }
   return out;
 }
 
@@ -221,6 +236,9 @@ const SIDE_KEYS = [
   "ruleset_id",
   "ruleset_version",
   "ruleset_mode",
+  "overlay_ruleset_id",
+  "overlay_ruleset_version",
+  "overlay_ruleset_mode",
 ] as const;
 
 function parseSideSelection(
@@ -250,7 +268,9 @@ export function hasCustomSelection(input: WorkbenchSelectionInput): boolean {
       input.pipeline_profile_id ||
       input.pipeline_version ||
       input.ruleset_id ||
-      input.ruleset_version,
+      input.ruleset_version ||
+      input.overlay_ruleset_id ||
+      input.overlay_ruleset_version,
   );
 }
 
@@ -290,6 +310,12 @@ function rulesFromRelease(release: {
       ...(isRecord(raw.conditions)
         ? { conditions: raw.conditions as Record<string, string[]> }
         : {}),
+      ...(raw.op === "add" || raw.op === "override" || raw.op === "disable"
+        ? { op: raw.op }
+        : {}),
+      ...(typeof raw.target_main_rule_id === "string"
+        ? { target_main_rule_id: raw.target_main_rule_id }
+        : {}),
     });
     provenance[ruleId] = {
       ruleset_id: release.ruleset_id,
@@ -325,6 +351,8 @@ async function rulesFromRulesetItems(
       ...(item.conditions && Object.keys(item.conditions).length > 0
         ? { conditions: item.conditions }
         : {}),
+      ...(item.op && item.op !== "add" ? { op: item.op } : {}),
+      ...(item.target_main_rule_id ? { target_main_rule_id: item.target_main_rule_id } : {}),
     });
     provenance[item.id] = {
       ruleset_id: ruleset.id,
@@ -411,7 +439,9 @@ async function resolveOnlinePipeline(
     const activeProfiles = profiles.filter((profile) => Boolean(profile.active_version));
     if (activeProfiles.length > 0) {
       const preferred =
-        activeProfiles.find((profile) => profile.slug === "default") ?? activeProfiles[0]!;
+        activeProfiles.find((profile) => profile.is_default) ??
+        activeProfiles.find((profile) => profile.slug === "default") ??
+        activeProfiles[0]!;
       chosen = preferred;
       chosenVersion = preferred.active_version;
     }
@@ -746,7 +776,20 @@ export async function executeWorkbenchEngine(
         onlinePipeline = null;
       }
     }
-    if (onlineContext && onlinePipeline) {
+    const activeMain =
+      rulesets.find((entry) => entry.kind === "main" && Boolean(entry.active_ruleset_version)) ??
+      rulesets.find((entry) => Boolean(entry.active_ruleset_version)) ??
+      null;
+    if (online && onlineContext && onlinePipeline) {
+      if (onlineContext.rules.length === 0 && activeMain?.active_ruleset_version) {
+        const mainCtx = await resolveSandboxPreviewContext(deps.rulesService, tenantId, {
+          project_id: project.id,
+          env,
+          pipeline_version: online.version,
+          ruleset_version: activeMain.active_ruleset_version,
+        });
+        onlineContext = mainCtx;
+      }
       context = onlineContext;
       const applied = context.appliedRulesets ?? [];
       const primary = applied[0];
@@ -769,13 +812,13 @@ export async function executeWorkbenchEngine(
               source: primaryIsActive ? "online" : "draft",
             }
           : null,
+        overlay_ruleset: null,
         applied_rulesets: applied,
       };
     } else {
-      const activeRuleset =
-        rulesets.find((entry) => Boolean(entry.active_ruleset_version)) ?? null;
+      const activeRuleset = activeMain;
       const body: Record<string, unknown> = activeRuleset
-        ? { project_id: project.id, env, ruleset_id: activeRuleset.id }
+        ? { project_id: project.id, env, ruleset_id: activeRuleset.id, ruleset_mode: "active" }
         : { project_id: project.id, env, rules: [] };
       context = await resolveSandboxPreviewContext(deps.rulesService, tenantId, body);
       selectionInfo = {
@@ -791,19 +834,47 @@ export async function executeWorkbenchEngine(
               source: "online",
             }
           : null,
+        overlay_ruleset: null,
         applied_rulesets: context.appliedRulesets ?? [],
       };
     }
   } else {
+    const activeMain =
+      rulesets.find((entry) => entry.kind === "main" && Boolean(entry.active_ruleset_version)) ??
+      rulesets.find((entry) => Boolean(entry.active_ruleset_version)) ??
+      null;
+    const hasOverlayInput = Boolean(
+      selectionInput.overlay_ruleset_id || selectionInput.overlay_ruleset_version,
+    );
     const rulesetOverride = selectionInput.bare
       ? null
-      : await resolveRulesetOverride(
-          deps.rulesService,
-          tenantId,
-          project,
-          rulesets,
-          selectionInput,
-        );
+      : selectionInput.ruleset_id || selectionInput.ruleset_version
+        ? await resolveRulesetOverride(
+            deps.rulesService,
+            tenantId,
+            project,
+            rulesets,
+            selectionInput,
+          )
+        : hasOverlayInput && activeMain?.active_ruleset_version
+          ? await resolveRulesetOverride(deps.rulesService, tenantId, project, rulesets, {
+              ruleset_version: activeMain.active_ruleset_version,
+            })
+          : null;
+    const overlayOverride =
+      !selectionInput.bare && hasOverlayInput
+        ? await resolveRulesetOverride(deps.rulesService, tenantId, project, rulesets, {
+            ...(selectionInput.overlay_ruleset_id
+              ? { ruleset_id: selectionInput.overlay_ruleset_id }
+              : {}),
+            ...(selectionInput.overlay_ruleset_version
+              ? { ruleset_version: selectionInput.overlay_ruleset_version }
+              : {}),
+            ...(selectionInput.overlay_ruleset_mode
+              ? { ruleset_mode: selectionInput.overlay_ruleset_mode }
+              : {}),
+          })
+        : null;
     const pipelineOverride = await resolvePipelineOverride(
       deps.rulesService,
       tenantId,
@@ -822,19 +893,58 @@ export async function executeWorkbenchEngine(
       resolvedContext.appliedRulesets = [];
       resolvedContext.ruleProvenance = {};
       resolvedContext.rulesetMeta = {};
-    } else if (rulesetOverride) {
+    } else if (rulesetOverride || overlayOverride) {
+      const mainSourced = rulesetOverride
+        ? rulesetOverride.rules.map((rule) => ({
+            ...rule,
+            ruleset_id: rulesetOverride.applied.ruleset_id,
+            ruleset_slug: rulesetOverride.applied.ruleset_slug,
+            ruleset_version: rulesetOverride.applied.ruleset_version,
+            group_name: rulesetOverride.provenance[rule.id]?.group_name ?? null,
+          }))
+        : [];
+      const ovSourced = overlayOverride
+        ? overlayOverride.rules.map((rule) => ({
+            ...rule,
+            ruleset_id: overlayOverride.applied.ruleset_id,
+            ruleset_slug: overlayOverride.applied.ruleset_slug,
+            ruleset_version: overlayOverride.applied.ruleset_version,
+            group_name: overlayOverride.provenance[rule.id]?.group_name ?? null,
+          }))
+        : [];
+      const composedSourced = overlayOverride
+        ? composeRuleSourcesWithOverlay(mainSourced, ovSourced)
+        : mainSourced;
+      const composedProvenance: Record<string, RuleProvenance> = {};
+      for (const rule of composedSourced) {
+        composedProvenance[rule.id] = {
+          ...(rule.ruleset_id ? { ruleset_id: rule.ruleset_id } : {}),
+          ...(rule.ruleset_slug ? { ruleset_slug: rule.ruleset_slug } : {}),
+          ...(rule.ruleset_version ? { ruleset_version: rule.ruleset_version } : {}),
+          group_name: rule.group_name ?? null,
+        };
+      }
+      const appliedList: AppliedRulesetInfo[] = [];
+      if (rulesetOverride) appliedList.push({ ...rulesetOverride.applied, binding_order: 0 });
+      if (overlayOverride) {
+        appliedList.push({
+          ...overlayOverride.applied,
+          binding_order: appliedList.length,
+        });
+      }
+      const primaryMeta = overlayOverride?.applied ?? rulesetOverride!.applied;
       resolvedContext = await resolveSandboxPreviewContext(deps.rulesService, tenantId, {
         project_id: project.id,
         env,
-        rules: rulesetOverride.rules,
+        rules: composedSourced.map(({ ruleset_id: _rid, ruleset_slug: _rslug, ruleset_version: _rver, group_name: _gn, ...rest }) => rest),
         ...(pipelineOverride?.body ?? {}),
       });
-      resolvedContext.appliedRulesets = [rulesetOverride.applied];
-      resolvedContext.ruleProvenance = rulesetOverride.provenance;
+      resolvedContext.appliedRulesets = appliedList;
+      resolvedContext.ruleProvenance = composedProvenance;
       resolvedContext.rulesetMeta = {
-        ruleset_id: rulesetOverride.applied.ruleset_id,
-        ruleset_slug: rulesetOverride.applied.ruleset_slug,
-        ruleset_version: rulesetOverride.applied.ruleset_version,
+        ruleset_id: primaryMeta.ruleset_id,
+        ruleset_slug: primaryMeta.ruleset_slug,
+        ruleset_version: primaryMeta.ruleset_version,
       };
     } else {
       const body: Record<string, unknown> = {
@@ -877,6 +987,7 @@ export async function executeWorkbenchEngine(
       mode: "custom",
       pipeline: pipelineInfo,
       ruleset: rulesetInfo,
+      overlay_ruleset: overlayOverride?.info ?? null,
       applied_rulesets: selectionInput.bare ? [] : (context.appliedRulesets ?? []),
     };
   }
@@ -1226,6 +1337,7 @@ async function buildWorkbenchOptions(
       profile_slug: profile.slug,
       profile_name: profile.name,
       description: profile.description,
+      is_default: Boolean(profile.is_default),
       active_version: profile.active_version,
       draft_version: profile.draft_version,
       versions: versions.map((version) => ({
@@ -1248,6 +1360,10 @@ async function buildWorkbenchOptions(
       ruleset_id: ruleset.id,
       ruleset_slug: ruleset.slug,
       ruleset_name: ruleset.name,
+      kind: ruleset.kind ?? "overlay",
+      lifecycle_status: ruleset.lifecycle_status ?? "active",
+      base_main_version: ruleset.base_main_version ?? null,
+      is_ephemeral: Boolean(ruleset.is_ephemeral),
       active_ruleset_version: ruleset.active_ruleset_version,
       versions: releases.map((release) => ({
         version: release.ruleset_version,
@@ -1260,7 +1376,10 @@ async function buildWorkbenchOptions(
   }
 
   const online = await resolveOnlinePipeline(deps, tenantId, project);
-  const activeRuleset = rulesets.find((entry) => Boolean(entry.active_ruleset_version)) ?? null;
+  const activeRuleset =
+    rulesets.find((entry) => entry.kind === "main" && Boolean(entry.active_ruleset_version)) ??
+    rulesets.find((entry) => Boolean(entry.active_ruleset_version)) ??
+    null;
   return {
     project_id: project.id,
     online: {

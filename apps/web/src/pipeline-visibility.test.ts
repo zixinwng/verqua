@@ -230,27 +230,21 @@ describe("pipeline visibility & IA overhaul in the intervention console", () => 
     });
 
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/rules/pipeline");
+    const wrapper = await mountAt(ctx, "/rules/overview");
     await flushPromises();
 
-    expect(wrapper.find("h1").text()).toBe("管线总览");
-    const strip = wrapper.find('[data-test="pipeline-guardrail-strip"]').text();
-    expect(strip).toContain("gb-org1-p1");
-    expect(strip).toContain("2");
+    expect(wrapper.find("h1").text()).toBe("策略生效总览");
+    expect(wrapper.text()).not.toContain("gb-org1-p1");
+    expect(wrapper.find('[data-test="overview-baseline-card"]').exists()).toBe(true);
 
-    // Stage click opens stage inspection modal
-    await wrapper.find('[data-test="flow-branch-stage-exp:e1:treatment-query_rules"]').trigger("click");
+    // Click branch hooks button to inspect Hook breakdown dialog
+    await wrapper.find('[data-test="overview-branch-hooks-exp:e1:treatment"]').trigger("click");
     await flushPromises();
-    const foundStageDialog = wrapper.find('[data-test="pipeline-stage-dialog"]');
-    const stageDialog = foundStageDialog.exists()
-      ? foundStageDialog.element
-      : document.body.querySelector('[data-test="pipeline-stage-dialog"]');
-    expect(stageDialog?.textContent).toContain("query_rules");
-
-    // Pipeline link navigates to detail page
-    await wrapper.find('[data-test="flow-pipeline-link-exp:e1:treatment"]').trigger("click");
-    await flushPromises();
-    expect(ctx.router.currentRoute.value.path).toBe("/rules/pipelines/rpp_1");
+    const foundHookDialog = wrapper.find('[data-test="overview-hook-dialog"]');
+    const hookDialog = foundHookDialog.exists()
+      ? foundHookDialog.element
+      : document.body.querySelector('[data-test="overview-hook-dialog"]');
+    expect(hookDialog).not.toBeNull();
   });
 
   it("creates a pipeline via modal dialog and navigates to its detail page to edit stages, bindings, and releases", async () => {
@@ -370,7 +364,7 @@ describe("pipeline visibility & IA overhaul in the intervention console", () => 
     });
 
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/rules/pipeline");
+    const wrapper = await mountAt(ctx, "/rules/pipelines");
     await flushPromises();
 
     await wrapper.find('[data-test="pipeline-create-button"]').trigger("click");
@@ -380,8 +374,8 @@ describe("pipeline visibility & IA overhaul in the intervention console", () => 
       ? foundCreateDialog.element
       : document.body.querySelector('[data-test="pipeline-create-dialog"]');
     expect(createDialog).not.toBeNull();
-    await field(wrapper, "pipeline-create-slug").setValue("rerank-v2");
-    await field(wrapper, "pipeline-create-name").setValue("Rerank V2");
+    await field(wrapper, "pipeline-form-slug").setValue("rerank-v2");
+    await field(wrapper, "pipeline-form-name").setValue("Rerank V2");
     await field(wrapper, "pipeline-create-submit").trigger("click");
     await flushPromises();
     expect(createdBody).toMatchObject({ slug: "rerank-v2", name: "Rerank V2" });
@@ -490,7 +484,7 @@ describe("pipeline visibility & IA overhaul in the intervention console", () => 
     expect(wrapper.find('[data-test="rule-hook-r1"]').text()).toContain("召回前");
     expect(wrapper.find('[data-test="rule-conditions-r1"]').text()).toContain("device: ios");
     expect(wrapper.find('[data-test="rule-hook-r2"]').text()).toContain("收尾置顶");
-    expect(wrapper.find('[data-test="ruleset-referencing-pipelines"]').text()).toContain("重排管线");
+    expect(wrapper.find('[data-test="ruleset-referencing-pipelines"]').exists()).toBe(false);
   });
 
   it("renders pipeline identity, applied rulesets, and ordered localized stage traces in sandbox preview", async () => {
@@ -592,6 +586,8 @@ describe("pipeline visibility & IA overhaul in the intervention console", () => 
     await field(wrapper, "experiment-layer").setValue("layer-1");
     await field(wrapper, "experiment-name").setValue("管线绑定实验");
     await field(wrapper, "experiment-variant-algorithm-params-0").setValue('{"other":true}');
+    await field(wrapper, "experiment-variant-override-pipeline-0").setValue(true);
+    await flushPromises();
     await field(wrapper, "experiment-variant-pipeline-profile-0").setValue("alt::pl-alt-v2");
     await field(wrapper, "experiment-variant-ruleset-0").setValue("rp-main-v1");
     await wrapper.find('[data-test="experiment-variant-add-tunable-0"]').trigger("click");

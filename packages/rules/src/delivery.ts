@@ -77,6 +77,19 @@ export async function getActiveDeliveryRuleset(
   const projectFilter = selector.project_id
     ? (await resolveRulesProject(runtime.db, tenantId, selector.project_id)).id
     : null;
+  const mainRuleset = await runtime.db.get<RuleSetRow>(
+    projectFilter
+      ? `SELECT * FROM rule_sets
+         WHERE tenant_id = ? AND project_id = ? AND kind = 'main' AND active_ruleset_version IS NOT NULL
+         ORDER BY created_at ASC LIMIT 1`
+      : `SELECT * FROM rule_sets
+         WHERE tenant_id = ? AND kind = 'main' AND active_ruleset_version IS NOT NULL
+         ORDER BY created_at ASC LIMIT 1`,
+    projectFilter ? [tenantId, projectFilter] : [tenantId],
+  );
+  if (mainRuleset?.active_ruleset_version) {
+    return getDeliveryRulesetByVersion(runtime, tenantId, mainRuleset.active_ruleset_version);
+  }
   const row = await runtime.db.get<RuleReleaseRow>(
     projectFilter
       ? `SELECT * FROM rule_releases
