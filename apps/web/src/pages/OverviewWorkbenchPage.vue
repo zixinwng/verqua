@@ -410,7 +410,7 @@ onMounted(() => {
 <template>
   <div class="sl-stack workbench-page" data-test="workbench-page">
     <PageHeader
-      :eyebrow="t('workbench.eyebrow')"
+      :eyebrow="t('nav.top.governance')"
       :title="t('workbench.title')"
       :subtitle="t('workbench.subtitle')"
     />

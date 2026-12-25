@@ -877,7 +877,7 @@ describe("Wave 6E experiments closed-loop flow", () => {
     const wrapper = await mountAt(ctx, "/experiments/guardrails");
     await flushPromises();
 
-    expect(wrapper.find("h1").text()).toBe("护栏与结题");
+    expect(wrapper.find("h1").text()).toBe("护栏告警与结题");
     const text = wrapper.text();
     expect(text).toContain("同义词策略实验");
     expect(text).toContain("zero_result_guardrail");

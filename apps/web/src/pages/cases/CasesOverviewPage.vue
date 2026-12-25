@@ -174,6 +174,7 @@ function stageLink(status: string) {
 <template>
   <div class="sl-stack" data-test="cases-overview-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :title="t('cases.overview.title')"
       :subtitle="t('cases.overview.subtitle')"
     >

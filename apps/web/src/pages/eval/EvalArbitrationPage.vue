@@ -106,7 +106,11 @@ onMounted(async () => {
 
 <template>
   <div class="sl-stack" data-test="eval-arbitration-page">
-    <PageHeader :title="t('eval.arbitration.title')" :subtitle="t('eval.arbitration.subtitle')">
+    <PageHeader
+      :eyebrow="t('nav.top.evaluation')"
+      :title="t('eval.arbitration.title')"
+      :subtitle="t('eval.arbitration.subtitle')"
+    >
       <template #meta>
         <div class="sl-inline" style="flex-wrap: wrap">
           <ElTag type="warning">{{ t("eval.arbitration.pendingCount", { count: pendingCount }) }}</ElTag>

@@ -166,7 +166,7 @@ onMounted(state.run);
 <template>
   <div class="sl-stack" data-test="admin-webhooks-page">
     <PageHeader
-      :eyebrow="t('admin.webhooks.eyebrow')"
+      :eyebrow="t('nav.top.admin')"
       :title="t('admin.webhooks.title')"
       :subtitle="t('admin.webhooks.subtitle')"
     >

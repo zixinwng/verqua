@@ -14,6 +14,7 @@ import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import type { BreadcrumbItem } from "../../ui-kit/types";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -27,6 +28,10 @@ const progress = ref<{ total: number; answered: number } | null>(null);
 const result = ref<EvalExamBatchResult | null>(null);
 
 const projectId = computed(() => projectStore.activeProjectId);
+const breadcrumbs = computed<BreadcrumbItem[]>(() => [
+  { label: t("eval.tasks.title"), to: "/eval/tasks" },
+  { label: t("eval.exam.title") },
+]);
 
 const progressPct = computed(() => {
   if (!progress.value || progress.value.total === 0) return 0;
@@ -104,7 +109,13 @@ onMounted(async () => {
 
 <template>
   <div class="sl-stack" data-test="eval-exam-page">
-    <PageHeader :title="t('eval.exam.title')" :subtitle="t('eval.exam.subtitle')">
+    <PageHeader
+      :eyebrow="t('nav.top.evaluation')"
+      :breadcrumbs="breadcrumbs"
+      :title="t('eval.exam.title')"
+      :subtitle="t('eval.exam.subtitle')"
+      @navigate="router.push"
+    >
       <template #actions>
         <ElButton data-test="exam-back-tasks" @click="router.push('/eval/tasks')">
           {{ t("eval.exam.backToTasks") }}

@@ -367,7 +367,7 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     const ctx = createTestApp();
 
     const itemsWrapper = await mountAt(ctx, "/cases/items");
-    expect(itemsWrapper.find("h1").text()).toBe("发现问题");
+    expect(itemsWrapper.find("h1").text()).toBe("Badcase 明细");
     expect(itemsWrapper.find('[data-test="workflow-guide"]').exists()).toBe(false);
 
     const clustersWrapper = await mountAt(ctx, "/cases/clusters");

@@ -138,6 +138,7 @@ onMounted(state.run);
 <template>
   <div class="sl-stack" data-test="rules-rulesets-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :title="t('rules.rulesets.title')"
       :subtitle="t('rules.rulesets.subtitle')"
     >

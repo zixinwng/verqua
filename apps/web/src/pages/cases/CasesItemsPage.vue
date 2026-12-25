@@ -579,6 +579,7 @@ onMounted(async () => {
 <template>
   <div class="sl-stack" data-test="cases-items-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :title="t('cases.items.title')"
       :subtitle="t('cases.items.subtitle')"
     >

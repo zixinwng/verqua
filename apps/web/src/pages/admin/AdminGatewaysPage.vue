@@ -66,7 +66,7 @@ onMounted(loadGateways);
 <template>
   <div class="sl-stack" data-test="admin-gateways-page">
     <PageHeader
-      :eyebrow="t('adminGateways.eyebrow')"
+      :eyebrow="t('nav.top.admin')"
       :title="t('adminGateways.title')"
       :subtitle="t('adminGateways.subtitle')"
     />

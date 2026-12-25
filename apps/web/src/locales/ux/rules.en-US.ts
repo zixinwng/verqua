@@ -248,8 +248,8 @@ export default {
     strategyMain: "Main version",
     strategyMainOverlay: "Main + Overlay",
     overlayVersionLabel: "Overlay pack version",
-    overlayRolloutBanner: "This experiment rolled out overlay {version}. Review the generated Main absorb candidate in Releases (or archive if ephemeral).",
-    overlayRolloutLink: "Open Releases",
+    overlayRolloutBanner: "This experiment rolled out overlay {version}. Review the generated Main absorb candidate in Versions & Releases (or archive if ephemeral).",
+    overlayRolloutLink: "Open Versions & Releases",
   },
   workbench: {
     overlayLabel: "Overlay",

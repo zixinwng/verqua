@@ -23,8 +23,8 @@ afterEach(() => {
 });
 
 const GOVERNANCE_EXPANDED_LABELS = [
-  "AI 自动修复驾驶舱",
-  "Query 诊断工作台",
+  "AI 自动修复",
+  "Query 诊断",
   "问题概览",
   "问题簇",
   "Badcase 明细",
@@ -386,8 +386,8 @@ describe("two-level navigation (top nav + sidebar)", () => {
     const governanceExpanded = GOVERNANCE_EXPANDED_LABELS;
     const governanceWithFoundations = [...governanceExpanded, ...GOVERNANCE_FOUNDATION_LABELS];
     const expectations: Array<[string, string[]]> = [
-      ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "流量实验中心", "回归门禁"]],
-      ["/experiments/list", ["评测轮次", "标注台", "仲裁台", "流量实验中心", "回归门禁"]],
+      ["/eval/rounds", ["评测轮次", "标注台", "仲裁台", "流量实验", "回归门禁"]],
+      ["/experiments/list", ["评测轮次", "标注台", "仲裁台", "流量实验", "回归门禁"]],
       ["/cases/overview", governanceExpanded],
       ["/rules/overview", governanceWithFoundations],
       [
@@ -446,69 +446,17 @@ describe("two-level navigation (top nav + sidebar)", () => {
     expect(wrapper.findAll(".sl-nav__link").map((l) => l.text())).toContain("沙箱测试");
   });
 
-  it("shows dual-loop sidebar guidance between evaluation and governance", async () => {
+  it("does not render sidebar loop guidance or an empty sidebar footer", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/eval/rounds");
-    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 效果评估");
-    expect(wrapper.find('[data-test="sidebar-next-step"]').text()).toContain("下一步：质量治理");
-    expect(wrapper.find('[data-test="sidebar-next-step"]').attributes("href")).toBe(
-      "/overview/autopilot",
-    );
-
-    await ctx.router.push("/experiments/list");
-    await flushPromises();
-    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 1 · 效果评估");
-    expect(wrapper.find('[data-test="sidebar-next-step"]').text()).toContain("下一步：质量治理");
-    expect(wrapper.find('[data-test="sidebar-next-step"]').attributes("href")).toBe(
-      "/overview/autopilot",
-    );
-
-    await ctx.router.push("/cases/clusters");
-    await flushPromises();
-    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain("阶段 2 · 质量治理");
-    expect(wrapper.find('[data-test="sidebar-next-step"]').text()).toContain("下一步：效果评估");
-    expect(wrapper.find('[data-test="sidebar-next-step"]').attributes("href")).toBe(
-      "/eval/rounds",
-    );
-
-    await ctx.router.push("/admin/modules");
-    await flushPromises();
-    expect(wrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain(
-      "平台与组织管理",
-    );
-    expect(wrapper.find('[data-test="sidebar-next-step"]').exists()).toBe(false);
-  });
-
-  it("resolves governance guidance fallbacks and hides the next link when evaluation is disabled", async () => {
-    installFetchMock((url) => defaultMockHandler(url));
-    const evalOnly = createTestApp({ enabledModules: ["eval"] });
-    const evalWrapper = await mountAt(evalOnly, "/eval/rounds");
-    expect(evalWrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain(
-      "阶段 1 · 效果评估",
-    );
-    expect(evalWrapper.find('[data-test="sidebar-next-step"]').text()).toContain(
-      "下一步：质量治理",
-    );
-    expect(evalWrapper.find('[data-test="sidebar-next-step"]').attributes("href")).toBe(
-      "/overview/workbench",
-    );
-
-    const casesOnly = createTestApp({ enabledModules: ["cases"] });
-    const casesWrapper = await mountAt(casesOnly, "/cases/overview");
-    expect(casesWrapper.find('[data-test="sidebar-loop-guidance"]').text()).toContain(
-      "阶段 2 · 质量治理",
-    );
-    expect(casesWrapper.find('[data-test="sidebar-next-step"]').exists()).toBe(false);
-
-    const experimentsAndRules = createTestApp({ enabledModules: ["rules", "experiments"] });
-    const rulesWrapper = await mountAt(experimentsAndRules, "/rules/rulesets");
-    expect(rulesWrapper.find('[data-test="sidebar-next-step"]').text()).toContain(
-      "下一步：效果评估",
-    );
-    expect(rulesWrapper.find('[data-test="sidebar-next-step"]').attributes("href")).toBe(
-      "/experiments/list",
-    );
+    for (const path of ["/eval/rounds", "/experiments/list", "/cases/clusters", "/admin/modules"]) {
+      await ctx.router.push(path);
+      await flushPromises();
+      expect(wrapper.find('[data-test="sidebar-loop-guidance"]').exists(), path).toBe(false);
+      expect(wrapper.find('[data-test="sidebar-next-step"]').exists(), path).toBe(false);
+      expect(wrapper.find(".sl-aside__footer").exists(), path).toBe(false);
+    }
   });
 
   it("aligns cockpit and workbench eyebrows with the Quality Governance area", async () => {

@@ -422,6 +422,7 @@ onMounted(() => {
 <template>
   <div class="sl-stack" data-test="cases-clusters-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :title="t('cases.clusters.title')"
       :subtitle="t('cases.clusters.subtitle')"
     >

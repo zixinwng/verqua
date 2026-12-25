@@ -586,7 +586,7 @@ onMounted(async () => {
 <template>
   <div class="sl-stack" data-test="admin-telemetry-page">
     <PageHeader
-      :eyebrow="t('admin.telemetry.eyebrow')"
+      :eyebrow="t('nav.top.admin')"
       :title="t('admin.telemetry.title')"
       :subtitle="t('admin.telemetry.subtitle')"
     />

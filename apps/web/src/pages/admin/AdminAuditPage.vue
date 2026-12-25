@@ -82,7 +82,7 @@ onMounted(state.run);
 <template>
   <div class="sl-stack" data-test="admin-audit-page">
     <PageHeader
-      :eyebrow="t('admin.audit.eyebrow')"
+      :eyebrow="t('nav.top.admin')"
       :title="t('admin.audit.title')"
       :subtitle="t('admin.audit.subtitle')"
     />

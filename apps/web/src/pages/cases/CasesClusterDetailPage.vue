@@ -1273,6 +1273,7 @@ onMounted(loadAll);
 <template>
   <div class="sl-stack" data-test="cases-cluster-detail-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :breadcrumbs="breadcrumbs"
       :title="cluster?.title ?? t('cases.clusterDetail.title')"
       :subtitle="headerSubtitle"

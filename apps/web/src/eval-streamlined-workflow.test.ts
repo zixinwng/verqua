@@ -1036,7 +1036,7 @@ describe("eval streamlined workflow UI", () => {
       "评测轮次",
       "标注台",
       "仲裁台",
-      "流量实验中心",
+      "流量实验",
       "回归门禁",
     ]);
     expect(wrapper.find('[data-test="nav-section-toggle-eval-foundations"]').exists()).toBe(true);

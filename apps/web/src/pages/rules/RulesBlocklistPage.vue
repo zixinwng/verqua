@@ -321,6 +321,7 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
 <template>
   <div class="sl-stack" data-test="rules-blocklist-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :title="t('rules.blocklist.title')"
       :subtitle="t('rules.ia.blocklistSubtitleCompact')"
     >

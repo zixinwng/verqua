@@ -340,7 +340,7 @@ onMounted(async () => {
 <template>
   <div class="sl-stack" data-test="eval-settings-page">
     <PageHeader
-      :eyebrow="t('eval.settings.eyebrow')"
+      :eyebrow="t('nav.top.evaluation')"
       :title="t('eval.settings.title')"
       :subtitle="t('eval.settings.subtitle')"
     >

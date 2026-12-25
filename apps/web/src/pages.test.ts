@@ -398,7 +398,7 @@ describe("core pages render", () => {
     ["/eval/settings", "评测设置", "主搜"],
     ["/cases/overview", "问题概览", "品牌词召回不足"],
     ["/cases/clusters", "问题簇", "品牌词召回不足"],
-    ["/cases/items", "发现问题", "蓝牙耳机"],
+    ["/cases/items", "Badcase 明细", "蓝牙耳机"],
     ["/rules/rulesets", "规则集管理", "默认同义词规则集"],
     ["/experiments/list", "实验列表", "同义词实验"],
     ["/admin/tokens", "API Token", "CI Token"],

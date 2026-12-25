@@ -103,7 +103,7 @@ onMounted(() => {
 <template>
   <div class="sl-stack" data-test="admin-modules-page">
     <PageHeader
-      :eyebrow="t('admin.modules.eyebrow')"
+      :eyebrow="t('nav.top.admin')"
       :title="t('admin.modules.title')"
       :subtitle="t('admin.modules.subtitle')"
     />

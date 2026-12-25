@@ -299,7 +299,7 @@ onMounted(loadAll);
 <template>
   <div class="sl-stack" data-test="eval-gates-page">
     <PageHeader
-      :eyebrow="t('eval.gates.eyebrow')"
+      :eyebrow="t('nav.top.evaluation')"
       :title="t('eval.gates.title')"
       :subtitle="t('eval.gates.subtitle')"
     >

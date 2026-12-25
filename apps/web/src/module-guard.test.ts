@@ -43,7 +43,7 @@ describe("enabled_modules nav hiding and route guard", () => {
     expect(wrapper.find('[data-test="nav-section-gov-rules"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="nav-section-gov-foundations"]').exists()).toBe(false);
     expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
-      "Query 诊断工作台",
+      "Query 诊断",
     ]);
   });
 
@@ -61,7 +61,7 @@ describe("enabled_modules nav hiding and route guard", () => {
     expect(wrapper.find('[data-test="nav-section-eval-online"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="nav-section-eval-execution"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="nav-section-eval-gates-group"]').exists()).toBe(false);
-    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual(["流量实验中心"]);
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual(["流量实验"]);
   });
 
   it("lands governance on /cases/overview and keeps workbench plus issue management when only cases is enabled", async () => {
@@ -84,7 +84,7 @@ describe("enabled_modules nav hiding and route guard", () => {
     expect(wrapper.find('[data-test="nav-section-gov-foundations"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="nav-item-overview-autopilot"]').exists()).toBe(false);
     expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
-      "Query 诊断工作台",
+      "Query 诊断",
       "问题概览",
       "问题簇",
       "Badcase 明细",
@@ -110,8 +110,8 @@ describe("enabled_modules nav hiding and route guard", () => {
     expect(wrapper.find('[data-test="nav-section-gov-rules"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="nav-section-gov-foundations"]').exists()).toBe(true);
     expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
-      "AI 自动修复驾驶舱",
-      "Query 诊断工作台",
+      "AI 自动修复",
+      "Query 诊断",
       "规则集管理",
       "沙箱测试",
       "版本与发布",
@@ -141,7 +141,7 @@ describe("enabled_modules nav hiding and route guard", () => {
     expect(wrapper.find('[data-test="nav-section-gov-cases"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="nav-section-gov-rules"]').exists()).toBe(false);
     expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
-      "Query 诊断工作台",
+      "Query 诊断",
     ]);
   });
 

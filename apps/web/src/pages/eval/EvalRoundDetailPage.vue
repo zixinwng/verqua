@@ -38,7 +38,12 @@ import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import WorkflowGuide from "../../ui-kit/WorkflowGuide.vue";
-import type { CascadeStage, StatusTone, WorkflowStageItem } from "../../ui-kit/types";
+import type {
+  BreadcrumbItem,
+  CascadeStage,
+  StatusTone,
+  WorkflowStageItem,
+} from "../../ui-kit/types";
 import {
   JUDGMENT_SOURCES,
   computeRoundMetrics,
@@ -58,6 +63,10 @@ const router = useRouter();
 const roundId = computed(() => String(route.params.id ?? ""));
 
 const detail = ref<EvalRoundDetail | null>(null);
+const breadcrumbs = computed<BreadcrumbItem[]>(() => [
+  { label: t("eval.rounds.title"), to: "/eval/rounds" },
+  { label: detail.value?.round.name ?? t("eval.roundDetail.title") },
+]);
 const judgments = ref<EvalJudgment[]>([]);
 const loadError = ref("");
 const project = ref<EvalProject | null>(null);
@@ -1017,9 +1026,11 @@ onBeforeUnmount(stopPolling);
 <template>
   <div class="sl-stack" data-test="eval-round-detail-page">
     <PageHeader
-      :eyebrow="t('eval.roundDetail.eyebrow')"
+      :eyebrow="t('nav.top.evaluation')"
+      :breadcrumbs="breadcrumbs"
       :title="detail?.round.name ?? t('eval.roundDetail.title')"
       :subtitle="detail ? `${detail.round.id} · ${modeLabel(detail.round.mode)}` : ''"
+      @navigate="router.push"
     >
       <template v-if="detail" #meta>
         <div class="sl-inline">

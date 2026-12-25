@@ -79,6 +79,59 @@ function releaseFixture(overrides: Record<string, unknown> = {}) {
 }
 
 describe("RulesReleasesPage approval policy awareness", () => {
+  it("defaults to the ruleset releases tab first and honors ?tab=pipelines", async () => {
+    const pipelineRow = {
+      id: "pv-1",
+      profile_id: "rpp-1",
+      project_id: "proj_demo_main",
+      slug: "default",
+      profile_name: "默认管线",
+      pipeline_version: "pl-main-v1",
+      seq: 1,
+      status: "pending_approval",
+      definition: {
+        schema_version: "1.0",
+        pipeline_id: "default",
+        pipeline_version: "pl-main-v1",
+        stages: [],
+      },
+      ruleset_bindings: [],
+      approval_requested_by: "u1",
+      created_by: "u1",
+      created_at: "2026-12-24T00:00:00.000Z",
+      activated_at: null,
+    };
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url.startsWith("/api/platform/projects")) return { body: { items: projectsFixture() } };
+      if (url.startsWith("/api/rules/pipeline/releases") && method === "GET") {
+        return { body: { items: [pipelineRow] } };
+      }
+      if (url.startsWith("/api/rules/releases") && method === "GET") {
+        return { body: { items: [releaseFixture()] } };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/rules/releases");
+    await flushPromises();
+    expect(
+      wrapper
+        .findAll('[data-test="releases-tabs"] .el-tabs__item')
+        .map((tab) => tab.text().replace(/\s*\(\d+.*\)$/, "")),
+    ).toEqual(["规则集发布", "管线发布"]);
+    expect(wrapper.find('[data-test="rules-releases-table"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="pipeline-releases-table"]').exists()).toBe(false);
+
+    const deepCtx = createTestApp();
+    const deepWrapper = await mountAt(deepCtx, "/rules/releases?tab=pipelines");
+    await flushPromises();
+    expect(deepWrapper.find('[data-test="pipeline-releases-table"]').exists()).toBe(true);
+    expect(deepWrapper.find('[data-test="rules-releases-table"]').exists()).toBe(false);
+    expect(deepWrapper.text()).toContain("pl-main-v1");
+  });
+
   it("keeps self-approval disabled under default dual_review and shows the policy label", async () => {
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
@@ -140,6 +193,8 @@ describe("RulesReleasesPage approval policy awareness", () => {
     const wrapper = await mountAt(ctx, "/rules/releases");
     await flushPromises();
     expect(wrapper.find('[data-test="releases-approval-policy"]').text()).toContain("允许自审");
+    await wrapper.find("#tab-pipelines").trigger("click");
+    await flushPromises();
     const pipelineApprove = wrapper.find('[data-test="pipeline-release-approve-pl-main-v1"]');
     expect(pipelineApprove.attributes("disabled")).toBeUndefined();
 

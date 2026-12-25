@@ -126,6 +126,7 @@ onMounted(() => {
 <template>
   <div class="sl-stack" data-test="rules-pipelines-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :title="t('ux.rules.pipelines.title')"
       :subtitle="t('ux.rules.pipelines.subtitle')"
     >

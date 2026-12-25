@@ -171,7 +171,7 @@ onMounted(async () => {
 <template>
   <div class="sl-stack" data-test="experiments-guardrails-page">
     <PageHeader
-      :eyebrow="t('experiments.guardrails.eyebrow')"
+      :eyebrow="t('nav.top.evaluation')"
       :title="t('experiments.guardrails.title')"
       :subtitle="t('experiments.guardrails.subtitle')"
     />

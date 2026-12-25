@@ -137,7 +137,7 @@ describe("Admin telemetry management page", () => {
     const wrapper = await mountAt(ctx, "/admin/telemetry");
     await flushPromises();
 
-    expect(wrapper.find("h1").text()).toBe("遥测与埋点管理");
+    expect(wrapper.find("h1").text()).toBe("遥测与埋点");
     expect(wrapper.find('[data-test="admin-telemetry-page"]').exists()).toBe(true);
     expect(listRequests[0]).toContain("project_id=proj_demo_main");
     const keysTab = wrapper.find('[data-test="telemetry-keys-tab"]');

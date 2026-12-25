@@ -43,7 +43,7 @@ export default {
   },
   actionCenter: {
     eyebrow: "Act now",
-    title: "Single action center",
+    title: "Priority Actions",
     description: "Your recommended next step and all pending to-dos merged into one prioritized view; zero-count items are hidden.",
     totalLabel: "Total pending",
     restClear: "All other items are clear",

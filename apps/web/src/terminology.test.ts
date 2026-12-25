@@ -59,7 +59,8 @@ describe("terminology guard (zh-CN single source)", () => {
     });
     expect(zhCN.nav.sidebar.overview).toMatchObject({
       health: "健康度总览",
-      autopilot: "AI 自动修复驾驶舱",
+      workbench: "Query 诊断",
+      autopilot: "AI 自动修复",
     });
     expect(zhCN.nav.sidebar.eval).toMatchObject({
       rounds: "评测轮次",
@@ -72,7 +73,7 @@ describe("terminology guard (zh-CN single source)", () => {
     });
     expect(zhCN.nav.sidebar.cases).toMatchObject({
       overview: "问题概览",
-      items: "发现问题",
+      items: "Badcase 明细",
       clusters: "问题簇",
     });
     expect(zhCN.nav.sidebar.rules).toMatchObject({
@@ -85,7 +86,7 @@ describe("terminology guard (zh-CN single source)", () => {
     expect(zhCN.nav.sidebar.experiments).toMatchObject({
       list: "实验列表",
       new: "AI 建实验向导",
-      guardrails: "护栏与结题",
+      guardrails: "护栏告警与结题",
     });
     expect(zhCN.nav.sidebar.admin).toMatchObject({
       modules: "模块开关",

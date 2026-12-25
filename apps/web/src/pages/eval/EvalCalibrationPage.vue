@@ -627,7 +627,7 @@ watch(projectId, () => {
 <template>
   <div class="sl-stack" data-test="calibration-page">
     <PageHeader
-      :eyebrow="t('calibrationPage.eyebrow')"
+      :eyebrow="t('nav.top.evaluation')"
       :title="t('eval.standardBank.title')"
       :subtitle="t('calibrationPage.subtitle')"
     >

@@ -24,13 +24,17 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
-import type { StatusTone } from "../../ui-kit/types";
+import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 
 const gateId = computed(() => String(route.params.id ?? ""));
+const breadcrumbs = computed<BreadcrumbItem[]>(() => [
+  { label: t("eval.gates.title"), to: "/eval/gates" },
+  { label: t("uxStandards.eval.gateDetailTitle") },
+]);
 const activeGate = ref<EvalGateRun | null>(null);
 const loading = ref(true);
 const detailError = ref("");
@@ -334,9 +338,11 @@ onBeforeUnmount(stopPolling);
 <template>
   <div class="sl-stack" data-test="gate-detail-page">
     <PageHeader
-      :eyebrow="t('uxStandards.eval.gateDetailEyebrow')"
+      :eyebrow="t('nav.top.evaluation')"
+      :breadcrumbs="breadcrumbs"
       :title="t('uxStandards.eval.gateDetailTitle')"
       :subtitle="activeGate?.gate_run_id ?? undefined"
+      @navigate="router.push"
     >
       <template v-if="activeGate" #meta>
         <div class="sl-inline">

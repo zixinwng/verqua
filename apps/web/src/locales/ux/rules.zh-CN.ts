@@ -248,8 +248,8 @@ export default {
     strategyMain: "Main 版本",
     strategyMainOverlay: "Main + Overlay 叠加",
     overlayVersionLabel: "Overlay 优化包版本",
-    overlayRolloutBanner: "该实验基于优化小规则集 {version} 结题推全，请在「发布与审批」审核生成的 Main 吸收候选版本（或对短期活动包直接归档）。",
-    overlayRolloutLink: "前往发布与审批",
+    overlayRolloutBanner: "该实验基于优化小规则集 {version} 结题推全，请在「版本与发布」审核生成的 Main 吸收候选版本（或对短期活动包直接归档）。",
+    overlayRolloutLink: "前往版本与发布",
   },
   workbench: {
     overlayLabel: "叠加 Overlay",

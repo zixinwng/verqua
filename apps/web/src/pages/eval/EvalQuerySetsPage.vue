@@ -412,8 +412,8 @@ watch(projectId, () => {
 <template>
   <div class="sl-stack" data-test="query-sets-page">
     <PageHeader
-      :eyebrow="t('querySets.eyebrow')"
-      :title="t('eval.querySetsExt.tabSets')"
+      :eyebrow="t('nav.top.evaluation')"
+      :title="t('querySets.title')"
       :subtitle="t('querySets.subtitle')"
     >
       <template #actions>

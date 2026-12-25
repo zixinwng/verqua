@@ -1030,6 +1030,7 @@ onMounted(async () => {
 <template>
   <div class="sl-stack" data-test="rules-sandbox-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :title="t('rules.ia.sandboxTitle')"
       :subtitle="t('rules.ia.sandboxSubtitle')"
     />

@@ -26,7 +26,6 @@ import {
   buildSidebarSections,
   canAccessAdmin,
   canAccessArbitration,
-  getLoopGuidance,
   isTopNavActive,
   isTopNavVisible,
   resolveArea,
@@ -258,9 +257,6 @@ const inboxBellAriaLabel = computed(() =>
 );
 const inboxBadgeText = computed(() =>
   inboxStore.totalPending > 99 ? "99+" : String(inboxStore.totalPending),
-);
-const loopGuidance = computed(() =>
-  getLoopGuidance(activeArea.value, (module) => tenant.isModuleEnabled(module)),
 );
 
 const canViewAllProjects = computed(() => canAccessAdmin(auth.role));
@@ -586,21 +582,6 @@ onMounted(() => {
         <ElIcon :size="15" aria-hidden="true"><SwitchButton /></ElIcon>
         <span class="sl-header__logout-label">{{ t("layout.logout") }}</span>
       </button>
-    </template>
-
-    <template #sidebar-footer>
-      <div class="sl-loop-footer" data-test="sidebar-loop-guidance">
-        <p class="sl-loop-footer__stage">{{ t(loopGuidance.stageLabelKey) }}</p>
-        <a
-          v-if="loopGuidance.next"
-          class="sl-loop-footer__next"
-          :href="loopGuidance.next.to"
-          data-test="sidebar-next-step"
-          @click.prevent="navigate(loopGuidance.next.to)"
-        >
-          {{ t(loopGuidance.next.labelKey) }} →
-        </a>
-      </div>
     </template>
 
     <router-view />

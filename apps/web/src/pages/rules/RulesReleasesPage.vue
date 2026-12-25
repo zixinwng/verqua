@@ -56,7 +56,7 @@ const policyHint = computed(() => {
 
 const routeVersion = typeof route.query.version === "string" ? route.query.version : "";
 const activeTab = ref<"pipelines" | "rulesets">(
-  route.query.tab === "rulesets" || routeVersion !== "" ? "rulesets" : "pipelines",
+  route.query.tab === "pipelines" ? "pipelines" : "rulesets",
 );
 const statusFilter = ref("");
 const searchKeyword = ref(routeVersion);
@@ -552,6 +552,7 @@ onMounted(async () => {
 <template>
   <div class="sl-stack" data-test="rules-releases-page">
     <PageHeader
+      :eyebrow="t('nav.top.governance')"
       :title="t('rules.releases.title')"
       :subtitle="t('rules.ia.releasesSubtitle')"
     />
@@ -576,12 +577,12 @@ onMounted(async () => {
       <div class="sl-inline sl-between">
         <ElTabs v-model="activeTab" data-test="releases-tabs">
           <ElTabPane
-            :label="`${t('rules.ia.releasesTabPipelines')}${pendingPipelineCount > 0 ? ` ${t('rules.ia.pendingApprovalSuffix', { count: pendingPipelineCount })}` : ''}`"
-            name="pipelines"
-          />
-          <ElTabPane
             :label="`${t('rules.ia.releasesTabRulesets')}${pendingRulesetCount > 0 ? ` ${t('rules.ia.pendingApprovalSuffix', { count: pendingRulesetCount })}` : ''}`"
             name="rulesets"
+          />
+          <ElTabPane
+            :label="`${t('rules.ia.releasesTabPipelines')}${pendingPipelineCount > 0 ? ` ${t('rules.ia.pendingApprovalSuffix', { count: pendingPipelineCount })}` : ''}`"
+            name="pipelines"
           />
         </ElTabs>
 
