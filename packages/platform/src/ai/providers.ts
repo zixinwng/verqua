@@ -1,3 +1,4 @@
+import { randomId } from "../ids.js";
 import {
   createTimeoutSignal,
   DEFAULT_LLM_TIMEOUT_MS,
@@ -10,6 +11,37 @@ import {
   type LlmStructuredResult,
   type WorkersAiBinding,
 } from "./types.js";
+
+const OPENCODE_HOST = "opencode.ai";
+const DEFAULT_OPENCODE_SESSION_ID = randomId("ses");
+
+/**
+ * OpenCode Go and Console inference gateways require the `x-opencode-session`
+ * header to route chat-completion requests. Other OpenAI-compatible providers
+ * should receive the standard headers only.
+ */
+export function isOpenCodeGatewayUrl(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === OPENCODE_HOST || host.endsWith(`.${OPENCODE_HOST}`);
+  } catch {
+    return false;
+  }
+}
+
+export function openAiCompatibleHeaders(
+  baseUrl: string,
+  apiKey: string,
+  sessionId?: string,
+): Record<string, string> {
+  return {
+    "content-type": "application/json",
+    authorization: `Bearer ${apiKey}`,
+    ...(isOpenCodeGatewayUrl(baseUrl)
+      ? { "x-opencode-session": sessionId ?? DEFAULT_OPENCODE_SESSION_ID }
+      : {}),
+  };
+}
 
 export interface OpenAiCompatibleClientOptions {
   baseUrl: string;
@@ -53,10 +85,7 @@ export function createOpenAiCompatibleClient(
     try {
       const response = await fetchImpl(`${baseUrl}/chat/completions`, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${options.apiKey}`,
-        },
+        headers: openAiCompatibleHeaders(baseUrl, options.apiKey),
         body: JSON.stringify({
           model,
           messages: [

@@ -70,6 +70,43 @@ describe("LLM provider abstraction", () => {
     expect(payload.response_format.type).toBe("json_object");
   });
 
+  it("sends x-opencode-session to OpenCode gateway hosts only", async () => {
+    const calls: Array<{ headers: Record<string, string> }> = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      calls.push({ headers: (init?.headers ?? {}) as Record<string, string> });
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }),
+        { status: 200 },
+      );
+    };
+    const opencode = resolveLlmClient(
+      {
+        provider: "openai_compatible",
+        baseUrl: "https://opencode.ai/inference/go/openai/v1",
+        apiKey: "oc_sk_test",
+        model: "deepseek-v4.1-flash",
+      },
+      { fetchImpl },
+    );
+    await opencode!.generateStructured({ system: "s", user: "u" });
+    await opencode!.generateStructured({ system: "s", user: "u" });
+    expect(calls[0]!.headers["x-opencode-session"]).toMatch(/^ses_[0-9a-f]+$/u);
+    expect(calls[1]!.headers["x-opencode-session"]).toBe(
+      calls[0]!.headers["x-opencode-session"],
+    );
+
+    const other = resolveLlmClient(
+      {
+        provider: "openai_compatible",
+        baseUrl: "https://llm.example/v1",
+        apiKey: "sk-test",
+      },
+      { fetchImpl },
+    );
+    await other!.generateStructured({ system: "s", user: "u" });
+    expect(calls[2]!.headers["x-opencode-session"]).toBeUndefined();
+  });
+
   it("applies a custom parse/validation function", async () => {
     const fetchImpl: typeof fetch = async () =>
       new Response(

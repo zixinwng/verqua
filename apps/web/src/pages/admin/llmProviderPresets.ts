@@ -47,6 +47,14 @@ export const LLM_PROVIDER_PRESETS: readonly LlmProviderPreset[] = [
     model: "deepseek-v4.1-flash",
   },
   {
+    id: "opencode_go",
+    labelKey: "admin.llm.presets.opencodeGo",
+    nameKey: "admin.llm.presets.names.opencodeGo",
+    kind: "openai_compatible",
+    baseUrl: "https://opencode.ai/inference/go/openai/v1",
+    model: "deepseek-v4.1-flash",
+  },
+  {
     id: "qwen",
     labelKey: "admin.llm.presets.qwen",
     nameKey: "admin.llm.presets.names.qwen",

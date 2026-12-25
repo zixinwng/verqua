@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { ENABLED_MODULES, type EnabledModule } from "@verqua/shared";
 import { requireAuth, requireRole, type PlatformEnv } from "./auth.js";
 import { appendAudit } from "./audit.js";
+import { openAiCompatibleHeaders } from "./ai/providers.js";
 import {
   decryptSecret,
   encryptSecret,
@@ -1349,10 +1350,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       const fetchImpl = deps.fetchImpl ?? fetch;
       const response = await fetchImpl(endpoint, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${apiKey}`,
-        },
+        headers: openAiCompatibleHeaders(row.base_url, apiKey),
         body: JSON.stringify({
           model,
           messages: [{ role: "user", content: "ping" }],

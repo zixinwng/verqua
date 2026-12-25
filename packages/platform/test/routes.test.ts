@@ -536,6 +536,9 @@ describe("platform HTTP routes", () => {
     expect((probeCall.init?.headers as Record<string, string>).authorization).toBe(
       "Bearer sk-probe-secret",
     );
+    expect(
+      (probeCall.init?.headers as Record<string, string>)["x-opencode-session"],
+    ).toBeUndefined();
     const probeBody = JSON.parse(String(probeCall.init?.body)) as {
       model: string;
       max_tokens: number;
@@ -544,6 +547,31 @@ describe("platform HTTP routes", () => {
     expect(probeBody.model).toBe("gpt-probe");
     expect(probeBody.max_tokens).toBe(1);
     expect(probeBody.messages).toHaveLength(1);
+
+    const opencodeProvider = await createProvider({
+      name: "OpenCode Go",
+      kind: "openai_compatible",
+      base_url: "https://opencode.ai/inference/go/openai/v1",
+      model: "deepseek-v4.1-flash",
+      api_key: "oc_sk_probe",
+    });
+    const opencodeResponse = await ctx.app.request(
+      `/llm-providers/${opencodeProvider.id}/test`,
+      { method: "POST", headers: autorized(ownerToken) },
+    );
+    expect(opencodeResponse.status).toBe(200);
+    expect(await opencodeResponse.json()).toMatchObject({
+      ok: true,
+      model: "deepseek-v4.1-flash",
+      status: 200,
+    });
+    const opencodeCall = ctx.fetchCalls[ctx.fetchCalls.length - 1]!;
+    expect(opencodeCall.url).toBe(
+      "https://opencode.ai/inference/go/openai/v1/chat/completions",
+    );
+    expect(
+      (opencodeCall.init?.headers as Record<string, string>)["x-opencode-session"],
+    ).toMatch(/^ses_[0-9a-f]+$/u);
 
     const incomplete = await createProvider({
       name: "Probe Missing Key",

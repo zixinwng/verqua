@@ -55,6 +55,7 @@ describe("LLM provider presets", () => {
         "deepseek",
         "kimi",
         "opencode",
+        "opencode_go",
         "qwen",
         "zhipu",
         "siliconflow",
@@ -73,6 +74,11 @@ describe("LLM provider presets", () => {
     expect(LLM_PROVIDER_PRESETS.find((preset) => preset.id === "opencode")).toMatchObject({
       kind: "openai_compatible",
       baseUrl: "https://opencode.ai/inference/openai/v1",
+      model: "deepseek-v4.1-flash",
+    });
+    expect(LLM_PROVIDER_PRESETS.find((preset) => preset.id === "opencode_go")).toMatchObject({
+      kind: "openai_compatible",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       model: "deepseek-v4.1-flash",
     });
   });
@@ -124,6 +130,13 @@ describe("LLM provider presets", () => {
     expect(fieldValue(wrapper, "llm-form-name")).toBe("OpenCode");
     expect(fieldValue(wrapper, "llm-form-base-url")).toBe(
       "https://opencode.ai/inference/openai/v1",
+    );
+    expect(fieldValue(wrapper, "llm-form-model")).toBe("deepseek-v4.1-flash");
+
+    await selectOption(wrapper, "llm-form-preset", "OpenCode Go");
+    expect(fieldValue(wrapper, "llm-form-name")).toBe("OpenCode Go");
+    expect(fieldValue(wrapper, "llm-form-base-url")).toBe(
+      "https://opencode.ai/inference/go/openai/v1",
     );
     expect(fieldValue(wrapper, "llm-form-model")).toBe("deepseek-v4.1-flash");
 

@@ -10,6 +10,7 @@ import {
 import {
   decryptSecret,
   getProjectAiCapabilities,
+  isOpenCodeGatewayUrl,
   randomId,
   requireAuth,
   resolveTenantProject,
@@ -120,6 +121,7 @@ function serializeMessage(row: AgentMessageRow) {
 async function resolveAssistantModel(
   deps: AssistantRoutesDeps,
   tenantId: string,
+  sessionId: string,
 ): Promise<LanguageModel | null> {
   if (deps.assistantModel) return deps.assistantModel;
 
@@ -148,6 +150,9 @@ async function resolveAssistantModel(
     name: provider.name || "verqua-default",
     baseURL: provider.base_url.replace(/\/+$/u, ""),
     apiKey,
+    ...(isOpenCodeGatewayUrl(provider.base_url)
+      ? { headers: { "x-opencode-session": sessionId } }
+      : {}),
     ...(deps.fetchImpl ? { fetch: deps.fetchImpl } : {}),
   });
   return client(provider.model);
@@ -214,17 +219,18 @@ export function registerAssistantRoutes(
       resolvedProject = { id: row.id, slug: row.slug, name: row.name };
     }
 
-    const model = await resolveAssistantModel(deps, tenant.id);
-    if (!model) {
-      return c.json({ error: "llm_not_configured" }, 503);
-    }
-
     const requestedConvId =
       typeof body.conversation_id === "string" && body.conversation_id.trim() !== ""
         ? body.conversation_id.trim()
         : null;
+    const conversationId = requestedConvId ?? randomId("agc");
+
+    const model = await resolveAssistantModel(deps, tenant.id, `ses_${conversationId}`);
+    if (!model) {
+      return c.json({ error: "llm_not_configured" }, 503);
+    }
+
     const at = now().toISOString();
-    let conversationId = requestedConvId ?? randomId("agc");
 
     if (requestedConvId) {
       const existing = await deps.db.get<AgentConversationRow>(
