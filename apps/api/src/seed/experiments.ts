@@ -13,11 +13,13 @@ import {
   DEMO_LAYER_RERANK_ID,
   DEMO_LAYER_SHOP_ID,
   DEMO_MOBILE_BOOST_EXPERIMENT_ID,
-  DEMO_PIPELINE_SEMANTIC_V1,
+  DEMO_OV_CAMPAIGN_RELEASE_V1,
+  DEMO_OV_PHONE_RELEASE_V1,
+  DEMO_OV_SYNONYM_RELEASE_V1,
+  DEMO_PIPELINE_FAST_V1,
   DEMO_PROJECT_ID,
   DEMO_QUERY_SET_ID,
   DEMO_RELEASE_V1,
-  DEMO_RELEASE_V2,
   DEMO_RERANK_EXPERIMENT_ID,
   DEMO_SHOP_EXPERIMENT_ID,
   DEMO_SHOP_PROJECT_ID,
@@ -670,13 +672,13 @@ export async function seedExperimentsData(
   /* Variants --------------------------------------------------------- */
   const variantRows: Array<Array<unknown>> = [
     ["exp_var_demo_control", DEMO_EXPERIMENT_ID, "control", "对照组（当前线上 v1）", 0, 5000, true, DEMO_RELEASE_V1, "{}", "{}", isoAtDay(anchor, 10, 9, 0)],
-    ["exp_var_demo_v2", DEMO_EXPERIMENT_ID, "v2", "实验组（v2 规则集）", 5000, 10000, false, DEMO_RELEASE_V2, "{}", "{}", isoAtDay(anchor, 10, 9, 0)],
+    ["exp_var_demo_v2", DEMO_EXPERIMENT_ID, "v2", "实验组（Main v1 + 手机壳优化包）", 5000, 10000, false, DEMO_RELEASE_V1, "{}", JSON.stringify({ overlay_ruleset_version: DEMO_OV_PHONE_RELEASE_V1 }), isoAtDay(anchor, 10, 9, 0)],
     ["exp_var_rerank_control", DEMO_RERANK_EXPERIMENT_ID, "control", "对照组（当前线上）", 0, 2500, true, DEMO_RELEASE_V1, "{}", "{}", isoAtDay(anchor, 5, 9, 0)],
-    ["exp_var_rerank_v2", DEMO_RERANK_EXPERIMENT_ID, "rerank_v2", "实验组（激进改写 + 语义重排）", 2500, 5000, false, DEMO_RELEASE_V1, JSON.stringify({ aggressive_rewrite: true }), JSON.stringify({ pipeline: { profile: "semantic-rerank", version: DEMO_PIPELINE_SEMANTIC_V1 } }), isoAtDay(anchor, 5, 9, 0)],
+    ["exp_var_rerank_v2", DEMO_RERANK_EXPERIMENT_ID, "rerank_v2", "实验组（激进改写 + 极速词法管线）", 2500, 5000, false, DEMO_RELEASE_V1, JSON.stringify({ aggressive_rewrite: true }), JSON.stringify({ pipeline: { profile: "fast-lexical", version: DEMO_PIPELINE_FAST_V1 } }), isoAtDay(anchor, 5, 9, 0)],
     ["exp_var_synonym_control", DEMO_SYNONYM_EXPERIMENT_ID, "control", "对照组（一期前线上）", 0, 5000, true, null, "{}", "{}", isoAtDay(anchor, 13, 8, 0)],
     ["exp_var_synonym_v1", DEMO_SYNONYM_EXPERIMENT_ID, "v1", "实验组（同义词 + 手机壳降权 + 冰袖改写）", 5000, 10000, false, DEMO_RELEASE_V1, "{}", "{}", isoAtDay(anchor, 13, 8, 0)],
     ["exp_var_mobile_control", DEMO_MOBILE_BOOST_EXPERIMENT_ID, "control", "对照组（常规排序）", 0, 1500, true, DEMO_RELEASE_V1, "{}", "{}", isoAtDay(anchor, 6, 9, 0)],
-    ["exp_var_mobile_promo", DEMO_MOBILE_BOOST_EXPERIMENT_ID, "promo_v1", "实验组（移动端大促置顶）", 1500, 3000, false, DEMO_RELEASE_V1, JSON.stringify({ promo: true }), JSON.stringify({ pipeline: { profile: "default" } }), isoAtDay(anchor, 6, 9, 0)],
+    ["exp_var_mobile_promo", DEMO_MOBILE_BOOST_EXPERIMENT_ID, "promo_v1", "实验组（大促临时加权活动包）", 1500, 3000, false, DEMO_RELEASE_V1, JSON.stringify({ promo: true }), JSON.stringify({ overlay_ruleset_version: DEMO_OV_CAMPAIGN_RELEASE_V1, pipeline: { profile: "default" } }), isoAtDay(anchor, 6, 9, 0)],
     ["exp_var_shop_control", DEMO_SHOP_EXPERIMENT_ID, "control", "对照组（当前线上）", 0, 5000, true, DEMO_SHOP_RELEASE_V1, "{}", "{}", isoAtDay(anchor, 2, 10, 0)],
     ["exp_var_shop_flagship", DEMO_SHOP_EXPERIMENT_ID, "flagship_v1", "实验组（官方旗舰店加权）", 5000, 10000, false, DEMO_SHOP_RELEASE_V1, JSON.stringify({ flagship_boost: true }), "{}", isoAtDay(anchor, 2, 10, 0)],
   ];
@@ -712,7 +714,7 @@ export async function seedExperimentsData(
       {
         variantKey: "v2",
         isControl: false,
-        rulesetVersion: DEMO_RELEASE_V2,
+        rulesetVersion: DEMO_OV_PHONE_RELEASE_V1,
         dailyExposures: [118, 122, 120, 121, 119, 123, 117, 120, 122, 118],
         totalClicks: 235,
         totalConversions: 54,
@@ -836,7 +838,7 @@ export async function seedExperimentsData(
   const eventRows = [
     ...buildExperimentEventRows(ctx, rankPlan, {
       control: DEMO_RELEASE_V1,
-      v2: DEMO_RELEASE_V2,
+      v2: DEMO_OV_PHONE_RELEASE_V1,
     }),
     ...buildExperimentEventRows(ctx, rerankPlan, {
       control: DEMO_RELEASE_V1,
@@ -965,6 +967,7 @@ export async function seedExperimentsData(
           cluster_ids: [DEMO_CLUSTER_PHONE_CASE, DEMO_CLUSTER_ZERO_SLEEVE],
           activate_winner: true,
           ruleset_version: DEMO_RELEASE_V1,
+          overlay_ruleset_version: DEMO_OV_SYNONYM_RELEASE_V1,
           ctr_relative_lift: 0.284,
           z_test_p_value: 0.0146,
           zero_result_rate: { control: 0.0461, treatment: 0.0123 },

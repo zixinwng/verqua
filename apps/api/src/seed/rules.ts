@@ -22,6 +22,15 @@ import {
   DEMO_GATE_V1_PASS_ID,
   DEMO_GATE_V2_FAIL_ID,
   DEMO_GATE_V2_RETRY_PASS_ID,
+  DEMO_MERGE_BATCH_SYNONYM_ID,
+  DEMO_MOBILE_BOOST_EXPERIMENT_ID,
+  DEMO_OV_ARCHIVED_RULESET_ID,
+  DEMO_OV_CAMPAIGN_RELEASE_V1,
+  DEMO_OV_CAMPAIGN_RULESET_ID,
+  DEMO_OV_PHONE_RELEASE_V1,
+  DEMO_OV_PHONE_RULESET_ID,
+  DEMO_OV_SYNONYM_RELEASE_V1,
+  DEMO_OV_SYNONYM_RULESET_ID,
   DEMO_PIPELINE_FAST_PROFILE_ID,
   DEMO_PIPELINE_FAST_V1,
   DEMO_PIPELINE_SEMANTIC_PROFILE_ID,
@@ -369,12 +378,16 @@ export async function seedRulesData(
   const shopRules = buildShopRules();
 
   /* Rule sets -------------------------------------------------------- */
-  const ovPhoneId = "rs_demo_ov_phone";
-  const ovSynonymId = "rs_demo_ov_synonym";
-  const ovCampaignId = "rs_demo_ov_campaign";
-  const ovPhoneVersion = "rp-main-search-ov-phone-v1";
-  const ovBatchId = "mb_demo_001";
+  const ovPhoneId = DEMO_OV_PHONE_RULESET_ID;
+  const ovSynonymId = DEMO_OV_SYNONYM_RULESET_ID;
+  const ovCampaignId = DEMO_OV_CAMPAIGN_RULESET_ID;
+  const ovArchivedId = DEMO_OV_ARCHIVED_RULESET_ID;
+  const ovPhoneVersion = DEMO_OV_PHONE_RELEASE_V1;
+  const ovSynonymVersion = DEMO_OV_SYNONYM_RELEASE_V1;
+  const ovCampaignVersion = DEMO_OV_CAMPAIGN_RELEASE_V1;
+  const ovBatchId = DEMO_MERGE_BATCH_SYNONYM_ID;
   const campaignExpiresAt = new Date(anchor.getTime() + 7 * 24 * HOUR_MS).toISOString();
+  const archivedExpiresAt = isoAtDay(anchor, 2, 23, 59);
 
   await insertBatch(
     tx,
@@ -471,9 +484,28 @@ export async function seedRulesData(
         true,
         campaignExpiresAt,
         null,
-        1,
-        isoAtDay(anchor, 2, 10, 0),
+        2,
+        isoAtDay(anchor, 6, 8, 0),
         isoAtDay(anchor, 1, 10, 0),
+      ],
+      [
+        ovArchivedId,
+        tenantId,
+        DEMO_PROJECT_ID,
+        "ov-spring-promo",
+        "春季大促活动包（已到期归档）",
+        "overlay",
+        "archived",
+        DEMO_RELEASE_V1,
+        null,
+        null,
+        null,
+        true,
+        archivedExpiresAt,
+        null,
+        1,
+        isoAtDay(anchor, 11, 10, 0),
+        isoAtDay(anchor, 2, 23, 59),
       ],
       [
         DEMO_SHOP_RULESET_ID,
@@ -582,20 +614,85 @@ export async function seedRulesData(
       isoAtDay(anchor, 1, 9, 0),
     ]);
   }
+  const absorbedSynRule = mainRules.find((r) => r.id === "rul_demo_syn_anc");
+  const ovCampaignRule: RuleSeed = {
+    id: "rul_demo_ov_campaign_boost",
+    rulesetId: ovCampaignId,
+    type: "boost",
+    matchMode: "contains",
+    matchPattern: "防晒",
+    priority: 95,
+    payload: { scope: "categories", values: ["服饰"], mode: "multiply", weight: 1.5 },
+    groupName: "排序调优",
+    conditions: {},
+    startsAt: isoAtDay(anchor, 2, 0, 0),
+    expiresAt: campaignExpiresAt,
+    enabled: true,
+    sourceClusterId: null,
+    sourceCaseId: null,
+  };
   ruleRows.push([
-    "rul_demo_ov_campaign_boost",
+    "rul_demo_ov_phone_disable",
     tenantId,
-    ovCampaignId,
-    "boost",
-    "contains",
-    "防晒",
-    95,
-    JSON.stringify({ scope: "categories", values: ["服饰"], mode: "multiply", weight: 1.5 }),
+    ovPhoneId,
+    "pin",
+    "any",
+    "",
+    0,
+    JSON.stringify({}),
     "排序调优",
     JSON.stringify({}),
-    isoAtDay(anchor, 2, 0, 0),
-    campaignExpiresAt,
+    null,
+    null,
     true,
+    "disable",
+    "rul_demo_pin_headphone",
+    null,
+    null,
+    DEMO_CLUSTER_PHONE_CASE,
+    "cas_demo_phone_001",
+    isoAtDay(anchor, 4, 10, 0),
+    isoAtDay(anchor, 1, 9, 0),
+  ]);
+  if (absorbedSynRule) {
+    ruleRows.push([
+      "rul_demo_ov_syn_anc",
+      tenantId,
+      ovSynonymId,
+      absorbedSynRule.type,
+      absorbedSynRule.matchMode,
+      absorbedSynRule.matchPattern,
+      absorbedSynRule.priority,
+      JSON.stringify(absorbedSynRule.payload),
+      absorbedSynRule.groupName,
+      JSON.stringify(absorbedSynRule.conditions),
+      absorbedSynRule.startsAt,
+      absorbedSynRule.expiresAt,
+      absorbedSynRule.enabled,
+      "add",
+      null,
+      null,
+      null,
+      absorbedSynRule.sourceClusterId,
+      absorbedSynRule.sourceCaseId,
+      isoAtDay(anchor, 9, 10, 0),
+      isoAtDay(anchor, 5, 16, 0),
+    ]);
+  }
+  ruleRows.push([
+    ovCampaignRule.id,
+    tenantId,
+    ovCampaignId,
+    ovCampaignRule.type,
+    ovCampaignRule.matchMode,
+    ovCampaignRule.matchPattern,
+    ovCampaignRule.priority,
+    JSON.stringify(ovCampaignRule.payload),
+    ovCampaignRule.groupName,
+    JSON.stringify(ovCampaignRule.conditions),
+    ovCampaignRule.startsAt,
+    ovCampaignRule.expiresAt,
+    ovCampaignRule.enabled,
     "add",
     null,
     null,
@@ -604,6 +701,29 @@ export async function seedRulesData(
     null,
     isoAtDay(anchor, 2, 10, 0),
     isoAtDay(anchor, 1, 10, 0),
+  ]);
+  ruleRows.push([
+    "rul_demo_ov_archived_boost",
+    tenantId,
+    ovArchivedId,
+    "boost",
+    "contains",
+    "春装",
+    80,
+    JSON.stringify({ scope: "categories", values: ["服饰"], mode: "multiply", weight: 1.3 }),
+    "排序调优",
+    JSON.stringify({}),
+    isoAtDay(anchor, 11, 0, 0),
+    archivedExpiresAt,
+    true,
+    "add",
+    null,
+    null,
+    null,
+    null,
+    null,
+    isoAtDay(anchor, 11, 10, 0),
+    isoAtDay(anchor, 2, 23, 59),
   ]);
   await insertBatch(
     tx,
@@ -642,20 +762,50 @@ export async function seedRulesData(
     compiled_at: isoAtDay(anchor, 3, 14, 0),
     ruleset_kind: "overlay",
     base_main_version: DEMO_RELEASE_V1,
-    rules: ovPhoneRules.map((rule) => ({
-      id: rule.id,
-      type: rule.type,
-      match_mode: rule.matchMode,
-      match_pattern: rule.matchPattern,
-      priority: rule.priority,
-      payload: rule.payload,
-      starts_at: rule.startsAt,
-      expires_at: rule.expiresAt,
-      enabled: rule.enabled,
-      ...(rule.id === "rul_demo_ov_phone_override"
-        ? { op: "override" as const, target_main_rule_id: "rul_demo_bury_accessory" }
-        : { op: "add" as const }),
-    })),
+    rules: [
+      ...ovPhoneRules.map((rule) => ({
+        id: rule.id,
+        type: rule.type,
+        match_mode: rule.matchMode,
+        match_pattern: rule.matchPattern,
+        priority: rule.priority,
+        payload: rule.payload,
+        starts_at: rule.startsAt,
+        expires_at: rule.expiresAt,
+        enabled: rule.enabled,
+        ...(rule.id === "rul_demo_ov_phone_override"
+          ? { op: "override" as const, target_main_rule_id: "rul_demo_bury_accessory" }
+          : { op: "add" as const }),
+      })),
+      {
+        id: "rul_demo_ov_phone_disable",
+        type: "pin",
+        match_mode: "any",
+        match_pattern: "",
+        priority: 0,
+        payload: {},
+        starts_at: null,
+        expires_at: null,
+        enabled: true,
+        op: "disable",
+        target_main_rule_id: "rul_demo_pin_headphone",
+      },
+    ],
+  });
+  const ovCampaignCompiled = compileRuleset({
+    ruleset_id: ovCampaignId,
+    ruleset_slug: "ov-campaign",
+    ruleset_version: ovCampaignVersion,
+    status: "published_experiment",
+    compiled_at: isoAtDay(anchor, 6, 8, 30),
+    ruleset_kind: "overlay",
+    base_main_version: DEMO_RELEASE_V1,
+    rules: [
+      {
+        ...toRuleSource(ovCampaignRule),
+        op: "add",
+      },
+    ],
   });
   await insertBatch(
     tx,
@@ -705,7 +855,7 @@ export async function seedRulesData(
         null,
         null,
         null,
-        null,
+        DEMO_EXPERIMENT_ID,
         null,
         null,
         ids.reviewerId,
@@ -715,10 +865,36 @@ export async function seedRulesData(
         isoAtDay(anchor, 3, 15, 0),
         null,
       ],
+      [
+        "rel_demo_ov_campaign_v1",
+        tenantId,
+        DEMO_PROJECT_ID,
+        ovCampaignId,
+        "ov-campaign",
+        ovCampaignVersion,
+        1,
+        "trafficlab",
+        "published_experiment",
+        JSON.stringify(ovCampaignCompiled),
+        JSON.stringify({ blocking: [], warnings: [], conflicts: [] }),
+        null,
+        null,
+        null,
+        null,
+        null,
+        DEMO_MOBILE_BOOST_EXPERIMENT_ID,
+        null,
+        null,
+        ids.reviewerId,
+        ids.adminId,
+        ids.adminId,
+        isoAtDay(anchor, 6, 8, 30),
+        isoAtDay(anchor, 6, 9, 0),
+        null,
+      ],
     ],
   );
 
-  const absorbedSynRule = mainRules.find((r) => r.id === "rul_demo_syn_anc");
   await insertBatch(
     tx,
     "rule_merge_batches",
@@ -747,7 +923,7 @@ export async function seedRulesData(
         DEMO_RELEASE_V1,
         null,
         ovSynonymId,
-        "rp-main-search-ov-synonym-v1",
+        ovSynonymVersion,
         DEMO_SYNONYM_EXPERIMENT_ID,
         "absorb",
         JSON.stringify({
@@ -888,7 +1064,12 @@ export async function seedRulesData(
 
   /* Compiled releases ------------------------------------------------ */
   const v1Rules = mainRules.filter((rule) =>
-    ["rul_demo_syn_iphone", "rul_demo_bury_accessory", "rul_demo_rewrite_sleeve"].includes(rule.id),
+    [
+      "rul_demo_syn_iphone",
+      "rul_demo_bury_accessory",
+      "rul_demo_rewrite_sleeve",
+      "rul_demo_syn_anc",
+    ].includes(rule.id),
   );
   const v1Sources = v1Rules.map(toRuleSource);
   const v2Sources = mainRules.map(toRuleSource);
@@ -899,6 +1080,7 @@ export async function seedRulesData(
     ruleset_version: DEMO_RELEASE_V1,
     status: "active",
     compiled_at: isoAtDay(anchor, 7, 11, 45),
+    ruleset_kind: "main",
     rules: v1Sources,
   });
   const compiledV2 = compileRuleset({
@@ -907,6 +1089,7 @@ export async function seedRulesData(
     ruleset_version: DEMO_RELEASE_V2,
     status: "pending_approval",
     compiled_at: isoAtDay(anchor, 1, 10, 0),
+    ruleset_kind: "main",
     rules: v2Sources,
   });
   const hypotheticalBlockedPin: RuleSeed = {
@@ -932,6 +1115,7 @@ export async function seedRulesData(
     ruleset_version: DEMO_RELEASE_V3,
     status: "draft",
     compiled_at: isoAtDay(anchor, 0, 8, 0),
+    ruleset_kind: "main",
     rules: v3Sources,
   });
   const compiledShop = compileRuleset({
@@ -940,6 +1124,7 @@ export async function seedRulesData(
     ruleset_version: DEMO_SHOP_RELEASE_V1,
     status: "active",
     compiled_at: isoAtDay(anchor, 3, 12, 0),
+    ruleset_kind: "main",
     rules: shopSources,
   });
 
@@ -980,6 +1165,7 @@ export async function seedRulesData(
         metrics: { k: 10, baseline_ndcg: 0.718, candidate_ndcg: 0.842 },
       }),
       DEMO_SYNONYM_EXPERIMENT_ID,
+      ovBatchId,
       ids.adminId,
       ids.reviewerId,
       ids.reviewerId,
@@ -1008,6 +1194,7 @@ export async function seedRulesData(
         metrics: { k: 10, baseline_ndcg: 0.718, candidate_ndcg: 0.842, ndcg_delta: 0.124 },
       }),
       DEMO_EXPERIMENT_ID,
+      null,
       ids.reviewerId,
       null,
       null,
@@ -1036,6 +1223,7 @@ export async function seedRulesData(
       null,
       null,
       null,
+      null,
       isoAtDay(anchor, 0, 8, 0),
       null,
       null,
@@ -1052,6 +1240,7 @@ export async function seedRulesData(
       "active",
       JSON.stringify(compiledShop),
       JSON.stringify(shopConflicts.conflicts.length > 0 ? shopConflicts : emptyConflicts),
+      null,
       null,
       null,
       null,
@@ -1087,6 +1276,7 @@ export async function seedRulesData(
       "gate_verdict",
       "gate_result_json",
       "linked_experiment_id",
+      "merge_batch_id",
       "approval_requested_by",
       "approved_by",
       "published_by",
@@ -1127,6 +1317,32 @@ export async function seedRulesData(
         null,
         null,
         null,
+      ],
+      [
+        "apr_demo_ov_phone_v1",
+        tenantId,
+        DEMO_PROJECT_ID,
+        ovPhoneId,
+        ovPhoneVersion,
+        "approved",
+        ids.reviewerId,
+        isoAtDay(anchor, 3, 14, 10),
+        ids.adminId,
+        isoAtDay(anchor, 3, 14, 50),
+        "手机壳相关性调优 Overlay 审批通过，用于实验叠加验证",
+      ],
+      [
+        "apr_demo_ov_campaign_v1",
+        tenantId,
+        DEMO_PROJECT_ID,
+        ovCampaignId,
+        ovCampaignVersion,
+        "approved",
+        ids.reviewerId,
+        isoAtDay(anchor, 6, 8, 35),
+        ids.adminId,
+        isoAtDay(anchor, 6, 8, 55),
+        "短期大促活动包审批通过，结束后默认归档不合入主规则集",
       ],
       [
         "apr_demo_shop_v1",

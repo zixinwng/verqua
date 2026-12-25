@@ -430,15 +430,37 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(clusterBody.queue_counts.to_verify).toBe(3);
 
       /* Rules / pipelines / autopilot --------------------------------- */
-      expect(await count(api.db, "rule_sets", tenantId)).toBe(5);
-      expect(await count(api.db, "rule_items", tenantId)).toBe(16);
-      expect(await count(api.db, "rule_releases", tenantId)).toBe(5);
-      expect(await count(api.db, "rule_approvals", tenantId)).toBe(3);
+      expect(await count(api.db, "rule_sets", tenantId)).toBe(6);
+      expect(await count(api.db, "rule_items", tenantId)).toBe(19);
+      expect(await count(api.db, "rule_releases", tenantId)).toBe(6);
+      expect(await count(api.db, "rule_approvals", tenantId)).toBe(5);
       expect(await count(api.db, "rule_blocklist_entries", tenantId)).toBe(4);
       expect(await count(api.db, "rule_pipeline_profiles", tenantId)).toBe(2);
       expect(await count(api.db, "rule_pipeline_versions", tenantId)).toBe(4);
       expect(await count(api.db, "rule_merge_batches", tenantId)).toBe(1);
       expect(await count(api.db, "rule_autopilot_runs", tenantId)).toBe(5);
+
+      const overlayLifecycles = await api.db.all<{ lifecycle_status: string }>(
+        "SELECT DISTINCT lifecycle_status FROM rule_sets WHERE tenant_id = ? AND kind = 'overlay' ORDER BY lifecycle_status",
+        [tenantId],
+      );
+      expect(overlayLifecycles.map((row) => row.lifecycle_status)).toEqual([
+        "absorbed",
+        "active",
+        "archived",
+      ]);
+
+      const ovPhoneOps = await api.db.all<{ op: string }>(
+        "SELECT DISTINCT op FROM rule_items WHERE tenant_id = ? AND ruleset_id = 'rs_demo_ov_phone' ORDER BY op",
+        [tenantId],
+      );
+      expect(ovPhoneOps.map((row) => row.op)).toEqual(["add", "disable", "override"]);
+
+      const absorbedSynItems = await api.db.all<{ id: string }>(
+        "SELECT id FROM rule_items WHERE tenant_id = ? AND ruleset_id = 'rs_demo_ov_synonym'",
+        [tenantId],
+      );
+      expect(absorbedSynItems).toHaveLength(1);
 
       const mainRuleTypes = await api.db.all<{ type: string; group_name: string | null }>(
         "SELECT type, group_name FROM rule_items WHERE tenant_id = ? AND ruleset_id = 'rs_demo_main'",
@@ -473,9 +495,17 @@ describe("Demo v2 rich idempotent seed", () => {
         "rp-main-search-main-v1": "active",
         "rp-main-search-main-v2": "pending_approval",
         "rp-main-search-main-v3": "draft",
+        "rp-main-search-ov-campaign-v1": "published_experiment",
         "rp-main-search-ov-phone-v1": "published_experiment",
         "rp-shop-search-default-v1": "active",
       });
+      const v1Release = releases.find((row) => row.ruleset_version === "rp-main-search-main-v1");
+      const v1ReleaseRow = await api.db.get<{ merge_batch_id: string | null }>(
+        "SELECT merge_batch_id FROM rule_releases WHERE tenant_id = ? AND ruleset_version = 'rp-main-search-main-v1'",
+        [tenantId],
+      );
+      expect(v1ReleaseRow?.merge_batch_id).toBe("mb_demo_001");
+      expect(v1Release).toBeTruthy();
       const v3Release = releases.find((row) => row.ruleset_version === "rp-main-search-main-v3");
       const v3Conflicts = JSON.parse(v3Release!.conflict_summary_json) as {
         warnings: Array<{ code: string; rule_ids: string[] }>;
@@ -712,8 +742,38 @@ describe("Demo v2 rich idempotent seed", () => {
       ]);
       expect(((await projectsRes.json()) as { items: unknown[] }).items).toHaveLength(2);
       expect(((await clustersRes.json()) as { items: unknown[] }).items).toHaveLength(9);
-      expect(((await rulesetsRes.json()) as { items: unknown[] }).items).toHaveLength(5);
+      expect(((await rulesetsRes.json()) as { items: unknown[] }).items).toHaveLength(6);
       expect(((await experimentsRes.json()) as { items: unknown[] }).items).toHaveLength(5);
+
+      const overviewRes = await api.app.request(
+        "/api/rules/pipeline/overview?project_id=proj_demo_main",
+        { headers: adminHeaders },
+      );
+      expect(overviewRes.status).toBe(200);
+      const overviewBody = (await overviewRes.json()) as {
+        branches: Array<{
+          experiment_id: string | null;
+          variant_key: string | null;
+          reuses_default_pipeline: boolean;
+          pipeline_profile: string;
+          overlay_ruleset_version: string | null;
+        }>;
+      };
+      const rankV2 = overviewBody.branches.find(
+        (b) => b.experiment_id === "exp_demo_search_rank" && b.variant_key === "v2",
+      );
+      expect(rankV2).toMatchObject({
+        reuses_default_pipeline: true,
+        pipeline_profile: "semantic-rerank",
+        overlay_ruleset_version: "rp-main-search-ov-phone-v1",
+      });
+      const rerankV2 = overviewBody.branches.find(
+        (b) => b.experiment_id === "exp_demo_rerank_guardrail" && b.variant_key === "rerank_v2",
+      );
+      expect(rerankV2).toMatchObject({
+        reuses_default_pipeline: false,
+        pipeline_profile: "fast-lexical",
+      });
     } finally {
       await api.close();
     }

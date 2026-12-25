@@ -46,6 +46,15 @@ export const DEMO_RELEASE_V2 = "rp-main-search-main-v2";
 export const DEMO_RELEASE_V3 = "rp-main-search-main-v3";
 export const DEMO_SHOP_RELEASE_V1 = "rp-shop-search-default-v1";
 
+export const DEMO_OV_PHONE_RULESET_ID = "rs_demo_ov_phone";
+export const DEMO_OV_PHONE_RELEASE_V1 = "rp-main-search-ov-phone-v1";
+export const DEMO_OV_SYNONYM_RULESET_ID = "rs_demo_ov_synonym";
+export const DEMO_OV_SYNONYM_RELEASE_V1 = "rp-main-search-ov-synonym-v1";
+export const DEMO_OV_CAMPAIGN_RULESET_ID = "rs_demo_ov_campaign";
+export const DEMO_OV_CAMPAIGN_RELEASE_V1 = "rp-main-search-ov-campaign-v1";
+export const DEMO_OV_ARCHIVED_RULESET_ID = "rs_demo_ov_archived";
+export const DEMO_MERGE_BATCH_SYNONYM_ID = "mb_demo_001";
+
 export const DEMO_PIPELINE_SEMANTIC_PROFILE_ID = "rpp_demo_semantic";
 export const DEMO_PIPELINE_FAST_PROFILE_ID = "rpp_demo_fast";
 export const DEMO_PIPELINE_SEMANTIC_V1 = "pl-semantic-rerank-v1";
