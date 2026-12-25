@@ -91,6 +91,9 @@ const editName = ref("");
 const editDescription = ref("");
 const editBudgetTimeout = ref("");
 const editBudgetMax = ref("");
+const editBudgetRankWindow = ref("");
+const editBudgetCacheTtl = ref("");
+const editBudgetMaxDeepOffset = ref("");
 const stages = ref<StageDraft[]>([]);
 const newStageKind = ref<PipelineStageKind>("recall");
 
@@ -123,6 +126,9 @@ function stagesSignature(): string {
     description: editDescription.value,
     budgetTimeout: editBudgetTimeout.value,
     budgetMax: editBudgetMax.value,
+    budgetRankWindow: editBudgetRankWindow.value,
+    budgetCacheTtl: editBudgetCacheTtl.value,
+    budgetMaxDeepOffset: editBudgetMaxDeepOffset.value,
     stages: stages.value.map((s) => ({
       stageId: s.stageId,
       kind: s.kind,
@@ -196,6 +202,17 @@ function hydrateEditor(p: PipelineProfile) {
   editDescription.value = p.description ?? "";
   editBudgetTimeout.value = p.draft.budget?.timeout_ms ? String(p.draft.budget.timeout_ms) : "";
   editBudgetMax.value = p.draft.budget?.max_candidates ? String(p.draft.budget.max_candidates) : "";
+  const rawBudget = (p.draft.budget ?? {}) as Record<string, unknown>;
+  editBudgetRankWindow.value =
+    typeof rawBudget.rank_window_size === "number" ? String(rawBudget.rank_window_size) : "";
+  editBudgetCacheTtl.value =
+    typeof rawBudget.session_cache_ttl_sec === "number"
+      ? String(rawBudget.session_cache_ttl_sec)
+      : "";
+  editBudgetMaxDeepOffset.value =
+    typeof rawBudget.max_deep_page_offset === "number"
+      ? String(rawBudget.max_deep_page_offset)
+      : "";
   stages.value = p.draft.stages.map(toStageDraft);
   boundRulesets.value = [...(p.ruleset_bindings ?? [])];
   savedStagesSignature.value = stagesSignature();
@@ -424,6 +441,15 @@ async function saveDraft(): Promise<boolean> {
   const budget: Record<string, number> = {};
   if (editBudgetTimeout.value.trim() !== "") budget.timeout_ms = Number(editBudgetTimeout.value);
   if (editBudgetMax.value.trim() !== "") budget.max_candidates = Number(editBudgetMax.value);
+  if (editBudgetRankWindow.value.trim() !== "") {
+    budget.rank_window_size = Number(editBudgetRankWindow.value);
+  }
+  if (editBudgetCacheTtl.value.trim() !== "") {
+    budget.session_cache_ttl_sec = Number(editBudgetCacheTtl.value);
+  }
+  if (editBudgetMaxDeepOffset.value.trim() !== "") {
+    budget.max_deep_page_offset = Number(editBudgetMaxDeepOffset.value);
+  }
   saving.value = true;
   try {
     const saved = await rulesApi.updatePipelineProfile(profile.value.id, {
@@ -676,6 +702,33 @@ function ruleTypeLabel(type: string): string {
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.ia.budgetMaxLabel") }}</span>
                 <ElInput v-model="editBudgetMax" type="number" />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.pipeline.budgetRankWindow") }}</span>
+                <ElInput
+                  v-model="editBudgetRankWindow"
+                  type="number"
+                  placeholder="200"
+                  data-test="pipeline-budget-rank-window"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.pipeline.budgetCacheTtl") }}</span>
+                <ElInput
+                  v-model="editBudgetCacheTtl"
+                  type="number"
+                  placeholder="180"
+                  data-test="pipeline-budget-cache-ttl"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.pipeline.budgetMaxDeepOffset") }}</span>
+                <ElInput
+                  v-model="editBudgetMaxDeepOffset"
+                  type="number"
+                  placeholder="5000"
+                  data-test="pipeline-budget-max-deep-offset"
+                />
               </label>
             </div>
 

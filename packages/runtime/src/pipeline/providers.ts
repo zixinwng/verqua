@@ -43,14 +43,29 @@ function adapterRequest(
   query: string,
   topK: number,
   expandedQueries: string[],
+  input?: Partial<RecallProviderInput>,
 ): SearchRequest {
+  const extra: Record<string, unknown> = {
+    ...(request.extra ?? {}),
+    expanded_queries: expandedQueries,
+    ...(input?.cursor_pagination ? { cursor_pagination: true } : {}),
+  };
   return {
     ...request,
     query,
     top_k: topK,
-    offset: request.offset ?? 0,
+    offset: input?.offset ?? request.offset ?? 0,
     exclude_item_ids: [...(request.exclude_item_ids ?? [])],
-    extra: { ...(request.extra ?? {}), expanded_queries: expandedQueries },
+    ...(input?.exclude_filters && input.exclude_filters.length > 0
+      ? { exclude_filters: input.exclude_filters }
+      : {}),
+    ...(input?.score_boosts && input.score_boosts.length > 0
+      ? { score_boosts: input.score_boosts }
+      : {}),
+    ...(input?.parsed_query ? { parsed_query: input.parsed_query } : {}),
+    ...(input?.search_after ? { search_after: input.search_after } : {}),
+    ...(input?.pit_id ? { pit_id: input.pit_id } : {}),
+    extra,
   };
 }
 
@@ -61,8 +76,9 @@ export async function callAdapter(
   topK: number,
   expandedQueries: string[],
   timeoutMs: number,
+  input?: Partial<RecallProviderInput>,
 ): Promise<SearchAdapterResponse> {
-  const upstreamRequest = adapterRequest(request, query, topK, expandedQueries);
+  const upstreamRequest = adapterRequest(request, query, topK, expandedQueries, input);
   const label = `adapter:${query}`;
   try {
     return await withPromiseTimeout(
@@ -97,8 +113,20 @@ export function createAdapterRecallProvider(
           input.top_k,
           input.expanded_queries,
           timeoutMs,
+          input,
         );
-        return { items: response.items, total: response.total, took_ms: response.took_ms };
+        return {
+          items: response.items,
+          total: response.total,
+          took_ms: response.took_ms,
+          ...(response.pushed_down_rule_ids
+            ? { pushed_down_rule_ids: response.pushed_down_rule_ids }
+            : {}),
+          ...(response.es_sort_values ? { es_sort_values: response.es_sort_values } : {}),
+          ...(response.pit_id ? { pit_id: response.pit_id } : {}),
+          ...(response.dsl_preview ? { dsl_preview: response.dsl_preview } : {}),
+          ...(response.warnings ? { warnings: response.warnings } : {}),
+        };
       }
       const primary = await callAdapter(
         adapter,
@@ -107,6 +135,7 @@ export function createAdapterRecallProvider(
         input.top_k,
         [],
         timeoutMs,
+        input,
       );
       const items = [...primary.items];
       for (const expansion of input.expanded_queries.slice(0, 3)) {
@@ -117,10 +146,22 @@ export function createAdapterRecallProvider(
           input.top_k,
           [],
           timeoutMs,
+          input,
         );
         items.push(...response.items);
       }
-      return { items, total: primary.total, took_ms: primary.took_ms };
+      return {
+        items,
+        total: primary.total,
+        took_ms: primary.took_ms,
+        ...(primary.pushed_down_rule_ids
+          ? { pushed_down_rule_ids: primary.pushed_down_rule_ids }
+          : {}),
+        ...(primary.es_sort_values ? { es_sort_values: primary.es_sort_values } : {}),
+        ...(primary.pit_id ? { pit_id: primary.pit_id } : {}),
+        ...(primary.dsl_preview ? { dsl_preview: primary.dsl_preview } : {}),
+        ...(primary.warnings ? { warnings: primary.warnings } : {}),
+      };
     },
   };
 }
@@ -160,6 +201,10 @@ export function mergeProviderRegistries(
   extra?: ProviderRegistry,
 ): ProviderRegistry {
   return {
+    query_understanding: {
+      ...(base.query_understanding ?? {}),
+      ...(extra?.query_understanding ?? {}),
+    },
     recall: { ...(base.recall ?? {}), ...(extra?.recall ?? {}) },
     rank: { ...(base.rank ?? {}), ...(extra?.rank ?? {}) },
     rerank: { ...(base.rerank ?? {}), ...(extra?.rerank ?? {}) },

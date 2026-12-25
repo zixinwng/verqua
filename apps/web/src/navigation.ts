@@ -335,6 +335,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
             labelKey: "ux.rules.nav.pipelines",
             icon: "Connection",
           },
+          {
+            id: "rules-qu",
+            to: "/rules/query-understanding",
+            labelKey: "qu.navLabel",
+            icon: "MagicStick",
+          },
         ],
       },
     ],

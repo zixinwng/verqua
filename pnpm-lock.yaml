@@ -153,6 +153,9 @@ importers:
       '@verqua/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@verqua/shared':
+        specifier: workspace:*
+        version: link:../shared
 
   packages/cases:
     dependencies:

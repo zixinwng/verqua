@@ -15,6 +15,7 @@ export const PIPELINE_VERSION_PATTERN =
 export const PIPELINE_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const STAGE_KINDS: readonly PipelineStageKind[] = [
+  "query_understanding",
   "recall",
   "rank",
   "rerank",
@@ -214,9 +215,31 @@ function validateBudget(raw: unknown, issues: string[]): PipelineBudget | undefi
   if (raw.timeout_ms !== undefined && !isPositiveFinite(raw.timeout_ms)) {
     issues.push("budget.timeout_ms must be a positive number");
   }
+  if (raw.rank_window_size !== undefined) {
+    if (
+      !isPositiveInteger(raw.rank_window_size) ||
+      raw.rank_window_size < 50 ||
+      raw.rank_window_size > 1000
+    ) {
+      issues.push("budget.rank_window_size must be an integer between 50 and 1000");
+    }
+  }
+  if (raw.session_cache_ttl_sec !== undefined && !isPositiveFinite(raw.session_cache_ttl_sec)) {
+    issues.push("budget.session_cache_ttl_sec must be a positive number");
+  }
+  if (raw.max_deep_page_offset !== undefined && !isPositiveInteger(raw.max_deep_page_offset)) {
+    issues.push("budget.max_deep_page_offset must be a positive integer");
+  }
   return {
     ...(typeof raw.max_candidates === "number" ? { max_candidates: raw.max_candidates } : {}),
     ...(typeof raw.timeout_ms === "number" ? { timeout_ms: raw.timeout_ms } : {}),
+    ...(typeof raw.rank_window_size === "number" ? { rank_window_size: raw.rank_window_size } : {}),
+    ...(typeof raw.session_cache_ttl_sec === "number"
+      ? { session_cache_ttl_sec: raw.session_cache_ttl_sec }
+      : {}),
+    ...(typeof raw.max_deep_page_offset === "number"
+      ? { max_deep_page_offset: raw.max_deep_page_offset }
+      : {}),
   };
 }
 

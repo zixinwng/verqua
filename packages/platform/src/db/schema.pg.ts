@@ -579,3 +579,62 @@ export const suggestDictionaryEntries = pgTable(
     ),
   ],
 );
+
+export const quConfigs = pgTable(
+  "qu_configs",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    enabled: boolean("enabled").notNull().default(false),
+    mode: text("mode").notNull().default("builtin"),
+    externalEndpointUrl: text("external_endpoint_url"),
+    encryptedAuthHeader: text("encrypted_auth_header"),
+    timeoutMs: integer("timeout_ms").notNull().default(150),
+    minRecallFallback: integer("min_recall_fallback").notNull().default(1),
+    lastHealthStatus: text("last_health_status"),
+    lastLatencyMs: real("last_latency_ms"),
+    lastCheckedAt: text("last_checked_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("qu_configs_project_unique").on(t.projectId),
+    index("qu_configs_tenant_project_idx").on(t.tenantId, t.projectId),
+  ],
+);
+
+export const quDictionaryEntries = pgTable(
+  "qu_dictionary_entries",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    term: text("term").notNull(),
+    entityType: text("entity_type").notNull(),
+    required: boolean("required").notNull().default(true),
+    weight: real("weight").notNull().default(2.0),
+    targetFieldsJson: text("target_fields_json").notNull().default("[]"),
+    sortField: text("sort_field"),
+    sortOrder: text("sort_order"),
+    enabled: boolean("enabled").notNull().default(true),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("qu_dictionary_entries_project_term_unique").on(
+      t.projectId,
+      t.term,
+    ),
+    index("qu_dictionary_entries_tenant_project_idx").on(
+      t.tenantId,
+      t.projectId,
+    ),
+  ],
+);

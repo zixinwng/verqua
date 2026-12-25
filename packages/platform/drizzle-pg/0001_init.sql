@@ -402,3 +402,46 @@ CREATE TABLE IF NOT EXISTS "suggest_dictionary_entries" (
 CREATE UNIQUE INDEX IF NOT EXISTS "suggest_dictionary_entries_project_term_unique" ON "suggest_dictionary_entries" ("project_id", "term");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "suggest_dictionary_entries_tenant_project_idx" ON "suggest_dictionary_entries" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "qu_configs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "enabled" boolean NOT NULL DEFAULT false,
+  "mode" text NOT NULL DEFAULT 'builtin',
+  "external_endpoint_url" text,
+  "encrypted_auth_header" text,
+  "timeout_ms" integer NOT NULL DEFAULT 150,
+  "min_recall_fallback" integer NOT NULL DEFAULT 1,
+  "last_health_status" text,
+  "last_latency_ms" real,
+  "last_checked_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "qu_configs_project_unique" ON "qu_configs" ("project_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "qu_configs_tenant_project_idx" ON "qu_configs" ("tenant_id", "project_id");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "qu_dictionary_entries" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+  "term" text NOT NULL,
+  "entity_type" text NOT NULL,
+  "required" boolean NOT NULL DEFAULT true,
+  "weight" real NOT NULL DEFAULT 2,
+  "target_fields_json" text NOT NULL DEFAULT '[]',
+  "sort_field" text,
+  "sort_order" text,
+  "enabled" boolean NOT NULL DEFAULT true,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "qu_dictionary_entries_project_term_unique" ON "qu_dictionary_entries" ("project_id", "term");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "qu_dictionary_entries_tenant_project_idx" ON "qu_dictionary_entries" ("tenant_id", "project_id");

@@ -1,4 +1,7 @@
 import { normalizeQuery } from "@verqua/shared";
+import type { DeliveredQuConfig, ParsedQuery } from "@verqua/shared";
+import { runBuiltinQu } from "../qu/engine.js";
+import type { QuProvider } from "../qu/external.js";
 import { itemMatchesFields, matchQuery } from "../rules.js";
 import type {
   BlockPayload,
@@ -44,6 +47,25 @@ export interface HookState {
   known_items: Map<string, SearchItem>;
   excluded: Set<string>;
   blocked_item_ids: Set<string>;
+  /** Rule IDs pushed down into the search adapter (prevents double-boosting). */
+  pushed_down_rule_ids: Set<string>;
+  /** QU config & optional external provider. */
+  qu_config?: DeliveredQuConfig | null;
+  qu_provider?: QuProvider | null;
+  /** Result of Step 2 QU execution. */
+  parsed_query?: ParsedQuery | null;
+  /** Last ES sort values returned by recall for `search_after` pagination. */
+  es_sort_values?: unknown[];
+  /** ES PIT handle returned by recall. */
+  pit_id?: string;
+  /** ES DSL preview returned by recall. */
+  es_dsl_preview?: Record<string, unknown> | null;
+  /** Upstream total reported by recall provider. */
+  upstream_total?: number;
+  /** True when executing Tier 2 `search_after` deep pagination. */
+  deep_page?: boolean;
+  /** Seen item IDs from Tier 1 rank window for deep-page dedup. */
+  seen_ids?: Set<string>;
   /** Runs a secondary query against the primary recall adapter. */
   recall_query(query: string): Promise<SearchItem[]>;
   /** Resolves missing item metadata via adapter fetchByIds. */
@@ -139,7 +161,84 @@ function activeRules(
     );
 }
 
-function applyPreRecall(state: HookState): void {
+export function activeRulesForState(
+  state: HookState,
+  query: string | null,
+  types?: readonly RuleType[],
+): CompiledRuleset["rules"] {
+  return activeRules(state, query, types);
+}
+
+function matchSynonymCandidatesForText(
+  rule: CompiledRuleset["rules"][number],
+  text: string,
+  exactTermOnly: boolean,
+): string[] {
+  const payload = rule.payload as SynonymPayload;
+  const direction = payload.direction === "two_way" ? "two_way" : "one_way";
+  const terms = payload.terms ?? [];
+  if (rule.match.mode === "any") {
+    const normalizedTerms = terms.map((term) => normalizeQuery(term)).filter(Boolean);
+    if (normalizedTerms.length < 2) return [];
+    if (direction === "one_way") {
+      const source = normalizedTerms[0]!;
+      const matched = exactTermOnly ? text === source : text.includes(source);
+      if (!matched) return [];
+      return normalizedTerms.slice(1);
+    }
+    const matched = normalizedTerms.some((term) =>
+      exactTermOnly ? text === term : text === term || text.includes(term),
+    );
+    if (!matched) return [];
+    return normalizedTerms.filter((term) => term !== text);
+  }
+  const direct = exactTermOnly
+    ? rule.match.mode === "exact"
+      ? normalizeQuery(rule.match.pattern ?? "") === text
+      : matchQuery(rule.match, text)
+    : matchQuery(rule.match, text);
+  const reversed =
+    direction === "two_way" &&
+    terms.some((term) => normalizeQuery(term) === text);
+  if (!direct && !reversed) return [];
+  return direct ? terms : [rule.match.pattern ?? "", ...terms];
+}
+
+async function runQueryUnderstanding(state: HookState): Promise<void> {
+  if (state.parsed_query) return;
+  const quConfig = state.qu_config;
+  const provider = state.qu_provider;
+  const quEnabled = Boolean(provider) || quConfig?.enabled === true;
+  if (!quEnabled) return;
+
+  const mode = quConfig?.mode ?? (provider ? "external" : "builtin");
+  if ((mode === "external" || mode === "hybrid") && provider) {
+    try {
+      state.parsed_query = await provider.parse({
+        query: state.effective_query,
+        raw_query: state.request.query,
+        ...(state.request.user_context ? { user_context: state.request.user_context } : {}),
+      });
+      return;
+    } catch (error) {
+      warn(
+        state,
+        "QU_PROVIDER_FAILED_OPEN",
+        `external QU failed open: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      if (mode === "external") return;
+    }
+  }
+
+  state.parsed_query = runBuiltinQu(
+    state.request.query,
+    state.effective_query,
+    quConfig,
+  );
+}
+
+async function applyPreRecall(state: HookState): Promise<void> {
+  // Step 1: Rule-based Rewrite (highest priority text normalization before QU)
   const rewrite = activeRules(state, state.effective_query, ["rewrite"])[0];
   if (rewrite) {
     const target = normalizeQuery((rewrite.payload as { target_query: string }).target_query);
@@ -149,45 +248,76 @@ function applyPreRecall(state: HookState): void {
     }
   }
 
-  const seen = new Set<string>([state.effective_query]);
-  for (const rule of activeRules(state, null, ["synonym"])) {
-    const payload = rule.payload as SynonymPayload;
-    const direction = payload.direction === "two_way" ? "two_way" : "one_way";
-    const terms = payload.terms ?? [];
-    let rawCandidates: string[] = [];
-    if (rule.match.mode === "any") {
-      const normalizedTerms = terms.map((term) => normalizeQuery(term)).filter(Boolean);
-      if (normalizedTerms.length < 2) continue;
-      if (direction === "one_way") {
-        const source = normalizedTerms[0]!;
-        if (!state.effective_query.includes(source)) continue;
-        rawCandidates = normalizedTerms.slice(1);
-      } else {
-        if (
-          !normalizedTerms.some(
-            (term) =>
-              state.effective_query === term || state.effective_query.includes(term),
-          )
-        ) {
-          continue;
-        }
-        rawCandidates = normalizedTerms.filter((term) => term !== state.effective_query);
+  // Step 2: QU (generic entity recognition, stopwords, modifiers, BM25 term weights)
+  await runQueryUnderstanding(state);
+
+  // Step 3: Rule-based Synonym (term-level attachment when QU parsed terms exist,
+  // preserving backward-compatible whole-phrase expansion)
+  const synonymRules = activeRules(state, null, ["synonym"]);
+  const seenExpanded = new Set<string>([state.effective_query]);
+
+  if (state.parsed_query && state.parsed_query.terms.length > 0) {
+    // 3a. Backward-compatible whole-phrase synonyms
+    for (const rule of synonymRules) {
+      const payload = rule.payload as SynonymPayload;
+      const isWholePhrase =
+        (rule.match.mode === "exact" &&
+          normalizeQuery(rule.match.pattern ?? "") === state.effective_query) ||
+        (payload.direction === "two_way" &&
+          (payload.terms ?? []).some(
+            (term) => normalizeQuery(term) === state.effective_query,
+          ));
+      if (!isWholePhrase) continue;
+      const rawCandidates = matchSynonymCandidatesForText(rule, state.effective_query, true);
+      let touched = false;
+      for (const candidate of rawCandidates) {
+        const normalizedTerm = normalizeQuery(candidate);
+        if (!normalizedTerm || seenExpanded.has(normalizedTerm)) continue;
+        seenExpanded.add(normalizedTerm);
+        state.expanded_queries.push(normalizedTerm);
+        touched = true;
       }
-    } else {
-      const direct = matchQuery(rule.match, state.effective_query);
-      const reversed =
-        direction === "two_way" &&
-        terms.some((term) => normalizeQuery(term) === state.effective_query);
-      if (!direct && !reversed) continue;
-      rawCandidates = direct
-        ? terms
-        : [rule.match.pattern ?? "", ...terms];
+      if (touched) state.applied.add(rule.rule_id);
     }
+
+    // 3b. Term-level synonym attachment to each non-stopword/non-modifier term
+    for (const term of state.parsed_query.terms) {
+      if (term.entity_type === "stopword" || term.entity_type === "modifier") continue;
+      const normalizedTermText = normalizeQuery(term.text);
+      if (!normalizedTermText) continue;
+      const termSeen = new Set<string>([
+        normalizedTermText,
+        ...(term.synonyms ?? []).map((syn) => normalizeQuery(syn)).filter(Boolean),
+      ]);
+      const attached: string[] = [...(term.synonyms ?? [])];
+      for (const rule of synonymRules) {
+        const rawCandidates = matchSynonymCandidatesForText(rule, normalizedTermText, true);
+        let touched = false;
+        for (const candidate of rawCandidates) {
+          const trimmed = candidate.trim();
+          const normCandidate = normalizeQuery(trimmed);
+          if (!normCandidate || termSeen.has(normCandidate)) continue;
+          termSeen.add(normCandidate);
+          attached.push(trimmed);
+          touched = true;
+        }
+        if (touched) state.applied.add(rule.rule_id);
+      }
+      if (attached.length > 0) {
+        term.synonyms = attached;
+      }
+    }
+    return;
+  }
+
+  // Legacy path when QU is disabled
+  for (const rule of synonymRules) {
+    const rawCandidates = matchSynonymCandidatesForText(rule, state.effective_query, false);
     let touched = false;
     for (const candidate of rawCandidates) {
       const normalizedTerm = normalizeQuery(candidate);
-      if (!normalizedTerm || seen.has(normalizedTerm)) continue;
-      seen.add(normalizedTerm);
+      if (!normalizedTerm || seenExpanded.has(normalizedTerm)) continue;
+      seenExpanded.add(normalizedTerm);
       state.expanded_queries.push(normalizedTerm);
       touched = true;
     }
@@ -224,6 +354,7 @@ async function applyPostRecall(state: HookState): Promise<void> {
       continue;
     }
     if (state.excluded.has(item.item_id)) continue;
+    if (state.seen_ids?.has(item.item_id)) continue;
     if (isCandidateBlockedByRules(candidate, blockRules)) continue;
     filtered.push(candidate);
   }
@@ -231,6 +362,7 @@ async function applyPostRecall(state: HookState): Promise<void> {
   if (blockRules.length > 0 && state.candidates.length < beforeCount) {
     for (const rule of blockRules) state.applied.add(rule.rule_id);
   }
+  if (state.deep_page) return;
 
   const fallbackRules = activeRules(state, state.effective_query, ["fallback"]);
   for (const rule of fallbackRules) {
@@ -317,6 +449,10 @@ async function applyPostRecall(state: HookState): Promise<void> {
 function applyScoreAdjust(state: HookState): void {
   const boostRules = activeRules(state, state.effective_query, ["boost"]);
   for (const rule of boostRules) {
+    // Anti-double-boost: skip score adjustment if the adapter already pushed it down
+    if (state.pushed_down_rule_ids.has(rule.rule_id)) {
+      continue;
+    }
     const payload = rule.payload as BoostPayload;
     let touched = false;
     state.candidates = state.candidates.map((candidate) => {
@@ -334,6 +470,10 @@ function applyScoreAdjust(state: HookState): void {
   const buryRules = activeRules(state, state.effective_query, ["bury"]);
   for (const rule of buryRules) {
     const payload = rule.payload as BuryPayload;
+    const alreadyPushedDown = state.pushed_down_rule_ids.has(rule.rule_id);
+    if (alreadyPushedDown && payload.mode !== "demote_to_bottom") {
+      continue;
+    }
     let touched = false;
     state.candidates = state.candidates.map((candidate) => {
       if (!itemMatchesFields(candidate.item, payload)) return candidate;
@@ -359,6 +499,17 @@ async function applyFinalize(state: HookState): Promise<void> {
     })),
   );
   if (pins.length === 0) return;
+
+  // REQ-03.1: Pin rules only insert on the first page; subsequent pages skip
+  // pin insertion and deduplicate already-pinned items so they never repeat.
+  const isFirstPage = (state.request.offset ?? 0) === 0 && !state.request.cursor;
+  if (!isFirstPage) {
+    const pinnedIds = new Set(pins.map((pin) => pin.item_id));
+    state.candidates = state.candidates.filter(
+      (candidate) => !pinnedIds.has(candidate.item.item_id),
+    );
+    return;
+  }
 
   const missingIds = [
     ...new Set(
@@ -437,7 +588,7 @@ async function applyFinalize(state: HookState): Promise<void> {
 export async function applyHook(hook: RuleHookName, state: HookState): Promise<void> {
   switch (hook) {
     case "pre_recall":
-      applyPreRecall(state);
+      await applyPreRecall(state);
       return;
     case "post_recall":
       await applyPostRecall(state);

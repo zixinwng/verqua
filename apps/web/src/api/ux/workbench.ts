@@ -3,6 +3,7 @@ import type {
   AppliedRuleInfo,
   AppliedRulesetInfo,
   CaseIngestResult,
+  ParsedQuery,
   RuleSuggestion,
   SerpQueryDiff,
   WorkbenchDiagnosis as BaseWorkbenchDiagnosis,
@@ -65,6 +66,8 @@ export interface WorkbenchEngine
   baseline_selection?: WorkbenchSelectionInfo;
   candidate_selection?: WorkbenchSelectionInfo;
   serp_diff?: SerpQueryDiff | null;
+  parsed_query?: ParsedQuery | null;
+  es_dsl_preview?: Record<string, unknown> | null;
   conflicts?: { blocking: unknown[]; warnings: unknown[]; conflicts: unknown[] };
 }
 

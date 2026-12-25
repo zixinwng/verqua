@@ -55,6 +55,7 @@ const SIDEBAR_PAGE_FILES: Record<string, string> = {
   "/rules/overview": "pages/rules/RulesStrategyOverviewPage.vue",
   "/rules/blocklist": "pages/rules/RulesBlocklistPage.vue",
   "/rules/pipelines": "pages/rules/RulesPipelinesPage.vue",
+  "/rules/query-understanding": "pages/rules/RulesQueryUnderstandingPage.vue",
   "/admin/organization": "pages/admin/AdminOrganizationPage.vue",
   "/admin/projects": "pages/admin/AdminProjectsPage.vue",
   "/admin/members": "pages/admin/AdminMembersPage.vue",

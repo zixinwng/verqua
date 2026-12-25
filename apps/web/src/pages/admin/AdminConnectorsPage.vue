@@ -16,7 +16,8 @@ import {
   ElTableColumn,
   ElTag,
 } from "element-plus";
-import { platformApi, type Connector } from "../../api/client";
+import { platformApi, type Connector, type ConnectorFieldMapping } from "../../api/client";
+import ConnectorSchemaEditor from "../../components/admin/ConnectorSchemaEditor.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -147,6 +148,7 @@ const form = reactive({
   advancedMode: false,
 });
 const structured = reactive<StructuredFields>(emptyStructured());
+const schemaMappings = ref<ConnectorFieldMapping[]>([]);
 let baseConfig: Record<string, unknown> = {};
 let rawConfigEdited = false;
 let structuredHeaderName = "";
@@ -210,6 +212,11 @@ function applyConfigToStructured(
     );
     if (type === "elasticsearch" || type === "opensearch") {
       structured.index = typeof config.index === "string" ? config.index : "";
+      schemaMappings.value = Array.isArray(config.schema)
+        ? JSON.parse(JSON.stringify(config.schema))
+        : [];
+    } else {
+      schemaMappings.value = [];
     }
   }
   const timeout = config.timeoutMs ?? config.timeout_ms;
@@ -294,6 +301,13 @@ function buildStructuredConfig(type: ConnectorType): Record<string, unknown> {
   if (type === "elasticsearch" || type === "opensearch") {
     out.baseUrl = baseUrl;
     out.index = structured.index.trim();
+    if (schemaMappings.value.length > 0) {
+      out.schema = schemaMappings.value
+        .filter((r) => r.logical_name.trim() && r.source_path.trim())
+        .map((r) => ({ ...r }));
+    } else {
+      delete out.schema;
+    }
     baseConfig = cloneRecord(out);
     return out;
   }
@@ -348,6 +362,11 @@ function setStructuredField(
   value: unknown,
 ) {
   structured[key] = String(value ?? "");
+  onStructuredEdited();
+}
+
+function onSchemaChange(next: ConnectorFieldMapping[]) {
+  schemaMappings.value = next;
   onStructuredEdited();
 }
 
@@ -857,6 +876,17 @@ onMounted(state.run);
               />
             </ElFormItem>
           </template>
+          <ConnectorSchemaEditor
+            v-if="isElasticType"
+            :model-value="schemaMappings"
+            :connector-id="editingId"
+            :connector-type="form.type === 'opensearch' ? 'opensearch' : 'elasticsearch'"
+            :base-url="structured.baseUrl"
+            :index="structured.index"
+            :secrets="structuredSecrets(form.type)"
+            :timeout-ms="parseTimeout().value ?? undefined"
+            @update:model-value="onSchemaChange"
+          />
         </div>
 
         <div v-show="form.advancedMode" class="sl-stack" data-test="connector-advanced-json">

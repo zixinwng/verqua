@@ -1,4 +1,11 @@
-import type { MatchMode, RuleConditions, RuleType } from "@verqua/shared";
+import type {
+  MatchMode,
+  ParsedQuery,
+  PushdownExcludeFilter,
+  PushdownScoreBoost,
+  RuleConditions,
+  RuleType,
+} from "@verqua/shared";
 
 export interface SandboxSearchRequest {
   query: string;
@@ -7,6 +14,9 @@ export interface SandboxSearchRequest {
   filters: Record<string, string[]>;
   boost_clauses: unknown[];
   exclude_item_ids: string[];
+  exclude_filters?: PushdownExcludeFilter[];
+  score_boosts?: PushdownScoreBoost[];
+  parsed_query?: ParsedQuery;
   user_context: Record<string, unknown>;
   extra: Record<string, unknown>;
 }
@@ -31,6 +41,9 @@ export interface SandboxSearchResponse {
   total: number;
   took_ms: number;
   items: SandboxSearchItem[];
+  pushed_down_rule_ids?: string[];
+  dsl_preview?: Record<string, unknown>;
+  warnings?: Array<{ code: string; message: string; item_id?: string; rule_id?: string }>;
 }
 
 export interface SandboxSearchAdapter {

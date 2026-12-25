@@ -9,10 +9,13 @@ import {
 } from "./candidate.js";
 import {
   RULE_HOOK_FOR_TYPE,
+  activeRulesForState,
   applyHook,
   isGloballyBlocked,
   type HookState,
 } from "./hooks.js";
+import { compilePushdownInstructions } from "./pushdown.js";
+import { runBuiltinQu } from "../qu/engine.js";
 import { callAdapter, withPromiseTimeout } from "./providers.js";
 import { stageParams } from "./definition.js";
 import type {
@@ -97,7 +100,17 @@ function buildHookState(input: PipelineRunInput, nowMs: number): HookState {
   const topK = Math.max(1, input.top_k);
   const multiplier = input.candidate_multiplier ?? 2;
   const cap = input.candidate_cap ?? 100;
-  const recallTopK = Math.min(Math.max(topK * multiplier, 1), cap);
+  const isFirstPage = (input.request.offset ?? 0) === 0 && !input.request.cursor && !input.deep_page;
+  const rankWindowSize = input.definition.budget?.rank_window_size;
+  const recallTopK =
+    isFirstPage && typeof rankWindowSize === "number" && rankWindowSize > 0
+      ? Math.min(
+          Math.max(rankWindowSize, topK),
+          input.definition.budget?.max_candidates ?? rankWindowSize,
+        )
+      : input.deep_page
+        ? topK
+        : Math.min(Math.max(topK * multiplier, 1), cap);
   const state: HookState = {
     request: input.request,
     normalized_query: input.normalized_query,
@@ -115,6 +128,12 @@ function buildHookState(input: PipelineRunInput, nowMs: number): HookState {
     known_items: new Map(),
     excluded: new Set(input.request.exclude_item_ids ?? []),
     blocked_item_ids: new Set(),
+    pushed_down_rule_ids: new Set(),
+    qu_config: input.qu_config ?? null,
+    qu_provider: input.qu_provider ?? null,
+    parsed_query: input.request.parsed_query ?? null,
+    ...(input.deep_page ? { deep_page: true } : {}),
+    ...(input.seen_ids && input.seen_ids.length > 0 ? { seen_ids: new Set(input.seen_ids) } : {}),
     async recall_query(query: string): Promise<SearchItem[]> {
       const response = await callAdapter(
         input.adapter,
@@ -183,6 +202,15 @@ async function runRecallStage(
       `recall provider not found: ${stage.provider ?? ""}`,
     );
   }
+  const pushdown = compilePushdownInstructions(
+    state,
+    (types) => activeRulesForState(state, state.effective_query, types),
+    input.adapter,
+    input.definition,
+  );
+  for (const w of pushdown.warnings) {
+    state.warnings.push(w);
+  }
   const result = await provider.search({
     query: state.effective_query,
     expanded_queries: [...state.expanded_queries],
@@ -190,8 +218,41 @@ async function runRecallStage(
     offset: input.request.offset ?? 0,
     request: input.request,
     stage,
+    ...(pushdown.exclude_filters.length > 0 ? { exclude_filters: pushdown.exclude_filters } : {}),
+    ...(pushdown.score_boosts.length > 0 && !state.deep_page
+      ? { score_boosts: pushdown.score_boosts }
+      : {}),
+    ...(state.parsed_query ? { parsed_query: state.parsed_query } : {}),
+    ...(input.search_after ? { search_after: input.search_after } : {}),
+    ...(input.pit_id ? { pit_id: input.pit_id } : {}),
+    ...(input.cursor_pagination ? { cursor_pagination: true } : {}),
   });
   const validated = validateRecallResult(result);
+  if (typeof result.total === "number" && Number.isFinite(result.total)) {
+    state.upstream_total = Math.max(state.upstream_total ?? 0, result.total);
+  }
+  if (Array.isArray(result.pushed_down_rule_ids)) {
+    for (const ruleId of result.pushed_down_rule_ids) {
+      state.pushed_down_rule_ids.add(ruleId);
+      if (ruleId !== "__blocklist__") {
+        state.applied.add(ruleId);
+      }
+    }
+  }
+  if (Array.isArray(result.es_sort_values)) {
+    state.es_sort_values = result.es_sort_values;
+  }
+  if (typeof result.pit_id === "string" && result.pit_id.length > 0) {
+    state.pit_id = result.pit_id;
+  }
+  if (result.dsl_preview && typeof result.dsl_preview === "object") {
+    state.es_dsl_preview = result.dsl_preview;
+  }
+  if (Array.isArray(result.warnings)) {
+    for (const warning of result.warnings) {
+      state.warnings.push(warning);
+    }
+  }
   const items: SearchItem[] = [];
   validated.items.forEach((raw, index) => {
     if (!raw || typeof raw !== "object") return;
@@ -384,8 +445,44 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
     let failedOpenWarning: string | undefined;
     let failed = false;
 
+    const shouldSkipForDeepPage =
+      state.deep_page === true &&
+      (stage.kind === "rank" ||
+        stage.kind === "rerank" ||
+        stage.kind === "ad_mix" ||
+        (stage.kind === "rule_hook" &&
+          (stage.hook === "score_adjust" || stage.hook === "finalize")));
+    if (shouldSkipForDeepPage) {
+      traces.push({
+        stage_id: stage.stage_id,
+        kind: stage.kind,
+        status: "skipped",
+        duration_ms: 0,
+        input_count: inputCount,
+        output_count: inputCount,
+      });
+      continue;
+    }
+
     try {
       const operation = (async () => {
+        if (stage.kind === "query_understanding") {
+          const provider = input.providers.query_understanding?.[stage.provider ?? ""];
+          if (provider) {
+            state.parsed_query = await provider.parse({
+              query: state.effective_query,
+              raw_query: state.request.query,
+              ...(state.request.user_context ? { user_context: state.request.user_context } : {}),
+            });
+          } else {
+            state.parsed_query = runBuiltinQu(
+              state.request.query,
+              state.effective_query,
+              state.qu_config,
+            );
+          }
+          return;
+        }
         if (stage.kind === "rule_hook") {
           if (!stage.hook) throw new SearchError("PIPELINE_INVALID", "rule hook stage missing hook");
           await applyHook(stage.hook, state);
@@ -490,15 +587,26 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
     traces.push(trace);
   }
 
-  const items = finalizeCandidates(state.candidates, state.top_k);
+  const allCandidates = finalizeCandidates(
+    state.candidates,
+    Math.max(state.candidates.length, 1),
+  );
+  const items = allCandidates.slice(0, Math.max(1, Math.trunc(state.top_k)));
   return {
     items,
+    all_candidates: state.candidates.length > 0 ? allCandidates : [],
     total_candidates: state.candidates.length,
+    upstream_total: state.upstream_total ?? state.candidates.length,
     effective_query: state.effective_query,
     expanded_queries: [...state.expanded_queries],
     pipeline_id: definition.pipeline_id,
     pipeline_version: definition.pipeline_version,
     stage_traces: traces,
     blocked_item_ids: [...state.blocked_item_ids],
+    pushed_down_rule_ids: [...state.pushed_down_rule_ids],
+    ...(state.es_sort_values ? { es_sort_values: state.es_sort_values } : {}),
+    ...(state.pit_id ? { pit_id: state.pit_id } : {}),
+    ...(state.parsed_query ? { parsed_query: state.parsed_query } : {}),
+    ...(state.es_dsl_preview ? { es_dsl_preview: state.es_dsl_preview } : {}),
   };
 }

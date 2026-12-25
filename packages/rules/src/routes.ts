@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import type { DeliveredQuConfig } from "@verqua/shared";
 import {
   checkProjectAiCapability,
   requireAuth,
@@ -58,7 +59,10 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
     projectId?: string,
   ) => Promise<import("./pipeline-overview.js").PipelineOverviewResponse>;
   /** Optional shop/category option provider for rule scope pickers. */
-  scopeOptions?: () => RuleScopeOptionsResponse | Promise<RuleScopeOptionsResponse>;
+  scopeOptions?: (
+    tenantId?: string,
+    projectId?: string,
+  ) => RuleScopeOptionsResponse | Promise<RuleScopeOptionsResponse>;
   /** Optional control-plane ranking endpoints summary for pipeline catalog. */
   listRankingEndpoints?: (
     tenantId: string,
@@ -79,6 +83,11 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
     tenantId: string,
     projectId?: string,
   ) => Promise<{ config: DeliveredSuggestConfig | null; etag: string }>;
+  /** Optional active query understanding (QU) config delivery payload for gateway hot-sync. */
+  deliveryQuConfig?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<{ config: DeliveredQuConfig | null; etag: string }>;
 }
 
 async function readJson(c: Context<PlatformEnv>): Promise<Record<string, unknown>> {
@@ -458,7 +467,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
 
   app.get("/scope-options", async (c) => {
     const options: RuleScopeOptionsResponse = deps.scopeOptions
-      ? await deps.scopeOptions()
+      ? await deps.scopeOptions(tenantIdOf(c), c.req.query("project_id"))
       : { shops: [], categories: [] };
     return c.json(options);
   });
@@ -1338,6 +1347,23 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       return c.json({ config: null });
     }
     const response = await deps.deliverySuggestConfig(
+      tenantIdOf(c),
+      c.req.query("project_id"),
+    );
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=30");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json({ config: response.config });
+  });
+
+  app.get("/delivery/qu/active", async (c) => {
+    if (!deps.deliveryQuConfig) {
+      return c.json({ config: null });
+    }
+    const response = await deps.deliveryQuConfig(
       tenantIdOf(c),
       c.req.query("project_id"),
     );

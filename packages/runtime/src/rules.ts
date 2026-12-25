@@ -15,7 +15,7 @@ import type {
   RuleType,
   SynonymPayload,
 } from "./types.js";
-import type { RuleConditions } from "@verqua/shared";
+import type { FieldCondition, RuleApplyStage, RuleConditions } from "@verqua/shared";
 
 const RULE_TYPES: readonly RuleType[] = [
   "rewrite",
@@ -81,6 +81,45 @@ function invalidRule(message: string): SearchError {
   return new SearchError("RULESET_INVALID", message, { details: { blocking: true } });
 }
 
+function parseApplyStage(value: unknown): RuleApplyStage | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (value === "auto" || value === "recall_pushdown" || value === "post_rank") {
+    return value;
+  }
+  throw invalidRule('payload.apply_stage must be "auto", "recall_pushdown", or "post_rank"');
+}
+
+function parseFieldConditions(value: unknown): FieldCondition[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) {
+    throw invalidRule("payload.field_conditions must be an array");
+  }
+  const out: FieldCondition[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.field !== "string" || entry.field.trim() === "") {
+      throw invalidRule("field_conditions entry requires a non-empty field");
+    }
+    if (
+      entry.op !== "eq" &&
+      entry.op !== "in" &&
+      entry.op !== "range" &&
+      entry.op !== "exists"
+    ) {
+      throw invalidRule("field_conditions entry has invalid op");
+    }
+    out.push({
+      field: entry.field.trim(),
+      op: entry.op,
+      ...(Array.isArray(entry.values)
+        ? { values: entry.values as Array<string | number | boolean> }
+        : {}),
+      ...(entry.gte !== undefined ? { gte: entry.gte as number | string } : {}),
+      ...(entry.lte !== undefined ? { lte: entry.lte as number | string } : {}),
+    });
+  }
+  return out;
+}
+
 function validatePayload(type: RuleType, payload: unknown): RulePayload {
   if (!isRecord(payload)) {
     throw invalidRule(`rule payload must be an object for type ${type}`);
@@ -128,6 +167,14 @@ function validatePayload(type: RuleType, payload: unknown): RulePayload {
       };
     }
     case "boost": {
+      const applyStage = parseApplyStage(payload.apply_stage);
+      const fieldConditions = parseFieldConditions(payload.field_conditions);
+      const extraStage = {
+        ...(applyStage ? { apply_stage: applyStage } : {}),
+        ...(fieldConditions && fieldConditions.length > 0
+          ? { field_conditions: fieldConditions }
+          : {}),
+      };
       if (payload.mode === "multiply") {
         const multiplier = Number(payload.multiplier);
         if (!(multiplier > 1.0 && multiplier <= 10.0)) {
@@ -136,6 +183,7 @@ function validatePayload(type: RuleType, payload: unknown): RulePayload {
         return {
           ...withMutableFields(payload, { mode: "multiply", multiplier }),
           ...categoryHierarchyFields(payload),
+          ...extraStage,
         };
       }
       if (payload.mode === "add") {
@@ -146,11 +194,20 @@ function validatePayload(type: RuleType, payload: unknown): RulePayload {
         return {
           ...withMutableFields(payload, { mode: "add", add }),
           ...categoryHierarchyFields(payload),
+          ...extraStage,
         };
       }
       throw invalidRule('boost.mode must be "multiply" or "add"');
     }
     case "bury": {
+      const applyStage = parseApplyStage(payload.apply_stage);
+      const fieldConditions = parseFieldConditions(payload.field_conditions);
+      const extraStage = {
+        ...(applyStage ? { apply_stage: applyStage } : {}),
+        ...(fieldConditions && fieldConditions.length > 0
+          ? { field_conditions: fieldConditions }
+          : {}),
+      };
       if (payload.mode === "multiply") {
         const multiplier = Number(payload.multiplier);
         if (!(multiplier >= 0.01 && multiplier < 1.0)) {
@@ -159,12 +216,14 @@ function validatePayload(type: RuleType, payload: unknown): RulePayload {
         return {
           ...withMutableFields(payload, { mode: "multiply", multiplier }),
           ...categoryHierarchyFields(payload),
+          ...extraStage,
         };
       }
       if (payload.mode === "demote_to_bottom") {
         return {
           ...withMutableFields(payload, { mode: "demote_to_bottom" }),
           ...categoryHierarchyFields(payload),
+          ...extraStage,
         };
       }
       throw invalidRule('bury.mode must be "multiply" or "demote_to_bottom"');
@@ -189,11 +248,16 @@ function validatePayload(type: RuleType, payload: unknown): RulePayload {
       return { pins: parsed };
     }
     case "block": {
+      const fieldConditions = parseFieldConditions(payload.field_conditions);
       return {
         item_ids: asStringArray(payload.item_ids, "item_ids"),
         categories: asStringArray(payload.categories, "categories"),
+        ...(payload.brands !== undefined ? { brands: asStringArray(payload.brands, "brands") } : {}),
         shops: asStringArray(payload.shops, "shops"),
         attr_match: asAttrMatch(payload.attr_match),
+        ...(fieldConditions && fieldConditions.length > 0
+          ? { field_conditions: fieldConditions }
+          : {}),
       } satisfies BlockPayload;
     }
   }
@@ -524,8 +588,62 @@ function itemCategoryHierarchy(item: {
   return { parent, subcategories: [...new Set(subcategories)] };
 }
 
+function readItemFieldValue(
+  item: {
+    item_id: string;
+    category: string | null;
+    brand: string | null;
+    shop_id: string | null;
+    price?: number | null;
+    attributes: Record<string, unknown>;
+  },
+  field: string,
+): unknown {
+  if (field === "item_id") return item.item_id;
+  if (field === "category") return item.category;
+  if (field === "brand") return item.brand;
+  if (field === "shop_id") return item.shop_id;
+  if (field === "price") return item.price ?? item.attributes.price;
+  return item.attributes[field];
+}
+
+function matchesFieldCondition(
+  item: {
+    item_id: string;
+    category: string | null;
+    brand: string | null;
+    shop_id: string | null;
+    price?: number | null;
+    attributes: Record<string, unknown>;
+  },
+  condition: FieldCondition,
+): boolean {
+  const actual = readItemFieldValue(item, condition.field);
+  switch (condition.op) {
+    case "exists":
+      return actual !== undefined && actual !== null && actual !== "";
+    case "eq": {
+      const target = condition.values?.[0];
+      if (target === undefined) return false;
+      return actual !== undefined && actual !== null && String(actual) === String(target);
+    }
+    case "in": {
+      const values = condition.values ?? [];
+      if (values.length === 0 || actual === undefined || actual === null) return false;
+      return values.some((candidate) => String(candidate) === String(actual));
+    }
+    case "range": {
+      const num = typeof actual === "number" ? actual : Number(actual);
+      if (!Number.isFinite(num)) return false;
+      if (condition.gte !== undefined && num < Number(condition.gte)) return false;
+      if (condition.lte !== undefined && num > Number(condition.lte)) return false;
+      return true;
+    }
+  }
+}
+
 export function itemMatchesFields(
-  item: { item_id: string; category: string | null; brand: string | null; shop_id: string | null; attributes: Record<string, unknown> },
+  item: { item_id: string; category: string | null; brand: string | null; shop_id: string | null; price?: number | null; attributes: Record<string, unknown> },
   fields: {
     item_ids?: string[];
     categories?: string[];
@@ -534,6 +652,7 @@ export function itemMatchesFields(
     attr_match?: Record<string, string | number | Array<string | number>>;
     parent_category?: string;
     sub_categories?: string[];
+    field_conditions?: FieldCondition[];
   },
 ): boolean {
   // Declared dimensions are OR-ed: a rule blocks/boosts an item when any
@@ -568,6 +687,11 @@ export function itemMatchesFields(
       return candidates.some((candidate) => String(candidate) === String(actual));
     });
     if (matchesAll) return true;
+  }
+  if (fields.field_conditions && fields.field_conditions.length > 0) {
+    if (fields.field_conditions.some((condition) => matchesFieldCondition(item, condition))) {
+      return true;
+    }
   }
   return false;
 }

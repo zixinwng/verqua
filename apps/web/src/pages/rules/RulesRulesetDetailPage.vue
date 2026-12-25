@@ -174,6 +174,7 @@ const ruleForm = reactive({
   attrKey: "",
   weight: "1.5",
   mode: "multiply",
+  applyStage: "auto" as "auto" | "recall_pushdown" | "post_rank",
   pinRows: [] as RulePinRow[],
   pinsRaw: "",
 });
@@ -215,6 +216,7 @@ async function loadScopeOptions() {
     scopeOptions.value = {
       shops: Array.isArray(data?.shops) ? data.shops : [],
       categories: Array.isArray(data?.categories) ? data.categories : [],
+      schema_fields: Array.isArray(data?.schema_fields) ? data.schema_fields : [],
     };
   } catch {
     scopeOptions.value = emptyScopeOptions();
@@ -864,6 +866,10 @@ function openEditRule(rule: RuleItem) {
   ruleForm.attrKey = typeof p.attr_key === "string" ? p.attr_key : "";
   ruleForm.weight = typeof p.weight === "number" ? String(p.weight) : "1.5";
   ruleForm.mode = typeof p.mode === "string" ? p.mode : "multiply";
+  ruleForm.applyStage =
+    p.apply_stage === "recall_pushdown" || p.apply_stage === "post_rank"
+      ? p.apply_stage
+      : "auto";
   ruleForm.pinRows = deserializePins(p);
   ruleForm.pinsRaw = canonicalPinsText();
   ruleError.value = "";
@@ -971,14 +977,18 @@ function buildPayload(type: string): { payload?: Record<string, unknown>; error?
         : ruleForm.mode === "demote_to_bottom"
           ? "demote_to_bottom"
           : "multiply";
+    const stageExtra =
+      ruleForm.applyStage && ruleForm.applyStage !== "auto"
+        ? { apply_stage: ruleForm.applyStage }
+        : {};
     if (mode === "demote_to_bottom") {
-      return { payload: { ...resolved.base, mode } };
+      return { payload: { ...resolved.base, mode, ...stageExtra } };
     }
     const weight = Number(ruleForm.weight);
     if (ruleForm.weight.trim() === "" || !Number.isFinite(weight)) {
       return { error: t("rules.rulesets.weightInvalid") };
     }
-    return { payload: { ...resolved.base, mode, weight } };
+    return { payload: { ...resolved.base, mode, weight, ...stageExtra } };
   }
   const resolved = resolveScopeBase();
   if (resolved.error || !resolved.base) {
@@ -2113,6 +2123,18 @@ function rowClassName({ row }: { row: RuleItem }): string {
                 :placeholder="t('rules.rulesets.fieldAttrKeyPlaceholder')"
                 data-test="rule-payload-attr-key"
               />
+              <span
+                v-if="(scopeOptions.schema_fields ?? []).length > 0"
+                class="sl-field__hint"
+              >
+                {{
+                  t("rules.rulesets.schemaFieldsHint", {
+                    fields: (scopeOptions.schema_fields ?? [])
+                      .map((f) => `${f.logical_name}(${f.es_type})`)
+                      .join(", "),
+                  })
+                }}
+              </span>
             </label>
 
             <div
@@ -2135,6 +2157,20 @@ function rowClassName({ row }: { row: RuleItem }): string {
               <label v-if="ruleForm.mode !== 'demote_to_bottom'" class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldWeight") }}</span>
                 <ElInput v-model="ruleForm.weight" data-test="rule-payload-weight" />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldApplyStage") }}</span>
+                <select
+                  v-model="ruleForm.applyStage"
+                  class="sl-select"
+                  data-test="rule-form-apply-stage"
+                >
+                  <option value="auto">{{ t("rules.rulesets.applyStageAuto") }}</option>
+                  <option value="recall_pushdown">
+                    {{ t("rules.rulesets.applyStageRecall") }}
+                  </option>
+                  <option value="post_rank">{{ t("rules.rulesets.applyStagePostRank") }}</option>
+                </select>
               </label>
             </div>
           </template>

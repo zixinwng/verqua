@@ -413,6 +413,41 @@ export interface SuggestDictionaryEntryRow {
   updated_at: string;
 }
 
+export interface QuConfigRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  enabled: number | boolean;
+  mode: string;
+  external_endpoint_url: string | null;
+  encrypted_auth_header: string | null;
+  timeout_ms: number;
+  min_recall_fallback: number;
+  last_health_status: string | null;
+  last_latency_ms: number | null;
+  last_checked_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuDictionaryEntryRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  term: string;
+  entity_type: string;
+  required: number | boolean;
+  weight: number;
+  target_fields_json: string;
+  sort_field: string | null;
+  sort_order: string | null;
+  enabled: number | boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AgentMessageRow {
   id: string;
   tenant_id: string;

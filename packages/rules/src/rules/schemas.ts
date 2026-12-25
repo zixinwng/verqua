@@ -1,4 +1,11 @@
-import type { MatchMode, RuleConditions, RulePatchOp, RuleType } from "@verqua/shared";
+import type {
+  FieldCondition,
+  MatchMode,
+  RuleApplyStage,
+  RuleConditions,
+  RulePatchOp,
+  RuleType,
+} from "@verqua/shared";
 import { inspectRegex } from "@verqua/runtime";
 import { RulesError } from "../errors.js";
 
@@ -48,6 +55,8 @@ export interface BoostPayload {
   attr_match?: Record<string, string | number | Array<string | number>>;
   multiplier?: number;
   add?: number;
+  apply_stage?: RuleApplyStage;
+  field_conditions?: FieldCondition[];
 }
 export interface BuryPayload {
   scope?: AdjustmentScope;
@@ -63,18 +72,22 @@ export interface BuryPayload {
   shops?: string[];
   attr_match?: Record<string, string | number | Array<string | number>>;
   multiplier?: number;
+  apply_stage?: RuleApplyStage;
+  field_conditions?: FieldCondition[];
 }
 export interface PinPayload {
   pins: Array<{ item_id: string; position: number }>;
 }
 export interface BlockPayload {
-  scope?: "items" | "categories" | "shops" | "attr";
+  scope?: "items" | "categories" | "brands" | "shops" | "attr";
   values?: string[];
   attr_key?: string;
   item_ids?: string[];
   categories?: string[];
+  brands?: string[];
   shops?: string[];
   attr_match?: Record<string, string | number | Array<string | number>>;
+  field_conditions?: FieldCondition[];
 }
 
 export type AuthoringPayload =
@@ -257,6 +270,38 @@ function parseCategoryHierarchy(payload: Record<string, unknown>): {
   };
 }
 
+function parseApplyStage(value: unknown): RuleApplyStage | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value === "auto" || value === "recall_pushdown" || value === "post_rank") {
+    return value;
+  }
+  throw invalid('payload.apply_stage must be "auto", "recall_pushdown", or "post_rank"');
+}
+
+function parseFieldConditions(value: unknown): FieldCondition[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw invalid("payload.field_conditions must be an array");
+  const out: FieldCondition[] = [];
+  for (const [index, raw] of value.entries()) {
+    if (!isRecord(raw) || typeof raw.field !== "string" || raw.field.trim() === "") {
+      throw invalid(`payload.field_conditions[${index}].field must be a non-empty string`);
+    }
+    if (raw.op !== "eq" && raw.op !== "in" && raw.op !== "range" && raw.op !== "exists") {
+      throw invalid(`payload.field_conditions[${index}].op must be eq, in, range, or exists`);
+    }
+    out.push({
+      field: raw.field.trim(),
+      op: raw.op,
+      ...(Array.isArray(raw.values)
+        ? { values: raw.values as Array<string | number | boolean> }
+        : {}),
+      ...(raw.gte !== undefined ? { gte: raw.gte as number | string } : {}),
+      ...(raw.lte !== undefined ? { lte: raw.lte as number | string } : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function parseBoost(payload: Record<string, unknown>): BoostPayload {
   const mode = payload.mode;
   if (mode !== "multiply" && mode !== "add") {
@@ -264,8 +309,14 @@ function parseBoost(payload: Record<string, unknown>): BoostPayload {
   }
   const direct = hasDirectItemFields(payload);
   const hierarchy = parseCategoryHierarchy(payload);
-  const out: BoostPayload = { mode };
-  if (direct) {
+  const applyStage = parseApplyStage(payload.apply_stage);
+  const fieldConditions = parseFieldConditions(payload.field_conditions);
+  const out: BoostPayload = {
+    mode,
+    ...(applyStage ? { apply_stage: applyStage } : {}),
+    ...(fieldConditions ? { field_conditions: fieldConditions } : {}),
+  };
+  if (direct || fieldConditions) {
     if (payload.item_ids !== undefined) {
       out.item_ids = requireStringArray(payload.item_ids, "payload.item_ids", 0, 100);
     }
@@ -284,13 +335,13 @@ function parseBoost(payload: Record<string, unknown>): BoostPayload {
       out.sub_categories = hierarchy.sub_categories;
     }
     if (mode === "multiply") {
-      const multiplier = Number(payload.multiplier);
+      const multiplier = Number(payload.multiplier ?? payload.weight);
       if (!(multiplier > 1.0 && multiplier <= 10.0)) {
         throw invalid("boost.multiplier must be within (1.0, 10.0]");
       }
       out.multiplier = multiplier;
     } else {
-      const add = Number(payload.add);
+      const add = Number(payload.add ?? payload.weight);
       if (!Number.isFinite(add)) throw invalid("boost.add must be finite");
       out.add = add;
     }
@@ -340,8 +391,14 @@ function parseBury(payload: Record<string, unknown>): BuryPayload {
   }
   const direct = hasDirectItemFields(payload);
   const hierarchy = parseCategoryHierarchy(payload);
-  const out: BuryPayload = { mode };
-  if (direct) {
+  const applyStage = parseApplyStage(payload.apply_stage);
+  const fieldConditions = parseFieldConditions(payload.field_conditions);
+  const out: BuryPayload = {
+    mode,
+    ...(applyStage ? { apply_stage: applyStage } : {}),
+    ...(fieldConditions ? { field_conditions: fieldConditions } : {}),
+  };
+  if (direct || fieldConditions) {
     if (payload.item_ids !== undefined) {
       out.item_ids = requireStringArray(payload.item_ids, "payload.item_ids", 0, 100);
     }
@@ -360,7 +417,7 @@ function parseBury(payload: Record<string, unknown>): BuryPayload {
       out.sub_categories = hierarchy.sub_categories;
     }
     if (mode === "multiply") {
-      const multiplier = Number(payload.multiplier);
+      const multiplier = Number(payload.multiplier ?? payload.weight);
       if (!(multiplier >= 0.01 && multiplier < 1.0)) {
         throw invalid("bury.multiplier must be within [0.01, 1.0)");
       }
@@ -418,7 +475,8 @@ function parsePin(payload: Record<string, unknown>): PinPayload {
 }
 
 function parseBlock(payload: Record<string, unknown>): BlockPayload {
-  const direct = hasDirectItemFields(payload) || payload.shops !== undefined;
+  const fieldConditions = parseFieldConditions(payload.field_conditions);
+  const direct = hasDirectItemFields(payload) || payload.shops !== undefined || Boolean(fieldConditions);
   if (direct) {
     return {
       ...(payload.item_ids !== undefined
@@ -427,15 +485,19 @@ function parseBlock(payload: Record<string, unknown>): BlockPayload {
       ...(payload.categories !== undefined
         ? { categories: requireStringArray(payload.categories, "payload.categories", 0, 100) }
         : {}),
+      ...(payload.brands !== undefined
+        ? { brands: requireStringArray(payload.brands, "payload.brands", 0, 100) }
+        : {}),
       ...(payload.shops !== undefined
         ? { shops: requireStringArray(payload.shops, "payload.shops", 0, 100) }
         : {}),
       ...(payload.attr_match !== undefined
         ? { attr_match: parseAttrMatch(payload.attr_match, "payload.attr_match") }
         : {}),
+      ...(fieldConditions ? { field_conditions: fieldConditions } : {}),
     };
   }
-  const scope = validateScope(payload.scope, ["items", "categories", "shops", "attr"]);
+  const scope = validateScope(payload.scope, ["items", "categories", "brands", "shops", "attr"]);
   const values = requireStringArray(payload.values, "payload.values", 1, 100);
   const out: BlockPayload = { scope: scope as BlockPayload["scope"], values };
   if (scope === "attr") out.attr_key = requireText(payload.attr_key, "payload.attr_key", 128);

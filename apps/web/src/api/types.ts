@@ -1773,6 +1773,110 @@ export interface SerpQueryDiff {
   policy_blocked: boolean;
 }
 
+export type LogicalFieldType = "keyword" | "text" | "number" | "boolean" | "date" | "nested";
+
+export interface FieldTransformConfig {
+  scale?: number;
+  split?: string;
+  array_index?: number;
+  value_map?: Record<string, string | number | boolean>;
+  date_format?: "epoch_millis" | "epoch_seconds" | "iso8601";
+}
+
+export interface ConnectorFieldMapping {
+  logical_name: string;
+  display_name?: string;
+  source_path: string;
+  query_field?: string;
+  es_type: LogicalFieldType;
+  nested_path?: string;
+  is_array?: boolean;
+  searchable?: boolean;
+  search_weight?: number;
+  filterable?: boolean;
+  feature_eligible?: boolean;
+  transform?: FieldTransformConfig;
+  hint?: string;
+  is_core?: boolean;
+}
+
+export interface ConnectorIntrospectResult {
+  index: string;
+  raw_fields: Array<{
+    path: string;
+    es_type: string;
+    mapped_type: LogicalFieldType;
+    query_field?: string;
+    nested_path?: string;
+    has_keyword_subfield?: boolean;
+    sample_values: unknown[];
+  }>;
+  sample_docs: Record<string, unknown>[];
+  recommended_schema: ConnectorFieldMapping[];
+  warnings: string[];
+}
+
+export interface ConnectorDryRunResult {
+  dsl: Record<string, unknown>;
+  raw_hits: Array<{ _id?: string; _score?: number; _source: Record<string, unknown> }>;
+  mapped_items: Array<{
+    item_id: string;
+    title?: string;
+    score?: number;
+    rank?: number;
+    category?: string | null;
+    brand?: string | null;
+    shop_id?: string | null;
+    price?: number | null;
+    image_url?: string | null;
+    attributes?: Record<string, unknown>;
+  }>;
+  total: number;
+  took_ms: number;
+  warnings: Array<{ code: string; message: string }>;
+  pushed_down_rule_ids: string[];
+}
+
+export interface ProjectConnectorSchemaResult {
+  connector_id: string | null;
+  connector_type: string | null;
+  schema: ConnectorFieldMapping[];
+  filterable_fields: ConnectorFieldMapping[];
+  feature_eligible_fields: ConnectorFieldMapping[];
+}
+
+export type QueryEntityType =
+  | "product"
+  | "category"
+  | "brand"
+  | "model"
+  | "attribute"
+  | "modifier"
+  | "stopword";
+
+export interface ParsedQueryTerm {
+  text: string;
+  entity_type: QueryEntityType;
+  required: boolean;
+  weight: number;
+  target_fields?: string[];
+  synonyms?: string[];
+}
+
+export interface ParsedQuery {
+  raw_query: string;
+  normalized_query: string;
+  terms: ParsedQueryTerm[];
+  extracted_filters?: Array<{
+    field: string;
+    op: "eq" | "in" | "range" | "exists";
+    values?: Array<string | number | boolean>;
+    gte?: number | string;
+    lte?: number | string;
+  }>;
+  extracted_sort?: { field: string; order: "asc" | "desc" } | null;
+}
+
 export interface SandboxPreviewResult {
   ruleset: Record<string, unknown>;
   blocklist: RuleBlocklistEnvelope;
@@ -1783,6 +1887,8 @@ export interface SandboxPreviewResult {
   applied_rulesets?: AppliedRulesetInfo[];
   applied_rule_ids?: string[];
   applied_rules?: AppliedRuleInfo[];
+  parsed_query?: ParsedQuery | null;
+  es_dsl_preview?: Record<string, unknown> | null;
   connector?: { id: string; name: string; type: string };
 }
 

@@ -37,7 +37,7 @@ const GOVERNANCE_EXPANDED_LABELS = [
   "版本与发布",
 ];
 
-const GOVERNANCE_FOUNDATION_LABELS = ["策略生效总览", "全局黑名单", "搜索管线"];
+const GOVERNANCE_FOUNDATION_LABELS = ["策略生效总览", "全局黑名单", "搜索管线", "查询理解词典"];
 
 describe("governance navigation model", () => {
   const item = (id: string) => {
@@ -103,13 +103,13 @@ describe("governance navigation model", () => {
     expect(ids(["rules"])).toEqual([
       { id: "gov-diagnose", items: ["overview-autopilot", "overview-workbench"] },
       { id: "gov-rules", items: ["rules-rulesets", "rules-models", "rules-suggest", "rules-sandbox", "rules-releases"] },
-      { id: "gov-foundations", items: ["rules-overview", "rules-blocklist", "rules-pipelines"] },
+      { id: "gov-foundations", items: ["rules-overview", "rules-blocklist", "rules-pipelines", "rules-qu"] },
     ]);
     expect(
       buildSidebarSections("governance", translate, {}, {
         isModuleEnabled: modules(["rules", "cases"]),
       }).map((section) => section.items.length),
-    ).toEqual([2, 3, 5, 3]);
+    ).toEqual([2, 3, 5, 4]);
   });
 });
 
@@ -338,7 +338,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
       wrapper.find('[data-test="nav-section-toggle-gov-foundations"]').attributes("aria-expanded"),
     ).toBe("true");
     const expanded = wrapper.findAll(".sl-nav__link").map((link) => link.text());
-    expect(expanded).toHaveLength(13);
+    expect(expanded).toHaveLength(14);
     expect(expanded.slice(10)).toEqual(GOVERNANCE_FOUNDATION_LABELS);
 
     expect(wrapper.find('[data-test="topnav-governance"]').classes()).toContain("is-active");
@@ -377,7 +377,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
 
     await ctx.router.push("/rules/overview");
     await flushPromises();
-    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toHaveLength(13);
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toHaveLength(14);
     expect(wrapper.find('[data-test="nav-item-rules-overview"]').classes()).toContain("is-active");
     expect(
       wrapper.find('[data-test="nav-section-toggle-gov-foundations"]').attributes("aria-expanded"),
@@ -385,7 +385,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
 
     await ctx.router.push("/rules/pipelines");
     await flushPromises();
-    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toHaveLength(13);
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toHaveLength(14);
     expect(wrapper.find('[data-test="nav-item-rules-pipelines"]').classes()).toContain("is-active");
   });
 

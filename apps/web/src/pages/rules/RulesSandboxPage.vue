@@ -24,6 +24,7 @@ import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import SerpQueriesDiffPanel from "../../components/rules/SerpDiffPanel.vue";
+import QueryUnderstandingTraceBar from "../../components/rules/QueryUnderstandingTraceBar.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import SerpDiffPanel from "../../ui-kit/SerpDiffPanel.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
@@ -1357,6 +1358,14 @@ onMounted(async () => {
                   tone="info"
                 />
               </div>
+
+              <QueryUnderstandingTraceBar
+                v-if="previewResult?.parsed_query || previewResult?.es_dsl_preview"
+                :raw-query="liveQuery"
+                :effective-query="previewView.effectiveQuery"
+                :parsed-query="previewResult?.parsed_query"
+                :es-dsl-preview="previewResult?.es_dsl_preview"
+              />
 
               <SerpQueriesDiffPanel
                 v-if="useSerpQueryPanel"

@@ -125,6 +125,12 @@ function parseSearchBody(body: unknown, allowOverride: boolean): ParsedSearch | 
   ) {
     return "offset must be a non-negative integer";
   }
+  if (body.cursor !== undefined && typeof body.cursor !== "string") {
+    return "cursor must be a string";
+  }
+  if (body.session_id !== undefined && typeof body.session_id !== "string") {
+    return "session_id must be a string";
+  }
   if (body.filters !== undefined && !isRecord(body.filters)) return "filters must be an object";
   if (body.boost_clauses !== undefined && !Array.isArray(body.boost_clauses)) {
     return "boost_clauses must be an array";
@@ -147,6 +153,8 @@ function parseSearchBody(body: unknown, allowOverride: boolean): ParsedSearch | 
     query: body.query,
     ...(body.top_k !== undefined ? { top_k: body.top_k as number } : {}),
     ...(body.offset !== undefined ? { offset: body.offset as number } : {}),
+    ...(body.cursor !== undefined ? { cursor: body.cursor as string } : {}),
+    ...(body.session_id !== undefined ? { session_id: body.session_id as string } : {}),
     ...(body.filters !== undefined ? { filters: body.filters } : {}),
     ...(body.boost_clauses !== undefined
       ? { boost_clauses: body.boost_clauses as unknown[] }

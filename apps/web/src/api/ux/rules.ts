@@ -1,4 +1,5 @@
 import { apiRequest } from "../client";
+import type { ConnectorFieldMapping } from "../types";
 
 export interface RuleScopeShopOption {
   id: string;
@@ -14,6 +15,7 @@ export interface RuleScopeCategoryOption {
 export interface RuleScopeOptionsResponse {
   shops: RuleScopeShopOption[];
   categories: RuleScopeCategoryOption[];
+  schema_fields?: ConnectorFieldMapping[];
 }
 
 /** UX rules helpers that build on the shared API client without widening it. */
