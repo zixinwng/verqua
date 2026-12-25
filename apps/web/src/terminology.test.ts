@@ -38,7 +38,24 @@ describe("terminology guard (zh-CN single source)", () => {
       cases: "问题治理",
       rules: "干预与规则",
       experiments: "流量实验",
+      governance: "质量治理",
       admin: "系统设置",
+    });
+    expect(zhCN.nav.sidebar.governance).toMatchObject({
+      heading: "质量治理",
+      groups: {
+        diagnose: "诊断与修复",
+        cases: "问题管理",
+        rules: "策略干预",
+        foundations: "底层配置",
+      },
+    });
+    expect(zhCN.loop.guidance).toMatchObject({
+      evaluationStage: "阶段 1 · 效果评估",
+      evalNext: "下一步：质量治理",
+      governanceStage: "阶段 2 · 质量治理",
+      governanceNext: "下一步：效果评估",
+      adminStage: "平台与组织管理",
     });
     expect(zhCN.nav.sidebar.overview).toMatchObject({
       health: "健康度总览",

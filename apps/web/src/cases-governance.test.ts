@@ -172,7 +172,7 @@ describe("cases governance P0 features", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/cases/items");
     expect(wrapper.find('[data-test="cases-items-table"]').text()).toContain("降噪耳机");
-    expect(requests[0]).toContain("limit=10&offset=0");
+    expect(requests.some((url) => url.includes("limit=10&offset=0"))).toBe(true);
     expect(wrapper.findComponent(ElPagination).props("total")).toBe(42);
 
     await field(wrapper, "cases-item-search").setValue("耳机");

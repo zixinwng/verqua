@@ -124,11 +124,19 @@ flowchart TB
        11. `搜索管线`（`/rules/pipelines`，`icon: "Connection"`）
   3. **折叠组自动展开体验**：
      - 沿用现有可折叠侧栏组组件行为（与「效果评估 → 基础配置」一致）：默认折叠，用户通过深链或站内跳转直接进入 `/rules/overview`、`/rules/blocklist`、`/rules/pipelines`（及 `/rules/pipelines/:id`）时，保持对应分组可展开且当前菜单项高亮可见。
+  4. **侧边栏待办数量角标（补充需求）**：
+     - 总原则：**只要存在需要用户参与的待办，对应侧栏菜单项就必须显示待办数量角标**。沿用现有侧栏 `badgeKey` 机制（`apps/web/src/navigation.ts` → `buildSidebarSections` → `AppShell.vue` `.sl-nav__badge`，`data-test="nav-badge-<item-id>"`）；数量为 `0` 时隐藏角标，不显示 `0` 占位。当前明确需要用户参与的待办来源包括 AI 自动修复、发布审批与待处理 Badcase。
+     - **`AI 自动修复驾驶舱`**（`/overview/autopilot`，`badgeKey: "govAutopilot"`）：取审批与通知中心汇总 `GET /api/inbox/summary` 的 `counts.autopilot`（待拍板 Autopilot 运行 + 待处理 AI 规则建议），与顶栏铃铛及驾驶舱「待你拍板」口径一致；仅 `rules` 模块启用时加载与显示。
+     - **`问题簇`**（`/cases/clusters`，`badgeKey: "govPendingAttribution"`）：取 `GET /api/cases/clusters` 返回的 `queue_counts.pending_attribution`（待归因问题簇数）；仅 `cases` 模块启用时加载与显示。
+     - **`Badcase 明细`（待处理的 Badcase）**（`/cases/items`，`badgeKey: "govPendingBadcases"`）：取 `GET /api/cases/cases?status=new,triaged,attributed,fixing,verified,reopened&limit=1` 返回的 `total`（全部未关闭 / 待处理 Badcase 数，口径与总览「待治理 Badcase」`active_badcases` 一致，不再仅统计 `pending_unclustered_badcases`）；仅 `cases` 模块启用时加载与显示。
+     - **`版本与发布`（发布与审批）**（`/rules/releases`，`badgeKey: "govPendingReleases"`）：取 `GET /api/inbox/summary` 的 `counts.release`（规则集与管线 `pending_approval` 待审批发布数）；仅 `rules` 模块启用时加载与显示。
+     - 其余菜单项（`问题概览`、`Query 诊断工作台`、`规则集管理`、`沙箱测试` 与「底层配置」分组）当前无独立待办计数，不展示角标；若后续页面新增需要用户参与的待办队列，必须同步补充角标口径与测试。
+     - **刷新与降级**：进入「质量治理」区域、路由变化、切换项目（含管理员「全部项目」组织视角，此时 inbox 使用 `scope=all` 且问题簇统计与待处理 Badcase 统计均不带 `project_id`）及模块开关变化时自动刷新；与审批与通知中心共用 `useInboxStore` 计数状态；任一计数请求失败时对应角标静默降级为 0（各请求互不影响），不阻塞页面渲染或导航。
 - **❌ 禁止反例**：
   - ❌ 禁止将 `策略生效总览`、`全局黑名单`、`搜索管线` 默认展开在主视线中导致侧栏冗长。
   - ❌ 禁止打乱「诊断与修复 → 问题管理 → 策略干预 → 底层配置」的闭环顺序。
   - ❌ 禁止把 `AI 自动修复驾驶舱` 暴露给未开启 `rules` 模块的租户。
-- **验收标准**：全模块租户进入「质量治理」时，侧栏默认展示 3 个展开分组共 8 项 + 1 个折叠分组「底层配置」（展开后含 3 项，总计 11 项）；每项均有 SVG 图标；禁用 `cases` 时仅隐藏「问题管理」组；禁用 `rules` 时仅保留「诊断与修复（含 Query 诊断工作台）」与「问题管理」。
+- **验收标准**：全模块租户进入「质量治理」时，侧栏默认展示 3 个展开分组共 8 项 + 1 个折叠分组「底层配置」（展开后含 3 项，总计 11 项）；每项均有 SVG 图标；禁用 `cases` 时仅隐藏「问题管理」组；禁用 `rules` 时仅保留「诊断与修复（含 Query 诊断工作台）」与「问题管理」；`AI 自动修复驾驶舱`、`问题簇`、`Badcase 明细`、`版本与发布` 显示对应待办数量角标（0 隐藏），其余项无角标，禁用模块不请求也不显示对应角标，切换项目或「全部项目」视角时角标同步刷新。
 
 ---
 
@@ -189,9 +197,11 @@ flowchart TB
     - 断言顶栏收敛为 4 项：`["总览", "效果评估", "质量治理", "系统设置"]`；
     - 断言 `/overview` 隐藏侧边栏；
     - 断言 `/overview/autopilot`、`/overview/workbench`、`/cases/*`、`/rules/*` 均高亮 `topnav-governance` 并展示「质量治理」分组侧栏（默认展开 8 项，折叠「底层配置」含 3 项）；
+    - 断言「质量治理」侧栏待办角标：`AI 自动修复驾驶舱`（`counts.autopilot`）、`问题簇`（`queue_counts.pending_attribution`）、`Badcase 明细`（`/api/cases/cases` 未关闭状态 `total`，即待处理 Badcase 数）、`版本与发布`（`counts.release`）在非零时渲染 `nav-badge-*`、0 隐藏、无待办项无角标、失败静默降级为 0；
     - 断言 `sidebar-loop-guidance` 双闭环引导（效果评估 ↔ 质量治理）。
   - `apps/web/src/module-guard.test.ts`：
     - 更新原 `topnav-cases` / `topnav-rules` 断言，覆盖仅开 `cases`、仅开 `rules`、均关闭三种组合下「质量治理」的落地路由与侧栏分组/菜单显隐。
+    - 覆盖「质量治理」待办角标的模块显隐：禁用 `cases` 时不发起角标用问题簇请求且不渲染问题簇/Badcase 角标，禁用 `rules` 时隐藏来源角标；覆盖切换项目与「全部项目」视角（`scope=all`、问题簇统计不带 `project_id`）的刷新。
   - `apps/web/src/terminology.test.ts`：对齐新增 `nav.top.governance` 与侧栏分组术语断言。
   - `apps/web/src/rules-ux-ia.test.ts` / `apps/web/src/rules-reshape.test.ts` / `apps/web/src/cases-rules-ux-overhaul.test.ts`：同步检查任何对旧 `SIDEBAR_NAV.rules` 或旧顶栏高亮的断言。
 
@@ -211,13 +221,14 @@ flowchart TB
 
 ## 四、已确认产品决策（Confirmed Decisions）
 
-以下 5 项产品决策已由产品负责人拍板定稿，后续 OpenSpec 立项与实施 Agent 直接按此执行，无需重复确认：
+以下 6 项产品决策已由产品负责人拍板定稿，后续 OpenSpec 立项与实施 Agent 直接按此执行，无需重复确认：
 
 1. **顶栏收敛为 4 个业务模块**：`总览` / `效果评估` / `质量治理` / `系统设置（仅管理员）`，右侧保留独立审批与通知中心铃铛。
 2. **新整合模块定名为「质量治理」**：英文 `"Quality Governance"`，面向 1–2 人强依赖 AI 跑完质量闭环的使用场景，统一承接诊断、问题管理、策略干预与底层配置。
 3. **「质量治理」默认落地「AI 自动修复驾驶舱」**：点击顶栏「质量治理」默认进入 `/overview/autopilot`；当 `rules` 模块未启用时依次降级至 `/cases/overview`、` /overview/workbench`。
 4. **侧边栏四组顺序与默认折叠定型**：按 `诊断与修复（AI 自动修复驾驶舱 / Query 诊断工作台）` → `问题管理（问题概览 / 问题簇 / Badcase 明细）` → `策略干预（规则集管理 / 沙箱测试 / 版本与发布）` → `底层配置（默认折叠：策略生效总览 / 全局黑名单 / 搜索管线）` 排布，与「效果评估」的视觉与折叠节奏保持一致。
 5. **「总览」精简为无侧栏全宽大盘**：移出诊断工作台与自动驾驶舱后，`/overview` 隐藏左侧业务侧栏，专注健康度总览与全局待办。
+6. **「质量治理」侧栏显示待办数量角标**：只要存在需要用户参与的待办，对应菜单项就显示角标（0 隐藏）；当前口径为 `AI 自动修复驾驶舱 ← counts.autopilot`、`问题簇 ← queue_counts.pending_attribution`、`Badcase 明细（待处理的 Badcase）← /api/cases/cases 未关闭状态 total`、`版本与发布（发布与审批）← counts.release`；遵守模块开关与项目/全部项目范围，各请求失败独立静默降级为 0，后续新增需用户参与的待办队列须同步补充角标。
 
 ---
 
@@ -228,14 +239,16 @@ flowchart TB
 1. 更新 `apps/web/src/navigation.ts`（`ModuleArea`、`TOP_NAV`、`SIDEBAR_NAV`、`resolveArea`、`isTopNavActive`、`resolveTopNavTo`、`buildSidebarSections`、`getLoopGuidance`）。
 2. 更新 `apps/web/src/layout/AppLayout.vue`（`/overview` 复用 `:hide-sidebar`）。
 3. 同步 `apps/web/src/locales/zh-CN.ts`、`apps/web/src/locales/en-US.ts` 与相关页面眉标文案。
-4. 更新 `navigation.test.ts`、`module-guard.test.ts`、`terminology.test.ts` 及受影响的规则/治理单测。
+4. 更新 `apps/web/src/navigation.ts` 侧栏 `badgeKey` 与 `apps/web/src/layout/AppLayout.vue` 待办计数加载（本次补充不新增文案键，沿用既有导航标签与 `.sl-nav__badge` 样式），并更新 `navigation.test.ts`、`module-guard.test.ts`、`terminology.test.ts` 及受影响的规则/治理单测，补充待办角标来源、模块/项目范围与降级覆盖。
+
+> 补充说明：侧栏待办数量角标作为 `QG-02` 补充需求，通过独立轻量 OpenSpec 变更 `add-governance-sidebar-badges` 实施并合并入主规格 `web-console/quality-governance-navigation`。
 
 ### 验收自检清单
 
 - [ ] **OpenSpec 与基线**：基于 `main`（≥ `e85880a`）完成 OpenSpec 变更并通过 `openspec validate --specs`。
 - [ ] **零后端与零路由破坏**：未改动数据库 Schema、后端 API 及既有 `/overview/autopilot`、`/overview/workbench`、`/cases/*`、`/rules/*` 路由定义。
 - [ ] **QG-01（四模块顶栏）**：顶栏展示 4 项（非管理员 3 项）；点击「质量治理」默认落至 `/overview/autopilot`，按 `rules → cases → workbench` 模块开关正确降级。
-- [ ] **QG-02（质量治理侧栏）**：4 组顺序准确，默认展开 8 项、「底层配置」默认折叠含 3 项（策略生效总览 / 全局黑名单 / 搜索管线）；禁用 `rules` 或 `cases` 时按分组与项级守卫准确裁剪。
+- [ ] **QG-02（质量治理侧栏）**：4 组顺序准确，默认展开 8 项、「底层配置」默认折叠含 3 项（策略生效总览 / 全局黑名单 / 搜索管线）；禁用 `rules` 或 `cases` 时按分组与项级守卫准确裁剪；需要用户参与的待办角标（AI 自动修复驾驶舱 / 问题簇 / 待处理 Badcase / 版本与发布）按口径显示、0 隐藏、模块/项目范围正确且失败静默降级。
 - [ ] **QG-03（总览全宽化）**：`/overview` 隐藏左侧栏且高亮「总览」；从总览跳转至驾驶舱/问题簇/规则集后侧栏与顶栏高亮切换准确。
 - [ ] **QG-04（双闭环引导与眉标）**：侧栏底部呈「效果评估 ↔ 质量治理」双闭环引导；驾驶舱与 Query 诊断工作台眉标已更新为「质量治理」。
 - [ ] **QG-05（测试与门禁）**：双语文案通过 `apps/web/src/i18n.test.ts`；通过 `pnpm --filter @verqua/web typecheck && pnpm --filter @verqua/web test && pnpm --filter @verqua/web build` 及 `global-ux-standards.test.ts`。

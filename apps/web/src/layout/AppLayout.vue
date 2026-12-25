@@ -2,7 +2,6 @@
 import {
   Aim,
   Bell,
-  Collection,
   Moon,
   Odometer,
   SetUp,
@@ -15,6 +14,7 @@ import { computed, onMounted, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError, evalApi, experimentsApi } from "../api/client";
+import { uxCasesApi } from "../api/ux/cases";
 import LocaleToggle from "../components/LocaleToggle.vue";
 import AppShell from "../ui-kit/AppShell.vue";
 import { useAuthStore } from "../stores/auth";
@@ -36,8 +36,7 @@ import {
 const TOP_NAV_ICONS: Record<string, Component> = {
   overview: Odometer,
   evaluation: Aim,
-  cases: Collection,
-  rules: SetUp,
+  governance: SetUp,
   admin: Setting,
 };
 
@@ -71,12 +70,15 @@ const visibleTopNav = computed(() =>
 const isInboxRoute = computed(
   () => route.path === "/inbox" || route.path.startsWith("/inbox/"),
 );
+const isOverviewRoute = computed(() => route.path === "/overview");
 const activeArea = computed(() => resolveArea(route.path));
 
 const workbenchBadge = ref(0);
 const pendingTasksBadge = ref(0);
 const pendingArbitrationsBadge = ref(0);
 const expGuardrailsBadge = ref(0);
+const govPendingAttributionBadge = ref(0);
+const govPendingBadcasesBadge = ref(0);
 const workbenchCanArbitrate = ref<boolean | null>(null);
 const canArbitrate = computed(
   () =>
@@ -95,6 +97,14 @@ const navSections = computed(() =>
       evalTasks: pendingTasksBadge.value,
       evalArbitration: pendingArbitrationsBadge.value,
       expGuardrails: expGuardrailsBadge.value,
+      govAutopilot: tenant.isModuleEnabled("rules") ? inboxStore.counts.autopilot : 0,
+      govPendingReleases: tenant.isModuleEnabled("rules") ? inboxStore.counts.release : 0,
+      govPendingAttribution: tenant.isModuleEnabled("cases")
+        ? govPendingAttributionBadge.value
+        : 0,
+      govPendingBadcases: tenant.isModuleEnabled("cases")
+        ? govPendingBadcasesBadge.value
+        : 0,
     },
     {
       canArbitrate: canArbitrate.value,
@@ -163,11 +173,69 @@ async function refreshWorkbenchBadge() {
   }
 }
 
+async function refreshGovernanceCasesBadges() {
+  if (activeArea.value !== "governance" || !tenant.isModuleEnabled("cases")) {
+    govPendingAttributionBadge.value = 0;
+    govPendingBadcasesBadge.value = 0;
+    return;
+  }
+  const allProjects = projectStore.isAllProjects && canAccessAdmin(auth.role);
+  const projectId = allProjects ? "" : projectStore.activeProjectId;
+  if (!allProjects && !projectId) {
+    govPendingAttributionBadge.value = 0;
+    govPendingBadcasesBadge.value = 0;
+    return;
+  }
+  const projectQuery = projectId ? { project_id: projectId } : {};
+  const [clustersResult, badcasesResult] = await Promise.allSettled([
+    uxCasesApi.listClusters({ ...projectQuery, limit: 1 }),
+    uxCasesApi.listCases({
+      ...projectQuery,
+      status: "new,triaged,attributed,fixing,verified,reopened",
+      limit: 1,
+    }),
+  ]);
+  if (clustersResult.status === "fulfilled") {
+    const pendingAttribution = Number(
+      clustersResult.value?.queue_counts?.pending_attribution ?? 0,
+    );
+    govPendingAttributionBadge.value = Number.isFinite(pendingAttribution)
+      ? pendingAttribution
+      : 0;
+  } else {
+    govPendingAttributionBadge.value = 0;
+  }
+  if (badcasesResult.status === "fulfilled") {
+    const pendingBadcases = Number(badcasesResult.value?.total ?? 0);
+    govPendingBadcasesBadge.value = Number.isFinite(pendingBadcases)
+      ? pendingBadcases
+      : 0;
+  } else {
+    govPendingBadcasesBadge.value = 0;
+  }
+}
+
 watch(
-  [activeArea, () => projectStore.activeProjectId, () => route.fullPath],
+  [
+    activeArea,
+    () => projectStore.activeProjectId,
+    () => projectStore.isAllProjects,
+    () => tenant.enabledModules.join(","),
+    () => route.fullPath,
+  ],
   () => {
     void refreshWorkbenchBadge();
     void refreshExpGuardrailsBadge();
+    void refreshGovernanceCasesBadges();
+  },
+);
+
+watch(
+  () => route.fullPath,
+  () => {
+    if (activeArea.value === "governance") {
+      refreshInboxBadge();
+    }
   },
 );
 
@@ -370,6 +438,7 @@ onMounted(() => {
     refreshInboxBadge();
   }
   void refreshExpGuardrailsBadge();
+  void refreshGovernanceCasesBadges();
 });
 </script>
 
@@ -377,12 +446,12 @@ onMounted(() => {
   <AppShell
     :nav-sections="navSections"
     :active-path="route.path"
-    :hide-sidebar="isInboxRoute"
+    :hide-sidebar="isInboxRoute || isOverviewRoute"
     :menu-aria-label="t('nav.openMenu')"
     :close-menu-aria-label="t('nav.closeMenu')"
     :skip-to-content-label="t('nav.skipToContent')"
     :nav-aria-label="t('nav.sidebarNav')"
-    :content-width="isInboxRoute ? 'full' : 'wide'"
+    :content-width="isInboxRoute || isOverviewRoute ? 'full' : 'wide'"
     @navigate="navigate"
   >
     <template #brand>

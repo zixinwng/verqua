@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 describe("enabled_modules nav hiding and route guard", () => {
-  it("hides disabled modules from the top nav", async () => {
+  it("shows four top-level entries, always exposes quality governance, and hides disabled module groups", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp({ enabledModules: ["eval"] });
     const wrapper = await mountAt(ctx, "/overview");
@@ -22,10 +22,29 @@ describe("enabled_modules nav hiding and route guard", () => {
     const topIds = wrapper
       .findAll('[data-test="top-nav"] .sl-topnav__link')
       .map((link) => link.attributes("data-test"));
-    expect(topIds).toEqual(["topnav-overview", "topnav-evaluation", "topnav-admin"]);
+    expect(topIds).toEqual([
+      "topnav-overview",
+      "topnav-evaluation",
+      "topnav-governance",
+      "topnav-admin",
+    ]);
     expect(wrapper.find('[data-test="topnav-cases"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="topnav-rules"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="topnav-governance"]').text()).toBe("质量治理");
+
+    await ctx.router.push("/eval/rounds");
+    await flushPromises();
     expect(wrapper.find('[data-test="nav-section-eval-online"]').exists()).toBe(false);
+
+    await ctx.router.push("/overview/workbench");
+    await flushPromises();
+    expect(wrapper.find('[data-test="nav-section-gov-diagnose"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-gov-cases"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-section-gov-rules"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-section-gov-foundations"]').exists()).toBe(false);
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
+      "Query 诊断工作台",
+    ]);
   });
 
   it("shows Evaluation and lands on experiments list when only experiments is enabled", async () => {
@@ -43,6 +62,151 @@ describe("enabled_modules nav hiding and route guard", () => {
     expect(wrapper.find('[data-test="nav-section-eval-execution"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="nav-section-eval-gates-group"]').exists()).toBe(false);
     expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual(["流量实验中心"]);
+  });
+
+  it("lands governance on /cases/overview and keeps workbench plus issue management when only cases is enabled", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ enabledModules: ["cases"] });
+    const wrapper = await mountAt(ctx, "/overview");
+
+    expect(wrapper.find('[data-test="topnav-evaluation"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="topnav-governance"]').attributes("href")).toBe(
+      "/cases/overview",
+    );
+    await wrapper.find('[data-test="topnav-governance"]').trigger("click");
+    await flushPromises();
+
+    expect(ctx.router.currentRoute.value.path).toBe("/cases/overview");
+    expect(wrapper.find('[data-test="topnav-governance"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="nav-section-gov-diagnose"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-gov-cases"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-gov-rules"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-section-gov-foundations"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-item-overview-autopilot"]').exists()).toBe(false);
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
+      "Query 诊断工作台",
+      "问题概览",
+      "问题簇",
+      "Badcase 明细",
+    ]);
+  });
+
+  it("lands governance on /overview/autopilot and hides issue management when only rules is enabled", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ enabledModules: ["rules"] });
+    const wrapper = await mountAt(ctx, "/overview");
+
+    expect(wrapper.find('[data-test="topnav-evaluation"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="topnav-governance"]').attributes("href")).toBe(
+      "/overview/autopilot",
+    );
+    await wrapper.find('[data-test="topnav-governance"]').trigger("click");
+    await flushPromises();
+
+    expect(ctx.router.currentRoute.value.path).toBe("/overview/autopilot");
+    expect(wrapper.find('[data-test="topnav-governance"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="nav-section-gov-cases"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-section-gov-diagnose"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-gov-rules"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-gov-foundations"]').exists()).toBe(true);
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
+      "AI 自动修复驾驶舱",
+      "Query 诊断工作台",
+      "规则集管理",
+      "沙箱测试",
+      "版本与发布",
+    ]);
+
+    await wrapper.find('[data-test="nav-section-toggle-gov-foundations"]').trigger("click");
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toHaveLength(8);
+    expect(wrapper.text()).not.toContain("问题概览");
+  });
+
+  it("degrades governance landing to workbench when both cases and rules are disabled", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp({ enabledModules: [] });
+    const wrapper = await mountAt(ctx, "/overview");
+
+    const topIds = wrapper
+      .findAll('[data-test="top-nav"] .sl-topnav__link')
+      .map((link) => link.attributes("data-test"));
+    expect(topIds).toEqual(["topnav-overview", "topnav-governance", "topnav-admin"]);
+
+    await wrapper.find('[data-test="topnav-governance"]').trigger("click");
+    await flushPromises();
+
+    expect(ctx.router.currentRoute.value.path).toBe("/overview/workbench");
+    expect(wrapper.find('[data-test="topnav-governance"]').classes()).toContain("is-active");
+    expect(wrapper.find('[data-test="nav-section-gov-diagnose"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-gov-cases"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-section-gov-rules"]').exists()).toBe(false);
+    expect(wrapper.findAll(".sl-nav__link").map((link) => link.text())).toEqual([
+      "Query 诊断工作台",
+    ]);
+  });
+
+  it("gates governance badges by enabled modules and skips disabled cluster fetches", async () => {
+    const requestedUrls: string[] = [];
+    installFetchMock((url) => {
+      requestedUrls.push(url);
+      if (url.startsWith("/api/inbox/summary")) {
+        return {
+          body: {
+            total_pending: 5,
+            urgent_count: 0,
+            counts: { guardrail: 0, release: 2, change_request: 0, autopilot: 3 },
+            degraded_categories: [],
+            updated_at: "2026-12-25T10:05:00.000Z",
+          },
+        };
+      }
+      if (url.startsWith("/api/cases/clusters")) {
+        return {
+          body: {
+            items: [],
+            total: 0,
+            limit: 1,
+            offset: 0,
+            queue_counts: {
+              all: 3,
+              pending_attribution: 1,
+              merge_suggestion: 0,
+              handoff_sent: 0,
+              to_verify: 0,
+            },
+            pending_unclustered_badcases: 99,
+          },
+        };
+      }
+      if (url.startsWith("/api/cases/cases")) {
+        return { body: { items: [], total: 2, limit: 1, offset: 0 } };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const rulesOnly = createTestApp({ enabledModules: ["rules"] });
+    const wrapper = await mountAt(rulesOnly, "/overview/autopilot");
+    await flushPromises();
+    expect(wrapper.find('[data-test="nav-badge-overview-autopilot"]').text()).toBe("3");
+    expect(wrapper.find('[data-test="nav-badge-rules-releases"]').text()).toBe("2");
+    expect(wrapper.find('[data-test="nav-badge-cases-clusters"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="nav-badge-cases-items"]').exists()).toBe(false);
+    expect(
+      requestedUrls.some(
+        (url) =>
+          (url.startsWith("/api/cases/clusters") || url.startsWith("/api/cases/cases")) &&
+          new URL(url, "http://localhost").searchParams.get("limit") === "1",
+      ),
+    ).toBe(false);
+
+    requestedUrls.length = 0;
+    const casesOnly = createTestApp({ enabledModules: ["cases"] });
+    const casesWrapper = await mountAt(casesOnly, "/cases/overview");
+    await flushPromises();
+    expect(casesWrapper.find('[data-test="nav-badge-cases-clusters"]').text()).toBe("1");
+    expect(casesWrapper.find('[data-test="nav-badge-cases-items"]').text()).toBe("2");
+    expect(casesWrapper.find('[data-test="nav-badge-overview-autopilot"]').exists()).toBe(false);
+    expect(casesWrapper.find('[data-test="nav-badge-rules-releases"]').exists()).toBe(false);
   });
 
   it("shows dual-defense cross-links only when the counterpart module is enabled", async () => {
@@ -98,6 +262,11 @@ describe("enabled_modules nav hiding and route guard", () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp({ enabledModules: ["eval", "cases", "rules", "experiments"], role: "editor" });
     const wrapper = await mountAt(ctx, "/overview");
+    expect(
+      wrapper
+        .findAll('[data-test="top-nav"] .sl-topnav__link')
+        .map((link) => link.attributes("data-test")),
+    ).toEqual(["topnav-overview", "topnav-evaluation", "topnav-governance"]);
     expect(wrapper.find('[data-test="topnav-admin"]').exists()).toBe(false);
 
     await ctx.router.push("/admin/modules");
@@ -149,13 +318,14 @@ describe("enabled_modules nav hiding and route guard", () => {
     const wrapper = await mountAt(ctx, "/admin/modules");
 
     expect(wrapper.find('[data-test="topnav-cases"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="topnav-rules"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="topnav-governance"]').exists()).toBe(true);
     await wrapper.find('[data-test="module-toggle-cases"]').setValue(true);
     await wrapper.find('[data-test="modules-save"]').trigger("click");
     await flushPromises();
 
     expect(serverModules.sort()).toEqual(["cases", "eval"].sort());
     expect(ctx.tenant.enabledModules).toEqual(["eval", "cases"]);
-    expect(wrapper.find('[data-test="topnav-cases"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="modules-success"]').exists()).toBe(true);
 
     const patchCall = fetchMock.mock.calls.find(
@@ -163,9 +333,11 @@ describe("enabled_modules nav hiding and route guard", () => {
     );
     expect(patchCall).toBeTruthy();
 
-    await ctx.router.push("/cases/clusters");
+    await wrapper.find('[data-test="topnav-governance"]').trigger("click");
     await flushPromises();
-    expect(ctx.router.currentRoute.value.path).toBe("/cases/clusters");
+    expect(ctx.router.currentRoute.value.path).toBe("/cases/overview");
+    expect(wrapper.find('[data-test="nav-section-gov-cases"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="nav-section-gov-rules"]').exists()).toBe(false);
     expect(ALL_MODULES).toContain("cases");
   });
 });

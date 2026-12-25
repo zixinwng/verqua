@@ -83,6 +83,7 @@ export default {
       cases: "Issue Governance",
       rules: "Rules & Interventions",
       experiments: "Traffic Experiments",
+      governance: "Quality Governance",
       admin: "System Settings",
     },
     sidebar: {
@@ -91,6 +92,15 @@ export default {
         health: "Health Overview",
         workbench: "Query Diagnostic Workbench",
         autopilot: "AI Auto-Fix Cockpit",
+      },
+      governance: {
+        heading: "Quality Governance",
+        groups: {
+          diagnose: "Diagnosis & Fix",
+          cases: "Issue Management",
+          rules: "Rule Intervention",
+          foundations: "Foundations",
+        },
       },
       evaluation: {
         heading: "Evaluation",
@@ -547,7 +557,7 @@ export default {
       },
     },
     autopilot: {
-      eyebrow: "Overview",
+      eyebrow: "Quality Governance",
       title: "AI Auto-Fix Cockpit",
       subtitle: "Track auto-fix runs, rule suggestions and items awaiting human confirmation.",
       runsTitle: "Auto-Fix Runs",
@@ -4385,7 +4395,9 @@ export default {
       overviewNext: "Go to Offline Eval",
       evalStage: "Stage 1 · Offline Eval",
       evaluationStage: "Stage 1 · Evaluation",
-      evalNext: "Next: Issue Governance",
+      evalNext: "Next: Quality Governance",
+      governanceStage: "Stage 2 · Quality Governance",
+      governanceNext: "Next: Evaluation",
       casesStage: "Stage 2 · Issue Governance",
       casesNext: "Next: Rule Remediation",
       rulesStage: "Stage 3 · Intervention & Rules",
@@ -4417,7 +4429,7 @@ export default {
     evalGuideHintDraft: "Run AI pre-labeling first, then perform manual review and complete the round.",
   },
   workbench: {
-    eyebrow: "Overview",
+    eyebrow: "Quality Governance",
     title: "Query Diagnosis Workbench",
     subtitle: "Enter a query to view live engine results, before/after rule intervention differences, linked Badcases, active experiments, and the latest evaluation judgment.",
     queryLabel: "Query",

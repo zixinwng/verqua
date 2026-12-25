@@ -83,6 +83,7 @@ export default {
       cases: "问题治理",
       rules: "干预与规则",
       experiments: "流量实验",
+      governance: "质量治理",
       admin: "系统设置",
     },
     sidebar: {
@@ -91,6 +92,15 @@ export default {
         health: "健康度总览",
         workbench: "Query 诊断工作台",
         autopilot: "AI 自动修复驾驶舱",
+      },
+      governance: {
+        heading: "质量治理",
+        groups: {
+          diagnose: "诊断与修复",
+          cases: "问题管理",
+          rules: "策略干预",
+          foundations: "底层配置",
+        },
       },
       evaluation: {
         heading: "效果评估",
@@ -549,7 +559,7 @@ export default {
       },
     },
     autopilot: {
-      eyebrow: "总览",
+      eyebrow: "质量治理",
       title: "AI 自动修复驾驶舱",
       subtitle: "跟踪自动修复运行、规则建议与待人工确认的处理项。",
       runsTitle: "自动修复运行",
@@ -4390,7 +4400,9 @@ export default {
       overviewNext: "去离线评测",
       evalStage: "阶段 1 · 离线评测",
       evaluationStage: "阶段 1 · 效果评估",
-      evalNext: "下一步：问题治理",
+      evalNext: "下一步：质量治理",
+      governanceStage: "阶段 2 · 质量治理",
+      governanceNext: "下一步：效果评估",
       casesStage: "阶段 2 · 问题治理",
       casesNext: "下一步：规则修复",
       rulesStage: "阶段 3 · 干预与规则",
@@ -4422,7 +4434,7 @@ export default {
     evalGuideHintDraft: "可先执行 AI 预标注，再进行人工复核与轮次完成。",
   },
   workbench: {
-    eyebrow: "总览",
+    eyebrow: "质量治理",
     title: "Query 诊断工作台",
     subtitle: "输入一条查询，查看实时引擎结果、规则干预前后差异、关联 Badcase、生效实验与最新评测判定。",
     queryLabel: "查询词",

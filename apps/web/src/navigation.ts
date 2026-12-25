@@ -1,7 +1,7 @@
 import type { EnabledModule, ProjectRole, ProjectRoleAssignment } from "./api/client";
 import type { NavSection } from "./ui-kit";
 
-export type ModuleArea = "overview" | "evaluation" | "cases" | "rules" | "admin";
+export type ModuleArea = "overview" | "evaluation" | "governance" | "admin";
 
 export interface TopNavDefinition {
   id: ModuleArea;
@@ -20,6 +20,7 @@ export interface SidebarItemDefinition {
   aliases?: string[];
   badgeKey?: string;
   requiresArbitration?: boolean;
+  module?: EnabledModule;
 }
 
 export interface SidebarGroupDefinition {
@@ -45,8 +46,7 @@ export const TOP_NAV: readonly TopNavDefinition[] = [
     labelKey: "nav.top.evaluation",
     modules: ["eval", "experiments"],
   },
-  { id: "cases", to: "/cases/overview", labelKey: "nav.top.cases", module: "cases" },
-  { id: "rules", to: "/rules/overview", labelKey: "nav.top.rules", module: "rules" },
+  { id: "governance", to: "/overview/autopilot", labelKey: "nav.top.governance" },
   { id: "admin", to: "/admin/modules", labelKey: "nav.top.admin", adminOnly: true },
 ] as const;
 
@@ -67,12 +67,21 @@ export function isTopNavVisible(
   return true;
 }
 
+function resolveGovernanceLanding(isModuleEnabled: (module: EnabledModule) => boolean): string {
+  if (isModuleEnabled("rules")) return "/overview/autopilot";
+  if (isModuleEnabled("cases")) return "/cases/overview";
+  return "/overview/workbench";
+}
+
 export function resolveTopNavTo(
   item: TopNavDefinition,
   isModuleEnabled: (module: EnabledModule) => boolean,
 ): string {
   if (item.id === "evaluation") {
     return isModuleEnabled("eval") ? "/eval/rounds" : "/experiments/list";
+  }
+  if (item.id === "governance") {
+    return resolveGovernanceLanding(isModuleEnabled);
   }
   return item.to;
 }
@@ -113,18 +122,6 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
         to: "/overview",
         labelKey: "nav.sidebar.overview.health",
         icon: "Odometer",
-      },
-      {
-        id: "overview-workbench",
-        to: "/overview/workbench",
-        labelKey: "nav.sidebar.overview.workbench",
-        icon: "Search",
-      },
-      {
-        id: "overview-autopilot",
-        to: "/overview/autopilot",
-        labelKey: "nav.sidebar.overview.autopilot",
-        icon: "MagicStick",
       },
     ],
   },
@@ -217,69 +214,110 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
       },
     ],
   },
-  cases: {
-    headingKey: "nav.sidebar.cases.heading",
-    items: [
+  governance: {
+    headingKey: "nav.sidebar.governance.heading",
+    groups: [
       {
-        id: "cases-overview",
-        to: "/cases/overview",
-        labelKey: "nav.sidebar.cases.overview",
-        icon: "DataAnalysis",
+        id: "gov-diagnose",
+        labelKey: "nav.sidebar.governance.groups.diagnose",
+        items: [
+          {
+            id: "overview-autopilot",
+            to: "/overview/autopilot",
+            labelKey: "nav.sidebar.overview.autopilot",
+            icon: "MagicStick",
+            module: "rules",
+            badgeKey: "govAutopilot",
+          },
+          {
+            id: "overview-workbench",
+            to: "/overview/workbench",
+            labelKey: "nav.sidebar.overview.workbench",
+            icon: "Search",
+          },
+        ],
       },
       {
-        id: "cases-clusters",
-        to: "/cases/clusters",
-        labelKey: "ux.cases.nav.clusters",
-        icon: "Aim",
+        id: "gov-cases",
+        labelKey: "nav.sidebar.governance.groups.cases",
+        module: "cases",
+        items: [
+          {
+            id: "cases-overview",
+            to: "/cases/overview",
+            labelKey: "nav.sidebar.cases.overview",
+            icon: "DataAnalysis",
+          },
+          {
+            id: "cases-clusters",
+            to: "/cases/clusters",
+            labelKey: "ux.cases.nav.clusters",
+            icon: "Aim",
+            badgeKey: "govPendingAttribution",
+          },
+          {
+            id: "cases-items",
+            to: "/cases/items",
+            labelKey: "ux.cases.nav.items",
+            icon: "Collection",
+            aliases: ["/cases/badcases"],
+            badgeKey: "govPendingBadcases",
+          },
+        ],
       },
       {
-        id: "cases-items",
-        to: "/cases/items",
-        labelKey: "ux.cases.nav.items",
-        icon: "Collection",
-        aliases: ["/cases/badcases"],
-      },
-    ],
-  },
-  rules: {
-    headingKey: "nav.sidebar.rules.heading",
-    items: [
-      {
-        id: "rules-overview",
-        to: "/rules/overview",
-        labelKey: "ux.rules.nav.overview",
-        icon: "DataAnalysis",
-        aliases: ["/rules/pipeline"],
-      },
-      {
-        id: "rules-rulesets",
-        to: "/rules/rulesets",
-        labelKey: "nav.sidebar.rules.rulesets",
-        icon: "SetUp",
-      },
-      {
-        id: "rules-sandbox",
-        to: "/rules/sandbox",
-        labelKey: "nav.sidebar.rules.sandbox",
-        icon: "Brush",
+        id: "gov-rules",
+        labelKey: "nav.sidebar.governance.groups.rules",
+        module: "rules",
+        items: [
+          {
+            id: "rules-rulesets",
+            to: "/rules/rulesets",
+            labelKey: "nav.sidebar.rules.rulesets",
+            icon: "SetUp",
+          },
+          {
+            id: "rules-sandbox",
+            to: "/rules/sandbox",
+            labelKey: "nav.sidebar.rules.sandbox",
+            icon: "Brush",
+          },
+          {
+            id: "rules-releases",
+            to: "/rules/releases",
+            labelKey: "nav.sidebar.rules.releases",
+            icon: "Stamp",
+            badgeKey: "govPendingReleases",
+          },
+        ],
       },
       {
-        id: "rules-releases",
-        to: "/rules/releases",
-        labelKey: "nav.sidebar.rules.releases",
-        icon: "Stamp",
-      },
-      {
-        id: "rules-blocklist",
-        to: "/rules/blocklist",
-        labelKey: "nav.sidebar.rules.blocklist",
-        icon: "Warning",
-      },
-      {
-        id: "rules-pipelines",
-        to: "/rules/pipelines",
-        labelKey: "ux.rules.nav.pipelines",
-        icon: "Connection",
+        id: "gov-foundations",
+        labelKey: "nav.sidebar.governance.groups.foundations",
+        module: "rules",
+        collapsible: true,
+        defaultCollapsed: true,
+        items: [
+          {
+            id: "rules-overview",
+            to: "/rules/overview",
+            labelKey: "ux.rules.nav.overview",
+            icon: "DataAnalysis",
+            aliases: ["/rules/pipeline"],
+          },
+          {
+            id: "rules-blocklist",
+            to: "/rules/blocklist",
+            labelKey: "nav.sidebar.rules.blocklist",
+            icon: "Warning",
+          },
+          {
+            id: "rules-pipelines",
+            to: "/rules/pipelines",
+            labelKey: "ux.rules.nav.pipelines",
+            icon: "Connection",
+          },
+        ],
       },
     ],
   },
@@ -370,19 +408,38 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
 
 export function resolveArea(path: string): ModuleArea {
   if (path.startsWith("/eval") || path.startsWith("/experiments")) return "evaluation";
-  if (path.startsWith("/cases")) return "cases";
-  if (path.startsWith("/rules")) return "rules";
+  if (path === "/overview") return "overview";
+  if (
+    path.startsWith("/overview/autopilot") ||
+    path.startsWith("/overview/workbench") ||
+    path.startsWith("/cases") ||
+    path.startsWith("/rules")
+  ) {
+    return "governance";
+  }
   if (path.startsWith("/admin")) return "admin";
   return "overview";
 }
 
 export function isTopNavActive(item: TopNavDefinition, path: string): boolean {
   if (path === "/inbox" || path.startsWith("/inbox/")) return false;
+  if (item.id === "overview") return path === "/overview";
+  if (item.id === "governance") {
+    return (
+      path === "/overview/autopilot" ||
+      path.startsWith("/overview/autopilot/") ||
+      path === "/overview/workbench" ||
+      path.startsWith("/overview/workbench/") ||
+      path === "/cases" ||
+      path.startsWith("/cases/") ||
+      path === "/rules" ||
+      path.startsWith("/rules/")
+    );
+  }
   if (item.modules && item.modules.length > 0) {
     return item.modules.some((moduleKey) => path === `/${moduleKey}` || path.startsWith(`/${moduleKey}/`));
   }
   if (item.module) return path === item.to || path.startsWith(`/${item.module}/`);
-  if (item.id === "overview") return path === "/overview" || path.startsWith("/overview/");
   if (item.id === "admin") return path === "/admin" || path.startsWith("/admin/");
   return path === item.to;
 }
@@ -401,7 +458,11 @@ export function buildSidebarSections(
   const isModuleEnabled = options.isModuleEnabled ?? (() => true);
   const mapItems = (items: SidebarItemDefinition[]) =>
     items
-      .filter((item) => !item.requiresArbitration || canArbitrate)
+      .filter(
+        (item) =>
+          (!item.requiresArbitration || canArbitrate) &&
+          (!item.module || isModuleEnabled(item.module)),
+      )
       .map((item) => ({
         id: item.id,
         to: item.to,
@@ -444,49 +505,34 @@ export interface LoopGuidance {
   next: { labelKey: string; to: string } | null;
 }
 
-const LOOP_GUIDANCE_MAP: Record<
-  ModuleArea,
-  { stageLabelKey: string; nextLabelKey?: string; nextTo?: string; nextModule?: EnabledModule }
-> = {
-  overview: {
-    stageLabelKey: "loop.guidance.overviewStage",
-    nextLabelKey: "loop.guidance.overviewNext",
-    nextTo: "/eval/rounds",
-    nextModule: "eval",
-  },
-  evaluation: {
-    stageLabelKey: "loop.guidance.evaluationStage",
-    nextLabelKey: "loop.guidance.evalNext",
-    nextTo: "/cases/items",
-    nextModule: "cases",
-  },
-  cases: {
-    stageLabelKey: "loop.guidance.casesStage",
-    nextLabelKey: "loop.guidance.casesNext",
-    nextTo: "/rules/overview",
-    nextModule: "rules",
-  },
-  rules: {
-    stageLabelKey: "loop.guidance.rulesStage",
-    nextLabelKey: "loop.guidance.rulesNext",
-    nextTo: "/experiments/list",
-    nextModule: "experiments",
-  },
-  admin: {
-    stageLabelKey: "loop.guidance.adminStage",
-  },
-};
-
 export function getLoopGuidance(
   area: ModuleArea,
   isModuleEnabled: (module: EnabledModule) => boolean,
 ): LoopGuidance {
-  const entry = LOOP_GUIDANCE_MAP[area];
-  const canShowNext =
-    Boolean(entry.nextLabelKey && entry.nextTo) &&
-    (!entry.nextModule || isModuleEnabled(entry.nextModule));
-  return {
-    stageLabelKey: entry.stageLabelKey,
-    next: canShowNext ? { labelKey: entry.nextLabelKey!, to: entry.nextTo! } : null,
-  };
+  if (area === "evaluation") {
+    return {
+      stageLabelKey: "loop.guidance.evaluationStage",
+      next: {
+        labelKey: "loop.guidance.evalNext",
+        to: resolveGovernanceLanding(isModuleEnabled),
+      },
+    };
+  }
+  if (area === "governance") {
+    const evaluationEnabled =
+      isModuleEnabled("eval") || isModuleEnabled("experiments");
+    return {
+      stageLabelKey: "loop.guidance.governanceStage",
+      next: evaluationEnabled
+        ? {
+            labelKey: "loop.guidance.governanceNext",
+            to: isModuleEnabled("eval") ? "/eval/rounds" : "/experiments/list",
+          }
+        : null,
+    };
+  }
+  if (area === "admin") {
+    return { stageLabelKey: "loop.guidance.adminStage", next: null };
+  }
+  return { stageLabelKey: "loop.guidance.overviewStage", next: null };
 }

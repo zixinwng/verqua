@@ -391,7 +391,8 @@ describe("locale switching UI", () => {
     await flushPromises();
 
     expect(wrapper.find('[data-test="topnav-evaluation"]').text()).toContain("Evaluation");
-    expect(wrapper.find(".sl-nav__link").text()).toContain("Health Overview");
+    expect(wrapper.find('[data-test="topnav-governance"]').text()).toContain("Quality Governance");
+    expect(wrapper.find('[data-test="topnav-overview"]').text()).toContain("Overview");
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en-US");
     expect(document.documentElement.lang).toBe("en-US");
   });

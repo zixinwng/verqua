@@ -568,7 +568,11 @@ describe("UX-CA cases walkthrough frontend", () => {
     expect(wrapper.find('[data-test="cluster-online-metrics-clu-1"]').text()).toContain("零结果 20.0%");
     expect(wrapper.find('[data-test="cluster-offline-metrics-clu-1"]').text()).toContain("NDCG 0.78");
     expect(wrapper.find('[data-test="cluster-offline-metrics-clu-2"]').text()).toContain("暂无离线评测数据");
-    expect(clusterRequests[0]).toContain("days=7");
+    const clustersPageRequest = clusterRequests.find(
+      (url) => new URL(url, "http://localhost").searchParams.get("limit") === "10",
+    );
+    expect(clustersPageRequest).toBeTruthy();
+    expect(clustersPageRequest).toContain("days=7");
 
     await wrapper.find('[data-test="cases-clusters-window"] [data-test="time-range-option-14"]').trigger("click");
     await flushPromises();

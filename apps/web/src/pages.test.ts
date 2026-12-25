@@ -607,6 +607,7 @@ describe("core pages render", () => {
     expect(ctx.auth.user?.email).toBe("tester@example.com");
     expect(ctx.tenant.enabledModules).toEqual(["eval", "cases"]);
     expect(ctx.router.currentRoute.value.path).toBe("/overview");
+    expect(wrapper.find('[data-test="topnav-governance"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="topnav-rules"]').exists()).toBe(false);
   });
 
