@@ -544,13 +544,15 @@ try {
   const rulesetResponse = await http(apiUrl, "/v1/rules/rulesets", {
     method: "POST",
     token: ownerToken,
-    body: { slug: "e2e-search", name: "Wave 5 E2E Search Rules" },
+    body: { slug: "main", name: "Wave 5 E2E Main Rules" },
   });
   expectStatus("create ruleset", rulesetResponse, 201);
   const rulesetId = rulesetResponse.body.id;
   check(
-    "RulePilot creates the ruleset",
-    rulesetResponse.body.slug === "e2e-search" && typeof rulesetId === "string",
+    "RulePilot creates the main ruleset",
+    rulesetResponse.body.slug === "main" &&
+      rulesetResponse.body.kind === "main" &&
+      typeof rulesetId === "string",
     JSON.stringify(rulesetResponse.body),
   );
 
@@ -585,7 +587,7 @@ try {
   const version = releaseResponse.body.ruleset_version;
   check(
     "release draft is versioned as rp-<project_slug>-<slug>-v1",
-    version === "rp-wave5-e2e-e2e-search-v1" && releaseResponse.body.status === "draft",
+    version === "rp-wave5-e2e-main-v1" && releaseResponse.body.status === "draft",
     JSON.stringify(releaseResponse.body),
   );
 
@@ -970,7 +972,7 @@ try {
 
   const activeDelivery = await http(
     apiUrl,
-    "/v1/rules/delivery/rulesets/active?ruleset_slug=e2e-search",
+    "/v1/rules/delivery/rulesets/active?ruleset_slug=main",
     { token: deliveryToken },
   );
   expectStatus("fetch active delivery ruleset", activeDelivery, 200);
