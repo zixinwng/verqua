@@ -474,6 +474,34 @@ describe("experiments lifecycle UX", () => {
       if (url === "/api/experiments/experiments/exp-1/alerts" && method === "GET") {
         return { body: { items: [] } };
       }
+      if (url.startsWith("/api/experiments/layers") && method === "GET") {
+        return { body: { items: [layerFixture] } };
+      }
+      if (
+        (url === "/api/rules/pipeline/profiles" ||
+          url.startsWith("/api/rules/pipeline/profiles?")) &&
+        method === "GET"
+      ) {
+        return {
+          body: {
+            items: [
+              {
+                id: "prof_alt",
+                tenant_id: "tenant-1",
+                project_id: "proj_demo_main",
+                slug: "alt",
+                name: "Alt 对比管线",
+                description: null,
+                active_version: "pl-alt-v2",
+                draft_version: null,
+                is_default: false,
+                created_at: "2026-12-15T08:00:00.000Z",
+                updated_at: "2026-12-15T08:00:00.000Z",
+              },
+            ],
+          },
+        };
+      }
       if (url === "/api/experiments/experiments/exp-1/lifecycle-events" && method === "GET") {
         return {
           body: {
@@ -638,7 +666,46 @@ describe("experiments lifecycle UX", () => {
     const wrapper = await mountAt(ctx, "/experiments/exp-1");
     await flushPromises();
 
+    const configPanel = wrapper.find('[data-test="experiment-config-panel"]');
+    expect(configPanel.exists()).toBe(true);
+    expect(configPanel.find('[data-test="experiment-config-layer"]').text()).toContain(
+      "默认实验层 (layer-1)",
+    );
+    expect(configPanel.find('[data-test="experiment-config-traffic"]').text()).toContain(
+      "0-10000 · 100%",
+    );
+    expect(configPanel.text()).toContain("归入对照组");
+    expect(configPanel.text()).toContain("qs-1");
+    expect(configPanel.text()).toContain("clu_1");
+    expect(
+      configPanel.find('[data-test="experiment-config-guardrail-zero_result"]').text(),
+    ).toContain("8.00%");
+    expect(
+      configPanel.find('[data-test="experiment-config-guardrail-p95_latency"]').text(),
+    ).toContain("500 ms");
+    expect(
+      configPanel.find('[data-test="experiment-config-guardrail-auto_pause"]').text(),
+    ).toContain("开启");
+    const controlConfigPipeline = configPanel.find(
+      '[data-test="experiment-config-variant-pipeline-control"]',
+    );
+    expect(controlConfigPipeline.text()).toContain("复用线上管线");
+    const treatmentConfigPipeline = configPanel.find(
+      '[data-test="experiment-config-variant-pipeline-treatment"]',
+    );
+    expect(treatmentConfigPipeline.text()).toContain("alt::pl-alt-v2");
+    expect(treatmentConfigPipeline.text()).toContain("Alt 对比管线");
+    expect(treatmentConfigPipeline.find("a").attributes("href")).toBe(
+      "/rules/pipelines/prof_alt",
+    );
+    expect(
+      configPanel.find('[data-test="experiment-config-raw"]').attributes("open"),
+    ).toBeUndefined();
+
     expect(wrapper.find('[data-test="experiment-kpi-mrr"]').text()).toContain("0.777");
+    expect(wrapper.find('[data-test="experiment-variant-pipeline-treatment"]').text()).toContain(
+      "alt::pl-alt-v2",
+    );
     expect(wrapper.find('[data-test="experiment-kpi-rewrite-rate"]').text()).toContain("33.30%");
     expect(wrapper.find('[data-test="experiment-kpi-p95-latency"]').text()).toContain("120.0");
     expect(wrapper.find('[data-test="experiment-sample-progress"]').text()).toContain("100%");

@@ -24,14 +24,17 @@ import {
   type ExperimentConclusionClosure,
   type ExperimentConclusionDecision,
   type ExperimentInterpretation,
+  type ExperimentLayer,
   type ExperimentLifecycleEvent,
   type ExperimentMetricVariantStat,
   type ExperimentReport,
   type ExperimentSignificance,
+  type PipelineProfile,
 } from "../../api/client";
 import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
 import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
+import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
 import AppButton from "../../ui-kit/AppButton.vue";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -96,6 +99,8 @@ const experiment = ref<Experiment | null>(null);
 const report = ref<ExperimentReport | null>(null);
 const alerts = ref<ExperimentAlert[]>([]);
 const lifecycleEvents = ref<ExperimentLifecycleEvent[]>([]);
+const layers = ref<ExperimentLayer[]>([]);
+const pipelineProfiles = ref<PipelineProfile[]>([]);
 const loading = ref(false);
 const loadError = ref("");
 const reportError = ref("");
@@ -152,6 +157,7 @@ interface VariantComparisonRow {
   variant_key: string;
   is_control: boolean;
   ruleset_version: string | null;
+  pipeline_label: string;
   exposures: number;
   clicks: number;
   ctr_rate: number;
@@ -310,6 +316,222 @@ function significanceTone(value: ExperimentSignificance): StatusTone {
   return "neutral";
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+interface PipelineConfigView {
+  configured: boolean;
+  profile: string;
+  version: string;
+  label: string;
+  profile_id: string | null;
+  profile_name: string;
+  tunables: string[];
+}
+
+function pipelineConfigFromParams(paramsValue: unknown): PipelineConfigView {
+  const params = asRecord(paramsValue) ?? {};
+  const pipeline = asRecord(params.pipeline);
+  const profile = typeof pipeline?.profile === "string" ? pipeline.profile.trim() : "";
+  const version = typeof pipeline?.version === "string" ? pipeline.version.trim() : "";
+  const configured = Boolean(profile || version);
+  const tunables: string[] = [];
+  const tunablesRaw = asRecord(pipeline?.tunables);
+  if (tunablesRaw) {
+    for (const [stageId, stageValue] of Object.entries(tunablesRaw)) {
+      const stageRecord = asRecord(stageValue);
+      if (!stageRecord) continue;
+      for (const [key, value] of Object.entries(stageRecord)) {
+        tunables.push(`${stageId}.${key}=${typeof value === "string" ? value : JSON.stringify(value)}`);
+      }
+    }
+  }
+  const profileInfo = pipelineProfiles.value.find(
+    (entry) =>
+      (profile !== "" && entry.slug === profile) ||
+      (profile === "" && version !== "" && entry.active_version === version),
+  );
+  let label = "";
+  if (!configured) {
+    label = t("experiments.detail.configPipelineReuseLive");
+  } else if (profile === "default" && !version) {
+    label = t("experiments.detail.configPipelineDefault");
+  } else if (profile && version) {
+    label = `${profile}::${version}`;
+  } else {
+    label = profile || version;
+  }
+  return {
+    configured,
+    profile,
+    version,
+    label,
+    profile_id: profileInfo?.id ?? null,
+    profile_name: profileInfo?.name ?? "",
+    tunables,
+  };
+}
+
+function overlayVersionFromParams(paramsValue: unknown): string {
+  const params = asRecord(paramsValue);
+  const overlay = params?.overlay_ruleset_version;
+  return typeof overlay === "string" ? overlay.trim() : "";
+}
+
+function bucketSharePct(start: number, end: number): string {
+  const pct = Math.max(0, (Number(end) - Number(start)) / 100);
+  return `${Number(pct.toFixed(2))}%`;
+}
+
+const trafficRangeLabel = computed(() => {
+  const item = experiment.value;
+  if (!item) return "—";
+  return `${item.range_start}-${item.range_end} · ${bucketSharePct(item.range_start, item.range_end)}`;
+});
+
+const layerLabel = computed(() => {
+  const item = experiment.value;
+  if (!item) return "—";
+  const layer = layers.value.find((entry) => entry.id === item.layer_id);
+  return layer ? `${layer.name} (${item.layer_id})` : item.layer_id;
+});
+
+const unallocatedLabel = computed(() => {
+  const value = experiment.value?.unallocated;
+  return value === "control"
+    ? t("experiments.detail.configUnallocatedControl")
+    : t("experiments.detail.configUnallocatedNone");
+});
+
+function formatOptionalRate(value: unknown): string {
+  if (value === null || value === undefined) {
+    return t("experiments.detail.configNotSet");
+  }
+  return formatPercent(value);
+}
+
+const guardrailConfigItems = computed(() => {
+  const item = experiment.value;
+  if (!item) return [];
+  return [
+    {
+      key: "zero_result",
+      label: t("experiments.detail.configGuardrailZero"),
+      value: formatOptionalRate(item.guardrail_zero_result_max),
+    },
+    {
+      key: "p95_latency",
+      label: t("experiments.detail.configGuardrailP95"),
+      value:
+        item.guardrail_p95_latency_max_ms === null ||
+        item.guardrail_p95_latency_max_ms === undefined
+          ? t("experiments.detail.configNotSet")
+          : t("experiments.detail.configGuardrailP95Value", {
+              ms: item.guardrail_p95_latency_max_ms,
+            }),
+    },
+    {
+      key: "ctr_drop",
+      label: t("experiments.detail.configGuardrailCtrDrop"),
+      value: formatOptionalRate(item.guardrail_ctr_drop_max_rel),
+    },
+    {
+      key: "error_rate",
+      label: t("experiments.detail.configGuardrailError"),
+      value: formatOptionalRate(item.guardrail_error_rate_max),
+    },
+    {
+      key: "auto_pause",
+      label: t("experiments.detail.configGuardrailAutoPause"),
+      value: item.guardrail_auto_pause
+        ? t("experiments.detail.configAutoPauseOn")
+        : t("experiments.detail.configAutoPauseOff"),
+    },
+  ];
+});
+
+const analysisConfigRows = computed(() => {
+  const params = experiment.value?.analysis_params;
+  if (!params) return [];
+  const rows: Array<{ key: string; label: string; value: string }> = [];
+  if (params.primary_metric_id !== undefined && params.primary_metric_id !== null) {
+    rows.push({
+      key: "primary_metric",
+      label: t("experiments.detail.configAnalysisPrimaryMetric"),
+      value: String(params.primary_metric_id),
+    });
+  }
+  if (params.alpha !== undefined) {
+    rows.push({
+      key: "alpha",
+      label: t("experiments.detail.configAnalysisAlpha"),
+      value: String(params.alpha),
+    });
+  }
+  if (params.power !== undefined) {
+    rows.push({
+      key: "power",
+      label: t("experiments.detail.configAnalysisPower"),
+      value: String(params.power),
+    });
+  }
+  if (params.mde_rel !== undefined) {
+    rows.push({
+      key: "mde",
+      label: t("experiments.detail.configAnalysisMde"),
+      value: formatPercent(params.mde_rel),
+    });
+  }
+  if (params.multiple_testing !== undefined) {
+    rows.push({
+      key: "multiple_testing",
+      label: t("experiments.detail.configAnalysisTesting"),
+      value: String(params.multiple_testing),
+    });
+  }
+  if (params.variance_reduction !== undefined) {
+    rows.push({
+      key: "variance_reduction",
+      label: t("experiments.detail.configAnalysisVariance"),
+      value: String(params.variance_reduction),
+    });
+  }
+  return rows;
+});
+
+interface VariantConfigRow {
+  variant_key: string;
+  name: string;
+  is_control: boolean;
+  traffic_label: string;
+  ruleset_version: string | null;
+  overlay_version: string;
+  pipeline: PipelineConfigView;
+  payload_label: string;
+}
+
+const variantConfigRows = computed<VariantConfigRow[]>(() =>
+  (experiment.value?.variants ?? []).map((variant) => {
+    const payload = asRecord(variant.payload);
+    return {
+      variant_key: variant.variant_key,
+      name: variant.name,
+      is_control: variant.is_control,
+      traffic_label: `${variant.sub_start}-${variant.sub_end} · ${bucketSharePct(variant.sub_start, variant.sub_end)}`,
+      ruleset_version: variant.ruleset_version,
+      overlay_version: overlayVersionFromParams(variant.algorithm_params),
+      pipeline: pipelineConfigFromParams(variant.algorithm_params),
+      payload_label:
+        payload && Object.keys(payload).length > 0 ? JSON.stringify(payload) : "—",
+    };
+  }),
+);
+
+const configJson = computed(() => (experiment.value ? prettyJson(experiment.value) : ""));
+
 const variantRows = computed<VariantComparisonRow[]>(() => {
   const current = report.value;
   if (!current) return [];
@@ -320,10 +542,16 @@ const variantRows = computed<VariantComparisonRow[]>(() => {
     const ctr = ctrVariants.find((entry) => entry.variant_key === variant.variant_key);
     const cvr = cvrVariants.find((entry) => entry.variant_key === variant.variant_key);
     const zero = zeroVariants.find((entry) => entry.variant_key === variant.variant_key);
+    const experimentVariant = (experiment.value?.variants ?? []).find(
+      (entry) => entry.variant_key === variant.variant_key,
+    );
     return {
       variant_key: variant.variant_key,
       is_control: variant.is_control,
       ruleset_version: variant.ruleset_version,
+      pipeline_label: pipelineConfigFromParams(
+        variant.algorithm_params ?? experimentVariant?.algorithm_params,
+      ).label,
       exposures: ctr?.exposures ?? cvr?.exposures ?? zero?.exposures ?? 0,
       clicks: ctr?.clicks ?? ctr?.count ?? 0,
       ctr_rate: ctr?.rate ?? 0,
@@ -713,11 +941,16 @@ async function loadAll() {
     loading.value = false;
     return;
   }
-  const [reportResult, alertsResult, lifecycleResult] = await Promise.allSettled([
-    experimentsApi.getReport(experimentId.value, reportQuery()),
-    experimentsApi.listExperimentAlerts(experimentId.value),
-    experimentsApi.getLifecycleEvents(experimentId.value),
-  ]);
+  const projectId = experiment.value.project_id ?? projectStore.activeProjectId ?? undefined;
+  const projectQuery = projectId ? { project_id: projectId } : {};
+  const [reportResult, alertsResult, lifecycleResult, layersResult, profilesResult] =
+    await Promise.allSettled([
+      experimentsApi.getReport(experimentId.value, reportQuery()),
+      experimentsApi.listExperimentAlerts(experimentId.value),
+      experimentsApi.getLifecycleEvents(experimentId.value),
+      experimentsApi.listLayers(projectQuery),
+      rulesApi.listPipelineProfiles(projectQuery),
+    ]);
   if (reportResult.status === "fulfilled") {
     report.value = reportResult.value;
     await runInterpret();
@@ -733,6 +966,9 @@ async function loadAll() {
   }
   lifecycleEvents.value =
     lifecycleResult.status === "fulfilled" ? lifecycleResult.value : [];
+  layers.value = layersResult.status === "fulfilled" ? layersResult.value : [];
+  pipelineProfiles.value =
+    profilesResult.status === "fulfilled" ? profilesResult.value : [];
   if (lastConclusion.value) {
     await loadClosureStatus();
   }
@@ -1353,6 +1589,215 @@ onMounted(loadAll);
     />
 
     <template v-else>
+      <section
+        v-if="experiment"
+        class="sl-card sl-stack"
+        data-test="experiment-config-panel"
+      >
+        <div class="sl-section-head">
+          <div class="sl-stack" style="gap: 2px">
+            <h2 class="sl-card__title">{{ t("experiments.detail.configTitle") }}</h2>
+            <p class="sl-card__description">{{ t("experiments.detail.configDescription") }}</p>
+          </div>
+          <StatusBadge
+            :label="
+              t('experiments.detail.configConfigVersion', {
+                version: experiment.config_version,
+              })
+            "
+            tone="neutral"
+          />
+        </div>
+        <p class="sl-field__hint" data-test="experiment-config-description">
+          {{ experiment.description || t("experiments.detail.configNoDescription") }}
+        </p>
+        <div class="sl-form-grid" data-test="experiment-config-overview">
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.configLayer") }}</span>
+            <span data-test="experiment-config-layer">{{ layerLabel }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.rangeLabel") }}</span>
+            <span data-test="experiment-config-traffic">{{ trafficRangeLabel }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.assignmentUnitLabel") }}</span>
+            <span>{{ unitLabel(experiment.assignment_unit) }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.configUnallocated") }}</span>
+            <span>{{ unallocatedLabel }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.configQuerySet") }}</span>
+            <span class="mono-text">{{ experiment.query_set_id || "—" }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.configLinkedClusters") }}</span>
+            <div
+              v-if="(experiment.linked_cluster_ids ?? []).length > 0"
+              class="sl-inline sl-wrap"
+            >
+              <RouterLink
+                v-for="clusterId in experiment.linked_cluster_ids ?? []"
+                :key="clusterId"
+                :to="`/cases/clusters/${clusterId}`"
+                class="mono-text"
+              >
+                {{ clusterId }}
+              </RouterLink>
+            </div>
+            <span v-else>—</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.configCreatedAt") }}</span>
+            <span>{{ formatTime(experiment.created_at) }}</span>
+          </div>
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("experiments.detail.configStartedAt") }}</span>
+            <span>{{ experiment.started_at ? formatTime(experiment.started_at) : "—" }}</span>
+          </div>
+        </div>
+
+        <div class="sl-stack" data-test="experiment-config-guardrails">
+          <span class="sl-field__label">{{ t("experiments.detail.configGuardrailTitle") }}</span>
+          <div class="sl-inline sl-wrap">
+            <StatusBadge
+              v-for="entry in guardrailConfigItems"
+              :key="entry.key"
+              :label="`${entry.label}: ${entry.value}`"
+              tone="info"
+              :data-test="`experiment-config-guardrail-${entry.key}`"
+            />
+          </div>
+        </div>
+
+        <div
+          v-if="analysisConfigRows.length > 0"
+          class="sl-stack"
+          data-test="experiment-config-analysis"
+        >
+          <span class="sl-field__label">{{ t("experiments.detail.configAnalysisTitle") }}</span>
+          <div class="sl-inline sl-wrap">
+            <StatusBadge
+              v-for="entry in analysisConfigRows"
+              :key="entry.key"
+              :label="`${entry.label}: ${entry.value}`"
+              tone="neutral"
+            />
+          </div>
+        </div>
+
+        <div class="sl-stack" data-test="experiment-config-variants">
+          <span class="sl-field__label">{{ t("experiments.detail.configVariantsTitle") }}</span>
+          <p
+            v-if="variantConfigRows.length === 0"
+            class="sl-card__description"
+          >
+            {{ t("experiments.detail.configVariantsEmpty") }}
+          </p>
+          <ElTable
+            v-else
+            :data="variantConfigRows"
+            style="width: 100%"
+            data-test="experiment-config-variants-table"
+          >
+            <ElTableColumn :label="t('experiments.detail.colVariant')" min-width="150">
+              <template #default="{ row }">
+                <strong>{{ row.variant_key }}</strong>
+                <div class="sl-field__hint">{{ row.name }}</div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('experiments.detail.colRole')" width="100">
+              <template #default="{ row }">
+                <StatusBadge
+                  :label="
+                    row.is_control
+                      ? t('experiments.detail.controlRole')
+                      : t('experiments.detail.treatmentRole')
+                  "
+                  :tone="row.is_control ? 'info' : 'accent'"
+                />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('experiments.detail.configColTraffic')" width="150">
+              <template #default="{ row }">
+                <span class="mono-text">{{ row.traffic_label }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('experiments.detail.colRuleset')" min-width="140">
+              <template #default="{ row }">
+                <span class="mono-text">{{ row.ruleset_version || "—" }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('experiments.detail.configColOverlay')" min-width="140">
+              <template #default="{ row }">
+                <span class="mono-text">{{ row.overlay_version || "—" }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('experiments.detail.configColPipeline')" min-width="230">
+              <template #default="{ row }">
+                <div
+                  class="sl-stack"
+                  style="gap: 2px"
+                  :data-test="`experiment-config-variant-pipeline-${row.variant_key}`"
+                >
+                  <StatusBadge
+                    :label="row.pipeline.label"
+                    :tone="row.pipeline.configured ? 'accent' : 'neutral'"
+                  />
+                  <span v-if="row.pipeline.profile_name" class="sl-field__hint">
+                    {{ row.pipeline.profile_name }}
+                  </span>
+                  <RouterLink
+                    v-if="row.pipeline.profile_id"
+                    class="sl-field__hint"
+                    :to="`/rules/pipelines/${row.pipeline.profile_id}`"
+                  >
+                    {{ t("experiments.detail.configViewPipeline") }}
+                  </RouterLink>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('experiments.detail.configColTunables')" min-width="180">
+              <template #default="{ row }">
+                <div
+                  v-if="row.pipeline.tunables.length > 0"
+                  class="sl-inline sl-wrap"
+                >
+                  <StatusBadge
+                    v-for="tunable in row.pipeline.tunables"
+                    :key="tunable"
+                    :label="tunable"
+                    tone="info"
+                  />
+                </div>
+                <span v-else>—</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('experiments.detail.configColPayload')" min-width="180">
+              <template #default="{ row }">
+                <span
+                  v-if="row.payload_label !== '—'"
+                  class="mono-text"
+                  :data-test="`experiment-config-variant-payload-${row.variant_key}`"
+                >
+                  {{ row.payload_label }}
+                </span>
+                <span v-else>—</span>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </div>
+
+        <AdvancedJsonDisclosure
+          test-id="experiment-config-raw"
+          :title="t('experiments.detail.configRawTitle')"
+        >
+          <pre class="sl-textarea">{{ configJson }}</pre>
+        </AdvancedJsonDisclosure>
+      </section>
+
       <section v-if="lastConclusion" class="sl-card sl-stack" data-test="experiment-conclusion-result">
         <h2 class="sl-card__title">{{ t("experiments.detail.currentConclusionTitle") }}</h2>
         <div class="sl-inline" style="flex-wrap: wrap">
@@ -1726,6 +2171,13 @@ onMounted(loadAll);
               </ElTableColumn>
               <ElTableColumn :label="t('experiments.detail.colRuleset')" min-width="130">
                 <template #default="{ row }">{{ row.ruleset_version ?? "—" }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('experiments.detail.colPipeline')" min-width="190">
+                <template #default="{ row }">
+                  <span class="mono-text" :data-test="`experiment-variant-pipeline-${row.variant_key}`">
+                    {{ row.pipeline_label }}
+                  </span>
+                </template>
               </ElTableColumn>
               <ElTableColumn :label="t('experiments.detail.colImpressions')" width="110">
                 <template #default="{ row }">{{ formatCount(row.exposures) }}</template>
@@ -2573,5 +3025,10 @@ onMounted(loadAll);
 .experiment-sample-progress__fill {
   height: 100%;
   background: var(--accent);
+}
+
+.mono-text {
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 </style>
