@@ -163,15 +163,18 @@ function healthLabel(status: string | null): string {
   return t("rankingModels.endpointsTable.unchecked");
 }
 
-function sourceLabel(source: RankingModel["source_type"]): string {
+function sourceLabel(source: RankingModel["source_type"] | undefined): string {
+  if (!source) return "—";
   return t(`rankingModels.sources.${source}`);
 }
 
-function modeLabel(mode: RankingEndpoint["provider_mode"]): string {
+function modeLabel(mode: RankingEndpoint["provider_mode"] | undefined): string {
+  if (!mode) return "—";
   return t(`rankingModels.modes.${mode}`);
 }
 
-function objectiveLabel(obj: string): string {
+function objectiveLabel(obj: string | undefined): string {
+  if (!obj) return "—";
   const key = `rankingModels.objectives.${obj}`;
   const val = t(key);
   return val === key ? obj : val;

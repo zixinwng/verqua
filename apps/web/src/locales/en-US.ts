@@ -3893,6 +3893,10 @@ export default {
       start_autopilot_run: "Start auto-fix run",
       create_experiment: "Create experiment",
       conclude_experiment: "Conclude experiment",
+      list_ranking_models: "List ranking models",
+      list_ranking_endpoints: "List ranking endpoints",
+      export_ranking_dataset: "Export ranking dataset",
+      start_ranking_training: "Start ranking training",
     },
     errors: {
       aiDisabled: "AI capabilities are disabled for the current project. The assistant is unavailable.",

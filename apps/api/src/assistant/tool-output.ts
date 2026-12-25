@@ -645,6 +645,36 @@ export function compactToolOutput(
           "approval_policy",
         ]);
         break;
+      case "list_ranking_models":
+        projected = projectListItems(rawOutput, [
+          "id",
+          "project_id",
+          "name",
+          "slug",
+          "source_type",
+          "framework",
+          "objective_preset",
+          "active_version_id",
+          "updated_at",
+        ]);
+        break;
+      case "list_ranking_endpoints":
+        projected = projectListItems(rawOutput, [
+          "id",
+          "project_id",
+          "name",
+          "slug",
+          "stage_kind",
+          "provider_mode",
+          "status",
+          "last_health_status",
+          "last_latency_ms",
+          "failure_policy",
+          "bound_model_id",
+          "bound_version_id",
+          "updated_at",
+        ]);
+        break;
       case "list_query_sets":
         projected = projectQuerySets(rawOutput);
         break;

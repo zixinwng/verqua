@@ -3897,6 +3897,10 @@ export default {
       start_autopilot_run: "启动自动修复",
       create_experiment: "创建流量实验",
       conclude_experiment: "实验结题",
+      list_ranking_models: "查询排序模型列表",
+      list_ranking_endpoints: "查询排序推理端点",
+      export_ranking_dataset: "导出排序训练数据集",
+      start_ranking_training: "启动排序模型训练",
     },
     errors: {
       aiDisabled: "当前项目已关闭 AI 能力总开关，AI 助手暂不可用。",
