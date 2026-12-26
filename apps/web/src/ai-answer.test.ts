@@ -492,4 +492,43 @@ describe("Search AI Answer opt-in Web console", () => {
     arbSubmitSpy.mockRestore();
     gateSpy.mockRestore();
   });
+
+  it("prefixes every aiAnswerApi request with /api/ and avoids double JSON.stringify", async () => {
+    const calls: Array<{ url: string; body?: string }> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      calls.push({
+        url: String(input),
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    try {
+      await aiAnswerApi.getNextRatingTask("proj_1", "evr_1");
+      await aiAnswerApi.getNextArbitrationCase("proj_1");
+      await aiAnswerApi.getResolutionMetrics("proj_1", 7);
+      await aiAnswerApi.submitArbitrationScore("proj_1", "evr_1", "item_1", {
+        faithfulness: 0.8,
+        citation_accuracy: 1,
+        relevance_completeness: 0.9,
+        trigger_appropriateness: 1,
+        safety_tone: 1,
+        rationale: "confirmed",
+      });
+
+      expect(calls.map((c) => c.url)).toEqual([
+        "/api/ai-answer/projects/proj_1/eval/tasks/next?round_id=evr_1",
+        "/api/ai-answer/projects/proj_1/eval/arbitration/next",
+        "/api/telemetry/metrics/ai-answer?project_id=proj_1&days=7",
+        "/api/ai-answer/projects/proj_1/eval/rounds/evr_1/items/item_1/arbitrate",
+      ]);
+      const parsedBody = JSON.parse(calls[3]!.body!);
+      expect(typeof parsedBody).toBe("object");
+      expect(parsedBody.rationale).toBe("confirmed");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

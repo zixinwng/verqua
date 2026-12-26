@@ -189,53 +189,53 @@ export interface AiAnswerBadcaseClusterDto {
 export const aiAnswerApi = {
   getStatus: (projectId: string) =>
     apiRequest<{ enabled: boolean; active_profile: AiAnswerProfileDto | null }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/status`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/status`,
     ),
   getResolutionMetrics: (projectId: string, days = 7) =>
     apiRequest<AiAnswerResolutionDto>(
-      `/telemetry/metrics/ai-answer?project_id=${encodeURIComponent(projectId)}&days=${days}`,
+      `/api/telemetry/metrics/ai-answer?project_id=${encodeURIComponent(projectId)}&days=${days}`,
     ),
   listSources: (projectId: string) =>
     apiRequest<{ items: KnowledgeSourceDto[] }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/sources`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/sources`,
     ),
   createSource: (projectId: string, body: Record<string, unknown>) =>
     apiRequest<{ item: KnowledgeSourceDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/sources`,
-      { method: "POST", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/sources`,
+      { method: "POST", body },
     ),
   deleteSource: (projectId: string, sourceId: string) =>
     apiRequest<{ deleted: boolean }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}`,
       { method: "DELETE" },
     ),
   testSource: (projectId: string, sourceId: string, query: string) =>
     apiRequest<{ healthy: boolean; latency_ms: number; sample_chunks: unknown[] }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/test`,
-      { method: "POST", body: JSON.stringify({ query }) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/test`,
+      { method: "POST", body: { query } },
     ),
   listProfiles: (projectId: string) =>
     apiRequest<{ items: AiAnswerProfileDto[] }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles`,
     ),
   createProfile: (projectId: string, body: Record<string, unknown>) =>
     apiRequest<{ item: AiAnswerProfileDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles`,
-      { method: "POST", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles`,
+      { method: "POST", body },
     ),
   updateProfile: (projectId: string, profileId: string, body: Record<string, unknown>) =>
     apiRequest<{ item: AiAnswerProfileDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}`,
-      { method: "PATCH", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}`,
+      { method: "PATCH", body },
     ),
   listVersions: (projectId: string, profileId: string) =>
     apiRequest<{ items: AiAnswerVersionDto[] }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions`,
     ),
   createVersion: (projectId: string, profileId: string, body: Record<string, unknown>) =>
     apiRequest<{ item: AiAnswerVersionDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions`,
-      { method: "POST", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions`,
+      { method: "POST", body },
     ),
   diffVersion: (projectId: string, profileId: string, versionId: string, against = "active") =>
     apiRequest<{
@@ -244,65 +244,65 @@ export const aiAnswerApi = {
       changed_count: number;
       system_prompt_lines: Array<{ kind: "same" | "add" | "remove"; line: string }>;
     }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/diff?against=${encodeURIComponent(against)}`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/diff?against=${encodeURIComponent(against)}`,
     ),
   submitVersion: (projectId: string, profileId: string, versionId: string) =>
     apiRequest<{ item: AiAnswerVersionDto; auto_admitted: boolean }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/submit`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/submit`,
       { method: "POST" },
     ),
   approveVersion: (projectId: string, profileId: string, versionId: string, reviewNote?: string) =>
     apiRequest<{ item: AiAnswerVersionDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/approve`,
-      { method: "POST", body: JSON.stringify({ review_note: reviewNote ?? null }) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/approve`,
+      { method: "POST", body: { review_note: reviewNote ?? null } },
     ),
   rejectVersion: (projectId: string, profileId: string, versionId: string, reviewNote?: string) =>
     apiRequest<{ item: AiAnswerVersionDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/reject`,
-      { method: "POST", body: JSON.stringify({ review_note: reviewNote ?? null }) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/reject`,
+      { method: "POST", body: { review_note: reviewNote ?? null } },
     ),
   publishVersion: (projectId: string, profileId: string, versionId: string, target: "active" | "published_experiment" = "active") =>
     apiRequest<{ item: AiAnswerVersionDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/publish`,
-      { method: "POST", body: JSON.stringify({ target }) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/publish`,
+      { method: "POST", body: { target } },
     ),
   rollbackVersion: (projectId: string, profileId: string, versionId: string) =>
     apiRequest<{ item: AiAnswerVersionDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/rollback`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}/rollback`,
       { method: "POST" },
     ),
   compareSandbox: (projectId: string, body: Record<string, unknown>) =>
     apiRequest<SandboxCompareResultDto>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/sandbox/compare`,
-      { method: "POST", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/sandbox/compare`,
+      { method: "POST", body },
     ),
   listEvalRounds: (projectId: string) =>
     apiRequest<{ items: AiAnswerEvalRoundDto[] }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds`,
     ),
   createEvalRound: (projectId: string, body: Record<string, unknown>) =>
     apiRequest<{ item: AiAnswerEvalRoundDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds`,
-      { method: "POST", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds`,
+      { method: "POST", body },
     ),
   listGates: (projectId: string) =>
     apiRequest<{ items: AiAnswerGateDto[] }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/gates`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/eval/gates`,
     ),
   runGate: (projectId: string, body: Record<string, unknown>) =>
     apiRequest<{ item: AiAnswerGateDto }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/gates`,
-      { method: "POST", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/eval/gates`,
+      { method: "POST", body },
     ),
   pushGateToCases: (projectId: string, gateId: string) =>
     apiRequest<{ pushed: number }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/gates/${encodeURIComponent(gateId)}/push-to-cases`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/eval/gates/${encodeURIComponent(gateId)}/push-to-cases`,
       { method: "POST" },
     ),
   patrolBadcases: (projectId: string, days = 7) =>
     apiRequest<{ scanned_candidates: number; created_cases: number; clusters_updated: number }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/patrol-badcases`,
-      { method: "POST", body: JSON.stringify({ days }) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/patrol-badcases`,
+      { method: "POST", body: { days } },
     ),
   submitFeedback: (
     projectId: string,
@@ -315,8 +315,8 @@ export const aiAnswerApi = {
     },
   ) =>
     apiRequest<{ accepted: boolean; event_id: string }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/feedback`,
-      { method: "POST", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/feedback`,
+      { method: "POST", body },
     ),
   submitEvalScore: (
     projectId: string,
@@ -333,22 +333,22 @@ export const aiAnswerApi = {
     },
   ) =>
     apiRequest<{ id: string; overall_score: number }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds/${encodeURIComponent(roundId)}/items/${encodeURIComponent(itemId)}/score`,
-      { method: "POST", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds/${encodeURIComponent(roundId)}/items/${encodeURIComponent(itemId)}/score`,
+      { method: "POST", body },
     ),
   getNextRatingTask: (projectId: string, roundId?: string) =>
     apiRequest<{
       task: AiAnswerRatingTaskDto | null;
       pending_count: number;
     }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/tasks/next${roundId ? `?round_id=${encodeURIComponent(roundId)}` : ""}`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/eval/tasks/next${roundId ? `?round_id=${encodeURIComponent(roundId)}` : ""}`,
     ),
   getNextArbitrationCase: (projectId: string, roundId?: string) =>
     apiRequest<{
       case: AiAnswerArbitrationCaseDto | null;
       pending_count: number;
     }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/arbitration/next${roundId ? `?round_id=${encodeURIComponent(roundId)}` : ""}`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/eval/arbitration/next${roundId ? `?round_id=${encodeURIComponent(roundId)}` : ""}`,
     ),
   submitArbitrationScore: (
     projectId: string,
@@ -365,12 +365,12 @@ export const aiAnswerApi = {
     },
   ) =>
     apiRequest<{ id: string; overall_score: number }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds/${encodeURIComponent(roundId)}/items/${encodeURIComponent(itemId)}/arbitrate`,
-      { method: "POST", body: JSON.stringify(body) },
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds/${encodeURIComponent(roundId)}/items/${encodeURIComponent(itemId)}/arbitrate`,
+      { method: "POST", body },
     ),
   listBadcaseClusters: (projectId: string) =>
     apiRequest<{ items: AiAnswerBadcaseClusterDto[] }>(
-      `/ai-answer/projects/${encodeURIComponent(projectId)}/badcase-clusters`,
+      `/api/ai-answer/projects/${encodeURIComponent(projectId)}/badcase-clusters`,
     ),
   async streamPreview(
     projectId: string,
