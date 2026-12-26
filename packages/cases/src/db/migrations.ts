@@ -1,4 +1,10 @@
-import type { Dialect, PlatformDatabase } from "@verqua/platform";
+import {
+  applyPackageMigrations,
+  splitMigrationStatements,
+  type Dialect,
+  type MigrationStep,
+  type PlatformDatabase,
+} from "@verqua/platform";
 
 export const CASES_MIGRATION_ID = "0001_init";
 
@@ -267,15 +273,16 @@ export const CASES_MIGRATION_SQL: Record<Dialect, string> = {
   pg: CASES_PG_SQL,
 };
 
-export function splitCasesStatements(sql: string): string[] {
-  return sql
-    .split("--> statement-breakpoint")
-    .map((statement) => statement.trim())
-    .filter((statement) => statement.length > 0);
-}
+export const CASES_MIGRATIONS: readonly MigrationStep[] = [
+  {
+    id: CASES_MIGRATION_ID,
+    sql: CASES_MIGRATION_SQL,
+    baselineTable: "case_action_tickets",
+  },
+];
+
+export const splitCasesStatements = splitMigrationStatements;
 
 export async function applyCasesMigrations(db: PlatformDatabase): Promise<void> {
-  for (const statement of splitCasesStatements(CASES_MIGRATION_SQL[db.dialect])) {
-    await db.exec(statement);
-  }
+  await applyPackageMigrations(db, "cases", CASES_MIGRATIONS);
 }

@@ -7,14 +7,14 @@
  * 1. Type-checks the PostgreSQL Drizzle schema in isolation (`tsconfig.pg.json`).
  * 2. Compiles the package so the schemas and migrations can be inspected.
  * 3. Verifies the compiled PG + SQLite Drizzle table definitions match their
- *    baseline migration SQL (`drizzle-pg/0001_init.sql` / `drizzle/0001_init.sql`)
- *    table-for-table and column-for-column.
- * 4. Verifies both dialects stay structurally equivalent and that the inline
- *    migration constants bundled for Workers match the canonical SQL files.
+ *    cumulative migration sequences (`drizzle-pg/0001_*.sql .. 000N_*.sql` and
+ *    `drizzle/0001_*.sql .. 000N_*.sql`) table-for-table and column-for-column.
+ * 4. Verifies both dialects stay structurally equivalent and that every inline
+ *    migration step bundled for Workers matches the canonical SQL files.
  * Finally, verifies table names are unique across the whole database.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -29,36 +29,42 @@ const PACKAGES = [
     dir: "packages/platform",
     sqliteConst: "SQLITE_BASELINE_SQL",
     pgConst: "PG_BASELINE_SQL",
+    migrationsExport: "PLATFORM_MIGRATIONS",
   },
   {
     name: "@verqua/eval",
     dir: "packages/eval",
     sqliteConst: "EVAL_SQLITE_INIT_SQL",
     pgConst: "EVAL_PG_INIT_SQL",
+    migrationsExport: "EVAL_MIGRATIONS",
   },
   {
     name: "@verqua/telemetry",
     dir: "packages/telemetry",
     sqliteConst: "TEL_SQLITE_SQL",
     pgConst: "TEL_PG_SQL",
+    migrationsExport: "TELEMETRY_MIGRATIONS",
   },
   {
     name: "@verqua/cases",
     dir: "packages/cases",
     sqliteConst: "CASES_SQLITE_SQL",
     pgConst: "CASES_PG_SQL",
+    migrationsExport: "CASES_MIGRATIONS",
   },
   {
     name: "@verqua/rules",
     dir: "packages/rules",
     sqliteConst: "RULES_SQLITE_SQL",
     pgConst: "RULES_PG_SQL",
+    migrationsExport: "RULES_MIGRATIONS",
   },
   {
     name: "@verqua/experiments",
     dir: "packages/experiments",
     sqliteConst: "EXP_SQLITE_INIT_SQL",
     pgConst: "EXP_PG_INIT_SQL",
+    migrationsExport: "EXPERIMENT_MIGRATIONS",
   },
 ];
 
@@ -74,25 +80,92 @@ function runTsc(cwd, args) {
   });
 }
 
-function parseMigrationSql(sql) {
+function listMigrationFiles(dir) {
+  return readdirSync(dir)
+    .filter((name) => /^\d{4}_.+\.sql$/u.test(name))
+    .sort();
+}
+
+function replayMigrationSequence(label, sqlEntries) {
   const tables = new Map();
-  const tableRe = /CREATE TABLE IF NOT EXISTS "([^"]+)" \(([\s\S]*?)\);/g;
-  let match;
-  while ((match = tableRe.exec(sql)) !== null) {
-    const [, tableName, body] = match;
-    const columns = new Map();
-    for (const rawLine of body.split("\n")) {
-      const line = rawLine.trim().replace(/,$/u, "");
-      if (!line) continue;
-      const col = /^"([^"]+)"\s+([a-zA-Z]+)/u.exec(line);
-      if (!col) continue;
-      columns.set(col[1], col[2].toLowerCase());
-    }
-    tables.set(tableName, columns);
-  }
   const indexes = new Set();
-  const indexRe = /CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "([^"]+)"/g;
-  while ((match = indexRe.exec(sql)) !== null) indexes.add(match[1]);
+
+  for (const { file, sql } of sqlEntries) {
+    const statements = sql
+      .split("--> statement-breakpoint")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+
+    for (const statement of statements) {
+      const createTable = /^CREATE TABLE IF NOT EXISTS "([^"]+)" \(([\s\S]*?)\);?$/u.exec(statement);
+      if (createTable) {
+        const [, tableName, body] = createTable;
+        const columns = tables.get(tableName) ?? new Map();
+        for (const rawLine of body.split("\n")) {
+          const line = rawLine.trim().replace(/,$/u, "");
+          if (!line) continue;
+          const col = /^"([^"]+)"\s+([a-zA-Z]+)/u.exec(line);
+          if (!col) continue;
+          columns.set(col[1], col[2].toLowerCase());
+        }
+        tables.set(tableName, columns);
+        continue;
+      }
+
+      const addColumn = /^ALTER TABLE "([^"]+)" ADD COLUMN (?:IF NOT EXISTS )?"([^"]+)"\s+([a-zA-Z]+)/iu.exec(statement);
+      if (addColumn) {
+        const [, tableName, colName, colType] = addColumn;
+        const columns = tables.get(tableName);
+        if (!columns) {
+          fail(`${label} (${file}): ALTER TABLE ADD COLUMN targets unknown table "${tableName}"`);
+        }
+        if (columns.has(colName)) {
+          fail(`${label} (${file}): duplicate column "${tableName}.${colName}" in ADD COLUMN`);
+        }
+        columns.set(colName, colType.toLowerCase());
+        continue;
+      }
+
+      const dropColumn = /^ALTER TABLE "([^"]+)" DROP COLUMN (?:IF EXISTS )?"([^"]+)"/iu.exec(statement);
+      if (dropColumn) {
+        const [, tableName, colName] = dropColumn;
+        const columns = tables.get(tableName);
+        if (!columns) {
+          fail(`${label} (${file}): ALTER TABLE DROP COLUMN targets unknown table "${tableName}"`);
+        }
+        columns.delete(colName);
+        continue;
+      }
+
+      const renameColumn = /^ALTER TABLE "([^"]+)" RENAME COLUMN "([^"]+)" TO "([^"]+)"/iu.exec(statement);
+      if (renameColumn) {
+        const [, tableName, oldName, newName] = renameColumn;
+        const columns = tables.get(tableName);
+        if (!columns || !columns.has(oldName)) {
+          fail(`${label} (${file}): ALTER TABLE RENAME COLUMN missing "${tableName}.${oldName}"`);
+        }
+        const type = columns.get(oldName);
+        columns.delete(oldName);
+        columns.set(newName, type);
+        continue;
+      }
+
+      const createIndex = /^CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "([^"]+)"/iu.exec(statement);
+      if (createIndex) {
+        indexes.add(createIndex[1]);
+        continue;
+      }
+
+      const dropIndex = /^DROP INDEX (?:IF EXISTS )?"([^"]+)"/iu.exec(statement);
+      if (dropIndex) {
+        indexes.delete(dropIndex[1]);
+        continue;
+      }
+
+      fail(`${label} (${file}): unsupported DDL statement in build:pg replay:\n  ${statement.slice(0, 120)}`);
+    }
+  }
+
   return { tables, indexes };
 }
 
@@ -227,33 +300,84 @@ async function validatePackage(spec) {
   const pgSchema = extractSchemaTables(pgSchemaModule, getPgTableConfig);
   const sqliteSchema = extractSchemaTables(sqliteSchemaModule, getSqliteTableConfig);
 
-  const pgSqlFile = readFileSync(join(packageDir, "drizzle-pg/0001_init.sql"), "utf8");
-  const sqliteSqlFile = readFileSync(join(packageDir, "drizzle/0001_init.sql"), "utf8");
+  const pgDir = join(packageDir, "drizzle-pg");
+  const sqliteDir = join(packageDir, "drizzle");
+  const pgFiles = listMigrationFiles(pgDir);
+  const sqliteFiles = listMigrationFiles(sqliteDir);
 
-  compareMigration(`${spec.name} PostgreSQL`, pgSchema, parseMigrationSql(pgSqlFile));
-  compareMigration(`${spec.name} SQLite`, sqliteSchema, parseMigrationSql(sqliteSqlFile));
-  compareDialectEquivalence(spec.name, pgSchema, sqliteSchema);
-
-  if (migrationsModule[spec.sqliteConst]?.trim() !== sqliteSqlFile.trim()) {
+  if (JSON.stringify(pgFiles) !== JSON.stringify(sqliteFiles)) {
     fail(
-      `${spec.sqliteConst} constant differs from ${spec.dir}/drizzle/0001_init.sql`,
+      `${spec.name} migration file lists differ: pg=${JSON.stringify(pgFiles)} sqlite=${JSON.stringify(sqliteFiles)}`,
     );
   }
-  if (migrationsModule[spec.pgConst]?.trim() !== pgSqlFile.trim()) {
-    fail(`${spec.pgConst} constant differs from ${spec.dir}/drizzle-pg/0001_init.sql`);
+
+  const pgEntries = pgFiles.map((file) => ({
+    file,
+    id: file.replace(/\.sql$/u, ""),
+    sql: readFileSync(join(pgDir, file), "utf8"),
+  }));
+  const sqliteEntries = sqliteFiles.map((file) => ({
+    file,
+    id: file.replace(/\.sql$/u, ""),
+    sql: readFileSync(join(sqliteDir, file), "utf8"),
+  }));
+
+  compareMigration(
+    `${spec.name} PostgreSQL`,
+    pgSchema,
+    replayMigrationSequence(`${spec.name} PG`, pgEntries),
+  );
+  compareMigration(
+    `${spec.name} SQLite`,
+    sqliteSchema,
+    replayMigrationSequence(`${spec.name} SQLite`, sqliteEntries),
+  );
+  compareDialectEquivalence(spec.name, pgSchema, sqliteSchema);
+
+  const migrationSteps = migrationsModule[spec.migrationsExport];
+  if (!Array.isArray(migrationSteps)) {
+    fail(`${spec.name} does not export ${spec.migrationsExport} array`);
+  }
+  const expectedIds = sqliteEntries.map((e) => e.id);
+  const actualIds = migrationSteps.map((s) => s.id);
+  if (JSON.stringify(actualIds) !== JSON.stringify(expectedIds)) {
+    fail(
+      `${spec.name} ${spec.migrationsExport} IDs mismatch: code=${JSON.stringify(actualIds)} files=${JSON.stringify(expectedIds)}`,
+    );
+  }
+  for (let i = 0; i < migrationSteps.length; i += 1) {
+    const step = migrationSteps[i];
+    if (step.sql?.sqlite?.trim() !== sqliteEntries[i].sql.trim()) {
+      fail(`${spec.name} ${spec.migrationsExport}[${step.id}].sql.sqlite differs from ${spec.dir}/drizzle/${sqliteEntries[i].file}`);
+    }
+    if (step.sql?.pg?.trim() !== pgEntries[i].sql.trim()) {
+      fail(`${spec.name} ${spec.migrationsExport}[${step.id}].sql.pg differs from ${spec.dir}/drizzle-pg/${pgEntries[i].file}`);
+    }
+  }
+
+  if (migrationsModule[spec.sqliteConst]?.trim() !== sqliteEntries[0].sql.trim()) {
+    fail(
+      `${spec.sqliteConst} constant differs from ${spec.dir}/drizzle/${sqliteEntries[0].file}`,
+    );
+  }
+  if (migrationsModule[spec.pgConst]?.trim() !== pgEntries[0].sql.trim()) {
+    fail(`${spec.pgConst} constant differs from ${spec.dir}/drizzle-pg/${pgEntries[0].file}`);
   }
   return {
     pgCount: pgSchema.tables.size,
     sqliteCount: sqliteSchema.tables.size,
+    migrationCount: migrationSteps.length,
     tables: [...pgSchema.tables.keys()],
   };
 }
 
 const owners = new Map();
 let totalTables = 0;
+let totalMigrations = 0;
 for (const spec of PACKAGES) {
   const result = await validatePackage(spec);
   totalTables += result.pgCount;
+  totalMigrations += result.migrationCount;
   for (const table of result.tables) {
     const existing = owners.get(table);
     if (existing) {
@@ -264,5 +388,5 @@ for (const spec of PACKAGES) {
 }
 
 console.log(
-  `build:pg ok — ${totalTables} tables validated across ${PACKAGES.length} packages for PostgreSQL and SQLite; migrations consistent.`,
+  `build:pg ok — ${totalTables} tables validated across ${PACKAGES.length} packages (${totalMigrations} total migration steps) for PostgreSQL and SQLite; migrations consistent.`,
 );

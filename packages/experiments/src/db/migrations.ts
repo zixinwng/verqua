@@ -1,4 +1,9 @@
-import type { Dialect, PlatformDatabase } from "@verqua/platform";
+import {
+  applyPackageMigrations,
+  type Dialect,
+  type MigrationStep,
+  type PlatformDatabase,
+} from "@verqua/platform";
 
 export const EXPERIMENT_MIGRATION_ID = "0001_init";
 
@@ -395,6 +400,14 @@ export const EXP_INIT_SQL: Record<Dialect, string> = {
   pg: EXP_PG_INIT_SQL,
 };
 
-export function applyExperimentMigrations(db: PlatformDatabase): Promise<void> {
-  return db.exec(EXP_INIT_SQL[db.dialect]);
+export const EXPERIMENT_MIGRATIONS: readonly MigrationStep[] = [
+  {
+    id: EXPERIMENT_MIGRATION_ID,
+    sql: EXP_INIT_SQL,
+    baselineTable: "exp_metrics",
+  },
+];
+
+export async function applyExperimentMigrations(db: PlatformDatabase): Promise<void> {
+  await applyPackageMigrations(db, "experiments", EXPERIMENT_MIGRATIONS);
 }

@@ -1,4 +1,9 @@
-import type { Dialect, PlatformDatabase } from "@verqua/platform";
+import {
+  applyPackageMigrations,
+  type Dialect,
+  type MigrationStep,
+  type PlatformDatabase,
+} from "@verqua/platform";
 
 export const EVAL_MIGRATION_ID = "0001_init";
 
@@ -625,6 +630,14 @@ export const EVAL_INIT_SQL: Record<Dialect, string> = {
   pg: EVAL_PG_INIT_SQL,
 };
 
-export function applyEvalMigrations(db: PlatformDatabase): Promise<void> {
-  return db.exec(EVAL_INIT_SQL[db.dialect]);
+export const EVAL_MIGRATIONS: readonly MigrationStep[] = [
+  {
+    id: EVAL_MIGRATION_ID,
+    sql: EVAL_INIT_SQL,
+    baselineTable: "eval_ai_answer_scores",
+  },
+];
+
+export async function applyEvalMigrations(db: PlatformDatabase): Promise<void> {
+  await applyPackageMigrations(db, "eval", EVAL_MIGRATIONS);
 }

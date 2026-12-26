@@ -1,4 +1,10 @@
-import type { Dialect, PlatformDatabase } from "@verqua/platform";
+import {
+  applyPackageMigrations,
+  splitMigrationStatements,
+  type Dialect,
+  type MigrationStep,
+  type PlatformDatabase,
+} from "@verqua/platform";
 
 export const RULES_MIGRATION_ID = "0001_init";
 
@@ -487,15 +493,16 @@ export const RULES_MIGRATION_SQL: Record<Dialect, string> = {
   pg: RULES_PG_SQL,
 };
 
-export function splitRulesStatements(sql: string): string[] {
-  return sql
-    .split("--> statement-breakpoint")
-    .map((statement) => statement.trim())
-    .filter((statement) => statement.length > 0);
-}
+export const RULES_MIGRATIONS: readonly MigrationStep[] = [
+  {
+    id: RULES_MIGRATION_ID,
+    sql: RULES_MIGRATION_SQL,
+    baselineTable: "rule_autopilot_settings",
+  },
+];
+
+export const splitRulesStatements = splitMigrationStatements;
 
 export async function applyRulesMigrations(db: PlatformDatabase): Promise<void> {
-  for (const statement of splitRulesStatements(RULES_MIGRATION_SQL[db.dialect])) {
-    await db.exec(statement);
-  }
+  await applyPackageMigrations(db, "rules", RULES_MIGRATIONS);
 }

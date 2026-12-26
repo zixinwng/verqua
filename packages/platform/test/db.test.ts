@@ -8,7 +8,11 @@ import {
   createD1Database,
   createPgDatabase,
   createSqliteDatabase,
+  MIGRATIONS_TABLE,
+  PG_0002_SEARCH_API_KEYS_SQL,
   PG_BASELINE_SQL,
+  PLATFORM_MIGRATIONS,
+  SQLITE_0002_SEARCH_API_KEYS_SQL,
   SQLITE_BASELINE_SQL,
   splitMigrationStatements,
 } from "../src/index.js";
@@ -19,14 +23,22 @@ describe("dual-dialect migrations", () => {
   it("keeps inline migration constants in sync with canonical SQL files", () => {
     const sqliteFile = readFileSync(`${packageRoot}/drizzle/0001_init.sql`, "utf8");
     const pgFile = readFileSync(`${packageRoot}/drizzle-pg/0001_init.sql`, "utf8");
+    const sqlite0002 = readFileSync(`${packageRoot}/drizzle/0002_search_api_keys.sql`, "utf8");
+    const pg0002 = readFileSync(`${packageRoot}/drizzle-pg/0002_search_api_keys.sql`, "utf8");
     expect(SQLITE_BASELINE_SQL.trim()).toBe(sqliteFile.trim());
     expect(PG_BASELINE_SQL.trim()).toBe(pgFile.trim());
+    expect(SQLITE_0002_SEARCH_API_KEYS_SQL.trim()).toBe(sqlite0002.trim());
+    expect(PG_0002_SEARCH_API_KEYS_SQL.trim()).toBe(pg0002.trim());
     expect(BASELINE_SQL.sqlite).toBe(SQLITE_BASELINE_SQL);
     expect(BASELINE_SQL.pg).toBe(PG_BASELINE_SQL);
+    expect(PLATFORM_MIGRATIONS.map((step) => step.id)).toEqual([
+      "0001_init",
+      "0002_search_api_keys",
+    ]);
     expect(splitMigrationStatements(SQLITE_BASELINE_SQL).length).toBeGreaterThan(15);
   });
 
-  it("defines the platform tables in both dialects", () => {
+  it("defines the platform tables across the ordered migrations in both dialects", () => {
     const expected = [
       "tenants",
       "users",
@@ -52,11 +64,72 @@ describe("dual-dialect migrations", () => {
       "ai_answer_usage_daily",
       "search_api_keys",
     ];
-    for (const sql of [SQLITE_BASELINE_SQL, PG_BASELINE_SQL]) {
+    const combinedSqlite = PLATFORM_MIGRATIONS.map((s) => s.sql.sqlite).join("\n");
+    const combinedPg = PLATFORM_MIGRATIONS.map((s) => s.sql.pg).join("\n");
+    for (const sql of [combinedSqlite, combinedPg]) {
       for (const table of expected) {
         expect(sql).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`);
       }
     }
+    expect(SQLITE_BASELINE_SQL).not.toContain(`"search_api_keys"`);
+    expect(PG_BASELINE_SQL).not.toContain(`"search_api_keys"`);
+    expect(SQLITE_BASELINE_SQL).not.toContain(`"gateway_public_url"`);
+    expect(PG_BASELINE_SQL).not.toContain(`"gateway_public_url"`);
+  });
+
+  it("adopts a pre-ledger 583a62c SQLite baseline and applies only 0002_search_api_keys", async () => {
+    const db = await createSqliteDatabase();
+    // Simulate existing Cloudflare D1 deployed at 583a62c (no _verqua_migrations table).
+    await db.exec(SQLITE_BASELINE_SQL);
+    const at = "2026-12-26T00:00:00.000Z";
+    await db.run(
+      "INSERT INTO tenants (id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      ["t_live", "demo", "Demo", at, at],
+    );
+    await db.run(
+      "INSERT INTO projects (id, tenant_id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+      ["p_live", "t_live", "main", "Main", at, at],
+    );
+
+    await applyMigrations(db);
+    await applyMigrations(db);
+
+    const ledger = await db.all<{ id: string }>(
+      `SELECT "id" FROM "${MIGRATIONS_TABLE}" ORDER BY "id"`,
+    );
+    expect(ledger.map((row) => row.id)).toEqual([
+      "platform:0001_init",
+      "platform:0002_search_api_keys",
+    ]);
+
+    const project = await db.get<{ id: string; gateway_public_url: string | null }>(
+      "SELECT id, gateway_public_url FROM projects WHERE id = ?",
+      ["p_live"],
+    );
+    expect(project).toEqual({ id: "p_live", gateway_public_url: null });
+
+    const keyTable = await db.get<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'search_api_keys'",
+    );
+    expect(keyTable?.name).toBe("search_api_keys");
+    await db.close();
+  });
+
+  it("skips ALTER TABLE ADD COLUMN on SQLite when the column already exists", async () => {
+    const db = await createSqliteDatabase();
+    await db.exec(SQLITE_BASELINE_SQL);
+    await db.exec(`ALTER TABLE "projects" ADD COLUMN "gateway_public_url" text;`);
+
+    await applyMigrations(db);
+
+    const ledger = await db.all<{ id: string }>(
+      `SELECT "id" FROM "${MIGRATIONS_TABLE}" ORDER BY "id"`,
+    );
+    expect(ledger.map((row) => row.id)).toEqual([
+      "platform:0001_init",
+      "platform:0002_search_api_keys",
+    ]);
+    await db.close();
   });
 
   it("applies the SQLite baseline idempotently and preserves defaults", async () => {
