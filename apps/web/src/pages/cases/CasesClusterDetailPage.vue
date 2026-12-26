@@ -764,6 +764,9 @@ const tickets = computed<ActionTicket[]>(() => {
 
 const modelBrief = computed(() => routing.value?.model_brief ?? null);
 const dataBrief = computed(() => routing.value?.data_brief ?? null);
+const aiAnswerBrief = computed(
+  () => (routing.value as (typeof routing.value & { ai_answer_brief?: { track: string; root_cause_category: string; evidence_queries: string[]; suggested_action: string; prompt_revision_diff?: { before: string; after: string } | null; sandbox_path: string } | null }) | null)?.ai_answer_brief ?? null,
+);
 
 async function loadRouting() {
   if (!cluster.value?.cluster_id) return;
@@ -2021,15 +2024,6 @@ onMounted(loadAll);
               >
                 {{ t("cases.governance.routing.createTicket") }}
               </ElButton>
-              <ElButton
-                v-if="projectStore.isSearchAiAnswerEnabled && (routing as any)?.ai_answer_brief"
-                size="small"
-                type="warning"
-                data-test="cluster-ai-answer-sandbox"
-                @click="router.push((routing as any).ai_answer_brief.sandbox_path)"
-              >
-                {{ t("aiAnswer.badcases.jumpSandbox") }}
-              </ElButton>
             </div>
           </div>
         </template>
@@ -2107,6 +2101,60 @@ onMounted(loadAll);
                 @click="refreshSerp(false)"
               >
                 {{ t("cases.governance.routing.retestAction") }}
+              </ElButton>
+              <ElButton
+                v-if="projectStore.isSearchAiAnswerEnabled && aiAnswerBrief"
+                size="small"
+                type="warning"
+                data-test="cluster-ai-answer-sandbox"
+                @click="router.push(aiAnswerBrief.sandbox_path)"
+              >
+                {{ t("aiAnswer.badcases.jumpSandbox") }}
+              </ElButton>
+            </div>
+          </div>
+        </template>
+
+        <template
+          v-else-if="
+            aiAnswerBrief ||
+            effectiveTrack === 'ai_answer_prompt' ||
+            effectiveTrack === 'ai_answer_trigger' ||
+            effectiveTrack === 'ai_answer_model'
+          "
+        >
+          <div class="sl-stack" data-test="cluster-ai-answer-brief">
+            <div class="sl-inline sl-wrap">
+              <strong>{{ t(`aiAnswer.badcases.tracks.${aiAnswerBrief?.track || effectiveTrack}`) }}</strong>
+              <ElTag v-if="aiAnswerBrief" size="small" type="warning">
+                {{ aiAnswerBrief.root_cause_category }}
+              </ElTag>
+            </div>
+            <p v-if="aiAnswerBrief" class="sl-card__description">
+              {{ aiAnswerBrief.suggested_action }}
+            </p>
+            <div v-if="aiAnswerBrief?.prompt_revision_diff" class="sl-stack" style="gap: 4px" data-test="cluster-ai-answer-prompt-diff">
+              <span class="sl-field__label">{{ t("aiAnswer.badcases.promptDiff") }}</span>
+              <pre class="sl-mono" style="margin: 0; padding: 10px; background: var(--surface-muted); border-radius: 6px; font-size: 12px; white-space: pre-wrap">- {{ aiAnswerBrief.prompt_revision_diff.before }}
++ {{ aiAnswerBrief.prompt_revision_diff.after }}</pre>
+            </div>
+            <div v-if="aiAnswerBrief?.evidence_queries?.length" class="sl-inline sl-wrap">
+              <span
+                v-for="eq in aiAnswerBrief.evidence_queries"
+                :key="eq"
+                class="sl-chip"
+              >
+                {{ eq }}
+              </span>
+            </div>
+            <div v-if="aiAnswerBrief && projectStore.isSearchAiAnswerEnabled" class="sl-inline sl-wrap">
+              <ElButton
+                size="small"
+                type="primary"
+                data-test="cluster-ai-answer-sandbox"
+                @click="router.push(aiAnswerBrief.sandbox_path)"
+              >
+                {{ t("aiAnswer.badcases.jumpSandbox") }}
               </ElButton>
             </div>
           </div>

@@ -342,7 +342,8 @@ export async function getAiAnswerResolutionMetrics(
     dailyMap.set(day, d);
   }
 
-  const known = totalSearches > 0 || aiImpressions > 0 || aiAbstained > 0;
+  const known =
+    totalSearches > 0 || aiImpressions > 0 || aiAbstained > 0 || thumbsUp > 0 || thumbsDown > 0;
   const { sessions, dailyCounts } = evaluateSessions(events);
   let solvedSessions = 0;
   let unsolvedSessions = 0;

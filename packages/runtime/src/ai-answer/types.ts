@@ -129,11 +129,23 @@ export interface DeliveredAiAnswerProfile {
   enabled: boolean;
 }
 
+export interface DeliveredAiAnswerVersionSnapshot {
+  version: string;
+  system_prompt: string;
+  user_template: string;
+  context_strategy?: AiAnswerContextStrategy;
+  model_config?: AiAnswerModelConfig;
+  trigger_policy?: TriggerPolicyConfig;
+  guardrails?: AiAnswerGuardrailsConfig;
+}
+
 export interface DeliveredAiAnswerConfig {
   enabled: boolean;
   version?: string | null;
   updated_at?: string | null;
   profile?: DeliveredAiAnswerProfile | null;
+  /** Published experiment & active version snapshots keyed by version string. */
+  versions?: Record<string, DeliveredAiAnswerVersionSnapshot>;
   knowledge_sources?: KnowledgeSourceRuntimeConfig[];
   usage_today?: {
     tokens_used: number;
@@ -218,7 +230,17 @@ export interface AiAnswerRequest {
     temperature?: number;
     maxTokens?: number;
     model?: string | null;
+    signal?: AbortSignal;
   }) => Promise<{ text: string; tokens?: number; costUsd?: number }>;
+  /** Optional true incremental streaming LLM callback. */
+  llmStream?: (input: {
+    systemPrompt: string;
+    userPrompt: string;
+    temperature?: number;
+    maxTokens?: number;
+    model?: string | null;
+    signal?: AbortSignal;
+  }) => AsyncGenerator<string, { tokens?: number; costUsd?: number } | void, void>;
   /** Optional fetch override for external knowledge sources / BYO service. */
   fetchImpl?: typeof fetch;
   now?: () => number;

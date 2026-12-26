@@ -270,3 +270,62 @@ export function evaluateAiAnswerTrigger(input: EvaluateTriggerInput): AiAnswerTi
     confidence: classified.confidence,
   };
 }
+
+const VALID_INTENTS = new Set<AiAnswerIntent>([
+  "informational",
+  "comparison",
+  "troubleshooting",
+  "navigational",
+  "transactional",
+]);
+
+/**
+ * Optional external intent classifier hook (AA-01).
+ * Fail-open: falls back to deterministic `classifyQueryIntent()` on error/timeout.
+ */
+export async function classifyQueryIntentAsync(
+  query: string,
+  policy?: TriggerPolicyConfig,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ intent: AiAnswerIntent; confidence: number; isSkuOrNav: boolean; source: "external" | "builtin" }> {
+  const url = policy?.intent_classifier_url?.trim();
+  if (!url) {
+    return { ...classifyQueryIntent(query, policy?.question_patterns), source: "builtin" };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 150);
+  (timer as unknown as { unref?: () => void }).unref?.();
+  try {
+    const res = await fetchImpl(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ query }),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`http_${res.status}`);
+    const payload = (await res.json()) as {
+      intent?: string;
+      confidence?: number;
+      is_sku_or_nav?: boolean;
+    };
+    if (typeof payload.intent === "string" && VALID_INTENTS.has(payload.intent as AiAnswerIntent)) {
+      return {
+        intent: payload.intent as AiAnswerIntent,
+        confidence:
+          typeof payload.confidence === "number" && Number.isFinite(payload.confidence)
+            ? Math.max(0, Math.min(1, payload.confidence))
+            : 0.85,
+        isSkuOrNav:
+          typeof payload.is_sku_or_nav === "boolean"
+            ? payload.is_sku_or_nav
+            : payload.intent === "navigational",
+        source: "external",
+      };
+    }
+  } catch {
+    // fail-open to deterministic classifier
+  } finally {
+    clearTimeout(timer);
+  }
+  return { ...classifyQueryIntent(query, policy?.question_patterns), source: "builtin" };
+}

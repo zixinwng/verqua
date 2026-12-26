@@ -8,6 +8,7 @@ import {
 } from "@verqua/platform";
 import { sha256Hex } from "@verqua/shared";
 import { EvalError } from "./errors.js";
+import { summarizeAiAnswerRound } from "./ai-answer-eval.js";
 import { productFingerprint, queryHash } from "./fingerprint.js";
 import { findLowScoreQueries } from "./low-score.js";
 import { getProject, type EvalProject } from "./projects.js";
@@ -30,6 +31,7 @@ export interface EvalRoundRow {
   status: EvalRoundStatus;
   mode: string;
   source_mode?: string;
+  eval_target?: string;
   connector_id?: string | null;
   config: string;
   created_at: string;
@@ -182,6 +184,7 @@ export interface EvalRoundDetail {
   execution_snapshot?: EvalExecutionSnapshot | null;
   query_traces?: Record<string, EvalQueryTrace>;
   matched_rules_summary?: EvalMatchedRuleSummary[];
+  ai_answer_summary?: Awaited<ReturnType<typeof summarizeAiAnswerRound>> | null;
 }
 
 export interface RoundInputItem {
@@ -317,7 +320,7 @@ export async function getRoundRow(
 ): Promise<EvalRoundRow | null> {
   return (
     (await db.get<EvalRoundRow>(
-      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
+      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, eval_target, connector_id, config, created_at, completed_at
        FROM eval_rounds WHERE id = ? AND tenant_id = ?`,
       [roundId, tenantId],
     )) ?? null
@@ -384,6 +387,10 @@ export async function getRound(
   const executionSnapshot = parseExecutionSnapshot(round.config);
   const queryTraces = parseQueryTraces(round.config);
   const matchedRulesSummary = parseMatchedRulesSummary(round.config);
+  const aiAnswerSummary =
+    round.eval_target === "ai_answer"
+      ? await summarizeAiAnswerRound(db, tenantId, roundId).catch(() => null)
+      : null;
   return {
     round,
     queries: visibleQueries.map((query) => ({
@@ -392,6 +399,7 @@ export async function getRound(
     })),
     judgments,
     ...(comparison ? { comparison } : {}),
+    ...(aiAnswerSummary ? { ai_answer_summary: aiAnswerSummary } : {}),
     execution_snapshot: executionSnapshot,
     query_traces: queryTraces,
     matched_rules_summary: matchedRulesSummary,

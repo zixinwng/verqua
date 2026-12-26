@@ -23,6 +23,38 @@ import { generateAiAnswer, type SearchItem } from "@verqua/runtime";
 import { queryHash } from "@verqua/shared";
 import { buildDeliveredAiAnswerConfig } from "./service.js";
 import { createAiAnswerLlmCallback } from "./routes.js";
+import { resolveAiAnswerLlmFromDb } from "./llm.js";
+
+async function loadLockedJudgePrompt(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId: string,
+): Promise<{ systemPrompt: string | null; promptVersion: string | null; llmConfigId: string | null }> {
+  const row = await db.get<{ judge_config: string | null }>(
+    `SELECT judge_config FROM eval_project_configs WHERE tenant_id = ? AND project_id = ? LIMIT 1`,
+    [tenantId, projectId],
+  );
+  if (!row?.judge_config) {
+    return { systemPrompt: null, promptVersion: null, llmConfigId: null };
+  }
+  try {
+    const jc = JSON.parse(row.judge_config) as {
+      llm_prompt?: string;
+      scoring_guidelines?: string;
+      locked_prompt?: { prompt_version?: string; llm_config_id?: string | null } | null;
+    };
+    const parts = [jc.scoring_guidelines, jc.llm_prompt]
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      .map((s) => s.trim());
+    return {
+      systemPrompt: parts.length > 0 ? parts.join("\n\n") : null,
+      promptVersion: jc.locked_prompt?.prompt_version ?? null,
+      llmConfigId: jc.locked_prompt?.llm_config_id ?? null,
+    };
+  } catch {
+    return { systemPrompt: null, promptVersion: null, llmConfigId: null };
+  }
+}
 
 export interface AiAnswerEvalRoutesDeps {
   db: PlatformDatabase;
@@ -76,7 +108,18 @@ async function buildEvalItems(input: {
     input.projectId,
     { profileId, versionId, now: input.now },
   );
-  const llmCallback = createAiAnswerLlmCallback(input.llmClient);
+  const resolvedLlm = await resolveAiAnswerLlmFromDb(
+    input.db,
+    input.encryptionKey,
+    input.tenantId,
+    {
+      providerId: delivered.profile?.model_config?.provider_id ?? null,
+      model: delivered.profile?.model_config?.model ?? null,
+      fallbackClient: input.llmClient,
+      fetchImpl: input.fetchImpl,
+    },
+  );
+  const llmCallback = createAiAnswerLlmCallback(resolvedLlm.client);
 
   const rawEntries: Array<{ query: string; trigger_expected?: boolean | null }> = [];
   if (Array.isArray(input.body.queries)) {
@@ -259,6 +302,12 @@ export function registerAiAnswerEvalRoutes(
       if (built.items.length === 0) {
         return c.json({ error: "empty_queries", message: "queries or query_set_id required" }, 422);
       }
+      const judgePrompt = await loadLockedJudgePrompt(deps.db, tenantId, project.id);
+      const judgeLlm = await resolveAiAnswerLlmFromDb(deps.db, deps.encryptionKey, tenantId, {
+        providerId: judgePrompt.llmConfigId,
+        fallbackClient: deps.llmClient,
+        fetchImpl: deps.fetchImpl,
+      });
       const result = await createAiAnswerEvalRound(deps.db, {
         tenantId,
         projectId: project.id,
@@ -269,7 +318,9 @@ export function registerAiAnswerEvalRoutes(
         profileId: built.profileId,
         promptVersion: built.promptVersion,
         items: built.items,
-        llmClient: deps.llmClient,
+        llmClient: judgeLlm.client,
+        judgeSystemPrompt: judgePrompt.systemPrompt,
+        judgePromptVersion: judgePrompt.promptVersion,
         now: deps.now ? deps.now() : new Date(),
       });
       return c.json({ item: result }, 201);
@@ -384,6 +435,12 @@ export function registerAiAnswerEvalRoutes(
       if (built.items.length === 0) {
         return c.json({ error: "empty_queries", message: "queries or query_set_id required" }, 422);
       }
+      const judgePrompt = await loadLockedJudgePrompt(deps.db, tenantId, project.id);
+      const judgeLlm = await resolveAiAnswerLlmFromDb(deps.db, deps.encryptionKey, tenantId, {
+        providerId: judgePrompt.llmConfigId,
+        fallbackClient: deps.llmClient,
+        fetchImpl: deps.fetchImpl,
+      });
       const gate = await runAiAnswerRegressionGate(deps.db, {
         tenantId,
         projectId: project.id,
@@ -394,7 +451,9 @@ export function registerAiAnswerEvalRoutes(
         promptVersion: built.promptVersion,
         items: built.items,
         thresholds: isRecord(body.thresholds) ? body.thresholds : undefined,
-        llmClient: deps.llmClient,
+        llmClient: judgeLlm.client,
+        judgeSystemPrompt: judgePrompt.systemPrompt,
+        judgePromptVersion: judgePrompt.promptVersion,
         now,
       });
       if (typeof body.version_id === "string" && body.version_id.trim()) {

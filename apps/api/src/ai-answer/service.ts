@@ -780,6 +780,31 @@ export async function buildDeliveredAiAnswerConfig(
   );
 
   const externalAuth = await maybeDecrypt(encryptionKey, profileRow.encrypted_external_auth);
+  const versionRows = await db.all<AiAnswerVersionRow>(
+    `SELECT * FROM ai_answer_versions
+     WHERE tenant_id = ? AND project_id = ? AND profile_id = ?
+       AND status IN ('active', 'published_experiment')
+     ORDER BY seq DESC`,
+    [tenantId, projectId, profileRow.id],
+  );
+  const versionsMap: NonNullable<DeliveredAiAnswerConfig["versions"]> = {};
+  for (const vr of versionRows) {
+    versionsMap[vr.version] = {
+      version: vr.version,
+      system_prompt: vr.system_prompt || DEFAULT_SYSTEM_PROMPT,
+      user_template: vr.user_template || DEFAULT_USER_TEMPLATE,
+      context_strategy: safeJsonParse<AiAnswerContextStrategy>(vr.context_strategy_json, {}),
+      model_config: safeJsonParse<AiAnswerModelConfig>(vr.model_config_json, {}),
+      trigger_policy: {
+        ...DEFAULT_TRIGGER_POLICY,
+        ...safeJsonParse<TriggerPolicyConfig>(vr.trigger_policy_snapshot_json, {}),
+      },
+      guardrails: {
+        ...DEFAULT_AI_ANSWER_GUARDRAILS,
+        ...safeJsonParse<AiAnswerGuardrailsConfig>(vr.guardrails_snapshot_json, {}),
+      },
+    };
+  }
   const triggerPolicy = versionRow
     ? {
         ...DEFAULT_TRIGGER_POLICY,
@@ -824,6 +849,7 @@ export async function buildDeliveredAiAnswerConfig(
       guardrails,
       enabled: Boolean(profileRow.enabled),
     },
+    versions: versionsMap,
     knowledge_sources: knowledgeSources,
     usage_today: {
       tokens_used: usageRow?.tokens_used ?? 0,
@@ -840,6 +866,7 @@ export async function computeAiAnswerDeliveryEtag(
     version: config.version ?? null,
     updated_at: config.updated_at ?? null,
     sources: (config.knowledge_sources ?? []).map((s) => `${s.id}:${s.enabled}`).join(","),
+    versions: Object.keys(config.versions ?? {}).sort().join(","),
     profile: config.profile ? `${config.profile.id}:${config.profile.mode}` : null,
   };
   const hash = await sha256Hex(JSON.stringify(sanitized));

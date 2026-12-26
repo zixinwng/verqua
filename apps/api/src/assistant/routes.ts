@@ -275,7 +275,7 @@ export function registerAssistantRoutes(
       typeof body.project_id === "string" && body.project_id.trim() !== ""
         ? body.project_id.trim()
         : null;
-    let resolvedProject: { id: string; slug: string; name: string } | null = null;
+    let resolvedProject: { id: string; slug: string; name: string; searchAiAnswerEnabled: boolean } | null = null;
     if (requestedProjectId) {
       const row = await resolveTenantProject(deps.db, tenant.id, requestedProjectId);
       if (!row) {
@@ -293,7 +293,12 @@ export function registerAssistantRoutes(
           403,
         );
       }
-      resolvedProject = { id: row.id, slug: row.slug, name: row.name };
+      resolvedProject = {
+        id: row.id,
+        slug: row.slug,
+        name: row.name,
+        searchAiAnswerEnabled: Boolean(caps.enabled && caps.search_ai_answer),
+      };
     }
 
     const requestedConvId =
@@ -391,6 +396,7 @@ export function registerAssistantRoutes(
       app,
       ...(token ? { token } : {}),
       projectId: resolvedProject?.id ?? null,
+      searchAiAnswerEnabled: resolvedProject?.searchAiAnswerEnabled ?? false,
     });
 
     const system = buildSystemPrompt({

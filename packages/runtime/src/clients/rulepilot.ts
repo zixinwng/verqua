@@ -659,8 +659,10 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   function start(): void {
     if (stopped || blocklistPollMs <= 0) return;
     void getBlocklist();
+    void getActiveAiAnswerConfig();
     pollTimer = setInterval(() => {
       void getBlocklist();
+      void getActiveAiAnswerConfig();
     }, blocklistPollMs);
     unrefTimer(pollTimer as unknown as ReturnType<typeof setTimeout>);
   }

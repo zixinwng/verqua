@@ -261,13 +261,45 @@ export const aiAnswerApi = {
       `/ai-answer/projects/${encodeURIComponent(projectId)}/patrol-badcases`,
       { method: "POST", body: JSON.stringify({ days }) },
     ),
+  submitFeedback: (
+    projectId: string,
+    body: {
+      query: string;
+      rating: "up" | "down";
+      reason?: string;
+      prompt_version?: string;
+      session_id?: string;
+    },
+  ) =>
+    apiRequest<{ accepted: boolean; event_id: string }>(
+      `/ai-answer/projects/${encodeURIComponent(projectId)}/feedback`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  submitEvalScore: (
+    projectId: string,
+    roundId: string,
+    itemId: string,
+    body: {
+      faithfulness: number;
+      citation_accuracy: number;
+      relevance_completeness: number;
+      trigger_appropriateness: number;
+      safety_tone: number;
+      severe_hallucination?: boolean;
+      rationale?: string | null;
+    },
+  ) =>
+    apiRequest<{ id: string; overall_score: number }>(
+      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds/${encodeURIComponent(roundId)}/items/${encodeURIComponent(itemId)}/score`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
   listBadcaseClusters: (projectId: string) =>
     apiRequest<{ items: AiAnswerBadcaseClusterDto[] }>(
       `/ai-answer/projects/${encodeURIComponent(projectId)}/badcase-clusters`,
     ),
   async streamPreview(
     projectId: string,
-    body: { query: string; version_id?: string },
+    body: { query: string; version_id?: string; provider_id?: string | null },
     onEvent: (event: { type: string; [key: string]: unknown }) => void,
   ): Promise<void> {
     const auth = useAuthStore();

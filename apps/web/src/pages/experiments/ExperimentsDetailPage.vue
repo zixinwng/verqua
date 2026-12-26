@@ -1807,6 +1807,40 @@ onMounted(loadAll);
                   <span>{{ t("aiAnswer.expPanel.gmvDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.gmv_delta ?? '—' }}</strong></span>
                   <span>{{ t("aiAnswer.expPanel.resolutionDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.session_resolution_delta ?? '—' }}</strong></span>
                 </div>
+                <ElTable
+                  v-if="Array.isArray((report as any).ai_answer_report.variants) && (report as any).ai_answer_report.variants.length > 0"
+                  :data="(report as any).ai_answer_report.variants"
+                  size="small"
+                  data-test="experiment-ai-answer-variant-table"
+                >
+                  <ElTableColumn prop="variant_key" :label="t('aiAnswer.expPanel.colVariant')" min-width="110" />
+                  <ElTableColumn :label="t('aiAnswer.kpi.triggerRate')" width="100">
+                    <template #default="{ row }">{{ row.trigger_rate == null ? '—' : `${(row.trigger_rate * 100).toFixed(1)}%` }}</template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('aiAnswer.kpi.positiveRate')" width="110">
+                    <template #default="{ row }">{{ row.explicit_positive_rate == null ? '—' : `${(row.explicit_positive_rate * 100).toFixed(1)}%` }}</template>
+                  </ElTableColumn>
+                  <ElTableColumn prop="citation_clicks" :label="t('aiAnswer.expPanel.colCitationClicks')" width="96" />
+                  <ElTableColumn :label="t('aiAnswer.kpi.resolutionRate')" width="110">
+                    <template #default="{ row }">{{ row.session_resolution_rate == null ? '—' : `${(row.session_resolution_rate * 100).toFixed(1)}%` }}</template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('aiAnswer.kpi.reformulationRate')" width="105">
+                    <template #default="{ row }">{{ row.query_reformulation_rate == null ? '—' : `${(row.query_reformulation_rate * 100).toFixed(1)}%` }}</template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('aiAnswer.expPanel.colAvgTtft')" width="96">
+                    <template #default="{ row }">{{ row.avg_ttft_ms == null ? '—' : `${row.avg_ttft_ms}ms` }}</template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('aiAnswer.kpi.avgCost')" width="100">
+                    <template #default="{ row }">{{ row.avg_cost_usd == null ? '—' : `$${Number(row.avg_cost_usd).toFixed(4)}` }}</template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('aiAnswer.expPanel.colSerpCtr')" width="96">
+                    <template #default="{ row }">{{ row.serp_ctr == null ? '—' : `${(row.serp_ctr * 100).toFixed(2)}%` }}</template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('aiAnswer.expPanel.colOverallCvr')" width="96">
+                    <template #default="{ row }">{{ row.overall_cvr == null ? '—' : `${(row.overall_cvr * 100).toFixed(2)}%` }}</template>
+                  </ElTableColumn>
+                  <ElTableColumn prop="gmv" label="GMV" width="90" />
+                </ElTable>
               </section>
           <div class="sl-form-grid">
             <MetricTile

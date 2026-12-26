@@ -500,13 +500,42 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     const aiAnswerConfig = options.aiAnswer ?? rulepilot?.getCachedAiAnswerConfig() ?? null;
     let aiAnswerTicket: import("./ai-answer/types.js").AiAnswerTicket | undefined;
     if (aiAnswerConfig?.enabled && aiAnswerConfig.profile?.enabled && !policyBlocked) {
+      const algParams =
+        assignment?.algorithm_params &&
+        typeof assignment.algorithm_params === "object" &&
+        !Array.isArray(assignment.algorithm_params)
+          ? (assignment.algorithm_params as Record<string, unknown>)
+          : null;
+      const variantAiVersion =
+        typeof algParams?.ai_answer_version === "string" &&
+        algParams.ai_answer_version.trim().length > 0
+          ? algParams.ai_answer_version.trim()
+          : null;
+      const variantSnapshot =
+        variantAiVersion && aiAnswerConfig.versions?.[variantAiVersion]
+          ? aiAnswerConfig.versions[variantAiVersion]
+          : null;
+      const effectivePromptVersion =
+        variantSnapshot?.version ??
+        variantAiVersion ??
+        aiAnswerConfig.profile.active_version ??
+        null;
+      const effectivePolicy = variantSnapshot?.trigger_policy
+        ? { ...aiAnswerConfig.profile.trigger_policy, ...variantSnapshot.trigger_policy }
+        : aiAnswerConfig.profile.trigger_policy;
+      const hasExternalKnowledgeSource = (aiAnswerConfig.knowledge_sources ?? []).some(
+        (src) =>
+          src.enabled &&
+          (src.source_type === "external_http_retriever" ||
+            src.source_type === "structured_tool_source"),
+      );
       const evaluated = evaluateAiAnswerTrigger({
         query: request.query,
-        policy: aiAnswerConfig.profile.trigger_policy,
+        policy: effectivePolicy,
         enabled: aiAnswerConfig.profile.enabled,
-        serpItems: items,
+        ...(hasExternalKnowledgeSource ? {} : { serpItems: items }),
         profileSlug: aiAnswerConfig.profile.slug,
-        promptVersion: aiAnswerConfig.profile.active_version ?? null,
+        promptVersion: effectivePromptVersion,
         experimentVariant: assignment?.variant_key ?? null,
         routingKey: assignment?.unit_id ?? hash,
         usageToday: aiAnswerConfig.usage_today,
@@ -518,7 +547,7 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
           query: request.query,
           trace_id: traceId,
           profile_slug: aiAnswerConfig.profile.slug,
-          prompt_version: aiAnswerConfig.profile.active_version ?? null,
+          prompt_version: effectivePromptVersion,
           experiment_id: assignment?.experiment_id ?? null,
           variant_key: assignment?.variant_key ?? null,
           trigger_reason: evaluated.trigger_reason,

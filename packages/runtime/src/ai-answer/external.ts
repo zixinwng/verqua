@@ -18,6 +18,8 @@ export interface ExternalAiAnswerInput {
   citations: AiAnswerCitation[];
   locale?: string;
   timeoutMs?: number;
+  ttftTimeoutMs?: number;
+  signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }
 
@@ -33,6 +35,26 @@ export async function* streamExternalAiAnswer(
 > {
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   const timeoutMs = input.timeoutMs ?? 8000;
+  const ttftTimeoutMs = input.ttftTimeoutMs ?? timeoutMs;
+  const controller = new AbortController();
+  const totalTimer = setTimeout(() => controller.abort(new Error("total_timeout")), timeoutMs);
+  (totalTimer as unknown as { unref?: () => void }).unref?.();
+  let ttftTimer: ReturnType<typeof setTimeout> | null = setTimeout(
+    () => controller.abort(new Error("ttft_timeout")),
+    ttftTimeoutMs,
+  );
+  (ttftTimer as unknown as { unref?: () => void }).unref?.();
+  const onParentAbort = () => controller.abort(input.signal?.reason);
+  if (input.signal) {
+    if (input.signal.aborted) controller.abort(input.signal.reason);
+    else input.signal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const clearTtft = () => {
+    if (ttftTimer) {
+      clearTimeout(ttftTimer);
+      ttftTimer = null;
+    }
+  };
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept:
@@ -44,32 +66,39 @@ export async function* streamExternalAiAnswer(
 
   let res: Response;
   try {
-    res = await fetchWithTimeout(
-      fetchImpl,
-      input.endpointUrl,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          protocol: "verqua_ai_answer_v1",
-          query: input.query,
-          trace_id: input.traceId,
-          locale: input.locale ?? "zh-CN",
-          context: input.citations,
-        }),
-      },
-      timeoutMs,
-    );
+    res = await fetchImpl(input.endpointUrl, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        protocol: "verqua_ai_answer_v1",
+        query: input.query,
+        trace_id: input.traceId,
+        locale: input.locale ?? "zh-CN",
+        context: input.citations,
+      }),
+      signal: controller.signal,
+    });
   } catch (err) {
+    clearTtft();
+    clearTimeout(totalTimer);
+    input.signal?.removeEventListener("abort", onParentAbort);
+    const reason =
+      controller.signal.aborted &&
+      String(controller.signal.reason ?? "").includes("ttft_timeout")
+        ? "ttft_timeout"
+        : "external_unreachable";
     yield {
       kind: "error",
-      code: "external_unreachable",
+      code: reason,
       message: err instanceof Error ? err.message : String(err),
     };
     return;
   }
 
   if (!res.ok) {
+    clearTtft();
+    clearTimeout(totalTimer);
+    input.signal?.removeEventListener("abort", onParentAbort);
     yield {
       kind: "error",
       code: `external_http_${res.status}`,
@@ -103,6 +132,7 @@ export async function* streamExternalAiAnswer(
           try {
             const parsed = JSON.parse(raw) as Record<string, unknown>;
             if (eventName === "abstain" || parsed.abstained === true) {
+              clearTtft();
               yield {
                 kind: "abstain",
                 reason: String(parsed.reason ?? "external_abstained"),
@@ -119,13 +149,31 @@ export async function* streamExternalAiAnswer(
                 : typeof parsed.delta === "string"
                   ? parsed.delta
                   : "";
-            if (deltaText) yield { kind: "delta", text: deltaText };
+            if (deltaText) {
+              clearTtft();
+              yield { kind: "delta", text: deltaText };
+            }
           } catch {
-            if (eventName === "delta" && raw) yield { kind: "delta", text: raw };
+            if (eventName === "delta" && raw) {
+              clearTtft();
+              yield { kind: "delta", text: raw };
+            }
           }
         }
       }
+    } catch (err) {
+      if (controller.signal.aborted) {
+        const isTtft = String(controller.signal.reason ?? "").includes("ttft_timeout");
+        yield {
+          kind: "error",
+          code: isTtft ? "ttft_timeout" : "total_timeout",
+          message: err instanceof Error ? err.message : String(err),
+        };
+      }
     } finally {
+      clearTtft();
+      clearTimeout(totalTimer);
+      input.signal?.removeEventListener("abort", onParentAbort);
       reader.releaseLock();
     }
     return;
@@ -134,6 +182,7 @@ export async function* streamExternalAiAnswer(
   // JSON mode
   try {
     const payload = (await res.json()) as Record<string, unknown>;
+    clearTtft();
     if (payload.abstained === true) {
       yield {
         kind: "abstain",
@@ -149,9 +198,15 @@ export async function* streamExternalAiAnswer(
   } catch (err) {
     yield {
       kind: "error",
-      code: "external_invalid_json",
+      code: controller.signal.aborted && String(controller.signal.reason ?? "").includes("ttft_timeout")
+        ? "ttft_timeout"
+        : "external_invalid_json",
       message: err instanceof Error ? err.message : String(err),
     };
+  } finally {
+    clearTtft();
+    clearTimeout(totalTimer);
+    input.signal?.removeEventListener("abort", onParentAbort);
   }
 }
 

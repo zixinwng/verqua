@@ -167,14 +167,19 @@ export function deterministicScoreAiAnswer5Dim(
 export async function scoreAiAnswer5Dim(
   item: AiAnswerEvalInputItem,
   llmClient?: LlmClient | null,
+  options: { judgeSystemPrompt?: string | null } = {},
 ): Promise<AiAnswer5DimScore> {
   if (!llmClient || !item.triggered || item.abstained) {
     return deterministicScoreAiAnswer5Dim(item);
   }
   try {
+    const baseSystem =
+      "You are a strict Search AI Answer evaluator. Score the answer on 5 dimensions in [0,1] and return JSON.";
+    const system = options.judgeSystemPrompt?.trim()
+      ? `${options.judgeSystemPrompt.trim()}\n\n${baseSystem}`
+      : baseSystem;
     const res = await llmClient.generateStructured<Partial<AiAnswer5DimScore>>({
-      system:
-        "You are a strict Search AI Answer evaluator. Score the answer on 5 dimensions in [0,1] and return JSON.",
+      system,
       user: JSON.stringify({
         query: item.query,
         answer_text: item.answer_text,
@@ -239,6 +244,8 @@ export async function createAiAnswerEvalRound(
     promptVersion?: string | null;
     items: AiAnswerEvalInputItem[];
     llmClient?: LlmClient | null;
+    judgeSystemPrompt?: string | null;
+    judgePromptVersion?: string | null;
     now?: Date;
   },
 ) {
@@ -257,6 +264,7 @@ export async function createAiAnswerEvalRound(
       JSON.stringify({
         profile_id: input.profileId ?? null,
         prompt_version: input.promptVersion ?? null,
+        ...(input.judgePromptVersion ? { judge_prompt_version: input.judgePromptVersion } : {}),
       }),
       nowIso,
       nowIso,
@@ -310,7 +318,9 @@ export async function createAiAnswerEvalRound(
       ],
     );
 
-    const score = await scoreAiAnswer5Dim(item, input.llmClient);
+    const score = await scoreAiAnswer5Dim(item, input.llmClient, {
+      judgeSystemPrompt: input.judgeSystemPrompt ?? null,
+    });
     await db.run(
       `INSERT INTO eval_ai_answer_scores
         (id, tenant_id, round_id, answer_item_id, source, faithfulness, citation_accuracy,
@@ -586,6 +596,8 @@ export async function runAiAnswerRegressionGate(
     items: AiAnswerEvalInputItem[];
     thresholds?: AiAnswerGateThresholds;
     llmClient?: LlmClient | null;
+    judgeSystemPrompt?: string | null;
+    judgePromptVersion?: string | null;
     now?: Date;
   },
 ) {
@@ -600,6 +612,8 @@ export async function runAiAnswerRegressionGate(
     promptVersion: input.promptVersion,
     items: input.items,
     llmClient: input.llmClient,
+    judgeSystemPrompt: input.judgeSystemPrompt,
+    judgePromptVersion: input.judgePromptVersion,
     now,
   });
   if (!round) throw new Error("failed to create AI Answer eval round");

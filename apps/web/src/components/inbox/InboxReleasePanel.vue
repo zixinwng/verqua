@@ -9,6 +9,7 @@ import {
   type PipelineVersion,
   type RuleRelease,
 } from "../../api/client";
+import { aiAnswerApi } from "../../api/ai-answer";
 import type { InboxItem } from "../../api/ux/inbox";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
@@ -30,12 +31,22 @@ const comment = ref("");
 const actionError = ref("");
 const releaseDetail = ref<RuleRelease | null>(null);
 const pipelineDetail = ref<PipelineVersion | null>(null);
+const aiAnswerDiff = ref<{
+  base_version: string | null;
+  target_version: string;
+  changed_count: number;
+  system_prompt_lines: Array<{ kind: "same" | "add" | "remove"; line: string }>;
+} | null>(null);
 
 const isPipeline = computed(() => props.item.sub_type === "pipeline_release");
+const isAiAnswer = computed(() => props.item.sub_type === "ai_answer_version");
 const targetVersion = computed(() => {
   const meta = props.item.meta;
   if (isPipeline.value) {
     return String(meta.pipeline_version ?? props.item.title);
+  }
+  if (isAiAnswer.value) {
+    return String(meta.version ?? props.item.title);
   }
   return String(meta.ruleset_version ?? props.item.title);
 });
@@ -103,6 +114,7 @@ async function loadDetail() {
   actionError.value = "";
   releaseDetail.value = null;
   pipelineDetail.value = null;
+  aiAnswerDiff.value = null;
   comment.value = "";
   try {
     if (isPipeline.value) {
@@ -111,6 +123,18 @@ async function loadDetail() {
       );
       pipelineDetail.value =
         list.find((v) => v.pipeline_version === targetVersion.value) ?? null;
+    } else if (isAiAnswer.value) {
+      const projectId = props.item.project_id ?? "";
+      const profileId = String(props.item.meta.profile_id ?? "");
+      const versionId = String(props.item.meta.version_id ?? "");
+      if (projectId && profileId && versionId) {
+        aiAnswerDiff.value = await aiAnswerApi.diffVersion(
+          projectId,
+          profileId,
+          versionId,
+          "active",
+        );
+      }
     } else {
       releaseDetail.value = await rulesApi.getRelease(targetVersion.value);
     }
@@ -149,6 +173,13 @@ async function handleApprove() {
     const note = comment.value.trim() || undefined;
     if (isPipeline.value) {
       await rulesApi.approvePipelineVersion(targetVersion.value, note);
+    } else if (isAiAnswer.value) {
+      await aiAnswerApi.approveVersion(
+        props.item.project_id ?? "",
+        String(props.item.meta.profile_id ?? ""),
+        String(props.item.meta.version_id ?? ""),
+        note,
+      );
     } else {
       await rulesApi.approveRelease(targetVersion.value, note);
     }
@@ -168,6 +199,13 @@ async function handleReject() {
     const note = comment.value.trim() || undefined;
     if (isPipeline.value) {
       await rulesApi.rejectPipelineVersion(targetVersion.value, note);
+    } else if (isAiAnswer.value) {
+      await aiAnswerApi.rejectVersion(
+        props.item.project_id ?? "",
+        String(props.item.meta.profile_id ?? ""),
+        String(props.item.meta.version_id ?? ""),
+        note,
+      );
     } else {
       await rulesApi.rejectRelease(targetVersion.value, note);
     }
@@ -193,7 +231,13 @@ async function handleReject() {
           </span>
         </div>
         <h2 class="inbox-panel__title">
-          {{ isPipeline ? t("ux.inbox.release.pipelineTitle") : t("ux.inbox.release.rulesetTitle") }}
+          {{
+            isAiAnswer
+              ? t("aiAnswer.versions.diffTitle")
+              : isPipeline
+                ? t("ux.inbox.release.pipelineTitle")
+                : t("ux.inbox.release.rulesetTitle")
+          }}
         </h2>
         <p class="sl-field__hint">{{ targetVersion }}</p>
       </div>
@@ -243,6 +287,13 @@ async function handleReject() {
           <span v-if="stage.target" class="sl-field__hint">{{ stage.target }}</span>
         </li>
       </ul>
+      <div v-else-if="isAiAnswer && aiAnswerDiff" class="sl-stack" data-test="inbox-ai-answer-diff">
+        <span class="sl-field__hint">
+          {{ aiAnswerDiff.base_version || "—" }} → {{ aiAnswerDiff.target_version }} ({{ aiAnswerDiff.changed_count }})
+        </span>
+        <pre class="sl-mono" style="margin: 0; padding: 10px; background: var(--surface-muted); border-radius: 6px; font-size: 12px; overflow-x: auto"><template v-for="(line, idx) in aiAnswerDiff.system_prompt_lines" :key="idx"><span>{{ line.kind === "add" ? "+ " : line.kind === "remove" ? "- " : "  " }}{{ line.line }}
+</span></template></pre>
+      </div>
       <p v-else class="sl-field__hint">
         {{ props.item.summary || t("ux.inbox.release.noDiff") }}
       </p>

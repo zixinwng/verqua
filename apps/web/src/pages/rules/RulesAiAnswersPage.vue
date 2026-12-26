@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ElButton,
+  ElCheckbox,
   ElDialog,
   ElForm,
   ElFormItem,
@@ -30,6 +31,7 @@ import {
   type KnowledgeSourceDto,
   type SandboxCompareResultDto,
 } from "../../api/ai-answer";
+import { platformApi, type LlmProvider, type QuerySet } from "../../api/client";
 import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import FormSection from "../../ui-kit/FormSection.vue";
@@ -57,6 +59,8 @@ const versions = ref<AiAnswerVersionDto[]>([]);
 const evalRounds = ref<AiAnswerEvalRoundDto[]>([]);
 const gates = ref<AiAnswerGateDto[]>([]);
 const badcaseClusters = ref<AiAnswerBadcaseClusterDto[]>([]);
+const llmProviders = ref<LlmProvider[]>([]);
+const querySets = ref<QuerySet[]>([]);
 
 const activeProfile = computed(() => profiles.value[0] ?? null);
 
@@ -86,13 +90,23 @@ const sourceForm = reactive({
   endpoint_url: "",
 });
 
-// Version create & diff dialogs
+// Version create & diff dialogs (5 locked snapshot elements)
 const versionDialogOpen = ref(false);
 const versionForm = reactive({
   system_prompt: "",
   user_template: "",
+  source_slugs: [] as string[],
+  serp_top_k: 6,
+  max_total_chars: 4000,
+  provider_id: "",
+  model: "",
   temperature: 0.2,
   max_tokens: 512,
+  rollout_pct: 100,
+  min_evidence_count: 1,
+  verify_citations: true,
+  abstain_on_insufficient_evidence: true,
+  ttft_timeout_ms: 4000,
 });
 
 const diffDialogOpen = ref(false);
@@ -111,10 +125,19 @@ const streamText = ref("");
 const streamAbstain = ref("");
 const streamCitations = ref<AiAnswerCitationDto[]>([]);
 const streamMeta = ref<{ ttft_ms?: number; trigger_reason?: string; prompt_version?: string } | null>(null);
+const feedbackReason = ref("factual_error");
+const feedbackSending = ref(false);
 
+const compareSourceMode = ref<"manual" | "query_set" | "cluster">("manual");
+const compareQuerySetId = ref("");
+const compareClusterId = ref("");
 const compareQueriesText = ref(t("aiAnswer.sandbox.defaultCompareQueries"));
 const compareLeftId = ref("");
 const compareRightId = ref("");
+const compareLeftModel = ref("");
+const compareRightModel = ref("");
+const compareLeftPrompt = ref("");
+const compareRightPrompt = ref("");
 const compareLoading = ref(false);
 const compareResult = ref<SandboxCompareResultDto | null>(null);
 
@@ -148,14 +171,18 @@ function sourceTypeLabel(kind: string): string {
 
 async function loadAll() {
   if (!projectId.value || !optInEnabled.value) return;
-  const [resM, profs, srcs, rounds, gateList, clusters] = await Promise.allSettled([
+  const [resM, profs, srcs, rounds, gateList, clusters, providers, qsets] = await Promise.allSettled([
     aiAnswerApi.getResolutionMetrics(projectId.value, windowDays.value),
     aiAnswerApi.listProfiles(projectId.value),
     aiAnswerApi.listSources(projectId.value),
     aiAnswerApi.listEvalRounds(projectId.value),
     aiAnswerApi.listGates(projectId.value),
     aiAnswerApi.listBadcaseClusters(projectId.value),
+    platformApi.listLlmProviders(),
+    platformApi.listQuerySets({ project_id: projectId.value }),
   ]);
+  if (providers.status === "fulfilled") llmProviders.value = providers.value;
+  if (qsets.status === "fulfilled") querySets.value = qsets.value;
   if (resM.status === "fulfilled") resolution.value = resM.value;
   if (profs.status === "fulfilled") {
     profiles.value = profs.value.items;
@@ -252,10 +279,26 @@ async function removeSource(src: KnowledgeSourceDto) {
 }
 
 function openCreateVersion() {
-  versionForm.system_prompt = versions.value[0]?.system_prompt ?? "";
-  versionForm.user_template = versions.value[0]?.user_template ?? "";
-  versionForm.temperature = versions.value[0]?.model_config?.temperature ?? 0.2;
-  versionForm.max_tokens = versions.value[0]?.model_config?.max_tokens ?? 512;
+  const latest = versions.value[0];
+  const ctx = (latest?.context_strategy ?? {}) as Record<string, unknown>;
+  const mc = (latest?.model_config ?? {}) as Record<string, unknown>;
+  versionForm.system_prompt = latest?.system_prompt ?? "";
+  versionForm.user_template = latest?.user_template ?? "";
+  versionForm.source_slugs = Array.isArray(ctx.source_slugs)
+    ? (ctx.source_slugs as string[])
+    : sources.value.map((s) => s.slug);
+  versionForm.serp_top_k = typeof ctx.serp_top_k === "number" ? ctx.serp_top_k : 6;
+  versionForm.max_total_chars =
+    typeof ctx.max_total_chars === "number" ? ctx.max_total_chars : 4000;
+  versionForm.provider_id = typeof mc.provider_id === "string" ? mc.provider_id : "";
+  versionForm.model = typeof mc.model === "string" ? mc.model : "";
+  versionForm.temperature = typeof mc.temperature === "number" ? mc.temperature : 0.2;
+  versionForm.max_tokens = typeof mc.max_tokens === "number" ? mc.max_tokens : 512;
+  versionForm.rollout_pct = activeProfile.value?.trigger_policy.rollout_pct ?? 100;
+  versionForm.min_evidence_count = 1;
+  versionForm.verify_citations = true;
+  versionForm.abstain_on_insufficient_evidence = true;
+  versionForm.ttft_timeout_ms = 4000;
   versionDialogOpen.value = true;
 }
 
@@ -264,9 +307,25 @@ async function createVersion() {
   await aiAnswerApi.createVersion(projectId.value, activeProfile.value.id, {
     system_prompt: versionForm.system_prompt,
     user_template: versionForm.user_template,
+    context_strategy: {
+      source_slugs: versionForm.source_slugs,
+      serp_top_k: versionForm.serp_top_k,
+      max_total_chars: versionForm.max_total_chars,
+    },
     model_config: {
+      ...(versionForm.provider_id ? { provider_id: versionForm.provider_id } : {}),
+      ...(versionForm.model.trim() ? { model: versionForm.model.trim() } : {}),
       temperature: versionForm.temperature,
       max_tokens: versionForm.max_tokens,
+    },
+    trigger_policy_snapshot: {
+      rollout_pct: versionForm.rollout_pct,
+      min_evidence_count: versionForm.min_evidence_count,
+    },
+    guardrails_snapshot: {
+      verify_citations: versionForm.verify_citations,
+      abstain_on_insufficient_evidence: versionForm.abstain_on_insufficient_evidence,
+      ttft_timeout_ms: versionForm.ttft_timeout_ms,
     },
   });
   versionDialogOpen.value = false;
@@ -343,20 +402,51 @@ async function runStream() {
   }
 }
 
+async function sendStreamFeedback(rating: "up" | "down") {
+  if (!projectId.value || !streamQuery.value.trim()) return;
+  feedbackSending.value = true;
+  try {
+    await aiAnswerApi.submitFeedback(projectId.value, {
+      query: streamQuery.value.trim(),
+      rating,
+      ...(rating === "down" ? { reason: feedbackReason.value } : {}),
+      ...(streamMeta.value?.prompt_version ? { prompt_version: streamMeta.value.prompt_version } : {}),
+    });
+    ElMessage.success(t("aiAnswer.sandbox.feedbackSaved"));
+  } finally {
+    feedbackSending.value = false;
+  }
+}
+
 async function runCompare() {
   if (!projectId.value) return;
-  const queries = compareQueriesText.value
-    .split("\n")
-    .map((q) => q.trim())
-    .filter(Boolean);
-  if (queries.length === 0) return;
+  const payload: Record<string, unknown> = {
+    left: {
+      ...(compareLeftId.value ? { version_id: compareLeftId.value } : {}),
+      ...(compareLeftModel.value.trim() ? { model_override: compareLeftModel.value.trim() } : {}),
+      ...(compareLeftPrompt.value.trim() ? { system_prompt: compareLeftPrompt.value.trim() } : {}),
+    },
+    right: {
+      ...(compareRightId.value ? { version_id: compareRightId.value } : {}),
+      ...(compareRightModel.value.trim() ? { model_override: compareRightModel.value.trim() } : {}),
+      ...(compareRightPrompt.value.trim() ? { system_prompt: compareRightPrompt.value.trim() } : {}),
+    },
+  };
+  if (compareSourceMode.value === "query_set" && compareQuerySetId.value) {
+    payload.query_set_id = compareQuerySetId.value;
+  } else if (compareSourceMode.value === "cluster" && compareClusterId.value) {
+    payload.cluster_id = compareClusterId.value;
+  } else {
+    const queries = compareQueriesText.value
+      .split("\n")
+      .map((q) => q.trim())
+      .filter(Boolean);
+    if (queries.length === 0) return;
+    payload.queries = queries;
+  }
   compareLoading.value = true;
   try {
-    compareResult.value = await aiAnswerApi.compareSandbox(projectId.value, {
-      queries,
-      left: compareLeftId.value ? { version_id: compareLeftId.value } : {},
-      right: compareRightId.value ? { version_id: compareRightId.value } : {},
-    });
+    compareResult.value = await aiAnswerApi.compareSandbox(projectId.value, payload);
   } finally {
     compareLoading.value = false;
   }
@@ -433,7 +523,12 @@ watch(
 
 onMounted(() => {
   const tab = route.query.tab;
-  if (
+  const clusterParam = route.query.cluster_id;
+  if (typeof clusterParam === "string" && clusterParam.trim()) {
+    compareSourceMode.value = "cluster";
+    compareClusterId.value = clusterParam.trim();
+    activeTab.value = "sandbox";
+  } else if (
     tab === "overview" ||
     tab === "versions" ||
     tab === "sandbox" ||
@@ -606,22 +701,78 @@ onMounted(() => {
                     <span>{{ c.title }} — {{ c.snippet }}</span>
                   </div>
                 </div>
+                <div class="aa-inline" style="margin-top: 8px; flex-wrap: wrap" data-test="ai-answer-feedback-bar">
+                  <ElButton size="small" :loading="feedbackSending" data-test="ai-answer-feedback-up" @click="sendStreamFeedback('up')">
+                    {{ t("aiAnswer.sandbox.thumbsUp") }}
+                  </ElButton>
+                  <ElSelect v-model="feedbackReason" size="small" style="width: 150px">
+                    <ElOption value="factual_error" :label="t('aiAnswer.sandbox.reasonFactual')" />
+                    <ElOption value="off_topic" :label="t('aiAnswer.sandbox.reasonOffTopic')" />
+                    <ElOption value="outdated" :label="t('aiAnswer.sandbox.reasonOutdated')" />
+                    <ElOption value="unsolved" :label="t('aiAnswer.sandbox.reasonUnsolved')" />
+                  </ElSelect>
+                  <ElButton size="small" type="danger" plain :loading="feedbackSending" data-test="ai-answer-feedback-down" @click="sendStreamFeedback('down')">
+                    {{ t("aiAnswer.sandbox.thumbsDown") }}
+                  </ElButton>
+                </div>
               </div>
             </section>
 
             <section class="sl-card sl-stack">
               <h2 class="sl-card__title">{{ t("aiAnswer.sandbox.compareTitle") }}</h2>
-              <ElInput v-model="compareQueriesText" type="textarea" :rows="3" :placeholder="t('aiAnswer.sandbox.queriesLabel')" />
-              <div class="aa-inline">
-                <ElSelect v-model="compareLeftId" :placeholder="t('aiAnswer.sandbox.leftVersion')" clearable>
+              <div class="aa-inline" style="flex-wrap: wrap">
+                <ElSelect v-model="compareSourceMode" style="width: 180px" data-test="sandbox-source-mode">
+                  <ElOption value="manual" :label="t('aiAnswer.sandbox.sourceManual')" />
+                  <ElOption value="query_set" :label="t('aiAnswer.sandbox.sourceQuerySet')" />
+                  <ElOption value="cluster" :label="t('aiAnswer.sandbox.sourceCluster')" />
+                </ElSelect>
+                <ElSelect
+                  v-if="compareSourceMode === 'query_set'"
+                  v-model="compareQuerySetId"
+                  :placeholder="t('aiAnswer.sandbox.selectQuerySet')"
+                  clearable
+                  style="min-width: 240px"
+                >
+                  <ElOption v-for="qs in querySets" :key="qs.id" :label="qs.name" :value="qs.id" />
+                </ElSelect>
+                <ElSelect
+                  v-else-if="compareSourceMode === 'cluster'"
+                  v-model="compareClusterId"
+                  :placeholder="t('aiAnswer.sandbox.selectCluster')"
+                  clearable
+                  style="min-width: 240px"
+                >
+                  <ElOption v-for="cl in badcaseClusters" :key="cl.id" :label="cl.title" :value="cl.id" />
+                </ElSelect>
+              </div>
+              <ElInput
+                v-if="compareSourceMode === 'manual'"
+                v-model="compareQueriesText"
+                type="textarea"
+                :rows="3"
+                :placeholder="t('aiAnswer.sandbox.queriesLabel')"
+              />
+              <div class="aa-inline" style="flex-wrap: wrap">
+                <ElSelect v-model="compareLeftId" :placeholder="t('aiAnswer.sandbox.leftVersion')" clearable style="min-width: 190px">
                   <ElOption v-for="v in versions" :key="v.id" :label="v.version" :value="v.id" />
                 </ElSelect>
-                <ElSelect v-model="compareRightId" :placeholder="t('aiAnswer.sandbox.rightVersion')" clearable>
+                <ElInput v-model="compareLeftModel" :placeholder="t('aiAnswer.sandbox.leftModelOverride')" style="width: 180px" />
+                <ElSelect v-model="compareRightId" :placeholder="t('aiAnswer.sandbox.rightVersion')" clearable style="min-width: 190px">
                   <ElOption v-for="v in versions" :key="v.id" :label="v.version" :value="v.id" />
                 </ElSelect>
+                <ElInput v-model="compareRightModel" :placeholder="t('aiAnswer.sandbox.rightModelOverride')" style="width: 180px" />
                 <ElButton type="primary" :loading="compareLoading" @click="runCompare">
                   {{ t("aiAnswer.sandbox.runCompare") }}
                 </ElButton>
+              </div>
+              <div class="sl-form-grid">
+                <ElInput v-model="compareLeftPrompt" type="textarea" :rows="2" :placeholder="t('aiAnswer.sandbox.leftPromptOverride')" />
+                <ElInput v-model="compareRightPrompt" type="textarea" :rows="2" :placeholder="t('aiAnswer.sandbox.rightPromptOverride')" />
+              </div>
+              <div v-if="compareResult" class="aa-meta-row">
+                <span>{{ t("aiAnswer.sandbox.deltaOverall") }}: <strong>{{ compareResult.summary.avg_overall_delta }}</strong></span>
+                <span>{{ t("aiAnswer.sandbox.deltaTtft") }}: <strong>{{ compareResult.summary.avg_ttft_delta_ms }}ms</strong></span>
+                <span>{{ t("aiAnswer.sandbox.deltaCost") }}: <strong>{{ fmtUsd(compareResult.summary.avg_cost_delta_usd) }}</strong></span>
               </div>
               <ElTable
                 v-if="compareResult"
@@ -629,19 +780,33 @@ onMounted(() => {
                 size="small"
                 :empty-text="t('aiAnswer.sandbox.empty')"
               >
-                <ElTableColumn prop="query" label="Query" min-width="150" />
+                <ElTableColumn prop="query" label="Query" min-width="140" />
                 <ElTableColumn :label="t('aiAnswer.sandbox.winner')" width="90">
                   <template #default="{ row }">
                     <ElTag size="small">{{ row.winner }}</ElTag>
                   </template>
                 </ElTableColumn>
-                <ElTableColumn prop="overall_delta" :label="t('aiAnswer.sandbox.deltaOverall')" width="100" />
-                <ElTableColumn prop="ttft_delta_ms" :label="t('aiAnswer.sandbox.deltaTtft')" width="100" />
-                <ElTableColumn label="A" min-width="200">
-                  <template #default="{ row }">{{ row.left.answer_text.slice(0, 120) }}</template>
+                <ElTableColumn prop="overall_delta" :label="t('aiAnswer.sandbox.deltaOverall')" width="95" />
+                <ElTableColumn prop="ttft_delta_ms" :label="t('aiAnswer.sandbox.deltaTtft')" width="95" />
+                <ElTableColumn label="A" min-width="210">
+                  <template #default="{ row }">
+                    <div>{{ row.left.answer_text.slice(0, 120) }}</div>
+                    <div class="sl-inline sl-wrap" style="gap: 4px; margin-top: 4px">
+                      <ElTag v-for="c in row.left.citations" :key="c.index" size="small" type="info">
+                        [{{ c.index }}] {{ c.source_type }}
+                      </ElTag>
+                    </div>
+                  </template>
                 </ElTableColumn>
-                <ElTableColumn label="B" min-width="200">
-                  <template #default="{ row }">{{ row.right.answer_text.slice(0, 120) }}</template>
+                <ElTableColumn label="B" min-width="210">
+                  <template #default="{ row }">
+                    <div>{{ row.right.answer_text.slice(0, 120) }}</div>
+                    <div class="sl-inline sl-wrap" style="gap: 4px; margin-top: 4px">
+                      <ElTag v-for="c in row.right.citations" :key="c.index" size="small" type="info">
+                        [{{ c.index }}] {{ c.source_type }}
+                      </ElTag>
+                    </div>
+                  </template>
                 </ElTableColumn>
               </ElTable>
             </section>
@@ -814,22 +979,70 @@ onMounted(() => {
       </template>
     </ElDialog>
 
-    <!-- Create Prompt Version Dialog -->
-    <ElDialog v-model="versionDialogOpen" :title="t('aiAnswer.versions.create')" width="640px" align-center>
+    <!-- Create Prompt Version Dialog (5 Locked Elements) -->
+    <ElDialog v-model="versionDialogOpen" :title="t('aiAnswer.versions.create')" width="720px" align-center data-test="ai-answer-version-dialog">
       <ElForm label-position="top">
-        <FormSection :title="t('aiAnswer.versions.title')">
+        <FormSection :title="t('aiAnswer.versions.sectionPrompt')">
           <ElFormItem :label="t('aiAnswer.versions.systemPrompt')">
             <ElInput v-model="versionForm.system_prompt" type="textarea" :rows="4" />
           </ElFormItem>
           <ElFormItem :label="t('aiAnswer.versions.userTemplate')">
-            <ElInput v-model="versionForm.user_template" type="textarea" :rows="4" />
+            <ElInput v-model="versionForm.user_template" type="textarea" :rows="3" />
           </ElFormItem>
-          <ElFormItem :label="t('aiAnswer.versions.temperature')">
-            <ElInputNumber v-model="versionForm.temperature" :min="0" :max="2" :step="0.1" />
+        </FormSection>
+        <FormSection :title="t('aiAnswer.versions.sectionContext')">
+          <ElFormItem :label="t('aiAnswer.versions.sourceSlugs')">
+            <ElSelect v-model="versionForm.source_slugs" multiple clearable style="width: 100%">
+              <ElOption v-for="s in sources" :key="s.slug" :label="`${s.name} (${s.slug})`" :value="s.slug" />
+            </ElSelect>
           </ElFormItem>
-          <ElFormItem :label="t('aiAnswer.versions.maxTokens')">
-            <ElInputNumber v-model="versionForm.max_tokens" :min="64" :max="4096" :step="64" />
-          </ElFormItem>
+          <div class="sl-form-grid">
+            <ElFormItem :label="t('aiAnswer.versions.serpTopK')">
+              <ElInputNumber v-model="versionForm.serp_top_k" :min="0" :max="20" />
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.versions.maxTotalChars')">
+              <ElInputNumber v-model="versionForm.max_total_chars" :min="500" :max="20000" :step="500" />
+            </ElFormItem>
+          </div>
+        </FormSection>
+        <FormSection :title="t('aiAnswer.versions.sectionModel')">
+          <div class="sl-form-grid">
+            <ElFormItem :label="t('aiAnswer.versions.provider')">
+              <ElSelect v-model="versionForm.provider_id" clearable style="width: 100%">
+                <ElOption v-for="p in llmProviders" :key="p.id" :label="`${p.name} (${p.model})`" :value="p.id" />
+              </ElSelect>
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.versions.modelOverride')">
+              <ElInput v-model="versionForm.model" />
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.versions.temperature')">
+              <ElInputNumber v-model="versionForm.temperature" :min="0" :max="2" :step="0.1" />
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.versions.maxTokens')">
+              <ElInputNumber v-model="versionForm.max_tokens" :min="64" :max="4096" :step="64" />
+            </ElFormItem>
+          </div>
+        </FormSection>
+        <FormSection :title="t('aiAnswer.versions.sectionPolicy')">
+          <div class="sl-form-grid">
+            <ElFormItem :label="t('aiAnswer.profile.rolloutPct')">
+              <ElInputNumber v-model="versionForm.rollout_pct" :min="0" :max="100" />
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.versions.minEvidence')">
+              <ElInputNumber v-model="versionForm.min_evidence_count" :min="0" :max="10" />
+            </ElFormItem>
+          </div>
+        </FormSection>
+        <FormSection :title="t('aiAnswer.versions.sectionGuardrails')">
+          <div class="sl-form-grid">
+            <ElFormItem :label="t('aiAnswer.versions.ttftTimeoutMs')">
+              <ElInputNumber v-model="versionForm.ttft_timeout_ms" :min="500" :max="15000" :step="500" />
+            </ElFormItem>
+            <ElFormItem>
+              <ElCheckbox v-model="versionForm.verify_citations">{{ t("aiAnswer.versions.verifyCitations") }}</ElCheckbox>
+              <ElCheckbox v-model="versionForm.abstain_on_insufficient_evidence">{{ t("aiAnswer.versions.abstainInsufficient") }}</ElCheckbox>
+            </ElFormItem>
+          </div>
         </FormSection>
       </ElForm>
       <template #footer>

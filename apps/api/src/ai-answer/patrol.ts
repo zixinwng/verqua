@@ -171,13 +171,14 @@ export async function patrolAiAnswerBadcases(
     if (!clusterExists) {
       await db.run(
         `INSERT INTO case_clusters
-          (id, tenant_id, project_id, title, status, signal_bucket, root_cause_category,
+          (id, tenant_id, project_id, cluster_key, title, status, signal_bucket, root_cause_category,
            root_cause_summary, severity, severity_source, affected_pv, case_count, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'attributed', 'feedback', ?, ?, ?, 'derived', 0, 0, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, 'attributed', 'feedback', ?, ?, ?, 'derived', 0, 0, ?, ?)`,
         [
           clusterKey,
           input.tenantId,
           input.projectId,
+          clusterKey,
           meta.title,
           meta.category,
           meta.summary,

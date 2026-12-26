@@ -24,6 +24,8 @@ const EXPECTED_TABLES = [
   "eval_golden_assignments",
   "eval_golden_results",
   "eval_resample_tasks",
+  "eval_ai_answer_items",
+  "eval_ai_answer_scores",
 ];
 
 function parseSql(sql: string) {

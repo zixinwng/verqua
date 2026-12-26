@@ -14,6 +14,7 @@ import {
 } from "@verqua/runtime";
 import { buildDeliveredAiAnswerConfig } from "./service.js";
 import { createAiAnswerLlmCallback } from "./routes.js";
+import { resolveAiAnswerLlmFromDb } from "./llm.js";
 
 export interface SandboxSideSpec {
   label?: string;
@@ -21,6 +22,7 @@ export interface SandboxSideSpec {
   version_id?: string | null;
   system_prompt?: string;
   user_template?: string;
+  provider_id?: string | null;
   model_override?: string | null;
   context_strategy?: AiAnswerContextStrategy;
   trigger_policy?: TriggerPolicyConfig;
@@ -197,7 +199,22 @@ export async function runSandboxCompare(input: {
     buildSideConfig(input.db, input.encryptionKey, input.tenantId, input.projectId, leftSpec, now),
     buildSideConfig(input.db, input.encryptionKey, input.tenantId, input.projectId, rightSpec, now),
   ]);
-  const llmCallback = createAiAnswerLlmCallback(input.llmClient);
+  const [leftLlm, rightLlm] = await Promise.all([
+    resolveAiAnswerLlmFromDb(input.db, input.encryptionKey, input.tenantId, {
+      providerId: leftSpec.provider_id ?? leftCfg.profile?.model_config?.provider_id ?? null,
+      model: leftSpec.model_override ?? leftCfg.profile?.model_config?.model ?? null,
+      fallbackClient: input.llmClient,
+      fetchImpl: input.fetchImpl,
+    }),
+    resolveAiAnswerLlmFromDb(input.db, input.encryptionKey, input.tenantId, {
+      providerId: rightSpec.provider_id ?? rightCfg.profile?.model_config?.provider_id ?? null,
+      model: rightSpec.model_override ?? rightCfg.profile?.model_config?.model ?? null,
+      fallbackClient: input.llmClient,
+      fetchImpl: input.fetchImpl,
+    }),
+  ]);
+  const leftCallback = createAiAnswerLlmCallback(leftLlm.client);
+  const rightCallback = createAiAnswerLlmCallback(rightLlm.client);
 
   const items = [];
   let rightWins = 0;
@@ -238,13 +255,13 @@ export async function runSandboxCompare(input: {
       generateAiAnswer(leftCfg, {
         query,
         serp_items: serpItems,
-        ...(llmCallback ? { llmGenerate: llmCallback } : {}),
+        ...(leftCallback ? { llmGenerate: leftCallback } : {}),
         ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
       }),
       generateAiAnswer(rightCfg, {
         query,
         serp_items: serpItems,
-        ...(llmCallback ? { llmGenerate: llmCallback } : {}),
+        ...(rightCallback ? { llmGenerate: rightCallback } : {}),
         ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
       }),
     ]);

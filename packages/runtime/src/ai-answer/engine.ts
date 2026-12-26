@@ -1,7 +1,7 @@
 /**
- * Dual-track Search AI Answer generator & streamer (AA-01 + AA-02).
- * Built-in multi-source RAG (LLM callback or faithful extractive fallback) +
- * external Verqua AI Answer Protocol v1 service takeover.
+ * Dual-track Search AI Answer generator & true incremental streamer (AA-01 + AA-02).
+ * Built-in multi-source RAG (streaming LLM callback, structured LLM callback, or
+ * faithful extractive fallback) + external Verqua AI Answer Protocol v1 SSE/JSON.
  */
 
 import { generateTraceId } from "../runtime.js";
@@ -10,7 +10,7 @@ import { streamExternalAiAnswer } from "./external.js";
 import { applyOutputGuardrails } from "./guardrails.js";
 import { assembleMultiSourceContext } from "./knowledge.js";
 import { decodeAiAnswerToken } from "./token.js";
-import { evaluateAiAnswerTrigger } from "./trigger.js";
+import { classifyQueryIntentAsync, evaluateAiAnswerTrigger } from "./trigger.js";
 import {
   DEFAULT_AI_ANSWER_GUARDRAILS,
   DEFAULT_SYSTEM_PROMPT,
@@ -20,6 +20,7 @@ import {
   type AiAnswerRequest,
   type AiAnswerStreamEvent,
   type DeliveredAiAnswerConfig,
+  type DeliveredAiAnswerProfile,
 } from "./types.js";
 
 export function renderPromptTemplate(
@@ -95,6 +96,30 @@ function chunkTextForStreaming(text: string, size = 18): string[] {
   return chunks.length > 0 ? chunks : [];
 }
 
+function findBlockedTerm(text: string, terms: string[]): string | null {
+  const lower = text.toLowerCase();
+  for (const term of terms) {
+    const t = term.trim();
+    if (t && lower.includes(t.toLowerCase())) return t;
+  }
+  return null;
+}
+
+function findInvalidCitations(text: string, maxIndex: number): number[] {
+  const seen = new Set<number>();
+  const invalid: number[] = [];
+  for (const match of text.matchAll(/\[(\d+)\]/gu)) {
+    const idx = Number(match[1]);
+    if (!Number.isInteger(idx) || idx < 1 || idx > maxIndex) {
+      if (!seen.has(idx)) {
+        seen.add(idx);
+        invalid.push(idx);
+      }
+    }
+  }
+  return invalid;
+}
+
 function resolveRequestInputs(request: AiAnswerRequest, nowMs: number) {
   const tokenPayload = request.answer_token
     ? decodeAiAnswerToken(request.answer_token, { nowMs })
@@ -127,6 +152,30 @@ function resolveRequestInputs(request: AiAnswerRequest, nowMs: number) {
   };
 }
 
+function applyVersionSnapshot(
+  profile: DeliveredAiAnswerProfile,
+  config: DeliveredAiAnswerConfig,
+  requestedVersion: string | null,
+): DeliveredAiAnswerProfile {
+  if (!requestedVersion || !config.versions) return profile;
+  const snap = config.versions[requestedVersion];
+  if (!snap) return profile;
+  return {
+    ...profile,
+    active_version: snap.version,
+    system_prompt: snap.system_prompt,
+    user_template: snap.user_template,
+    context_strategy: snap.context_strategy ?? profile.context_strategy,
+    model_config: snap.model_config ?? profile.model_config,
+    trigger_policy: snap.trigger_policy
+      ? { ...profile.trigger_policy, ...snap.trigger_policy }
+      : profile.trigger_policy,
+    guardrails: snap.guardrails
+      ? { ...profile.guardrails, ...snap.guardrails }
+      : profile.guardrails,
+  };
+}
+
 export async function* streamAiAnswer(
   config: DeliveredAiAnswerConfig | null | undefined,
   request: AiAnswerRequest,
@@ -152,7 +201,7 @@ export async function* streamAiAnswer(
     return;
   }
 
-  const profile = config.profile;
+  const profile = applyVersionSnapshot(config.profile, config, resolved.promptVersion);
   const guardrails = {
     ...DEFAULT_AI_ANSWER_GUARDRAILS,
     ...(profile.guardrails ?? {}),
@@ -174,23 +223,62 @@ export async function* streamAiAnswer(
     return;
   }
 
-  // Re-evaluate trigger if caller did not come through a pre-issued ticket
-  const trigger = resolved.tokenPayload
-    ? {
-        eligible: true,
-        trigger_reason: resolved.tokenPayload.trigger_reason,
-        intent: undefined,
-      }
-    : evaluateAiAnswerTrigger({
-        query: resolved.query,
-        policy: profile.trigger_policy,
-        enabled: profile.enabled,
-        profileSlug: profile.slug,
-        promptVersion: resolved.promptVersion ?? profile.active_version ?? null,
-        usageToday: config.usage_today,
-        nowMs: startedAt,
-        skipQpsCheck: true,
+  // Re-evaluate trigger (with optional external intent classifier) when not using a pre-issued ticket
+  let trigger: { eligible: boolean; trigger_reason: string; intent?: AiAnswerGenerateResult["intent"] };
+  if (resolved.tokenPayload) {
+    trigger = {
+      eligible: true,
+      trigger_reason: resolved.tokenPayload.trigger_reason,
+    };
+  } else {
+    const policy = profile.trigger_policy;
+    const extIntent = policy?.intent_classifier_url
+      ? await classifyQueryIntentAsync(resolved.query, policy, fetchImpl)
+      : null;
+    const baseTrigger = evaluateAiAnswerTrigger({
+      query: resolved.query,
+      policy:
+        extIntent && extIntent.source === "external"
+          ? {
+              ...policy,
+              allowed_intents:
+                extIntent.intent && !extIntent.isSkuOrNav
+                  ? policy?.allowed_intents
+                  : [],
+            }
+          : policy,
+      enabled: profile.enabled,
+      profileSlug: profile.slug,
+      promptVersion: profile.active_version ?? null,
+      usageToday: config.usage_today,
+      nowMs: startedAt,
+      skipQpsCheck: true,
+    });
+    if (extIntent && extIntent.source === "external") {
+      const allowedSet = new Set(policy?.allowed_intents ?? ["informational", "comparison", "troubleshooting"]);
+      const allowlisted = (policy?.allowlist_terms ?? []).some((term) => {
+        const t = term.trim().toLowerCase();
+        return Boolean(t && resolved.query.toLowerCase().includes(t));
       });
+      if (!allowlisted && (extIntent.isSkuOrNav || !allowedSet.has(extIntent.intent))) {
+        trigger = {
+          eligible: false,
+          trigger_reason: extIntent.isSkuOrNav
+            ? "intent:sku_or_navigational"
+            : `intent_filtered:${extIntent.intent}`,
+          intent: extIntent.intent,
+        };
+      } else {
+        trigger = {
+          eligible: baseTrigger.eligible,
+          trigger_reason: baseTrigger.eligible ? `external_intent:${extIntent.intent}` : baseTrigger.trigger_reason,
+          intent: extIntent.intent,
+        };
+      }
+    } else {
+      trigger = baseTrigger;
+    }
+  }
 
   if (!trigger.eligible) {
     yield { type: "abstain", reason: trigger.trigger_reason };
@@ -212,7 +300,7 @@ export async function* streamAiAnswer(
     type: "meta",
     trace_id: resolved.traceId,
     profile_slug: profile.slug,
-    prompt_version: resolved.promptVersion ?? profile.active_version ?? null,
+    prompt_version: profile.active_version ?? resolved.promptVersion ?? null,
     mode: profile.mode,
     trigger_reason: trigger.trigger_reason,
     ...(trigger.intent ? { intent: trigger.intent } : {}),
@@ -250,36 +338,60 @@ export async function* streamAiAnswer(
   let externalTokens = 0;
   let externalCost = 0;
 
+  // True incremental streaming path for external Verqua AI Answer Protocol v1
   if (profile.mode === "external_service" && profile.external_endpoint_url) {
+    const abortCtrl = new AbortController();
     let abortedReason: string | null = null;
-    for await (const ev of streamExternalAiAnswer({
-      endpointUrl: profile.external_endpoint_url,
-      protocol: profile.external_protocol,
-      authHeader: profile.external_auth_header,
-      query: resolved.query,
-      traceId: resolved.traceId,
-      citations,
-      locale: request.user_context?.locale ?? "zh-CN",
-      timeoutMs: guardrails.total_timeout_ms,
-      fetchImpl,
-    })) {
-      if (ev.kind === "abstain") {
-        abortedReason = ev.reason;
-        break;
+    let emittedCitations = false;
+    try {
+      for await (const ev of streamExternalAiAnswer({
+        endpointUrl: profile.external_endpoint_url,
+        protocol: profile.external_protocol,
+        authHeader: profile.external_auth_header,
+        query: resolved.query,
+        traceId: resolved.traceId,
+        citations,
+        locale: request.user_context?.locale ?? "zh-CN",
+        timeoutMs: guardrails.total_timeout_ms,
+        ttftTimeoutMs: guardrails.ttft_timeout_ms,
+        signal: abortCtrl.signal,
+        fetchImpl,
+      })) {
+        if (ev.kind === "abstain") {
+          abortedReason = ev.reason;
+          break;
+        }
+        if (ev.kind === "error") {
+          abortedReason = ev.code;
+          break;
+        }
+        if (ev.kind === "citations") {
+          citations = ev.citations;
+          yield { type: "citations", citations };
+          emittedCitations = true;
+          continue;
+        }
+        if (ev.kind === "delta") {
+          if (ttftMs === 0) ttftMs = Math.max(1, now() - startedAt);
+          fullText += ev.text;
+          const blockedTerm = findBlockedTerm(fullText, guardrails.blocked_output_terms);
+          if (blockedTerm) {
+            abortedReason = `blocked_output_term:${blockedTerm}`;
+            abortCtrl.abort();
+            break;
+          }
+          if (fullText.trim().toLowerCase().includes("[abstain]")) {
+            abortedReason = "model_abstained";
+            abortCtrl.abort();
+            break;
+          }
+          yield { type: "delta", text: ev.text };
+        }
       }
-      if (ev.kind === "error") {
-        abortedReason = ev.code;
-        break;
-      }
-      if (ev.kind === "citations") {
-        citations = ev.citations;
-        continue;
-      }
-      if (ev.kind === "delta") {
-        if (ttftMs === 0) ttftMs = Math.max(1, now() - startedAt);
-        fullText += ev.text;
-      }
+    } catch {
+      abortedReason = abortedReason ?? "external_stream_failed";
     }
+
     if (abortedReason) {
       yield { type: "abstain", reason: abortedReason };
       yield {
@@ -287,6 +399,198 @@ export async function* streamAiAnswer(
         abstained: true,
         abstain_reason: abortedReason,
         ttft_ms: ttftMs,
+        total_ms: Math.max(0, now() - startedAt),
+        token_count: estimateTokens(fullText),
+        estimated_cost_usd: estimateCostUsd(estimateTokens(fullText)),
+        citations_count: 0,
+        sources_used: context.sourcesUsed,
+      };
+      return;
+    }
+
+    if (!emittedCitations && citations.length > 0) {
+      yield { type: "citations", citations };
+    }
+    const invalidCitations = guardrails.verify_citations
+      ? findInvalidCitations(fullText, citations.length)
+      : [];
+    const tokenCount = estimateTokens(fullText);
+    yield {
+      type: "done",
+      abstained: false,
+      abstain_reason: null,
+      ttft_ms: ttftMs,
+      total_ms: Math.max(0, now() - startedAt),
+      token_count: tokenCount,
+      estimated_cost_usd: estimateCostUsd(tokenCount),
+      invalid_citations: invalidCitations,
+      citations_count: citations.length,
+      sources_used: context.sourcesUsed,
+    };
+    return;
+  }
+
+  // Built-in multi-source RAG track
+  const systemPrompt = profile.system_prompt?.trim() || DEFAULT_SYSTEM_PROMPT;
+  const userTemplate = profile.user_template?.trim() || DEFAULT_USER_TEMPLATE;
+  const userPrompt = renderPromptTemplate(userTemplate, {
+    query: resolved.query,
+    serp_context: context.serpContextText,
+    external_kb_context: context.externalKbContextText,
+    tool_context: context.toolContextText,
+    user_locale: request.user_context?.locale ?? "zh-CN",
+    constraints: "严格基于证据并标注编号引文 [1][2]；证据不足时返回 [ABSTAIN]。",
+  });
+
+  // Prefer true incremental LLM stream when provided
+  if (request.llmStream) {
+    const abortCtrl = new AbortController();
+    let ttftTimer: ReturnType<typeof setTimeout> | null = setTimeout(
+      () => abortCtrl.abort(new Error("ttft_timeout")),
+      guardrails.ttft_timeout_ms,
+    );
+    (ttftTimer as unknown as { unref?: () => void }).unref?.();
+    const clearTtft = () => {
+      if (ttftTimer) {
+        clearTimeout(ttftTimer);
+        ttftTimer = null;
+      }
+    };
+    let abortedReason: string | null = null;
+    try {
+      const iter = request.llmStream({
+        systemPrompt,
+        userPrompt,
+        temperature: profile.model_config?.temperature ?? 0.2,
+        maxTokens: profile.model_config?.max_tokens ?? 512,
+        model: profile.model_config?.model ?? null,
+        signal: abortCtrl.signal,
+      });
+      while (true) {
+        const nextPromise = iter.next();
+        const result =
+          ttftMs === 0
+            ? await Promise.race([
+                nextPromise,
+                new Promise<never>((_, reject) => {
+                  abortCtrl.signal.addEventListener(
+                    "abort",
+                    () => reject(new Error("ttft_timeout")),
+                    { once: true },
+                  );
+                }),
+              ])
+            : await nextPromise;
+        if (result.done) {
+          if (result.value) {
+            externalTokens = result.value.tokens ?? 0;
+            externalCost = result.value.costUsd ?? 0;
+          }
+          break;
+        }
+        const delta = result.value;
+        if (!delta) continue;
+        if (ttftMs === 0) {
+          ttftMs = Math.max(1, now() - startedAt);
+          clearTtft();
+        }
+        fullText += delta;
+        const blockedTerm = findBlockedTerm(fullText, guardrails.blocked_output_terms);
+        if (blockedTerm) {
+          abortedReason = `blocked_output_term:${blockedTerm}`;
+          abortCtrl.abort();
+          break;
+        }
+        if (fullText.trim().toLowerCase().includes("[abstain]")) {
+          abortedReason = "model_abstained";
+          abortCtrl.abort();
+          break;
+        }
+        yield { type: "delta", text: delta };
+      }
+    } catch (err) {
+      abortedReason =
+        err instanceof Error && err.message === "ttft_timeout"
+          ? "ttft_timeout"
+          : "llm_generation_failed";
+    } finally {
+      clearTtft();
+    }
+
+    if (abortedReason || !fullText.trim()) {
+      const reason = abortedReason ?? "empty_output";
+      yield { type: "abstain", reason };
+      yield {
+        type: "done",
+        abstained: true,
+        abstain_reason: reason,
+        ttft_ms: ttftMs,
+        total_ms: Math.max(0, now() - startedAt),
+        token_count: externalTokens || estimateTokens(fullText),
+        estimated_cost_usd: externalCost || estimateCostUsd(estimateTokens(fullText)),
+        citations_count: 0,
+        sources_used: context.sourcesUsed,
+      };
+      return;
+    }
+
+    yield { type: "citations", citations };
+    const invalidCitations = guardrails.verify_citations
+      ? findInvalidCitations(fullText, citations.length)
+      : [];
+    const tokenCount = externalTokens || estimateTokens(fullText);
+    const costUsd = externalCost || estimateCostUsd(tokenCount);
+    yield {
+      type: "done",
+      abstained: false,
+      abstain_reason: null,
+      ttft_ms: ttftMs,
+      total_ms: Math.max(0, now() - startedAt),
+      token_count: tokenCount,
+      estimated_cost_usd: costUsd,
+      invalid_citations: invalidCitations,
+      citations_count: citations.length,
+      sources_used: context.sourcesUsed,
+    };
+    return;
+  }
+
+  // Non-streaming callback or extractive fallback
+  if (request.llmGenerate) {
+    try {
+      const abortCtrl = new AbortController();
+      const llmOut = await Promise.race([
+        request.llmGenerate({
+          systemPrompt,
+          userPrompt,
+          temperature: profile.model_config?.temperature ?? 0.2,
+          maxTokens: profile.model_config?.max_tokens ?? 512,
+          model: profile.model_config?.model ?? null,
+          signal: abortCtrl.signal,
+        }),
+        new Promise<never>((_, reject) => {
+          const timer = setTimeout(() => {
+            abortCtrl.abort(new Error("ttft_timeout"));
+            reject(new Error("ttft_timeout"));
+          }, guardrails.ttft_timeout_ms);
+          (timer as unknown as { unref?: () => void }).unref?.();
+        }),
+      ]);
+      ttftMs = Math.max(1, now() - startedAt);
+      fullText = llmOut.text;
+      externalTokens = llmOut.tokens ?? 0;
+      externalCost = llmOut.costUsd ?? 0;
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.message === "ttft_timeout"
+          ? "ttft_timeout"
+          : "llm_generation_failed";
+      yield { type: "abstain", reason };
+      yield {
+        type: "done",
+        abstained: true,
+        abstain_reason: reason,
+        ttft_ms: 0,
         total_ms: Math.max(0, now() - startedAt),
         token_count: 0,
         estimated_cost_usd: 0,
@@ -296,66 +600,12 @@ export async function* streamAiAnswer(
       return;
     }
   } else {
-    const systemPrompt = profile.system_prompt?.trim() || DEFAULT_SYSTEM_PROMPT;
-    const userTemplate = profile.user_template?.trim() || DEFAULT_USER_TEMPLATE;
-    const userPrompt = renderPromptTemplate(userTemplate, {
-      query: resolved.query,
-      serp_context: context.serpContextText,
-      external_kb_context: context.externalKbContextText,
-      tool_context: context.toolContextText,
-      user_locale: request.user_context?.locale ?? "zh-CN",
-      constraints: "严格基于证据并标注编号引文 [1][2]；证据不足时返回 [ABSTAIN]。",
-    });
-
-    if (request.llmGenerate) {
-      try {
-        const llmOut = await Promise.race([
-          request.llmGenerate({
-            systemPrompt,
-            userPrompt,
-            temperature: profile.model_config?.temperature ?? 0.2,
-            maxTokens: profile.model_config?.max_tokens ?? 512,
-            model: profile.model_config?.model ?? null,
-          }),
-          new Promise<never>((_, reject) => {
-            const timer = setTimeout(
-              () => reject(new Error("ttft_timeout")),
-              guardrails.ttft_timeout_ms,
-            );
-            (timer as unknown as { unref?: () => void }).unref?.();
-          }),
-        ]);
-        ttftMs = Math.max(1, now() - startedAt);
-        fullText = llmOut.text;
-        externalTokens = llmOut.tokens ?? 0;
-        externalCost = llmOut.costUsd ?? 0;
-      } catch (err) {
-        const reason =
-          err instanceof Error && err.message === "ttft_timeout"
-            ? "ttft_timeout"
-            : "llm_generation_failed";
-        yield { type: "abstain", reason };
-        yield {
-          type: "done",
-          abstained: true,
-          abstain_reason: reason,
-          ttft_ms: 0,
-          total_ms: Math.max(0, now() - startedAt),
-          token_count: 0,
-          estimated_cost_usd: 0,
-          citations_count: 0,
-          sources_used: context.sourcesUsed,
-        };
-        return;
-      }
-    } else {
-      fullText = buildExtractiveGroundedAnswer(
-        resolved.query,
-        citations,
-        request.user_context?.locale ?? "zh-CN",
-      );
-      ttftMs = Math.max(1, now() - startedAt);
-    }
+    fullText = buildExtractiveGroundedAnswer(
+      resolved.query,
+      citations,
+      request.user_context?.locale ?? "zh-CN",
+    );
+    ttftMs = Math.max(1, now() - startedAt);
   }
 
   const guard = applyOutputGuardrails({

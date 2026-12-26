@@ -16,6 +16,9 @@ import {
   streamAiAnswer,
   type SearchItem,
 } from "@verqua/runtime";
+import { queryHash } from "@verqua/shared";
+import { randomId } from "@verqua/platform";
+import { createOpenAiStreamingCallback, resolveAiAnswerLlmFromDb } from "./llm.js";
 import {
   buildDeliveredAiAnswerConfig,
   createKnowledgeSource,
@@ -469,13 +472,23 @@ export function registerAiAnswerRoutes(
           Array.isArray(body.serp_items) && body.serp_items.length > 0
             ? (body.serp_items as SearchItem[])
             : await fetchSerpForQuery(deps.adapterResolver, tenantId, project.id, query);
+        const resolvedLlm = await resolveAiAnswerLlmFromDb(
+          deps.db,
+          deps.encryptionKey,
+          tenantId,
+          {
+            providerId: delivered.profile?.model_config?.provider_id ?? null,
+            model: delivered.profile?.model_config?.model ?? null,
+            fallbackClient: deps.llmClient,
+            fetchImpl: deps.fetchImpl,
+          },
+        );
+        const llmCallback = createAiAnswerLlmCallback(resolvedLlm.client);
         const result = await generateAiAnswer(delivered, {
           query,
           serp_items: serpItems,
           user_context: isRecord(body.user_context) ? body.user_context : { locale: "zh-CN" },
-          ...(createAiAnswerLlmCallback(deps.llmClient)
-            ? { llmGenerate: createAiAnswerLlmCallback(deps.llmClient) }
-            : {}),
+          ...(llmCallback ? { llmGenerate: llmCallback } : {}),
           ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
           ...(deps.now ? { now: () => deps.now!().getTime() } : {}),
         });
@@ -532,6 +545,19 @@ export function registerAiAnswerRoutes(
         Array.isArray(body.serp_items) && body.serp_items.length > 0
           ? (body.serp_items as SearchItem[])
           : await fetchSerpForQuery(deps.adapterResolver, tenantId, project.id, query);
+      const resolvedLlm = await resolveAiAnswerLlmFromDb(
+        deps.db,
+        deps.encryptionKey,
+        tenantId,
+        {
+          providerId: delivered.profile?.model_config?.provider_id ?? null,
+          model: delivered.profile?.model_config?.model ?? null,
+          fallbackClient: deps.llmClient,
+          fetchImpl: deps.fetchImpl,
+        },
+      );
+      const llmStream = createOpenAiStreamingCallback(resolvedLlm, deps.fetchImpl);
+      const llmCallback = createAiAnswerLlmCallback(resolvedLlm.client);
       const encoder = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
@@ -541,9 +567,8 @@ export function registerAiAnswerRoutes(
               query,
               serp_items: serpItems,
               user_context: isRecord(body.user_context) ? body.user_context : { locale: "zh-CN" },
-              ...(createAiAnswerLlmCallback(deps.llmClient)
-                ? { llmGenerate: createAiAnswerLlmCallback(deps.llmClient) }
-                : {}),
+              ...(llmStream ? { llmStream } : {}),
+              ...(llmCallback ? { llmGenerate: llmCallback } : {}),
               ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
               ...(deps.now ? { now: () => deps.now!().getTime() } : {}),
             })) {
@@ -887,6 +912,63 @@ export function registerAiAnswerRoutes(
           now: deps.now ? deps.now() : new Date(),
         });
         return c.json(result);
+      } catch (err) {
+        return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+      }
+    });
+
+    // Explicit feedback telemetry ingestion (thumbs up / down + reason)
+    app.post(`${prefix}/ai-answer/projects/:projectId/feedback`, auth, async (c) => {
+      try {
+        const tenantId = c.get("tenant").id;
+        const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+        if (!project) return c.json({ error: "project_not_found" }, 404);
+        const denied = await ensureOptIn(
+          tenantId,
+          project.id,
+          c as unknown as { json: (body: unknown, status: number) => Response },
+        );
+        if (denied) return denied;
+        const body = await readJson(c);
+        const query = typeof body.query === "string" ? body.query.trim() : "";
+        const rating =
+          body.rating === "up" || body.rating === "down" ? body.rating : null;
+        if (!query || !rating) {
+          return c.json(
+            { error: "invalid_feedback", message: "query and rating (up|down) are required" },
+            422,
+          );
+        }
+        const nowIso = (deps.now ? deps.now() : new Date()).toISOString();
+        const actor = c.get("auth");
+        const eventId = randomId("evt");
+        const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : undefined;
+        await deps.db.run(
+          `INSERT INTO tel_events
+            (id, tenant_id, project_id, event_id, event_name, occurred_at, received_at,
+             unit_id, session_id, query, query_hash, props_json, source)
+           VALUES (?, ?, ?, ?, 'ai_answer_feedback', ?, ?, ?, ?, ?, ?, ?, 'console')`,
+          [
+            randomId("tev"),
+            tenantId,
+            project.id,
+            eventId,
+            nowIso,
+            nowIso,
+            actor.userId ?? actor.id,
+            typeof body.session_id === "string" ? body.session_id : `console_${eventId}`,
+            query,
+            queryHash(query),
+            JSON.stringify({
+              rating,
+              ...(reason ? { reason } : {}),
+              ...(typeof body.prompt_version === "string"
+                ? { prompt_version: body.prompt_version }
+                : {}),
+            }),
+          ],
+        );
+        return c.json({ accepted: true, event_id: eventId }, 201);
       } catch (err) {
         return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
       }
