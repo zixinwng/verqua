@@ -687,12 +687,19 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
 
       if (!handledFromCache) {
         const isLegacyOffset = !request.cursor && (request.offset ?? 0) > 0;
+        const missedCacheOffset =
+          decodedCursor?.mode === "cache" ? decodedCursor.next_offset : 0;
+        const effectiveTopK =
+          missedCacheOffset > 0 ? missedCacheOffset + topK : topK;
         const result = await executePipeline({
           definition: pipelineResolution.definition,
-          request,
+          request:
+            missedCacheOffset > 0
+              ? { ...request, cursor: undefined, offset: 0 }
+              : request,
           providers: effectiveProviders,
           adapter,
-          top_k: topK,
+          top_k: effectiveTopK,
           normalized_query: normalizedQuery,
           trace_id: traceId,
           query_hash: hash,
@@ -702,7 +709,10 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
           warnings,
           applied,
           candidate_multiplier: candidateMultiplier,
-          candidate_cap: candidateCap,
+          candidate_cap:
+            missedCacheOffset > 0
+              ? Math.max(candidateCap, effectiveTopK)
+              : candidateCap,
           upstream_timeout_ms: upstreamTimeoutMs,
           qu_config: activeQuConfig,
           qu_provider: effectiveQuProvider,
@@ -710,13 +720,13 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
           now,
           logger,
         });
-        items = result.items;
         expandedQueries = result.expanded_queries;
         stageTraces = result.stage_traces;
         parsedQuery = result.parsed_query ?? null;
         esDslPreview = result.es_dsl_preview ?? null;
 
         if (isLegacyOffset) {
+          items = result.items;
           paginationMode = "offset_legacy";
           hasMore = (request.offset ?? 0) + items.length < result.upstream_total;
           nextCursor = null;
@@ -747,13 +757,22 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
               cacheTtlSec,
             );
           }
-          if (result.all_candidates.length > topK) {
+          const sliceStart = missedCacheOffset;
+          const sliceEnd = sliceStart + topK;
+          items =
+            sliceStart > 0
+              ? result.all_candidates.slice(sliceStart, sliceEnd).map((item, idx) => ({
+                  ...item,
+                  rank: sliceStart + idx + 1,
+                }))
+              : result.items;
+          if (result.all_candidates.length > sliceEnd) {
             hasMore = true;
             nextCursor = encodeCursor({
               v: 1,
               mode: "cache",
               session_key: sessionKey,
-              next_offset: topK,
+              next_offset: sliceEnd,
               query_hash: hash,
               ...(result.es_sort_values ? { sort_values: result.es_sort_values } : {}),
               ...(result.pit_id ? { pit_id: result.pit_id } : {}),
@@ -761,8 +780,8 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
           } else if (
             supportsCursor &&
             result.es_sort_values &&
-            result.upstream_total > topK &&
-            topK < maxDeepPageOffset
+            result.upstream_total > sliceEnd &&
+            sliceEnd < maxDeepPageOffset
           ) {
             hasMore = true;
             nextCursor = encodeCursor({
@@ -770,7 +789,7 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
               mode: "search_after",
               sort_values: result.es_sort_values,
               ...(result.pit_id ? { pit_id: result.pit_id } : {}),
-              offset: topK,
+              offset: sliceEnd,
               query_hash: hash,
               seen_ids: result.all_candidates.slice(0, 200).map((it) => it.item_id),
             });

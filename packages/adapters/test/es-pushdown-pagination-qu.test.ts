@@ -1,4 +1,10 @@
 import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_PIPELINE,
+  createDefaultProviders,
+  executePipeline,
+  type CompiledRuleset,
+} from "@verqua/runtime";
 import { createElasticsearchAdapter } from "../src/index.js";
 
 interface Captured {
@@ -203,5 +209,92 @@ describe("REQ-02/03/04: ES pushdown, search_after/PIT, QU bool & drop-term fallb
     expect(secondBool.should).toHaveLength(2);
     expect(res.items).toHaveLength(1);
     expect(res.warnings?.some((w) => w.code === "QU_DROP_TERM_FALLBACK")).toBe(true);
+  });
+
+  it("end-to-end executes Rewrite -> QU -> term-level Synonym -> ES DSL for '平果 黑色 16pro 便宜'", async () => {
+    const captured: Captured[] = [];
+    const adapter = createElasticsearchAdapter({
+      baseUrl: "https://es.test",
+      index: "products",
+      fetch: captureFetch(
+        () =>
+          okHits([
+            { _id: "sku_16p", _score: 9.2, _source: { title: "Apple iPhone 16 Pro 黑色", brand: "Apple", price: 7999 } },
+          ]),
+        captured,
+      ),
+    });
+
+    const ruleset: CompiledRuleset = {
+      schema_version: "2.0",
+      ruleset_id: "rs_e2e",
+      ruleset_slug: "e2e",
+      ruleset_version: "rp-e2e-v1",
+      status: "active",
+      compiled_at: "2026-12-25T00:00:00.000Z",
+      rules: [
+        {
+          rule_id: "r_rw",
+          type: "rewrite",
+          match: { mode: "exact", pattern: "平果 黑色 16pro 便宜" },
+          priority: 100,
+          starts_at: null,
+          expires_at: null,
+          payload: { target_query: "苹果 黑色 16 pro 便宜" },
+        },
+        {
+          rule_id: "r_syn_apple",
+          type: "synonym",
+          match: { mode: "exact", pattern: "苹果" },
+          priority: 50,
+          starts_at: null,
+          expires_at: null,
+          payload: { direction: "two_way", terms: ["Apple"] },
+        },
+      ],
+    };
+
+    const result = await executePipeline({
+      definition: DEFAULT_PIPELINE,
+      request: { query: "平果 黑色 16pro 便宜" },
+      providers: createDefaultProviders(adapter),
+      adapter,
+      top_k: 10,
+      normalized_query: "平果 黑色 16pro 便宜",
+      trace_id: "t-e2e",
+      query_hash: "h-e2e",
+      assignment: null,
+      ruleset,
+      blocklist: null,
+      warnings: [],
+      applied: new Set(),
+      qu_config: {
+        project_id: "p1",
+        enabled: true,
+        mode: "builtin",
+        timeout_ms: 150,
+        min_recall_fallback: 1,
+        dictionary: [
+          { term: "苹果", entity_type: "brand", required: true, weight: 3.0, target_fields: ["brand", "title"] },
+          { term: "16 pro", entity_type: "model", required: true, weight: 3.5, target_fields: ["title"] },
+          { term: "黑色", entity_type: "attribute", required: false, weight: 1.2, target_fields: ["title"] },
+        ],
+      },
+    });
+
+    expect(result.effective_query).toBe("苹果 黑色 16 pro 便宜");
+    expect(captured).toHaveLength(1);
+    const dsl = captured[0]!.body;
+    const bool = (dsl.query as { bool: Record<string, unknown> }).bool;
+    const must = bool.must as Array<Record<string, unknown>>;
+    const should = bool.should as Array<Record<string, unknown>>;
+    expect(must).toHaveLength(2);
+    expect(JSON.stringify(must[0])).toContain("苹果");
+    expect(JSON.stringify(must[0])).toContain("Apple");
+    expect(JSON.stringify(must[1])).toContain("16 pro");
+    expect(should).toHaveLength(1);
+    expect(JSON.stringify(should[0])).toContain("黑色");
+    expect(dsl.sort).toEqual([{ price: "asc" }, { _score: "desc" }, { _id: "asc" }]);
+    expect(result.es_dsl_preview).toEqual(dsl);
   });
 });

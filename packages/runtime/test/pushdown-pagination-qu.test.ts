@@ -316,4 +316,199 @@ describe("REQ-02/03/04 runtime: anti-double-boost, pin guard, tiered pagination 
       "Apple",
     ]);
   });
+
+  it("falls back to in-memory post_recall and score_adjust when adapter lacks pushdown capabilities (e.g. rest_json)", async () => {
+    const adapter: SearchAdapter = {
+      capabilities: {
+        fetchByIds: false,
+        exclude_item_ids: false,
+        synonym_expansion: false,
+        category_filter: false,
+      },
+      async search(req) {
+        expect(req.exclude_filters).toBeUndefined();
+        expect(req.score_boosts).toBeUndefined();
+        return {
+          total: 3,
+          took_ms: 1,
+          items: [
+            { item_id: "blocked", title: "Bad", score: 50, rank: 1, category: "禁售", brand: "X", shop_id: "s1", price: 10, image_url: null, attributes: {}, raw: {} },
+            { item_id: "low", title: "Low", score: 10, rank: 2, category: "手机", brand: "Apple", shop_id: "s1", price: 100, image_url: null, attributes: {}, raw: {} },
+            { item_id: "mid", title: "Mid", score: 15, rank: 3, category: "手机", brand: "Other", shop_id: "s1", price: 100, image_url: null, attributes: {}, raw: {} },
+          ],
+        };
+      },
+    };
+
+    const ruleset: CompiledRuleset = {
+      schema_version: "2.0",
+      ruleset_id: "rs_mem",
+      ruleset_slug: "mem",
+      ruleset_version: "rp-mem-v1",
+      status: "active",
+      compiled_at: "2026-12-25T00:00:00.000Z",
+      rules: [
+        {
+          rule_id: "r_block",
+          type: "block",
+          match: { mode: "any" },
+          priority: 20,
+          starts_at: null,
+          expires_at: null,
+          payload: { categories: ["禁售"] },
+        },
+        {
+          rule_id: "r_boost",
+          type: "boost",
+          match: { mode: "any" },
+          priority: 10,
+          starts_at: null,
+          expires_at: null,
+          payload: { brands: ["Apple"], mode: "multiply", multiplier: 3.0 },
+        },
+      ],
+    };
+
+    const result = await executePipeline({
+      definition: DEFAULT_PIPELINE,
+      request: { query: "手机" },
+      providers: createDefaultProviders(adapter),
+      adapter,
+      top_k: 10,
+      normalized_query: "手机",
+      trace_id: "t-mem",
+      query_hash: "h-mem",
+      assignment: null,
+      ruleset,
+      blocklist: null,
+      warnings: [],
+      applied: new Set(),
+    });
+
+    expect(result.items.map((i) => i.item_id)).toEqual(["low", "mid"]);
+    expect(result.items[0]!.score).toBe(30);
+    expect(result.pushed_down_rule_ids).toEqual([]);
+  });
+
+  it("gracefully degrades on SessionCache TTL expiry for both non-ES (re-slice at offset) and ES (search_after)", async () => {
+    let clock = 1_000_000;
+    const items = makeItems(8, "item");
+
+    // Non-ES adapter (no cursor_pagination): cache expires -> re-runs and slices at next_offset
+    const nonEsRuntime = createSearchLabRuntime({
+      adapter: {
+        capabilities: { fetchByIds: false },
+        async search() {
+          return { total: 8, took_ms: 1, items };
+        },
+      },
+      sessionCache: createInMemorySessionCache({ now: () => clock }),
+      now: () => clock,
+      pipeline: {
+        profiles: {
+          default: {
+            ...DEFAULT_PIPELINE,
+            budget: { session_cache_ttl_sec: 10 },
+          },
+        },
+      },
+    });
+    const p1 = await nonEsRuntime.search({ query: "bag", top_k: 3 });
+    expect(p1.items.map((i) => i.item_id)).toEqual(["item_1", "item_2", "item_3"]);
+    clock += 15_000; // expire TTL
+    const p2 = await nonEsRuntime.search({ query: "bag", top_k: 3, cursor: p1.meta.next_cursor! });
+    expect(p2.meta.pagination_mode).toBe("rank_window_cache");
+    expect(p2.items.map((i) => i.item_id)).toEqual(["item_4", "item_5", "item_6"]);
+    expect(p2.items.map((i) => i.rank)).toEqual([4, 5, 6]);
+    nonEsRuntime.close();
+
+    // ES adapter (cursor_pagination: true): cache expires -> degrades to search_after
+    let sawSearchAfter = false;
+    const esRuntime = createSearchLabRuntime({
+      adapter: {
+        capabilities: { cursor_pagination: true },
+        async search(req) {
+          if (req.search_after) {
+            sawSearchAfter = true;
+            return { total: 20, took_ms: 1, es_sort_values: [40, "d_2"], items: makeItems(2, "d") };
+          }
+          return { total: 20, took_ms: 1, es_sort_values: [90, "item_6"], items: items.slice(0, 6) };
+        },
+      },
+      sessionCache: createInMemorySessionCache({ now: () => clock }),
+      now: () => clock,
+      pipeline: {
+        profiles: {
+          default: {
+            ...DEFAULT_PIPELINE,
+            budget: { session_cache_ttl_sec: 10 },
+          },
+        },
+      },
+    });
+    const ep1 = await esRuntime.search({ query: "bag", top_k: 3 });
+    clock += 15_000; // expire TTL
+    const ep2 = await esRuntime.search({ query: "bag", top_k: 3, cursor: ep1.meta.next_cursor! });
+    expect(sawSearchAfter).toBe(true);
+    expect(ep2.meta.pagination_mode).toBe("cursor_deep_page");
+    expect(ep2.items.map((i) => i.item_id)).toEqual(["d_1", "d_2"]);
+    esRuntime.close();
+  });
+
+  it("preserves whole-phrase synonym compatibility alongside QU term-level synonyms", async () => {
+    const adapter: SearchAdapter = {
+      capabilities: { synonym_expansion: true, structured_query_terms: true },
+      async search() {
+        return { total: 1, took_ms: 1, items: makeItems(1) };
+      },
+    };
+    const ruleset: CompiledRuleset = {
+      schema_version: "2.0",
+      ruleset_id: "rs_phrase",
+      ruleset_slug: "phrase",
+      ruleset_version: "rp-phrase-v1",
+      status: "active",
+      compiled_at: "2026-12-25T00:00:00.000Z",
+      rules: [
+        {
+          rule_id: "r_phrase",
+          type: "synonym",
+          match: { mode: "exact", pattern: "苹果手机" },
+          priority: 50,
+          starts_at: null,
+          expires_at: null,
+          payload: { direction: "two_way", terms: ["iPhone"] },
+        },
+      ],
+    };
+    const result = await executePipeline({
+      definition: DEFAULT_PIPELINE,
+      request: { query: "苹果手机" },
+      providers: createDefaultProviders(adapter),
+      adapter,
+      top_k: 5,
+      normalized_query: "苹果手机",
+      trace_id: "t-phrase",
+      query_hash: "h-phrase",
+      assignment: null,
+      ruleset,
+      blocklist: null,
+      warnings: [],
+      applied: new Set(),
+      qu_config: {
+        project_id: "p1",
+        enabled: true,
+        mode: "builtin",
+        timeout_ms: 150,
+        min_recall_fallback: 1,
+        dictionary: [
+          { term: "苹果", entity_type: "brand", required: true, weight: 3.0, target_fields: ["brand", "title"] },
+          { term: "手机", entity_type: "category", required: true, weight: 4.0, target_fields: ["title", "category"] },
+        ],
+      },
+    });
+
+    expect(result.expanded_queries).toContain("iphone");
+    expect(result.parsed_query?.terms.map((t) => t.text)).toEqual(["苹果", "手机"]);
+  });
 });

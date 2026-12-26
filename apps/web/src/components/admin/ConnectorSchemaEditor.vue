@@ -76,6 +76,15 @@ function updateScale(idx: number, raw: string) {
   updateRow(idx, { transform: cleaned });
 }
 
+function updateWeight(idx: number, raw: string) {
+  const trimmed = raw.trim();
+  const num = Number(trimmed);
+  updateRow(idx, {
+    search_weight:
+      trimmed !== "" && Number.isFinite(num) && num > 0 ? num : undefined,
+  });
+}
+
 function addField() {
   emit("update:modelValue", [
     ...props.modelValue,
@@ -251,6 +260,27 @@ async function executeDryRun() {
             placeholder="0.01"
             @update:model-value="updateScale($index, $event)"
           />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('connectorSchema.colSearchWeight')" width="118">
+        <template #default="{ row, $index }">
+          <ElInput
+            v-if="row.es_type === 'nested'"
+            :model-value="row.nested_path ?? ''"
+            size="small"
+            :placeholder="t('connectorSchema.nestedPathPlaceholder')"
+            data-test="connector-schema-nested-path"
+            @update:model-value="updateRow($index, { nested_path: $event })"
+          />
+          <ElInput
+            v-else-if="row.searchable"
+            :model-value="row.search_weight !== undefined ? String(row.search_weight) : ''"
+            size="small"
+            placeholder="1"
+            data-test="connector-schema-search-weight"
+            @update:model-value="updateWeight($index, $event)"
+          />
+          <span v-else style="color: var(--text-tertiary); font-size: 12px">—</span>
         </template>
       </ElTableColumn>
       <ElTableColumn :label="t('connectorSchema.colFlags')" width="170">
