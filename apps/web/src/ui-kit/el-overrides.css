@@ -1,7 +1,7 @@
 /*
- * Element Plus → Verqua Vercel design system bridge (/DESIGN.md).
+ * Element Plus → Verqua Design System bridge (/DESIGN.md).
  * Every Element Plus surface, control and overlay is mapped onto the
- * Verqua Vercel / Geist tokens so both component systems read as one product.
+ * Verqua high-contrast monochrome / Geist tokens so both component systems read as one product.
  */
 
 :root,
@@ -337,7 +337,7 @@ html.dark,
   border-bottom-right-radius: var(--radius-sm);
 }
 
-/* ── Radio Button Group (Vercel Segmented Control) ──────────────────────── */
+/* ── Radio Button Group (Segmented Control) ─────────────────────────────── */
 .el-radio-group:has(.el-radio-button) {
   display: inline-flex;
   align-items: center;

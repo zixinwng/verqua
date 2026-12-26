@@ -1,7 +1,7 @@
 # Verqua 已完成需求归档
 
 > 归档日期：2026-12-26
-> 说明：本目录存放已完成并验收的历史需求文档，仅作追溯参考；当前行为以源码、测试与 `openspec/specs/` 为准。新增待排期需求请登记在 [`../backlog.md`](../backlog.md)。
+> 说明：本目录存放已完成并验收的历史需求文档，仅作追溯参考；当前行为以源码、测试与 [`docs/guides/architecture.md`](../guides/architecture.md) 为准。新增待排期需求请登记在 [`../backlog.md`](../backlog.md)。
 
 | 完成日期 | 需求文档 | 完成依据 |
 | :--- | :--- | :--- |

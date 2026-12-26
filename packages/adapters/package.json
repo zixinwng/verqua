@@ -4,6 +4,24 @@
   "private": true,
   "type": "module",
   "description": "Unified search engine adapter protocol and implementations (REST JSON, Elasticsearch, OpenSearch, demo).",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/zixinwng/verqua/tree/main/packages/adapters",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zixinwng/verqua.git",
+    "directory": "packages/adapters"
+  },
+  "bugs": {
+    "url": "https://github.com/zixinwng/verqua/issues"
+  },
+  "keywords": [
+    "verqua",
+    "search",
+    "adapters",
+    "elasticsearch",
+    "opensearch",
+    "rest"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -12,7 +30,9 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "dependencies": {
     "@verqua/demo-search": "workspace:*",
     "@verqua/runtime": "workspace:*",

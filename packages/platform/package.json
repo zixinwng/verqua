@@ -4,6 +4,24 @@
   "private": true,
   "type": "module",
   "description": "Platform domain: tenants, auth, projects, module switches, event bus and dual-dialect DB.",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/zixinwng/verqua/tree/main/packages/platform",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zixinwng/verqua.git",
+    "directory": "packages/platform"
+  },
+  "bugs": {
+    "url": "https://github.com/zixinwng/verqua/issues"
+  },
+  "keywords": [
+    "verqua",
+    "search",
+    "multi-tenant",
+    "rbac",
+    "approvals",
+    "drizzle"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -12,7 +30,9 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",

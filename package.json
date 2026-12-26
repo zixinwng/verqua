@@ -4,6 +4,29 @@
   "private": true,
   "type": "module",
   "description": "Verqua — unified search quality platform (evaluation, badcase governance, rules, experiments and online search gateway).",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/zixinwng/verqua#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zixinwng/verqua.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zixinwng/verqua/issues"
+  },
+  "keywords": [
+    "verqua",
+    "search",
+    "search-quality",
+    "relevance",
+    "evaluation",
+    "ab-testing",
+    "ltr",
+    "rag",
+    "ai-answers",
+    "elasticsearch",
+    "opensearch",
+    "gateway"
+  ],
   "packageManager": "pnpm@10.30.3",
   "engines": {
     "node": ">=22.12"

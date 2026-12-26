@@ -2,7 +2,9 @@
 /**
  * One-shot Cloudflare Workers deployment for the Verqua demo.
  *
- *   pnpm deploy:cloudflare
+ *   cp apps/api/wrangler.example.jsonc apps/api/wrangler.jsonc
+ *   # edit apps/api/wrangler.jsonc and replace REPLACE_WITH_YOUR_D1_DATABASE_ID
+ *   VERQUA_PUBLIC_URL=https://verqua.<your-subdomain>.workers.dev pnpm deploy:cloudflare
  *
  * Steps:
  *   1. Build @verqua/api project graph + Web SPA bundle.
@@ -15,22 +17,22 @@
  *   6. Smoke test the public URL.
  *
  * Env:
- *   VERQUA_PUBLIC_URL       default https://verqua.<account-subdomain>.workers.dev
+ *   VERQUA_PUBLIC_URL       required (alias: VERQUA_CF_PUBLIC_URL)
+ *   VERQUA_WRANGLER_CONFIG  optional path override (default apps/api/wrangler.jsonc)
  *   VERQUA_SESSION_SECRET   optional, only used when the secret is missing
  *   VERQUA_ENCRYPTION_KEY   optional, only used when the secret is missing
- *   VERQUA_CF_PUBLIC_URL    override the default public URL (alias)
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const config = resolve(root, "apps/api/wrangler.jsonc");
+const config = resolve(root, process.env.VERQUA_WRANGLER_CONFIG ?? "apps/api/wrangler.jsonc");
 const seedGenerator = resolve(root, "apps/api/scripts/export-cloudflare-seed.mjs");
 const seedChunkDir = resolve(root, ".local/cloudflare/chunks");
-const DEFAULT_PUBLIC_URL = "https://verqua.wangzixin1113.workers.dev";
 const D1_BINDING = "DB";
+const D1_PLACEHOLDER_ID = "REPLACE_WITH_YOUR_D1_DATABASE_ID";
 
 const argv = new Set(process.argv.slice(2));
 const skipBuild = argv.has("--skip-build");
@@ -41,8 +43,34 @@ const skipSmoke = argv.has("--skip-smoke");
 const publicUrl = (
   process.env.VERQUA_PUBLIC_URL ??
   process.env.VERQUA_CF_PUBLIC_URL ??
-  DEFAULT_PUBLIC_URL
-).replace(/\/+$/u, "");
+  ""
+)
+  .trim()
+  .replace(/\/+$/u, "");
+
+function ensurePublicUrl() {
+  if (!publicUrl || !/^https?:\/\/.+/iu.test(publicUrl)) {
+    throw new Error(
+      "VERQUA_PUBLIC_URL is required (e.g. VERQUA_PUBLIC_URL=https://verqua.<your-subdomain>.workers.dev pnpm deploy:cloudflare).",
+    );
+  }
+}
+
+function ensureWranglerConfig() {
+  if (!existsSync(config)) {
+    throw new Error(
+      `Wrangler config not found at ${config}.\n` +
+        "Copy apps/api/wrangler.example.jsonc to apps/api/wrangler.jsonc and set your D1 database_id before deploying.",
+    );
+  }
+  const contents = readFileSync(config, "utf8");
+  if (contents.includes(D1_PLACEHOLDER_ID)) {
+    throw new Error(
+      `${config} still contains placeholder database_id "${D1_PLACEHOLDER_ID}".\n` +
+        "Replace it with your real Cloudflare D1 database_id before deploying.",
+    );
+  }
+}
 
 function run(command, args, options = {}) {
   process.stdout.write(`\n==> ${command} ${args.join(" ")}\n`);
@@ -275,8 +303,10 @@ async function smokeTest() {
 }
 
 async function main() {
+  ensurePublicUrl();
   process.stdout.write(`Verqua Cloudflare deploy -> ${publicUrl}\n`);
   if (!smokeOnly) {
+    ensureWranglerConfig();
     if (seedOnly) {
       build();
       seedD1();

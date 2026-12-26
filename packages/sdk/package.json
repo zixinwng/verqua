@@ -4,6 +4,24 @@
   "private": true,
   "type": "module",
   "description": "TypeScript SDK for Verqua public APIs, local bucketing, search and telemetry.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/zixinwng/verqua/tree/main/packages/sdk",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zixinwng/verqua.git",
+    "directory": "packages/sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/zixinwng/verqua/issues"
+  },
+  "keywords": [
+    "verqua",
+    "search",
+    "sdk",
+    "telemetry",
+    "bucketing",
+    "typescript"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -12,7 +30,9 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",

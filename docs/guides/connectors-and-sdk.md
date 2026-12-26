@@ -1,0 +1,113 @@
+# Connectors, Telemetry SDK & Integration Guide
+
+Connect Verqua to your search engine, LLM provider, telemetry pipeline, online gateway, CLI, and AI agents.
+
+## 1. Search Engine Connectors
+
+Configure connectors in the console at **Admin → Connectors** (`/admin/connectors`). The structured form dynamically renders fields per connector `type` and includes a collapsible **Advanced JSON Mode** for custom fields.
+
+| Type | Key `config` Fields | Optional `secrets` |
+| :--- | :--- | :--- |
+| `demo` | `baseUrl`, `timeoutMs` | — |
+| `elasticsearch` / `opensearch` | `baseUrl`, `index`, `timeoutMs` | `{ "api_key": "..." }` or `{ "username": "...", "password": "..." }` |
+| `rest_json` | `request.url` (or `endpoint`), `request.method`, `response.items_path`, `response.fields`, `headers`, `timeoutMs` | `{ "token": "..." }` or `{ "api_key": "..." }` |
+
+Example via HTTP API (requires an admin session token):
+
+```bash
+TOKEN=$(curl -s http://127.0.0.1:8790/api/platform/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"email":"admin@verqua.dev","password":"verqua123","tenant_slug":"demo"}' \
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).token))')
+
+curl -s http://127.0.0.1:8790/api/platform/connectors \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"name":"Local Demo Search","type":"demo","config":{"baseUrl":"http://127.0.0.1:7801"},"is_default":false}'
+```
+
+Click **Test Connection** in the console (or call `POST /api/platform/connectors/:id/test`) to verify connectivity.
+
+## 2. LLM Providers & Heuristic Fallback
+
+Verqua does **not** seed fake API keys by default. To enable LLM-powered clustering, auto-diagnosis, pre-annotation, and rule suggestions, add an OpenAI-compatible provider at **Admin → LLM Providers** (`/admin/llm`) and run **Test Connection** (`POST /api/platform/llm-providers/:id/test`, `owner`/`admin`, 8s timeout, sends a minimal `max_tokens: 1` probe returning `{ ok, latency_ms, model, error?, status? }`).
+
+When no default LLM provider is configured, the overview, Autopilot cockpit, and smart case creation dialog show a non-blocking banner and gracefully fall back to deterministic heuristics.
+
+## 3. Telemetry Ingestion with `@verqua/sdk`
+
+`@verqua/sdk` is separately licensed under **Apache-2.0** (`packages/sdk/LICENSE`) so application services and browsers can integrate without copyleft contagion.
+
+### Create a Project Ingest Key
+
+Go to **Admin → Telemetry & Events** (`/admin/telemetry`) or call the API (plaintext `vtk_...` is returned once):
+
+```bash
+curl -s http://127.0.0.1:8790/api/telemetry/ingest-keys \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"project_id":"proj_demo_main","name":"web-sdk"}'
+# → { "key": "vtk_...", "item": { ... } }
+```
+
+### Track Events (Browser or Node 22)
+
+```ts
+import { createTelemetryClient } from "@verqua/sdk";
+
+const telemetry = createTelemetryClient({
+  baseUrl: "http://127.0.0.1:8790",
+  ingestKey: process.env.VERQUA_INGEST_KEY!, // vtk_...
+  batchSize: 20,
+});
+
+await telemetry.track({
+  event_name: "search",
+  unit_id: "user_42",
+  query: "noise cancelling headphones",
+  result_count: 12,
+  latency_ms: 42,
+});
+await telemetry.track({
+  event_name: "zero_result",
+  unit_id: "user_42",
+  query: "cooling sleeve men",
+  result_count: 0,
+});
+await telemetry.flush(); // In browsers, wire telemetry.flushOnHide()
+```
+
+- Sends batches to `POST ${baseUrl}/v1/telemetry/events` with header `x-verqua-ingest-key`.
+- Supported event names: `search`, `impression`, `click`, `conversion`, `zero_result`, `feedback`, `error`, `custom` (`custom` requires `props.custom_event_name`).
+- Raw `query` text is accepted and hashed server-side into `query_hash`.
+- `event_id` is idempotent: retries increment `duplicates` without double-counting.
+- Fail-open bounded queue with automatic retries and optional `sampleRate`.
+
+### Query Metrics with Provenance
+
+```bash
+curl -s "http://127.0.0.1:8790/v1/telemetry/metrics/queries?project_id=proj_demo_main&query=headphones&from=2026-12-01T00:00:00Z&to=2026-12-08T00:00:00Z&granularity=day" \
+  -H "authorization: Bearer $TOKEN"
+```
+
+Responses always include `source`, `known`, and `updated_at`. Missing windows return `known: false` and are never zero-filled. Activating, modifying, disabling, or syncing external `http_pull` sources requires submitting a request in **Admin → Approvals** (`/admin/approvals`).
+
+## 4. Online Search Gateway (`@verqua/gateway`)
+
+The fail-open gateway runs identically on Node 22 and Cloudflare Workers. See [`apps/gateway/README.md`](../../apps/gateway/README.md) and YAML templates in [`examples/`](../../examples/) (`ruleset-only.yaml`, `trafficlab-only.yaml`, `full-stack.yaml`).
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `POST` | `/v1/search` | Primary search proxy executing rules, A/B bucketing, stage pipeline, and optional `meta.stage_traces`. Echoes `x-searchlab-trace-id`. |
+| `POST` | `/v1/suggest` | Low-latency autocomplete endpoint (built-in dictionary/pinyin/popularity or external HTTP takeover). |
+| `POST` | `/v1/events/click` | Async click forwarding with server-side token injection. |
+| `POST` | `/v1/events/conversion` | Async conversion forwarding. |
+| `POST` | `/internal/cache/invalidate` | Idempotent blocklist/cache invalidation (`Authorization: Bearer <internalToken>`). |
+| `GET` | `/healthz` / `/readyz` | Liveness and readiness (reports active config, ruleset, and blocklist versions). |
+
+Upstream timeouts map to `504`, upstream errors to `502`; control-plane outages degrade **fail-open** (`200` with diagnostic warnings).
+
+## 5. CLI & MCP Agent Interface
+
+- **`@verqua/cli`**: Global `--project <id>` (or `VERQUA_PROJECT_ID`) for managing projects, cases, auto-diagnosis (`verqua case diagnose <query>`), telemetry metrics (`verqua metrics queries ...`), rules, evaluation gates, and experiments.
+- **`@verqua/mcp`**: stdio JSON-RPC Model Context Protocol server exposing search quality read/write workflows (`list_projects`, `list_clusters`, `auto_diagnose_query`, `get_query_metrics`, `preview_sandbox`, `start_autopilot_run`, `list_experiment_metrics`, `list_change_requests`, etc.). See [`packages/mcp/SKILL.md`](../../packages/mcp/SKILL.md) for client setup and safety boundaries — agents may propose changes, never approve production `change_requests`.
