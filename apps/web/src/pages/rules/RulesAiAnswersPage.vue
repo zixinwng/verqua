@@ -711,11 +711,11 @@ onMounted(() => {
                     <span>{{ c.title }} — {{ c.snippet }}</span>
                   </div>
                 </div>
-                <div class="aa-inline" style="margin-top: 8px; flex-wrap: wrap" data-test="ai-answer-feedback-bar">
+                <div class="aa-inline st-1" data-test="ai-answer-feedback-bar">
                   <ElButton size="small" :loading="feedbackSending" data-test="ai-answer-feedback-up" @click="sendStreamFeedback('up')">
                     {{ t("aiAnswer.sandbox.thumbsUp") }}
                   </ElButton>
-                  <ElSelect :placeholder="t('common.ph.feedbackReason')" v-model="feedbackReason" size="small" style="width: 150px">
+                  <ElSelect class="st-2" :placeholder="t('common.ph.feedbackReason')" v-model="feedbackReason" size="small">
                     <ElOption value="factual_error" :label="t('aiAnswer.sandbox.reasonFactual')" />
                     <ElOption value="off_topic" :label="t('aiAnswer.sandbox.reasonOffTopic')" />
                     <ElOption value="outdated" :label="t('aiAnswer.sandbox.reasonOutdated')" />
@@ -730,27 +730,25 @@ onMounted(() => {
 
             <section class="sl-card sl-stack">
               <h2 class="sl-card__title">{{ t("aiAnswer.sandbox.compareTitle") }}</h2>
-              <div class="aa-inline" style="flex-wrap: wrap">
-                <ElSelect :placeholder="t('common.ph.sourceMode')" v-model="compareSourceMode" style="width: 180px" data-test="sandbox-source-mode">
+              <div class="aa-inline st-3">
+                <ElSelect class="st-4" :placeholder="t('common.ph.sourceMode')" v-model="compareSourceMode" data-test="sandbox-source-mode">
                   <ElOption value="manual" :label="t('aiAnswer.sandbox.sourceManual')" />
                   <ElOption value="query_set" :label="t('aiAnswer.sandbox.sourceQuerySet')" />
                   <ElOption value="cluster" :label="t('aiAnswer.sandbox.sourceCluster')" />
                 </ElSelect>
-                <ElSelect
+                <ElSelect class="st-5"
                   v-if="compareSourceMode === 'query_set'"
                   v-model="compareQuerySetId"
                   :placeholder="t('aiAnswer.sandbox.selectQuerySet')"
                   clearable
-                  style="min-width: 240px"
                 >
                   <ElOption v-for="qs in querySets" :key="qs.id" :label="qs.name" :value="qs.id" />
                 </ElSelect>
-                <ElSelect
+                <ElSelect class="st-5"
                   v-else-if="compareSourceMode === 'cluster'"
                   v-model="compareClusterId"
                   :placeholder="t('aiAnswer.sandbox.selectCluster')"
                   clearable
-                  style="min-width: 240px"
                 >
                   <ElOption v-for="cl in badcaseClusters" :key="cl.id" :label="cl.title" :value="cl.id" />
                 </ElSelect>
@@ -762,15 +760,15 @@ onMounted(() => {
                 :rows="3"
                 :placeholder="t('aiAnswer.sandbox.queriesLabel')"
               />
-              <div class="aa-inline" style="flex-wrap: wrap">
-                <ElSelect v-model="compareLeftId" :placeholder="t('aiAnswer.sandbox.leftVersion')" clearable style="min-width: 190px">
+              <div class="aa-inline st-3">
+                <ElSelect class="st-6" v-model="compareLeftId" :placeholder="t('aiAnswer.sandbox.leftVersion')" clearable>
                   <ElOption v-for="v in versions" :key="v.id" :label="v.version" :value="v.id" />
                 </ElSelect>
-                <ElInput v-model="compareLeftModel" :placeholder="t('aiAnswer.sandbox.leftModelOverride')" style="width: 180px" />
-                <ElSelect v-model="compareRightId" :placeholder="t('aiAnswer.sandbox.rightVersion')" clearable style="min-width: 190px">
+                <ElInput class="st-4" v-model="compareLeftModel" :placeholder="t('aiAnswer.sandbox.leftModelOverride')" />
+                <ElSelect class="st-6" v-model="compareRightId" :placeholder="t('aiAnswer.sandbox.rightVersion')" clearable>
                   <ElOption v-for="v in versions" :key="v.id" :label="v.version" :value="v.id" />
                 </ElSelect>
-                <ElInput v-model="compareRightModel" :placeholder="t('aiAnswer.sandbox.rightModelOverride')" style="width: 180px" />
+                <ElInput class="st-4" v-model="compareRightModel" :placeholder="t('aiAnswer.sandbox.rightModelOverride')" />
                 <ElButton type="primary" :loading="compareLoading" @click="runCompare">
                   {{ t("aiAnswer.sandbox.runCompare") }}
                 </ElButton>
@@ -801,7 +799,7 @@ onMounted(() => {
                 <ElTableColumn label="A" min-width="210">
                   <template #default="{ row }">
                     <div>{{ row.left.answer_text.slice(0, 120) }}</div>
-                    <div class="sl-inline sl-wrap" style="gap: 4px; margin-top: 4px">
+                    <div class="sl-inline sl-wrap st-7">
                       <ElTag v-for="c in row.left.citations" :key="c.index" size="small" type="info">
                         [{{ c.index }}] {{ c.source_type }}
                       </ElTag>
@@ -811,7 +809,7 @@ onMounted(() => {
                 <ElTableColumn label="B" min-width="210">
                   <template #default="{ row }">
                     <div>{{ row.right.answer_text.slice(0, 120) }}</div>
-                    <div class="sl-inline sl-wrap" style="gap: 4px; margin-top: 4px">
+                    <div class="sl-inline sl-wrap st-7">
                       <ElTag v-for="c in row.right.citations" :key="c.index" size="small" type="info">
                         [{{ c.index }}] {{ c.source_type }}
                       </ElTag>
@@ -1002,7 +1000,7 @@ onMounted(() => {
         </FormSection>
         <FormSection :title="t('aiAnswer.versions.sectionContext')">
           <ElFormItem :label="t('aiAnswer.versions.sourceSlugs')">
-            <ElSelect :placeholder="t('common.ph.sourceSlugs')" v-model="versionForm.source_slugs" multiple clearable style="width: 100%">
+            <ElSelect class="sl-w-full" :placeholder="t('common.ph.sourceSlugs')" v-model="versionForm.source_slugs" multiple clearable>
               <ElOption v-for="s in sources" :key="s.slug" :label="`${s.name} (${s.slug})`" :value="s.slug" />
             </ElSelect>
           </ElFormItem>
@@ -1018,7 +1016,7 @@ onMounted(() => {
         <FormSection :title="t('aiAnswer.versions.sectionModel')">
           <div class="sl-form-grid">
             <ElFormItem :label="t('aiAnswer.versions.provider')">
-              <ElSelect :placeholder="t('common.ph.llmProvider')" v-model="versionForm.provider_id" clearable style="width: 100%">
+              <ElSelect class="sl-w-full" :placeholder="t('common.ph.llmProvider')" v-model="versionForm.provider_id" clearable>
                 <ElOption v-for="p in llmProviders" :key="p.id" :label="`${p.name} (${p.model})`" :value="p.id" />
               </ElSelect>
             </ElFormItem>
@@ -1086,6 +1084,35 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.st-1 {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.st-2 {
+  width: 150px;
+}
+
+.st-3 {
+  flex-wrap: wrap;
+}
+
+.st-4 {
+  width: 180px;
+}
+
+.st-5 {
+  min-width: 240px;
+}
+
+.st-6 {
+  min-width: 190px;
+}
+
+.st-7 {
+  gap: 4px;
+  margin-top: 4px;
+}
 .aa-kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

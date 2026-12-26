@@ -26,8 +26,8 @@
 
 ## 4. Phase 4 — 静态行内样式治理（UI-06）
 
-- [ ] 4.1 在 `primitives.css` 补充语义宽度（`sl-w-xs/sm/md/lg/full`）、间距（`sl-mt-*`/`sl-mb-*`）与弹性布局工具类（`sl-inline`、`sl-inline--between`、`sl-stack`、`sl-flex-1` 等）
-- [ ] 4.2 重构 Top 10 文件（`EvalRoundDetailPage`、`ExperimentsDetailPage`、`CasesClusterDetailPage`、`AdminTelemetryPage`、`EvalGatesPage`、`RulesPipelineDetailPage`、`EvalCalibrationPage`、`AdminAuditPage`、`RulesRulesetDetailPage`、`RulesAiAnswersPage`）静态布局 `style="..."`，保留动态 `:style` 绑定，测试验证静态行内样式减少 ≥70%
+- [x] 4.1 在 `primitives.css` 补充语义宽度（`sl-w-xs/sm/md/lg/full`）、间距（`sl-mt-*`/`sl-mb-*`）与弹性布局工具类（`sl-inline`、`sl-inline--between`、`sl-stack`、`sl-flex-1` 等）
+- [x] 4.2 重构 Top 10 文件（`EvalRoundDetailPage`、`ExperimentsDetailPage`、`CasesClusterDetailPage`、`AdminTelemetryPage`、`EvalGatesPage`、`RulesPipelineDetailPage`、`EvalCalibrationPage`、`AdminAuditPage`、`RulesRulesetDetailPage`、`RulesAiAnswersPage`）静态布局 `style="..."`，保留动态 `:style` 绑定，测试验证静态行内样式减少 ≥70%
 
 ## 5. 集成验证与文档同步
 

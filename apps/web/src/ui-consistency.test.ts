@@ -439,3 +439,40 @@ describe("UI-05.3 buttons converge to ElButton", () => {
     expect(primitives).not.toMatch(/\.sl-button\b/u);
   });
 });
+
+describe("UI-06 semantic utilities and static inline style reduction", () => {
+  it("primitives.css provides width, spacing and inline layout utilities", () => {
+    const primitives = readFileSync(join(SRC_ROOT, "ui-kit/primitives.css"), "utf8");
+    expect(cssRuleBlock(primitives, /\.sl-w-xs\s*\{[^}]*\}/u)).toContain("120px");
+    expect(cssRuleBlock(primitives, /\.sl-w-sm\s*\{[^}]*\}/u)).toContain("160px");
+    expect(cssRuleBlock(primitives, /\.sl-w-md\s*\{[^}]*\}/u)).toContain("220px");
+    expect(cssRuleBlock(primitives, /\.sl-mt-2\s*\{[^}]*\}/u)).toMatch(/margin-top:\s*var\(--space-2\)/u);
+    expect(cssRuleBlock(primitives, /\.sl-mt-3\s*\{[^}]*\}/u)).toMatch(/margin-top:\s*var\(--space-3\)/u);
+    expect(cssRuleBlock(primitives, /\.sl-inline--between\s*\{[^}]*\}/u)).toContain(
+      "justify-content: space-between",
+    );
+    expect(cssRuleBlock(primitives, /\.sl-flex-1\s*\{[^}]*\}/u)).toMatch(/flex:\s*1\s+1\s+auto/u);
+  });
+
+  it("Top 10 hotspot files reduce static layout style attributes by at least 70% each", () => {
+    const baselines: Record<string, number> = {
+      "pages/eval/EvalRoundDetailPage.vue": 48,
+      "pages/experiments/ExperimentsDetailPage.vue": 39,
+      "pages/cases/CasesClusterDetailPage.vue": 32,
+      "pages/admin/AdminTelemetryPage.vue": 22,
+      "pages/eval/EvalGatesPage.vue": 21,
+      "pages/rules/RulesPipelineDetailPage.vue": 19,
+      "pages/eval/EvalCalibrationPage.vue": 18,
+      "pages/admin/AdminAuditPage.vue": 17,
+      "pages/rules/RulesRulesetDetailPage.vue": 17,
+      "pages/rules/RulesAiAnswersPage.vue": 15,
+    };
+    for (const [rel, base] of Object.entries(baselines)) {
+      const source = readFileSync(join(SRC_ROOT, rel), "utf8");
+      const count = (source.match(/(?<![\w:-])style\s*=\s*"/gu) ?? []).length;
+      expect(count, `${rel} static style count ${count} vs baseline ${base}`).toBeLessThanOrEqual(
+        Math.floor(base * 0.3),
+      );
+    }
+  });
+});

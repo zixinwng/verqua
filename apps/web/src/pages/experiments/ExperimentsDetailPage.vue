@@ -1778,7 +1778,7 @@ onMounted(loadAll);
       @navigate="router.push"
     >
       <template #meta>
-        <div v-if="experiment" class="sl-inline" style="flex-wrap: wrap; gap: 12px">
+        <div v-if="experiment" class="sl-inline st-1">
           <span class="sl-field__hint">
             {{ t("experiments.detail.rangeLabel") }}: {{ trafficRangeLabel }}
           </span>
@@ -1877,8 +1877,8 @@ onMounted(loadAll);
         class="sl-card experiment-compact-banner sl-stack"
         data-test="experiment-conclusion-result"
       >
-        <div class="sl-inline sl-wrap" style="justify-content: space-between; gap: 8px">
-          <div class="sl-inline sl-wrap" style="gap: 8px">
+        <div class="sl-inline sl-wrap st-2">
+          <div class="sl-inline sl-wrap st-3">
             <strong class="experiment-compact-banner__title">{{ t("experiments.detail.currentConclusionTitle") }}</strong>
             <StatusBadge
               :label="decisionLabel(lastConclusion.decision)"
@@ -1903,8 +1903,7 @@ onMounted(loadAll);
         >
           <div
             v-if="lastConclusion.decision === 'rollout' && closureOverlayVersion"
-            class="sl-surface-muted sl-inline"
-            style="justify-content: space-between; flex-wrap: wrap"
+            class="sl-surface-muted sl-inline st-4"
             data-test="closure-overlay-rollout-banner"
           >
             <span>{{ t("ux.rules.experiments.overlayRolloutBanner", { version: closureOverlayVersion }) }}</span>
@@ -1912,8 +1911,8 @@ onMounted(loadAll);
               {{ t("ux.rules.experiments.overlayRolloutLink") }}
             </ElButton>
           </div>
-          <div class="sl-inline sl-wrap" style="gap: 12px">
-            <div v-if="closureInfo.ruleset_version" class="sl-inline sl-wrap" style="gap: 6px">
+          <div class="sl-inline sl-wrap st-5">
+            <div v-if="closureInfo.ruleset_version" class="sl-inline sl-wrap st-6">
               <span class="sl-field__hint">{{ t("experiments.detail.closureRuleset") }}:</span>
               <span class="mono-text">{{ closureInfo.ruleset_version }}</span>
               <StatusBadge
@@ -1939,7 +1938,7 @@ onMounted(loadAll);
                 {{ t("experiments.detail.closureGoReleases") }}
               </ElButton>
             </div>
-            <div v-if="closureInfo.pipeline_version" class="sl-inline sl-wrap" style="gap: 6px">
+            <div v-if="closureInfo.pipeline_version" class="sl-inline sl-wrap st-6">
               <span class="sl-field__hint">{{ t("experiments.detail.closurePipeline") }}:</span>
               <span class="mono-text">{{ closureInfo.pipeline_version }}</span>
               <StatusBadge
@@ -1965,7 +1964,7 @@ onMounted(loadAll);
                 {{ t("experiments.detail.closureGoReleases") }}
               </ElButton>
             </div>
-            <div v-if="closureInfo.cluster_ids.length > 0" class="sl-inline sl-wrap" style="gap: 6px">
+            <div v-if="closureInfo.cluster_ids.length > 0" class="sl-inline sl-wrap st-6">
               <span class="sl-field__hint">{{ t("experiments.detail.closureClusters") }}:</span>
               <template v-if="closureClusters.length > 0">
                 <StatusBadge
@@ -2009,7 +2008,7 @@ onMounted(loadAll);
           </template>
           <section class="sl-stack" data-test="experiment-report">
             <div class="sl-section-head">
-              <div class="sl-stack" style="gap: 2px">
+              <div class="sl-stack st-7">
                 <h2 class="sl-card__title">{{ t("experiments.detail.reportTitle") }}</h2>
                 <span
                   v-if="experiment"
@@ -2038,11 +2037,11 @@ onMounted(loadAll);
                 data-test="experiment-primary-metric-card"
               >
                 <div class="sl-section-head">
-                  <div class="sl-stack" style="gap: 2px">
+                  <div class="sl-stack st-7">
                     <h3 class="sl-card__title">
                       {{ t("experiments.detail.primaryMetricCardTitle") }}
                     </h3>
-                    <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+                    <div class="sl-inline st-8">
                       <strong>{{ primaryMetricCard.metric.name }}</strong>
                       <span class="mono-text sl-field__hint">
                         {{ primaryMetricCard.metric.metric_key }}
@@ -2057,7 +2056,7 @@ onMounted(loadAll);
                       />
                     </div>
                   </div>
-                  <div class="sl-inline" style="gap: 8px; flex-wrap: wrap; align-items: center">
+                  <div class="sl-inline st-9">
                     <StatusBadge
                       :label="decisionLabel(report.suggested_conclusion.type)"
                       :tone="decisionTone(report.suggested_conclusion.type)"
@@ -2065,7 +2064,7 @@ onMounted(loadAll);
                     <span class="sl-field__hint">{{ report.suggested_conclusion.reason }}</span>
                   </div>
                 </div>
-                <div class="sl-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr))">
+                <div class="sl-form-grid st-10">
                   <div class="sl-field" data-test="experiment-primary-metric-control">
                     <span class="sl-field__label">
                       {{ t("experiments.detail.primaryMetricControlLabel") }}
@@ -2099,7 +2098,7 @@ onMounted(loadAll);
                     <span class="sl-field__label">
                       {{ t("experiments.detail.primaryMetricLiftLabel") }}
                     </span>
-                    <div class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+                    <div class="sl-inline st-11">
                       <strong v-if="primaryMetricCard.treatment">
                         {{
                           formatLift(
@@ -2154,11 +2153,10 @@ onMounted(loadAll);
                 data-test="experiment-metrics-table-section"
               >
                 <h3 class="sl-card__title">{{ t("experiments.detail.metricsTableTitle") }}</h3>
-                <ElTable
+                <ElTable class="sl-w-full"
                   :data="metricComparisonRows"
                   :empty-text="t('common.empty')"
                   data-test="experiment-metrics-table"
-                  style="width: 100%"
                 >
                   <ElTableColumn :label="t('experiments.detail.metricColRole')" width="110">
                     <template #default="{ row }">
@@ -2176,7 +2174,7 @@ onMounted(loadAll);
                   </ElTableColumn>
                   <ElTableColumn :label="t('experiments.detail.metricColMetric')" min-width="180">
                     <template #default="{ row }">
-                      <div class="sl-stack" style="gap: 2px">
+                      <div class="sl-stack st-7">
                         <strong>{{ row.metric.name }}</strong>
                         <span class="mono-text sl-field__hint">{{ row.metric.metric_key }}</span>
                       </div>
@@ -2197,7 +2195,7 @@ onMounted(loadAll);
                   </ElTableColumn>
                   <ElTableColumn :label="t('experiments.detail.metricColTreatment')" min-width="160">
                     <template #default="{ row }">
-                      <div class="sl-stack" style="gap: 2px">
+                      <div class="sl-stack st-7">
                         <span class="sl-field__hint">{{ row.variant.variant_key }}</span>
                         <strong>{{ formatMetricValue(row.metric, row.variant.value) }}</strong>
                       </div>
@@ -2233,14 +2231,13 @@ onMounted(loadAll);
                 <h3 class="sl-card__title">
                   {{ t("experiments.detail.guardrailResultsTitle") }}
                 </h3>
-                <ElTable
+                <ElTable class="sl-w-full"
                   :data="guardrailResultsList"
                   data-test="experiment-guardrail-results-table"
-                  style="width: 100%"
                 >
                   <ElTableColumn :label="t('experiments.detail.guardrailColMetric')" min-width="180">
                     <template #default="{ row }">
-                      <div class="sl-stack" style="gap: 2px">
+                      <div class="sl-stack st-7">
                         <strong>{{ row.name }}</strong>
                         <span class="mono-text sl-field__hint">{{ row.metric_key }}</span>
                       </div>
@@ -2265,7 +2262,7 @@ onMounted(loadAll);
                   </ElTableColumn>
                   <ElTableColumn :label="t('experiments.detail.guardrailColVariant')" min-width="260">
                     <template #default="{ row }">
-                      <div class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+                      <div class="sl-inline st-11">
                         <StatusBadge
                           v-for="variant in row.variants"
                           :key="variant.variant_key"
@@ -2302,12 +2299,12 @@ onMounted(loadAll);
                     {{ t("aiAnswer.expPanel.awaitingData") }}
                   </ElTag>
                 </div>
-                <div v-if="boundAiAnswerVersions.length > 0" class="sl-inline sl-wrap" style="gap: 8px; font-size: 12px">
+                <div v-if="boundAiAnswerVersions.length > 0" class="sl-inline sl-wrap st-12">
                   <span class="sl-field__hint">{{ t("aiAnswer.expPanel.boundVersions") }}:</span>
                   <ElTag v-for="ver in boundAiAnswerVersions" :key="ver" size="small" type="success">{{ ver }}</ElTag>
                 </div>
                 <template v-if="(report as any).ai_answer_report">
-                <div class="sl-inline sl-wrap" style="gap: 20px; font-size: 13px">
+                <div class="sl-inline sl-wrap st-13">
                   <span>{{ t("aiAnswer.expPanel.serpCtrDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.serp_ctr_delta ?? '—' }}</strong></span>
                   <span>{{ t("aiAnswer.expPanel.cvrDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.overall_cvr_delta ?? '—' }}</strong></span>
                   <span>{{ t("aiAnswer.expPanel.gmvDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.gmv_delta ?? '—' }}</strong></span>
@@ -2400,7 +2397,7 @@ onMounted(loadAll);
           <section class="sl-card sl-stack" data-test="experiment-sample-progress">
             <h3 class="sl-card__title">{{ t("experiments.detail.sampleSizeTitle") }}</h3>
             <template v-if="sampleSize">
-              <div class="sl-inline" style="flex-wrap: wrap; gap: 12px">
+              <div class="sl-inline st-1">
                 <span class="sl-field__hint">
                   {{
                     t("experiments.detail.sampleSizeCurrent", {
@@ -2456,11 +2453,10 @@ onMounted(loadAll);
 
           <section class="sl-card sl-stack">
             <h3 class="sl-card__title">{{ t("experiments.detail.variantTableTitle") }}</h3>
-            <ElTable
+            <ElTable class="sl-w-full"
               :data="variantRows"
               :empty-text="t('common.empty')"
               data-test="experiment-variant-table"
-              style="width: 100%"
             >
               <ElTableColumn :label="t('experiments.detail.colVariant')" min-width="130">
                 <template #default="{ row }">
@@ -2757,11 +2753,10 @@ onMounted(loadAll);
                 </ElButton>
               </div>
             </div>
-            <ElTable
+            <ElTable class="sl-w-full"
               :data="displaySliceRows"
               :empty-text="t('common.empty')"
               data-test="experiment-segment-table"
-              style="width: 100%"
             >
               <ElTableColumn :label="t('experiments.detail.colVariant')" min-width="120">
                 <template #default="{ row }">{{ row.variant_key }}</template>
@@ -2804,7 +2799,7 @@ onMounted(loadAll);
 
           <section class="sl-card sl-stack" data-test="experiment-suggested-conclusion">
             <h3 class="sl-card__title">{{ t("experiments.detail.suggestedTitle") }}</h3>
-            <div class="sl-inline" style="flex-wrap: wrap">
+            <div class="sl-inline st-14">
               <StatusBadge
                 :label="decisionLabel(report.suggested_conclusion.type)"
                 :tone="decisionTone(report.suggested_conclusion.type)"
@@ -2831,7 +2826,7 @@ onMounted(loadAll);
               data-test="experiment-config-panel"
             >
               <div class="sl-section-head">
-                <div class="sl-stack" style="gap: 2px">
+                <div class="sl-stack st-7">
                   <h2 class="sl-card__title">{{ t("experiments.detail.configTitle") }}</h2>
                   <p class="sl-card__description">{{ t("experiments.detail.configDescription") }}</p>
                 </div>
@@ -2932,10 +2927,9 @@ onMounted(loadAll);
                 >
                   {{ t("experiments.detail.configVariantsEmpty") }}
                 </p>
-                <ElTable
+                <ElTable class="sl-w-full"
                   v-else
                   :data="variantConfigRows"
-                  style="width: 100%"
                   data-test="experiment-config-variants-table"
                 >
                   <ElTableColumn :label="t('experiments.detail.colVariant')" min-width="150">
@@ -2983,8 +2977,7 @@ onMounted(loadAll);
                   <ElTableColumn :label="t('experiments.detail.configColPipeline')" min-width="230">
                     <template #default="{ row }">
                       <div
-                        class="sl-stack"
-                        style="gap: 2px"
+                        class="sl-stack st-7"
                         :data-test="`experiment-config-variant-pipeline-${row.variant_key}`"
                       >
                         <StatusBadge
@@ -3052,8 +3045,7 @@ onMounted(loadAll);
                 <div
                   v-for="event in lifecycleEvents"
                   :key="event.id"
-                  class="sl-inline"
-                  style="flex-wrap: wrap; gap: 8px"
+                  class="sl-inline st-15"
                   :data-test="`experiment-lifecycle-event-${event.event_type}`"
                 >
                   <StatusBadge :label="lifecycleEventLabel(event)" tone="info" />
@@ -3076,12 +3068,11 @@ onMounted(loadAll);
           <section class="sl-card sl-stack" data-test="experiment-alerts">
         <h2 class="sl-card__title">{{ t("experiments.detail.alertsTitle") }}</h2>
         <span v-if="alertsError" class="sl-form-error">{{ alertsError }}</span>
-        <ElTable
+        <ElTable class="sl-w-full"
           v-if="alerts.length > 0"
           :data="alerts"
           row-key="id"
           data-test="experiment-alerts-table"
-          style="width: 100%"
         >
           <ElTableColumn :label="t('experiments.detail.alertType')" min-width="160">
             <template #default="{ row }">
@@ -3130,7 +3121,7 @@ onMounted(loadAll);
         >
           <p v-if="interpretError" class="sl-form-error" role="alert">{{ interpretError }}</p>
           <template v-if="interpretation">
-            <div class="sl-inline" style="flex-wrap: wrap">
+            <div class="sl-inline st-14">
               <StatusBadge
                 :label="`${interpretation.recommendation} · ${decisionLabel(interpretation.recommendation)}`"
                 :tone="decisionTone(interpretation.recommendation)"
@@ -3155,7 +3146,7 @@ onMounted(loadAll);
             </div>
             <div class="sl-field">
               <span class="sl-field__label">{{ t("experiments.detail.aiReasons") }}</span>
-              <ul class="sl-stack" style="margin: 0; padding-left: 18px">
+              <ul class="sl-stack st-16">
                 <li v-for="(reason, index) in interpretation.reasons" :key="index">
                   {{ reason }}
                 </li>
@@ -3233,7 +3224,7 @@ onMounted(loadAll);
         </label>
         <div class="sl-field" data-test="conclusion-variant-versions">
           <span class="sl-field__label">{{ t("experiments.detail.conclusionVariantVersions") }}</span>
-          <div class="sl-inline" style="flex-wrap: wrap">
+          <div class="sl-inline st-14">
             <StatusBadge
               v-for="entry in variantPolicySummaries"
               :key="entry.variant_key"
@@ -3327,7 +3318,7 @@ onMounted(loadAll);
         <p v-if="conclusionError" class="sl-form-error" role="alert" data-test="conclusion-error">
           {{ conclusionError }}
         </p>
-        <div class="sl-inline" style="justify-content: flex-end">
+        <div class="sl-inline st-17">
           <ElButton @click="conclusionVisible = false">{{ t("common.cancel") }}</ElButton>
           <ElButton
             type="primary"
@@ -3368,7 +3359,7 @@ onMounted(loadAll);
         <p v-if="pauseError" class="sl-form-error" role="alert" data-test="pause-error">
           {{ pauseError }}
         </p>
-        <div class="sl-inline" style="justify-content: flex-end">
+        <div class="sl-inline st-17">
           <ElButton @click="pauseDialogVisible = false">{{ t("common.cancel") }}</ElButton>
           <ElButton
             type="primary"
@@ -3405,7 +3396,7 @@ onMounted(loadAll);
         <p v-if="resumeError" class="sl-form-error" role="alert" data-test="resume-error">
           {{ resumeError }}
         </p>
-        <div class="sl-inline" style="justify-content: flex-end">
+        <div class="sl-inline st-17">
           <ElButton @click="resumeDialogVisible = false">{{ t("common.cancel") }}</ElButton>
           <ElButton
             type="primary"
@@ -3430,7 +3421,7 @@ onMounted(loadAll);
         <p class="sl-card__description">
           {{ t("experiments.detail.rampHint", { start: experiment?.range_start ?? 0 }) }}
         </p>
-        <div class="sl-inline" style="flex-wrap: wrap">
+        <div class="sl-inline st-14">
           <ElButton
             v-for="preset in RAMP_PRESETS"
             :key="preset"
@@ -3466,7 +3457,7 @@ onMounted(loadAll);
         <p v-if="rampError" class="sl-form-error" role="alert" data-test="ramp-error">
           {{ rampError }}
         </p>
-        <div class="sl-inline" style="justify-content: flex-end">
+        <div class="sl-inline st-17">
           <ElButton @click="rampDialogVisible = false">{{ t("common.cancel") }}</ElButton>
           <ElButton
             type="primary"
@@ -3483,6 +3474,84 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
+.st-1 {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.st-2 {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.st-3 {
+  gap: 8px;
+}
+
+.st-4 {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.st-5 {
+  gap: 12px;
+}
+
+.st-6 {
+  gap: 6px;
+}
+
+.st-7 {
+  gap: 2px;
+}
+
+.st-8 {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.st-9 {
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.st-10 {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.st-11 {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.st-12 {
+  gap: 8px;
+  font-size: 12px;
+}
+
+.st-13 {
+  gap: 20px;
+  font-size: 13px;
+}
+
+.st-14 {
+  flex-wrap: wrap;
+}
+
+.st-15 {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.st-16 {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.st-17 {
+  justify-content: flex-end;
+}
 .experiment-lift-cell {
   display: flex;
   flex-direction: column;

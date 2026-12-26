@@ -584,11 +584,10 @@ onMounted(async () => {
 
     <section
       v-if="approvalNotice"
-      class="sl-card sl-inline"
-      style="justify-content: space-between; align-items: center; flex-wrap: wrap"
+      class="sl-card sl-inline st-1"
       data-test="telemetry-approval-notice"
     >
-      <div class="sl-stack" style="gap: 4px">
+      <div class="sl-stack st-2">
         <strong>{{ t("admin.telemetry.sources.approvalNotice") }}</strong>
         <span class="sl-field__hint">
           {{
@@ -611,7 +610,7 @@ onMounted(async () => {
     <ElTabs v-model="activeTab" data-test="telemetry-tabs">
       <ElTabPane :label="t('admin.telemetry.tabs.keys')" name="keys">
         <div class="sl-stack" data-test="telemetry-keys-tab">
-          <div class="sl-inline" style="justify-content: space-between; align-items: center">
+          <div class="sl-inline st-3">
             <p class="sl-card__description">{{ t("admin.telemetry.keys.emptyHint") }}</p>
             <ElButton type="primary" data-test="telemetry-key-create" @click="openKeyCreate">
               {{ t("admin.telemetry.keys.createAction") }}
@@ -624,19 +623,18 @@ onMounted(async () => {
             :retry-label="t('common.retry')"
             @retry="keysState.run"
           />
-          <ElTable
+          <ElTable class="sl-w-full"
             v-else
             :data="keysState.data.value"
             v-loading="keysState.loading.value"
             row-key="id"
             :empty-text="t('admin.telemetry.keys.empty')"
-            style="width: 100%"
             data-test="telemetry-keys-table"
           >
             <ElTableColumn :label="t('admin.telemetry.keys.colName')" prop="name" min-width="160" />
             <ElTableColumn :label="t('admin.telemetry.keys.colPrefix')" min-width="150">
               <template #default="{ row }">
-                <span style="font-family: var(--font-mono); font-size: 12px">
+                <span class="st-4">
                   {{ row.key_prefix }}
                 </span>
               </template>
@@ -682,7 +680,7 @@ onMounted(async () => {
 
       <ElTabPane :label="t('admin.telemetry.tabs.sources')" name="sources">
         <div class="sl-stack" data-test="telemetry-sources-tab">
-          <div class="sl-inline" style="justify-content: space-between; align-items: center">
+          <div class="sl-inline st-3">
             <p class="sl-card__description">{{ t("admin.telemetry.sources.editActiveTitle") }}</p>
             <ElButton type="primary" data-test="telemetry-source-create" @click="openSourceCreate">
               {{ t("admin.telemetry.sources.createAction") }}
@@ -695,18 +693,17 @@ onMounted(async () => {
             :retry-label="t('common.retry')"
             @retry="sourcesState.run"
           />
-          <ElTable
+          <ElTable class="sl-w-full"
             v-else
             :data="sourcesState.data.value"
             v-loading="sourcesState.loading.value"
             row-key="id"
             :empty-text="t('admin.telemetry.sources.statusDraft')"
-            style="width: 100%"
             data-test="telemetry-sources-table"
           >
             <ElTableColumn :label="t('admin.telemetry.sources.colName')" min-width="170">
               <template #default="{ row }">
-                <div class="sl-stack" style="gap: 2px">
+                <div class="sl-stack st-5">
                   <strong>{{ row.name }}</strong>
                   <span class="sl-field__hint">{{ row.kind }}</span>
                 </div>
@@ -714,7 +711,7 @@ onMounted(async () => {
             </ElTableColumn>
             <ElTableColumn :label="t('admin.telemetry.sources.colEndpoint')" min-width="220">
               <template #default="{ row }">
-                <span style="font-family: var(--font-mono); font-size: 12px">
+                <span class="st-4">
                   {{ endpointSummary(row as TelemetrySourceDto) }}
                 </span>
               </template>
@@ -729,7 +726,7 @@ onMounted(async () => {
             </ElTableColumn>
             <ElTableColumn :label="t('admin.telemetry.sources.colWatermark')" min-width="180">
               <template #default="{ row }">
-                <code style="font-size: 12px">{{ row.watermark ?? "—" }}</code>
+                <code class="st-6">{{ row.watermark ?? "—" }}</code>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="t('admin.telemetry.sources.colLastSync')" width="180">
@@ -737,7 +734,7 @@ onMounted(async () => {
             </ElTableColumn>
             <ElTableColumn :label="t('admin.telemetry.sources.colActions')" min-width="320">
               <template #default="{ row }">
-                <div class="sl-inline" style="flex-wrap: wrap">
+                <div class="sl-inline st-7">
                   <ElButton
                     size="small"
                     :data-test="`telemetry-source-edit-${row.id}`"
@@ -880,10 +877,10 @@ onMounted(async () => {
               class="sl-card sl-stack"
               data-test="telemetry-metric-item"
             >
-              <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
-                <div class="sl-stack" style="gap: 2px">
+              <div class="sl-inline st-8">
+                <div class="sl-stack st-5">
                   <strong>{{ metricQueryLabel(item) }}</strong>
-                  <code style="font-size: 12px">{{ item.query_hash }}</code>
+                  <code class="st-6">{{ item.query_hash }}</code>
                 </div>
                 <StatusBadge
                   :label="
@@ -894,7 +891,7 @@ onMounted(async () => {
                   :tone="item.known ? 'success' : 'warning'"
                 />
               </div>
-              <div class="sl-inline" style="flex-wrap: wrap; gap: 12px">
+              <div class="sl-inline st-9">
                 <code>known: {{ item.known }}</code>
                 <code>
                   source: {{ item.provenance.sources.length > 0 ? item.provenance.sources.join(", ") : "—" }}
@@ -905,10 +902,9 @@ onMounted(async () => {
                 </span>
               </div>
               <template v-if="item.known">
-                <ElTable
+                <ElTable class="sl-w-full"
                   :data="item.buckets"
                   size="small"
-                  style="width: 100%"
                   data-test="telemetry-metrics-table"
                 >
                   <ElTableColumn :label="t('admin.telemetry.metrics.colBucket')" min-width="170">
@@ -1003,21 +999,9 @@ onMounted(async () => {
           :description="t('admin.telemetry.keys.oneTimeDescription')"
         />
         <div
-          class="sl-inline"
-          style="justify-content: space-between; align-items: center; gap: 12px"
+          class="sl-inline st-10"
         >
-          <code
-            style="
-              flex: 1;
-              padding: 10px 12px;
-              border: 1px solid var(--line);
-              border-radius: var(--radius-sm);
-              background: var(--surface-raised);
-              font-family: var(--font-mono);
-              font-size: 12.5px;
-              word-break: break-all;
-              user-select: all;
-            "
+          <code class="st-11"
             data-test="telemetry-key-plaintext"
           >{{ oneTimeKey }}</code>
           <ElButton type="primary" data-test="telemetry-key-copy" @click="copyKey">
@@ -1028,8 +1012,7 @@ onMounted(async () => {
           <span class="sl-field__label">{{ t("admin.telemetry.keys.sdkSnippetTitle") }}</span>
           <span class="sl-field__hint">{{ t("admin.telemetry.keys.sdkSnippetHint") }}</span>
           <pre
-            class="sl-textarea"
-            style="overflow: auto"
+            class="sl-textarea st-12"
             data-test="telemetry-key-snippet"
           >{{ sdkSnippet }}</pre>
         </div>
@@ -1249,13 +1232,12 @@ onMounted(async () => {
         <p v-else-if="!runsLoading && runs.length === 0" class="sl-card__description">
           {{ t("admin.telemetry.sources.runsEmpty") }}
         </p>
-        <ElTable
+        <ElTable class="sl-w-full"
           v-else
           :data="runs"
           v-loading="runsLoading"
           row-key="id"
           size="small"
-          style="width: 100%"
           data-test="telemetry-sync-runs-table"
         >
           <ElTableColumn :label="t('admin.telemetry.sources.colRunStatus')" width="100">
@@ -1268,7 +1250,7 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn :label="t('admin.telemetry.sources.colRunWindow')" min-width="230">
             <template #default="{ row }">
-              <span style="font-size: 12px">
+              <span class="st-6">
                 {{ row.window_from }} ~ {{ row.window_to }}
               </span>
             </template>
@@ -1281,7 +1263,7 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn :label="t('admin.telemetry.sources.colRunWatermark')" min-width="190">
             <template #default="{ row }">
-              <code style="font-size: 12px">{{ row.watermark ?? "—" }}</code>
+              <code class="st-6">{{ row.watermark ?? "—" }}</code>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('admin.telemetry.sources.colRunError')" min-width="160">
@@ -1303,3 +1285,69 @@ onMounted(async () => {
     </ElDialog>
   </div>
 </template>
+
+<style scoped>
+.st-1 {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.st-2 {
+  gap: 4px;
+}
+
+.st-3 {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.st-4 {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.st-5 {
+  gap: 2px;
+}
+
+.st-6 {
+  font-size: 12px;
+}
+
+.st-7 {
+  flex-wrap: wrap;
+}
+
+.st-8 {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.st-9 {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.st-10 {
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.st-11 {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  word-break: break-all;
+  user-select: all;
+}
+
+.st-12 {
+  overflow: auto;
+}
+</style>

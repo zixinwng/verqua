@@ -689,17 +689,15 @@ watch(projectId, () => {
               <section class="sl-card sl-stack" data-test="reuse-pool-section">
                 <p class="sl-field__hint">{{ t("ux.eval.standardBank.reusePoolDesc") }}</p>
                 <div class="cal-filter-row">
-                  <ElInput
+                  <ElInput class="sl-w-md"
                     v-model="reuseSearch"
                     clearable
                     :placeholder="t('ux.eval.standardBank.filterSearchPlaceholder')"
-                    style="width: 220px"
                     data-test="reuse-filter-search"
                   />
-                  <ElSelect
+                  <ElSelect class="sl-w-xs"
                     :placeholder="t('ux.eval.standardBank.filterAllGrades')"
                     v-model="reuseGradeFilter"
-                    style="width: 120px"
                     data-test="reuse-filter-grade"
                   >
                     <ElOption :value="'all'" :label="t('ux.eval.standardBank.filterAllGrades')" />
@@ -710,10 +708,9 @@ watch(projectId, () => {
                       :label="String(grade)"
                     />
                   </ElSelect>
-                  <ElSelect
+                  <ElSelect class="st-1"
                     :placeholder="t('ux.eval.standardBank.filterTagsAll')"
                     v-model="reuseTagsFilter"
-                    style="width: 170px"
                     data-test="reuse-filter-tags"
                   >
                     <ElOption value="all" :label="t('ux.eval.standardBank.filterTagsAll')" />
@@ -814,11 +811,10 @@ watch(projectId, () => {
               <div class="cal-controls">
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("eval.standardBank.providerLabel") }}</span>
-                  <ElSelect
+                  <ElSelect class="st-2"
                     v-model="selectedLlmConfigId"
                     clearable
                     :placeholder="t('eval.standardBank.providerDefault')"
-                    style="width: 240px"
                     data-test="calibration-provider-select"
                   >
                     <ElOption
@@ -831,12 +827,11 @@ watch(projectId, () => {
                 </div>
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.calibration.thresholdLabel") }}</span>
-                  <ElInputNumber
+                  <ElInputNumber class="st-3"
                     v-model="kappaThreshold"
                     :min="0"
                     :max="1"
                     :step="0.05"
-                    style="width: 150px"
                     data-test="calibration-kappa-threshold"
                   />
                 </div>
@@ -865,9 +860,9 @@ watch(projectId, () => {
             </div>
 
             <div v-if="latestRun" class="sl-stack" data-test="calibration-result">
-              <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
+              <div class="sl-inline st-4">
                 <h3 class="sl-card__title">{{ t("ux.eval.calibration.latestTitle") }}</h3>
-                <div class="sl-inline" style="flex-wrap: wrap">
+                <div class="sl-inline st-5">
                   <StatusBadge
                     :label="latestRun.passed ? t('calibrationPage.passed') : t('calibrationPage.failed')"
                     :tone="latestRun.passed ? 'success' : 'danger'"
@@ -881,8 +876,7 @@ watch(projectId, () => {
 
               <div
                 v-if="latestRun && !latestRun.passed"
-                class="sl-banner sl-banner--warning sl-inline"
-                style="flex-wrap: wrap"
+                class="sl-banner sl-banner--warning sl-inline st-5"
                 data-test="calibration-failed-actions"
               >
                 <span>{{ t("calibrationPage.failedPromptHint") }}</span>
@@ -905,8 +899,7 @@ watch(projectId, () => {
 
               <div
                 v-if="latestRun?.passed"
-                class="sl-inline"
-                style="flex-wrap: wrap"
+                class="sl-inline st-5"
                 data-test="calibration-pass-actions"
               >
                 <ElTag v-if="isLockedRun(latestRun)" size="small" type="success" data-test="calibration-locked-tag">
@@ -983,7 +976,7 @@ watch(projectId, () => {
               </div>
 
               <div v-if="latestRun.items && latestRun.items.length > 0" class="sl-stack" data-test="calibration-items-table">
-                <div class="sl-inline" style="justify-content: space-between">
+                <div class="sl-inline st-6">
                   <h3 class="sl-card__title">{{ t("eval.standardBank.itemsDetailTitle") }}</h3>
                   <ElSwitch v-model="onlyMismatch" :active-text="t('eval.standardBank.onlyMismatch')" data-test="only-mismatch-switch" />
                 </div>
@@ -1007,8 +1000,7 @@ watch(projectId, () => {
 
           <div
             v-if="lockedPrompt"
-            class="sl-banner sl-banner--success sl-inline"
-            style="flex-wrap: wrap"
+            class="sl-banner sl-banner--success sl-inline st-5"
             data-test="calibration-lock-status"
           >
             <span>
@@ -1066,11 +1058,10 @@ watch(projectId, () => {
               <div class="cal-two-col">
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.standardBank.roundSelectLabel") }}</span>
-                  <ElSelect
+                  <ElSelect class="sl-w-full"
                     v-model="selectedPromoteRoundId"
                     filterable
                     :placeholder="t('ux.eval.standardBank.roundSelectPlaceholder')"
-                    style="width: 100%"
                     data-test="promote-round-select"
                     @change="onPromoteRoundChange"
                   >
@@ -1079,10 +1070,9 @@ watch(projectId, () => {
                 </div>
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.standardBank.candidateSourceLabel") }}</span>
-                  <ElSelect
+                  <ElSelect class="sl-w-full"
                     :placeholder="t('common.ph.candidateSource')"
                     v-model="candidateFilters.source"
-                    style="width: 100%"
                     data-test="candidate-filter-source"
                     @change="onCandidateFilterChange"
                   >
@@ -1097,10 +1087,9 @@ watch(projectId, () => {
               <div class="cal-three-col">
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.standardBank.candidateGradeLabel") }}</span>
-                  <ElSelect
+                  <ElSelect class="sl-w-full"
                     :placeholder="t('common.ph.grade')"
                     v-model="candidateFilters.grade"
-                    style="width: 100%"
                     data-test="candidate-filter-grade"
                     @change="onCandidateFilterChange"
                   >
@@ -1115,10 +1104,9 @@ watch(projectId, () => {
                 </div>
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.standardBank.candidateTagsLabel") }}</span>
-                  <ElSelect
+                  <ElSelect class="sl-w-full"
                     :placeholder="t('ux.eval.standardBank.candidateTagsAll')"
                     v-model="candidateFilters.hasSymptomTags"
-                    style="width: 100%"
                     data-test="candidate-filter-tags"
                     @change="onCandidateFilterChange"
                   >
@@ -1214,11 +1202,10 @@ watch(projectId, () => {
                 <ElButton size="small" @click="triggerUploadFile">
                   {{ t("eval.standardBank.addTabUpload") }}
                 </ElButton>
-                <input
+                <input class="st-7"
                   ref="uploadFileInput"
                   type="file"
                   accept=".csv,.jsonl,.json,.txt"
-                  style="display: none"
                   @change="onUploadFile"
                 />
               </div>
@@ -1248,7 +1235,7 @@ watch(projectId, () => {
                     />
                   </ElFormItem>
                 </div>
-                <div class="sl-inline" style="margin-bottom: 12px">
+                <div class="sl-inline sl-mb-3">
                   <ElButton
                     size="small"
                     :loading="lookupLoading"
@@ -1281,12 +1268,11 @@ watch(projectId, () => {
                   />
                 </ElFormItem>
                 <ElFormItem v-if="symptomTagOptions.length > 0" :label="t('ux.eval.standardBank.manualSymptomTags')">
-                  <ElSelect
+                  <ElSelect class="sl-w-full"
                     v-model="structuredForm.symptom_tags"
                     multiple
                     collapse-tags
                     :placeholder="t('ux.eval.standardBank.manualSymptomTags')"
-                    style="width: 100%"
                     data-test="manual-symptom-tags"
                   >
                     <ElOption v-for="tag in symptomTagOptions" :key="tag.key" :value="tag.key" :label="tag.label" />
@@ -1357,6 +1343,34 @@ watch(projectId, () => {
 </template>
 
 <style scoped>
+.st-1 {
+  width: 170px;
+}
+
+.st-2 {
+  width: 240px;
+}
+
+.st-3 {
+  width: 150px;
+}
+
+.st-4 {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.st-5 {
+  flex-wrap: wrap;
+}
+
+.st-6 {
+  justify-content: space-between;
+}
+
+.st-7 {
+  display: none;
+}
 .cal-toolbar {
   display: flex;
   justify-content: space-between;

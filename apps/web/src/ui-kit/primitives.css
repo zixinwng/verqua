@@ -558,6 +558,51 @@ a:hover {
   width: 100%;
 }
 
+/* Spacing & inline layout utilities */
+.sl-mt-1 {
+  margin-top: var(--space-1);
+}
+
+.sl-mt-2 {
+  margin-top: var(--space-2);
+}
+
+.sl-mt-3 {
+  margin-top: var(--space-3);
+}
+
+.sl-mt-4 {
+  margin-top: var(--space-4);
+}
+
+.sl-mb-2 {
+  margin-bottom: var(--space-2);
+}
+
+.sl-mb-3 {
+  margin-bottom: var(--space-3);
+}
+
+.sl-mb-4 {
+  margin-bottom: var(--space-4);
+}
+
+.sl-flex-1 {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sl-flex-none {
+  flex: 0 0 auto;
+}
+
+.sl-inline--between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
 .sl-form-grid--compact {
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
 }

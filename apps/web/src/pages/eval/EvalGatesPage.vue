@@ -450,17 +450,16 @@ onMounted(loadAll);
       :retry-label="t('common.retry')"
       @retry="loadAll"
     />
-    <ElTable
+    <ElTable class="sl-w-full"
       v-else
       :data="visibleGates"
       v-loading="gatesState.loading.value"
       :empty-text="t('common.empty')"
       data-test="eval-gates-table"
-      style="width: 100%"
     >
       <ElTableColumn :label="t('eval.gates.colId')" min-width="150">
         <template #default="{ row }">
-          <span style="font-family: var(--font-mono)">{{ row.gate_run_id ?? row.id }}</span>
+          <span class="st-1">{{ row.gate_run_id ?? row.id }}</span>
         </template>
       </ElTableColumn>
       <ElTableColumn :label="t('eval.gates.colMode')" width="130">
@@ -509,7 +508,7 @@ onMounted(loadAll);
       data-test="gate-create-dialog"
     >
       <div class="sl-stack">
-        <div v-if="searchAiAnswerEnabled" class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
+        <div v-if="searchAiAnswerEnabled" class="sl-inline st-2">
           <span class="sl-field__label">{{ t("aiAnswer.evalWizard.targetLabel") }}</span>
           <ElRadioGroup v-model="gateTarget" data-test="gate-target-switch">
             <ElRadioButton value="search">{{ t("aiAnswer.evalWizard.targetSearch") }}</ElRadioButton>
@@ -526,13 +525,13 @@ onMounted(loadAll);
             <div class="sl-form-grid sl-form-grid--two">
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("aiAnswer.evalWizard.versionLabel") }}</span>
-                <ElSelect v-model="aiGateForm.versionId" clearable style="width: 100%" :placeholder="t('aiAnswer.evalWizard.versionFollowActive')">
+                <ElSelect class="sl-w-full" v-model="aiGateForm.versionId" clearable :placeholder="t('aiAnswer.evalWizard.versionFollowActive')">
                   <ElOption v-for="v in aiAnswerVersions" :key="v.id" :value="v.id" :label="`${v.version} (${v.status})`" />
                 </ElSelect>
               </div>
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("eval.gates.querySetLabel") }}</span>
-                <ElSelect v-model="aiGateForm.querySetId" clearable filterable style="width: 100%" :placeholder="t('eval.gates.querySetPlaceholder')">
+                <ElSelect class="sl-w-full" v-model="aiGateForm.querySetId" clearable filterable :placeholder="t('eval.gates.querySetPlaceholder')">
                   <ElOption v-for="qs in querySets" :key="qs.id" :value="qs.id" :label="`${qs.name} (${qs.item_count ?? 0})`" />
                 </ElSelect>
               </div>
@@ -550,23 +549,23 @@ onMounted(loadAll);
             <div class="sl-form-grid sl-form-grid--two">
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("aiAnswer.gates.minFaithfulness") }}</span>
-                <ElInputNumber v-model="aiGateForm.minFaithfulness" :min="0" :max="1" :step="0.05" style="width: 100%" />
+                <ElInputNumber class="sl-w-full" v-model="aiGateForm.minFaithfulness" :min="0" :max="1" :step="0.05" />
               </div>
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("aiAnswer.gates.maxHallucinations") }}</span>
-                <ElInputNumber v-model="aiGateForm.maxSevereHallucinations" :min="0" :max="50" style="width: 100%" />
+                <ElInputNumber class="sl-w-full" v-model="aiGateForm.maxSevereHallucinations" :min="0" :max="50" />
               </div>
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("aiAnswer.gates.minRelevance") }}</span>
-                <ElInputNumber v-model="aiGateForm.minRelevance" :min="0" :max="1" :step="0.05" style="width: 100%" />
+                <ElInputNumber class="sl-w-full" v-model="aiGateForm.minRelevance" :min="0" :max="1" :step="0.05" />
               </div>
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("aiAnswer.gates.maxTtftMs") }}</span>
-                <ElInputNumber v-model="aiGateForm.maxTtftMs" :min="100" :max="15000" :step="100" style="width: 100%" />
+                <ElInputNumber class="sl-w-full" v-model="aiGateForm.maxTtftMs" :min="100" :max="15000" :step="100" />
               </div>
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("aiAnswer.gates.maxCostUsd") }}</span>
-                <ElInputNumber v-model="aiGateForm.maxCostUsd" :min="0.001" :max="1" :step="0.005" style="width: 100%" />
+                <ElInputNumber class="sl-w-full" v-model="aiGateForm.maxCostUsd" :min="0.001" :max="1" :step="0.005" />
               </div>
             </div>
           </FormSection>
@@ -582,7 +581,7 @@ onMounted(loadAll);
         >
           <RouterLink to="/eval/calibration">{{ t("eval.gates.goCalibrate") }}</RouterLink>
         </ElAlert>
-        <ElTag v-else-if="form.mode === 'fast_llm' && hasPassedCalibration === true" type="success" style="align-self: flex-start">
+        <ElTag class="st-3" v-else-if="form.mode === 'fast_llm' && hasPassedCalibration === true" type="success">
           {{ t("eval.gates.calibratedReady") }}
         </ElTag>
 
@@ -595,11 +594,10 @@ onMounted(loadAll);
           <div class="sl-form-grid sl-form-grid--two">
             <div class="sl-field">
               <span class="sl-field__label">{{ t("eval.gates.rulesetLabel") }}</span>
-              <ElSelect
+              <ElSelect class="sl-w-full"
                 v-model="form.rulesetId"
                 filterable
                 :placeholder="t('eval.gates.rulesetPlaceholder')"
-                style="width: 100%"
                 data-test="gate-form-ruleset-id"
               >
                 <ElOption
@@ -612,12 +610,11 @@ onMounted(loadAll);
             </div>
             <div class="sl-field">
               <span class="sl-field__label">{{ t("eval.gates.releaseLabel") }}</span>
-              <ElSelect
+              <ElSelect class="sl-w-full"
                 v-model="form.rulesetVersion"
                 filterable
                 allow-create
                 :placeholder="t('eval.gates.releasePlaceholder')"
-                style="width: 100%"
                 data-test="gate-form-ruleset-version"
               >
                 <ElOption
@@ -630,11 +627,10 @@ onMounted(loadAll);
             </div>
             <div class="sl-field sl-form-field--full">
               <span class="sl-field__label">{{ t("eval.gates.querySetLabel") }}</span>
-              <ElSelect
+              <ElSelect class="sl-w-full"
                 v-model="form.querySetId"
                 filterable
                 :placeholder="t('eval.gates.querySetPlaceholder')"
-                style="width: 100%"
                 data-test="gate-form-query-set"
               >
                 <ElOption
@@ -681,23 +677,22 @@ onMounted(loadAll);
           <div class="sl-form-grid sl-form-grid--two">
             <div class="sl-field">
               <span class="sl-field__label">{{ t("eval.gates.envLabel") }}</span>
-              <ElSelect :placeholder="t('common.ph.env')" v-model="form.env" style="width: 100%">
+              <ElSelect class="sl-w-full" :placeholder="t('common.ph.env')" v-model="form.env">
                 <ElOption value="primary" :label="t('eval.gates.envPrimary')" />
                 <ElOption value="staging" :label="t('eval.gates.envStaging')" />
               </ElSelect>
             </div>
             <div class="sl-field">
               <span class="sl-field__label">{{ t("eval.gates.topKLabel") }}</span>
-              <ElInputNumber v-model="form.topK" :min="1" :max="50" style="width: 100%" />
+              <ElInputNumber class="sl-w-full" v-model="form.topK" :min="1" :max="50" />
             </div>
             <div class="sl-field sl-form-field--full">
               <span class="sl-field__label">{{ t("eval.gates.form.baseline") }}</span>
-              <ElSelect
+              <ElSelect class="sl-w-full"
                 v-model="form.baselineRoundId"
                 clearable
                 filterable
                 :placeholder="t('eval.gates.form.baselineNone')"
-                style="width: 100%"
                 data-test="gate-form-baseline"
               >
                 <ElOption v-for="round in baselineRounds" :key="round.id" :value="round.id" :label="round.name" />
@@ -746,12 +741,11 @@ onMounted(loadAll);
             <div class="sl-form-grid sl-form-grid--two">
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("eval.gates.thresholdMaxNdcgDrop") }}</span>
-                <ElInputNumber
+                <ElInputNumber class="sl-w-full"
                   v-model="form.maxNdcgDrop"
                   :min="0"
                   :max="1"
                   :step="0.01"
-                  style="width: 100%"
                   data-test="gate-threshold-max-ndcg-drop"
                   @change="markCustomThresholds"
                 />
@@ -759,12 +753,11 @@ onMounted(loadAll);
               </div>
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("eval.gates.thresholdMaxSingleDrop") }}</span>
-                <ElInputNumber
+                <ElInputNumber class="sl-w-full"
                   v-model="form.maxSingleQueryDrop"
                   :min="0"
                   :max="1"
                   :step="0.05"
-                  style="width: 100%"
                   data-test="gate-threshold-max-single-drop"
                   @change="markCustomThresholds"
                 />
@@ -772,12 +765,11 @@ onMounted(loadAll);
               </div>
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("eval.gates.thresholdMaxZeroRate") }}</span>
-                <ElInputNumber
+                <ElInputNumber class="sl-w-full"
                   v-model="form.maxZeroResultIncrease"
                   :min="0"
                   :max="1"
                   :step="0.01"
-                  style="width: 100%"
                   data-test="gate-threshold-max-zero-rate"
                   @change="markCustomThresholds"
                 />
@@ -785,12 +777,11 @@ onMounted(loadAll);
               </div>
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("eval.gates.thresholdMinImproved") }}</span>
-                <ElInputNumber
+                <ElInputNumber class="sl-w-full"
                   v-model="form.minImprovedRatio"
                   :min="0"
                   :max="1"
                   :step="0.05"
-                  style="width: 100%"
                   data-test="gate-threshold-min-improved"
                   @change="markCustomThresholds"
                 />
@@ -821,6 +812,18 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
+.st-1 {
+  font-family: var(--font-mono);
+}
+
+.st-2 {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.st-3 {
+  align-self: flex-start;
+}
 .gates-guide {
   border: 1px solid var(--line);
   background: var(--surface-raised);
