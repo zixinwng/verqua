@@ -115,7 +115,7 @@ async function doExport() {
     <div class="sl-stack">
       <label class="sl-field">
         <span class="sl-field__label">{{ t("rankingModels.exportDialog.format") }}</span>
-        <ElSelect v-model="format" data-test="export-format-select">
+        <ElSelect :placeholder="t('common.ph.format')" v-model="format" data-test="export-format-select">
           <ElOption value="parquet" :label="t('rankingModels.exportDialog.formatParquet')" />
           <ElOption value="jsonl" :label="t('rankingModels.exportDialog.formatJsonl')" />
         </ElSelect>
@@ -124,7 +124,7 @@ async function doExport() {
       <div class="export-grid">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("rankingModels.exportDialog.days") }}</span>
-          <ElSelect v-model="days">
+          <ElSelect :placeholder="t('common.ph.days')" v-model="days">
             <ElOption
               v-for="d in [7, 14, 30, 90]"
               :key="d"
@@ -135,7 +135,7 @@ async function doExport() {
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("rankingModels.exportDialog.objective") }}</span>
-          <ElSelect v-model="objectivePreset">
+          <ElSelect :placeholder="t('common.ph.objective')" v-model="objectivePreset">
             <ElOption value="ctr" :label="t('rankingModels.objectives.ctr')" />
             <ElOption value="cvr" :label="t('rankingModels.objectives.cvr')" />
             <ElOption value="gmv" :label="t('rankingModels.objectives.gmv')" />

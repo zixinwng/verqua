@@ -601,7 +601,7 @@ watch(projectId, () => {
             />
           </ElFormItem>
           <ElFormItem :label="t('querySets.kindLabel')">
-            <ElSelect v-model="form.kind" style="width: 100%" data-test="query-set-kind">
+            <ElSelect :placeholder="t('common.ph.querySetKind')" v-model="form.kind" style="width: 100%" data-test="query-set-kind">
               <ElOption
                 v-for="kind in KINDS"
                 :key="kind"

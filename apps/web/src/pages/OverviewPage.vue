@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowRight } from "@element-plus/icons-vue";
-import { ElIcon } from "element-plus";
+import { ElIcon, ElButton } from "element-plus";;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -556,10 +556,10 @@ watch(
     >
       <template #actions>
         <div class="sl-toolbar overview__toolbar">
-          <router-link class="sl-button sl-button--secondary sl-button--md" to="/overview/autopilot">
+          <ElButton tag="router-link" to="/overview/autopilot">
             {{ t("nav.sidebar.overview.autopilot") }}
             <ElIcon :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
-          </router-link>
+          </ElButton>
         </div>
       </template>
     </PageHeader>
@@ -706,14 +706,15 @@ watch(
               </ol>
             </div>
             <div class="overview__onboarding-actions">
-              <router-link
+              <ElButton
+                tag="router-link"
+                type="primary"
                 v-if="isAdmin"
-                class="sl-button sl-button--primary sl-button--md"
                 to="/admin/telemetry"
                 data-test="telemetry-onboarding-admin-link"
               >
                 {{ t("overview.health.onboarding.openTelemetry") }}
-              </router-link>
+              </ElButton>
               <span v-else class="sl-field__hint">{{ t("overview.health.onboarding.contactAdmin") }}</span>
               <MetricTile
                 :label="t('overview.health.kpiEvalNdcg')"
@@ -809,14 +810,15 @@ watch(
                 </router-link>
               </div>
             </div>
-            <router-link
-              class="sl-button sl-button--primary sl-button--md"
+            <ElButton
+              tag="router-link"
+              type="primary"
               :to="nextAction.to"
               :data-tones="nextAction.tone"
               data-test="overview-next-action-cta"
             >
               {{ t(nextAction.ctaKey, nextAction.params) }}
-            </router-link>
+            </ElButton>
           </div>
         </section>
 
@@ -962,9 +964,14 @@ watch(
         </div>
         <div v-else class="overview__empty" data-test="overview-active-experiments-empty">
           <span class="sl-card__description">{{ t("overview.experiments.empty") }}</span>
-          <router-link v-if="data.modules.experiments" class="sl-button sl-button--secondary sl-button--sm" to="/experiments/new">
+          <ElButton
+            tag="router-link"
+            size="small"
+            v-if="data.modules.experiments"
+            to="/experiments/new"
+          >
             {{ t("overview.experiments.emptyAction") }}
-          </router-link>
+          </ElButton>
         </div>
       </section>
     </template>

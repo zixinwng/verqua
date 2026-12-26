@@ -1,12 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElTable,
-  ElTableColumn,
-} from "element-plus";
+import { ElButton, ElDialog, ElInput, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;;;
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -332,33 +325,25 @@ async function confirmImport() {
           :aria-label="t('cases.import.sourceLabel')"
           style="flex-wrap: wrap"
         >
-          <button
+          <ElButton
+            :type="activeImportSource === 'eval' ? 'primary' : ''"
             v-if="evalEnabled"
-            type="button"
             role="tab"
-            class="sl-button"
-            :class="
-              activeImportSource === 'eval' ? 'sl-button--primary' : 'sl-button--secondary'
-            "
             :aria-selected="activeImportSource === 'eval'"
             data-test="import-source-eval"
             @click="activeImportSource = 'eval'"
           >
             {{ t("cases.import.sourceEval") }}
-          </button>
-          <button
-            type="button"
+          </ElButton>
+          <ElButton
+            :type="activeImportSource === 'file' ? 'primary' : ''"
             role="tab"
-            class="sl-button"
-            :class="
-              activeImportSource === 'file' ? 'sl-button--primary' : 'sl-button--secondary'
-            "
             :aria-selected="activeImportSource === 'file'"
             data-test="import-source-file"
             @click="activeImportSource = 'file'"
           >
             {{ t("cases.import.sourceFile") }}
-          </button>
+          </ElButton>
         </div>
         <p class="sl-card__description">
           {{
@@ -377,35 +362,25 @@ async function confirmImport() {
         <div class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.import.evalRound") }}</span>
-            <select
+            <ElSelect
               v-model="selectedEvalRoundId"
-              class="sl-select"
               data-test="import-eval-round"
               :disabled="evalRoundsLoading"
               @change="loadEvalCandidates"
+              :empty-values="[undefined, null]"
+              :placeholder="t('cases.import.evalRoundPlaceholder')"
             >
-              <option value="">{{ t("cases.import.evalRoundPlaceholder") }}</option>
-              <option v-for="round in evalRounds" :key="round.id" :value="round.id">
-                {{ round.name }}
-              </option>
-            </select>
+              <ElOption value="" :label="t('cases.import.evalRoundPlaceholder')" />
+              <ElOption v-for="round in evalRounds" :key="round.id" :value="round.id" :label="round.name" />
+            </ElSelect>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.import.evalMaxScore") }}</span>
-            <input
-              v-model="evalMaxScore"
-              class="sl-input"
-              data-test="import-eval-max-score"
-            />
+            <ElInput v-model="evalMaxScore" data-test="import-eval-max-score" />
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.import.evalSymptomTag") }}</span>
-            <input
-              v-model="evalSymptomTag"
-              class="sl-input"
-              :placeholder="t('cases.import.evalSymptomTagPlaceholder')"
-              data-test="import-eval-symptom-tag"
-            />
+            <ElInput v-model="evalSymptomTag" :placeholder="t('cases.import.evalSymptomTagPlaceholder')" data-test="import-eval-symptom-tag" />
           </label>
         </div>
         <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
@@ -529,10 +504,14 @@ async function confirmImport() {
           <div class="sl-form-grid">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("cases.import.formatLabel") }}</span>
-              <select v-model="format" class="sl-select" data-test="import-format">
-                <option value="csv">{{ t("cases.import.formatCsv") }}</option>
-                <option value="jsonl">{{ t("cases.import.formatJsonl") }}</option>
-              </select>
+              <ElSelect
+                v-model="format"
+                data-test="import-format"
+                :placeholder="t('cases.import.formatLabel')"
+              >
+                <ElOption value="csv" :label="t('cases.import.formatCsv')" />
+                <ElOption value="jsonl" :label="t('cases.import.formatJsonl')" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("cases.import.fileLabel") }}</span>

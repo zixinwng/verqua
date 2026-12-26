@@ -12,12 +12,7 @@ import {
 } from "./navigation";
 import { NAV_ICONS } from "./ui-kit/navIcons";
 import type { EnabledModule } from "./api/client";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -269,7 +264,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
     expect(clusterRequests.some((url) => url.includes("project_id=proj_demo_main"))).toBe(true);
     expect(badcaseRequests.some((url) => url.includes("project_id=proj_demo_main"))).toBe(true);
 
-    await wrapper.find('[data-test="project-switcher"]').setValue("all");
+    await setControlValue(wrapper, 'project-switcher', "all");
     await flushPromises();
 
     expect(summaryRequests.at(-1)).toContain("scope=all");

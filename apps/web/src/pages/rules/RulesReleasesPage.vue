@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElTabPane,
-  ElTable,
-  ElTableColumn,
-  ElTabs,
-} from "element-plus";
+import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElSelect, ElOption } from "element-plus";;;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
@@ -32,6 +23,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 import { formatRulePayload } from "../../utils/ruleFormat";
 
@@ -560,6 +552,11 @@ onMounted(async () => {
     if (matching) await openRulesetDetail(matching);
   }
 });
+
+function resetReleaseFilters() {
+  statusFilter.value = "";
+  searchKeyword.value = "";
+}
 </script>
 
 <template>
@@ -599,25 +596,31 @@ onMounted(async () => {
           />
         </ElTabs>
 
-        <div class="sl-inline sl-wrap">
-          <select
+        <FilterBar
+          class="releases-filter-bar"
+          :applied-count="(statusFilter ? 1 : 0) + (searchKeyword ? 1 : 0)"
+          @reset="resetReleaseFilters"
+        >
+          <ElSelect
             v-model="statusFilter"
-            class="sl-select"
             data-test="releases-status-filter"
+            size="small"
+            class="sl-w-md"
+            :empty-values="[undefined, null]"
+            :placeholder="t('rules.ia.releasesAllStatuses')"
           >
-            <option value="">{{ t("rules.ia.releasesAllStatuses") }}</option>
-            <option v-for="st in RELEASE_STATUSES" :key="st" :value="st">
-              {{ statusLabel(st) }}
-            </option>
-          </select>
+            <ElOption value="" :label="t('rules.ia.releasesAllStatuses')" />
+            <ElOption v-for="st in RELEASE_STATUSES" :key="st" :value="st" :label="statusLabel(st)" />
+          </ElSelect>
           <ElInput
             v-model="searchKeyword"
+            size="small"
             clearable
-            style="width: 220px"
+            class="sl-w-md"
             :placeholder="t('rules.ia.releasesSearchPlaceholder')"
             data-test="releases-search-input"
           />
-        </div>
+        </FilterBar>
       </div>
 
       <!-- Pipelines Table -->
@@ -710,8 +713,9 @@ onMounted(async () => {
                   >
                     {{ t("rules.ia.activateFullAction") }}
                   </ElButton>
-                  <RouterLink
-                    class="sl-button sl-button--secondary sl-button--sm"
+                  <ElButton
+                    tag="router-link"
+                    size="small"
                     :to="{
                       path: '/experiments/new',
                       query: {
@@ -722,7 +726,7 @@ onMounted(async () => {
                     }"
                   >
                     {{ t("rules.ia.createExperimentAction") }}
-                  </RouterLink>
+                  </ElButton>
                   <ElButton
                     size="small"
                     type="danger"
@@ -875,8 +879,9 @@ onMounted(async () => {
                   >
                     {{ t("rules.releases.actionActivate") }}
                   </ElButton>
-                  <RouterLink
-                    class="sl-button sl-button--secondary sl-button--sm"
+                  <ElButton
+                    tag="router-link"
+                    size="small"
                     :to="{
                       path: '/experiments/new',
                       query: {
@@ -887,7 +892,7 @@ onMounted(async () => {
                     :data-test="`release-create-experiment-${row.ruleset_version}`"
                   >
                     {{ t("rules.releases.actionCreateExperiment") }}
-                  </RouterLink>
+                  </ElButton>
                   <ElButton
                     size="small"
                     type="danger"
@@ -1146,29 +1151,39 @@ onMounted(async () => {
         <div class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.releases.baselineLabel") }}</span>
-            <select v-model="gateForm.baselineRoundId" class="sl-select" data-test="release-gate-baseline">
-              <option value="">{{ t("rules.releases.baselineNone") }}</option>
-              <option v-for="round in baselineRounds" :key="round.id" :value="round.id">
-                {{ round.name }}
-              </option>
-            </select>
+            <ElSelect
+              v-model="gateForm.baselineRoundId"
+              data-test="release-gate-baseline"
+              :empty-values="[undefined, null]"
+              :placeholder="t('rules.releases.baselineNone')"
+            >
+              <ElOption value="" :label="t('rules.releases.baselineNone')" />
+              <ElOption v-for="round in baselineRounds" :key="round.id" :value="round.id" :label="round.name" />
+            </ElSelect>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.releases.modeLabel") }}</span>
-            <select v-model="gateForm.mode" class="sl-select" data-test="release-gate-mode">
-              <option value="fast_llm">{{ t("rules.releases.modes.fast_llm") }}</option>
-              <option value="hybrid_async">{{ t("rules.releases.modes.hybrid_async") }}</option>
-            </select>
+            <ElSelect
+              v-model="gateForm.mode"
+              data-test="release-gate-mode"
+              :placeholder="t('rules.releases.modeLabel')"
+            >
+              <ElOption value="fast_llm" :label="t('rules.releases.modes.fast_llm')" />
+              <ElOption value="hybrid_async" :label="t('rules.releases.modes.hybrid_async')" />
+            </ElSelect>
           </label>
         </div>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("eval.gates.querySetLabel") }}</span>
-          <select v-model="gateForm.querySetId" class="sl-select" data-test="release-gate-query-set">
-            <option value="">{{ t("eval.gates.querySetPlaceholder") }}</option>
-            <option v-for="qs in gateQuerySets" :key="qs.id" :value="qs.id">
-              {{ qs.name }} ({{ qs.item_count ?? 0 }})
-            </option>
-          </select>
+          <ElSelect
+            v-model="gateForm.querySetId"
+            data-test="release-gate-query-set"
+            :empty-values="[undefined, null]"
+            :placeholder="t('eval.gates.querySetPlaceholder')"
+          >
+            <ElOption value="" :label="t('eval.gates.querySetPlaceholder')" />
+            <ElOption v-for="qs in gateQuerySets" :key="qs.id" :value="qs.id" :label="qs.name + ' (' + (qs.item_count ?? 0) + ')'" />
+          </ElSelect>
         </label>
         <label v-if="!gateForm.querySetId" class="sl-field">
           <span class="sl-field__label">{{ t("rules.releases.queriesLabel") }}</span>
@@ -1257,6 +1272,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.releases-filter-bar {
+  margin-bottom: 0;
+  flex: 1 1 auto;
+}
+
 .release-dialog__body {
   max-height: 68vh;
   overflow: auto;

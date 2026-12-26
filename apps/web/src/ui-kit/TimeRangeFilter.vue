@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { ElRadioButton, ElRadioGroup } from "element-plus";
 import {
   TIME_RANGE_PRESETS,
   resolveUtcTimeWindow,
@@ -49,6 +50,10 @@ function select(value: number) {
   emit("update:modelValue", value);
   emit("change", value);
 }
+
+function onGroupUpdate(value: string | number | boolean | undefined) {
+  if (typeof value === "number") select(value);
+}
 </script>
 
 <template>
@@ -57,22 +62,30 @@ function select(value: number) {
     :class="`time-range-filter--${props.size}`"
     :data-test="props.testId"
   >
-    <div class="sl-segmented" role="radiogroup" :aria-label="props.ariaLabel">
-      <button
+    <ElRadioGroup
+      :model-value="props.modelValue"
+      :size="props.size === 'sm' ? 'small' : 'default'"
+      class="time-range-filter__group"
+      :aria-label="props.ariaLabel"
+      :disabled="props.disabled"
+      @update:model-value="onGroupUpdate"
+    >
+      <ElRadioButton
         v-for="preset in props.presets"
         :key="preset"
-        type="button"
-        role="radio"
-        class="sl-segmented__item"
-        :class="{ 'is-active': preset === props.modelValue }"
-        :aria-checked="preset === props.modelValue ? 'true' : 'false'"
-        :disabled="props.disabled"
-        :data-test="`time-range-option-${preset}`"
-        @click="select(preset)"
+        :value="preset"
       >
-        {{ props.formatPreset(preset) }}
-      </button>
-    </div>
+        <span
+          class="time-range-filter__option"
+          :data-test="`time-range-option-${preset}`"
+          role="radio"
+          :aria-checked="preset === props.modelValue ? 'true' : 'false'"
+          @click.stop="select(preset)"
+        >
+          {{ props.formatPreset(preset) }}
+        </span>
+      </ElRadioButton>
+    </ElRadioGroup>
     <span class="time-range-filter__window" data-test="time-range-window">
       {{ displayWindow }}
     </span>

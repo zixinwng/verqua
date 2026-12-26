@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElMessage, ElTable, ElTableColumn } from "element-plus";
+import { ElButton, ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -16,6 +16,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime } from "../../utils/format";
 import {
   formatAlertTypeLabel,
@@ -186,29 +187,35 @@ onMounted(async () => {
         {{ t("nav.sidebar.evaluation.dualDefenseToGates") }}
       </RouterLink>
     </div>
-    <section class="sl-card sl-inline" style="flex-wrap: wrap; align-items: flex-end">
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("experiments.guardrails.filterStatusLabel") }}</span>
-        <select v-model="statusFilter" class="sl-select" data-test="guardrails-status-filter">
-          <option value="">{{ t("experiments.guardrails.filterAll") }}</option>
-          <option value="open">{{ t("experiments.guardrails.statuses.open") }}</option>
-          <option value="acknowledged">
-            {{ t("experiments.guardrails.statuses.acknowledged") }}
-          </option>
-          <option value="resolved">{{ t("experiments.guardrails.statuses.resolved") }}</option>
-        </select>
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("experiments.guardrails.filterSeverityLabel") }}</span>
-        <select v-model="severityFilter" class="sl-select" data-test="guardrails-severity-filter">
-          <option value="">{{ t("experiments.guardrails.filterAll") }}</option>
-          <option value="critical">{{ t("experiments.guardrails.severities.critical") }}</option>
-          <option value="high">{{ t("experiments.guardrails.severities.high") }}</option>
-          <option value="medium">{{ t("experiments.guardrails.severities.medium") }}</option>
-          <option value="low">{{ t("experiments.guardrails.severities.low") }}</option>
-        </select>
-      </label>
-    </section>
+    <FilterBar>
+      <ElSelect
+        v-model="statusFilter"
+        data-test="guardrails-status-filter"
+        size="small"
+        class="sl-w-md"
+        :empty-values="[undefined, null]"
+        :placeholder="t('experiments.guardrails.filterAll')"
+      >
+        <ElOption value="" :label="t('experiments.guardrails.filterAll')" />
+        <ElOption value="open" :label="t('experiments.guardrails.statuses.open')" />
+        <ElOption value="acknowledged" :label="t('experiments.guardrails.statuses.acknowledged')" />
+        <ElOption value="resolved" :label="t('experiments.guardrails.statuses.resolved')" />
+      </ElSelect>
+      <ElSelect
+        v-model="severityFilter"
+        data-test="guardrails-severity-filter"
+        size="small"
+        class="sl-w-md"
+        :empty-values="[undefined, null]"
+        :placeholder="t('experiments.guardrails.filterAll')"
+      >
+        <ElOption value="" :label="t('experiments.guardrails.filterAll')" />
+        <ElOption value="critical" :label="t('experiments.guardrails.severities.critical')" />
+        <ElOption value="high" :label="t('experiments.guardrails.severities.high')" />
+        <ElOption value="medium" :label="t('experiments.guardrails.severities.medium')" />
+        <ElOption value="low" :label="t('experiments.guardrails.severities.low')" />
+      </ElSelect>
+    </FilterBar>
     <ErrorState
       v-if="state.error.value"
       :title="t('common.loadingFailed')"
@@ -306,13 +313,14 @@ onMounted(async () => {
             >
               {{ t("experiments.guardrails.pauseAction") }}
             </ElButton>
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
+            <ElButton
+              tag="router-link"
+              size="small"
               :to="`/experiments/${row.experiment_id}`"
               :data-test="`guardrail-view-${row.id}`"
             >
               {{ t("experiments.guardrails.viewDetail") }}
-            </RouterLink>
+            </ElButton>
           </div>
         </template>
       </ElTableColumn>

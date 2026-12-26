@@ -1,18 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDatePicker,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElOption,
-  ElSelect,
-  ElSwitch,
-  ElTabPane,
-  ElTable,
-  ElTableColumn,
-  ElTabs,
-} from "element-plus";
+import { ElButton, ElDatePicker, ElDialog, ElInput, ElMessage, ElOption, ElSelect, ElSwitch, ElTabPane, ElTable, ElTableColumn, ElTabs, ElOptionGroup } from "element-plus";;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -1609,22 +1596,20 @@ function rowClassName({ row }: { row: RuleItem }): string {
               :name="group"
             />
           </ElTabs>
-          <ElInput
+          <ElInput class="st-1"
             v-model="searchKeyword"
             clearable
-            style="max-width: 240px"
             :placeholder="t('rules.rulesets.searchPlaceholder')"
             data-test="ruleset-search-input"
           />
         </div>
 
-        <ElTable
+        <ElTable class="sl-w-full"
           :data="filteredRules"
           v-loading="loading"
           row-key="id"
           :row-class-name="rowClassName"
           :empty-text="t('rules.rulesets.rulesEmpty')"
-          style="width: 100%"
           data-test="ruleset-rules-table"
         >
           <ElTableColumn :label="t('rules.rulesets.colRuleType')" width="132">
@@ -1725,7 +1710,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
         <p v-if="mergeBatches.length === 0" class="sl-field__hint">
           {{ t("ux.rules.rulesets.mergeHistoryEmpty") }}
         </p>
-        <ElTable v-else :data="mergeBatches" row-key="id" style="width: 100%" data-test="merge-batches-table">
+        <ElTable class="sl-w-full" v-else :data="mergeBatches" row-key="id" data-test="merge-batches-table">
           <ElTableColumn :label="t('rules.releases.colVersion')" width="200">
             <template #default="{ row }">
               <span class="sl-mono">{{ row.target_main_version }}</span>
@@ -1800,18 +1785,21 @@ function rowClassName({ row }: { row: RuleItem }): string {
         <div v-if="isOverlayRuleset" class="sl-form-grid sl-form-grid--two" data-test="rule-form-patch-section">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("ux.rules.rulesets.patchOpLabel") }}</span>
-            <select v-model="ruleForm.op" class="sl-select" data-test="rule-form-op">
-              <option value="add">{{ t("ux.rules.rulesets.patchOpAdd") }}</option>
-              <option value="override">{{ t("ux.rules.rulesets.patchOpOverride") }}</option>
-              <option value="disable">{{ t("ux.rules.rulesets.patchOpDisable") }}</option>
-            </select>
+            <ElSelect
+              v-model="ruleForm.op"
+              data-test="rule-form-op"
+              :placeholder="t('ux.rules.rulesets.patchOpLabel')"
+            >
+              <ElOption value="add" :label="t('ux.rules.rulesets.patchOpAdd')" />
+              <ElOption value="override" :label="t('ux.rules.rulesets.patchOpOverride')" />
+              <ElOption value="disable" :label="t('ux.rules.rulesets.patchOpDisable')" />
+            </ElSelect>
           </label>
           <label v-if="ruleForm.op === 'override' || ruleForm.op === 'disable'" class="sl-field">
             <span class="sl-field__label">{{ t("ux.rules.rulesets.targetMainRuleLabel") }}</span>
-            <ElSelect
+            <ElSelect class="sl-w-full"
               v-model="ruleForm.targetMainRuleId"
               filterable
-              style="width: 100%"
               :placeholder="t('ux.rules.rulesets.targetMainRulePlaceholder')"
               data-test="rule-form-target-main-rule"
             >
@@ -1834,16 +1822,16 @@ function rowClassName({ row }: { row: RuleItem }): string {
           <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.formMatchMode") }}</span>
-              <select
+              <ElSelect
                 v-model="ruleForm.matchMode"
-                class="sl-select"
                 data-test="rule-form-match-mode"
+                :placeholder="t('rules.rulesets.formMatchMode')"
               >
-                <option value="exact">{{ matchModeLabel("exact") }}</option>
-                <option value="contains">{{ matchModeLabel("contains") }}</option>
-                <option value="regex">{{ matchModeLabel("regex") }}</option>
-                <option value="any">{{ matchModeLabel("any") }}</option>
-              </select>
+                <ElOption value="exact" :label="matchModeLabel('exact')" />
+                <ElOption value="contains" :label="matchModeLabel('contains')" />
+                <ElOption value="regex" :label="matchModeLabel('regex')" />
+                <ElOption value="any" :label="matchModeLabel('any')" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.formPattern") }}</span>
@@ -1931,26 +1919,16 @@ function rowClassName({ row }: { row: RuleItem }): string {
 
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.rulesets.formRuleType") }}</span>
-            <select
+            <ElSelect
               v-model="ruleForm.type"
-              class="sl-select"
               data-test="rule-form-type"
               @change="onRuleTypeChange"
+              :placeholder="t('rules.rulesets.formRuleType')"
             >
-              <optgroup
-                v-for="group in RULE_INTENT_GROUPS"
-                :key="group"
-                :label="intentGroupLabel(group)"
-              >
-                <option
-                  v-for="type in ruleTypesForIntentGroup(group)"
-                  :key="type"
-                  :value="type"
-                >
-                  {{ typeLabel(type) }}
-                </option>
-              </optgroup>
-            </select>
+              <ElOptionGroup v-for="group in RULE_INTENT_GROUPS" :key="group" :label="intentGroupLabel(group)">
+                <ElOption v-for="type in ruleTypesForIntentGroup(group)" :key="type" :value="type" :label="typeLabel(type)" />
+              </ElOptionGroup>
+            </ElSelect>
           </label>
 
           <template v-if="ruleForm.type === 'rewrite'">
@@ -1963,14 +1941,14 @@ function rowClassName({ row }: { row: RuleItem }): string {
             <div class="sl-form-grid sl-form-grid--two">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldDirection") }}</span>
-                <select
+                <ElSelect
                   v-model="ruleForm.direction"
-                  class="sl-select"
                   data-test="rule-payload-direction"
+                  :placeholder="t('rules.rulesets.fieldDirection')"
                 >
-                  <option value="two_way">{{ t("rules.rulesets.directionTwoWay") }}</option>
-                  <option value="one_way">{{ t("rules.rulesets.directionOneWay") }}</option>
-                </select>
+                  <ElOption value="two_way" :label="t('rules.rulesets.directionTwoWay')" />
+                  <ElOption value="one_way" :label="t('rules.rulesets.directionOneWay')" />
+                </ElSelect>
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldTerms") }}</span>
@@ -1990,14 +1968,14 @@ function rowClassName({ row }: { row: RuleItem }): string {
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldStrategy") }}</span>
-                <select
+                <ElSelect
                   v-model="ruleForm.strategy"
-                  class="sl-select"
                   data-test="rule-payload-strategy"
+                  :placeholder="t('rules.rulesets.fieldStrategy')"
                 >
-                  <option value="fallback_query">{{ t("rules.rulesets.strategyFallbackQuery") }}</option>
-                  <option value="inject_items">{{ t("rules.rulesets.strategyInjectItems") }}</option>
-                </select>
+                  <ElOption value="fallback_query" :label="t('rules.rulesets.strategyFallbackQuery')" />
+                  <ElOption value="inject_items" :label="t('rules.rulesets.strategyInjectItems')" />
+                </ElSelect>
               </label>
             </div>
             <label v-if="ruleForm.strategy === 'inject_items'" class="sl-field">
@@ -2065,16 +2043,14 @@ function rowClassName({ row }: { row: RuleItem }): string {
             <div class="sl-form-grid sl-form-grid--two">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldScope") }}</span>
-                <select
+                <ElSelect
                   v-model="ruleForm.scope"
-                  class="sl-select"
                   data-test="rule-payload-scope"
                   @change="onScopeChange"
+                  :placeholder="t('rules.rulesets.fieldScope')"
                 >
-                  <option v-for="scope in scopeOptionsForType" :key="scope" :value="scope">
-                    {{ scopeLabel(scope) }}
-                  </option>
-                </select>
+                  <ElOption v-for="scope in scopeOptionsForType" :key="scope" :value="scope" :label="scopeLabel(scope)" />
+                </ElSelect>
               </label>
               <label
                 v-if="!usesShopScope && !usesCategoryHierarchy"
@@ -2096,14 +2072,13 @@ function rowClassName({ row }: { row: RuleItem }): string {
               <div class="sl-form-grid sl-form-grid--two">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("ux.rules.form.categoryParentLabel") }}</span>
-                  <ElSelect
+                  <ElSelect class="sl-w-full"
                     v-model="ruleForm.parentCategory"
                     filterable
                     allow-create
                     default-first-option
                     clearable
                     :placeholder="t('ux.rules.form.categoryParentPlaceholder')"
-                    style="width: 100%"
                     data-test="rule-payload-category-parent"
                     @change="onCategoryParentChange"
                   >
@@ -2117,7 +2092,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
                 </label>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("ux.rules.form.categorySubsLabel") }}</span>
-                  <ElSelect
+                  <ElSelect class="sl-w-full"
                     v-model="ruleForm.subCategories"
                     multiple
                     filterable
@@ -2125,7 +2100,6 @@ function rowClassName({ row }: { row: RuleItem }): string {
                     default-first-option
                     :disabled="!ruleForm.parentCategory.trim()"
                     :placeholder="t('ux.rules.form.categorySubsPlaceholder')"
-                    style="width: 100%"
                     data-test="rule-payload-category-subs"
                   >
                     <ElOption
@@ -2158,7 +2132,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
 
             <label v-if="usesShopScope && hasCatalogShops" class="sl-field">
               <span class="sl-field__label">{{ t("ux.rules.form.shopLabel") }}</span>
-              <ElSelect
+              <ElSelect class="sl-w-full"
                 v-model="ruleForm.shopValues"
                 multiple
                 filterable
@@ -2166,7 +2140,6 @@ function rowClassName({ row }: { row: RuleItem }): string {
                 default-first-option
                 :reserve-keyword="false"
                 :placeholder="t('ux.rules.form.shopPlaceholder')"
-                style="width: 100%"
                 data-test="rule-payload-shops"
               >
                 <ElOption
@@ -2190,14 +2163,13 @@ function rowClassName({ row }: { row: RuleItem }): string {
 
             <label v-if="ruleForm.scope === 'attr'" class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.fieldAttrKey") }}</span>
-              <ElSelect
+              <ElSelect class="st-2"
                 v-if="(scopeOptions.schema_fields ?? []).length > 0"
                 :model-value="ruleForm.attrKey"
                 filterable
                 allow-create
                 clearable
                 :placeholder="t('rules.rulesets.schemaFieldSelectPlaceholder')"
-                style="width: 100%; margin-bottom: 6px"
                 data-test="rule-payload-schema-field"
                 @update:model-value="onSchemaFieldPick(String($event ?? ''))"
               >
@@ -2215,8 +2187,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
               />
               <div
                 v-if="isNumericOrDateSchemaField"
-                class="sl-form-grid sl-form-grid--two"
-                style="margin-top: 8px"
+                class="sl-form-grid sl-form-grid--two sl-mt-2"
               >
                 <ElInput
                   v-model="ruleForm.rangeGte"
@@ -2229,7 +2200,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
                   data-test="rule-payload-range-lte"
                 />
               </div>
-              <div v-else-if="isBooleanSchemaField" class="sl-inline" style="gap: 8px; margin-top: 8px">
+              <div v-else-if="isBooleanSchemaField" class="sl-inline st-3">
                 <ElButton size="small" @click="ruleForm.values = 'true'">true</ElButton>
                 <ElButton size="small" @click="ruleForm.values = 'false'">false</ElButton>
               </div>
@@ -2253,16 +2224,20 @@ function rowClassName({ row }: { row: RuleItem }): string {
             >
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldMode") }}</span>
-                <select v-model="ruleForm.mode" class="sl-select" data-test="rule-payload-mode">
+                <ElSelect
+                  v-model="ruleForm.mode"
+                  data-test="rule-payload-mode"
+                  :placeholder="t('rules.rulesets.fieldMode')"
+                >
                   <template v-if="ruleForm.type === 'boost'">
-                    <option value="multiply">{{ modeLabel("multiply") }}</option>
-                    <option value="add">{{ modeLabel("add") }}</option>
+                    <ElOption value="multiply" :label="modeLabel('multiply')" />
+                    <ElOption value="add" :label="modeLabel('add')" />
                   </template>
                   <template v-else>
-                    <option value="multiply">{{ modeLabel("multiply") }}</option>
-                    <option value="demote_to_bottom">{{ modeLabel("demote_to_bottom") }}</option>
+                    <ElOption value="multiply" :label="modeLabel('multiply')" />
+                    <ElOption value="demote_to_bottom" :label="modeLabel('demote_to_bottom')" />
                   </template>
-                </select>
+                </ElSelect>
               </label>
               <label v-if="ruleForm.mode !== 'demote_to_bottom'" class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldWeight") }}</span>
@@ -2270,17 +2245,15 @@ function rowClassName({ row }: { row: RuleItem }): string {
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldApplyStage") }}</span>
-                <select
+                <ElSelect
                   v-model="ruleForm.applyStage"
-                  class="sl-select"
                   data-test="rule-form-apply-stage"
+                  :placeholder="t('rules.rulesets.fieldApplyStage')"
                 >
-                  <option value="auto">{{ t("rules.rulesets.applyStageAuto") }}</option>
-                  <option value="recall_pushdown">
-                    {{ t("rules.rulesets.applyStageRecall") }}
-                  </option>
-                  <option value="post_rank">{{ t("rules.rulesets.applyStagePostRank") }}</option>
-                </select>
+                  <ElOption value="auto" :label="t('rules.rulesets.applyStageAuto')" />
+                  <ElOption value="recall_pushdown" :label="t('rules.rulesets.applyStageRecall')" />
+                  <ElOption value="post_rank" :label="t('rules.rulesets.applyStagePostRank')" />
+                </ElSelect>
               </label>
             </div>
           </template>
@@ -2300,13 +2273,12 @@ function rowClassName({ row }: { row: RuleItem }): string {
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.formSourceCluster") }}</span>
-              <ElSelect
+              <ElSelect class="sl-w-full"
                 v-model="ruleForm.sourceClusterId"
                 filterable
                 clearable
                 :loading="clustersLoading"
                 :placeholder="t('rules.rulesets.sourceClusterSearchPlaceholder')"
-                style="width: 100%"
                 data-test="rule-form-source-cluster"
               >
                 <ElOption
@@ -2336,15 +2308,13 @@ function rowClassName({ row }: { row: RuleItem }): string {
             >
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.conditionKeyLabel") }}</span>
-                <select
+                <ElSelect
                   v-model="row.key"
-                  class="sl-select"
                   :data-test="`rule-condition-row-${index}-field`"
+                  :placeholder="t('rules.rulesets.conditionKeyLabel')"
                 >
-                  <option v-for="key in RULE_CONDITION_KEYS" :key="key" :value="key">
-                    {{ conditionKeyLabel(key) }}
-                  </option>
-                </select>
+                  <ElOption v-for="key in RULE_CONDITION_KEYS" :key="key" :value="key" :label="conditionKeyLabel(key)" />
+                </ElSelect>
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.conditionValueLabel") }}</span>
@@ -2371,29 +2341,27 @@ function rowClassName({ row }: { row: RuleItem }): string {
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.formStartsAt") }}</span>
               <div data-test="rule-form-starts-at">
-                <ElDatePicker
+                <ElDatePicker class="sl-w-full"
                   v-model="ruleForm.startsAt"
                   type="datetime"
                   value-format="YYYY-MM-DDTHH:mm:ssZ"
                   :placeholder="t('rules.rulesets.dateTimePlaceholder')"
-                  style="width: 100%"
                 />
               </div>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.formExpiresAt") }}</span>
               <div data-test="rule-form-expires-at">
-                <ElDatePicker
+                <ElDatePicker class="sl-w-full"
                   v-model="ruleForm.expiresAt"
                   type="datetime"
                   value-format="YYYY-MM-DDTHH:mm:ssZ"
                   :placeholder="t('rules.rulesets.dateTimePlaceholder')"
-                  style="width: 100%"
                 />
               </div>
             </label>
           </div>
-          <label class="sl-inline" style="gap: 8px">
+          <label class="sl-inline st-4">
             <ElSwitch v-model="ruleForm.enabled" data-test="rule-form-enabled" />
             <span class="sl-field__label">{{ t("rules.rulesets.formEnabled") }}</span>
           </label>
@@ -2582,7 +2550,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
           <div v-if="absorbPreview.conflicts.blocking.length > 0" class="sl-form-error">
             {{ t("ux.rules.rulesets.absorbBlockingError") }}
           </div>
-          <div v-if="absorbPreview.conflicts.warnings.length > 0" class="sl-surface-muted sl-stack" style="padding: 10px 12px">
+          <div v-if="absorbPreview.conflicts.warnings.length > 0" class="sl-surface-muted sl-stack st-5">
             <span
               v-for="(warn, idx) in absorbPreview.conflicts.warnings"
               :key="idx"
@@ -2666,8 +2634,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
 
         <div
           v-if="(revertPreview?.subsequent_conflicts ?? []).length > 0"
-          class="sl-surface-muted sl-stack"
-          style="padding: 12px"
+          class="sl-surface-muted sl-stack st-6"
           data-test="merge-batch-conflicts"
         >
           <span class="sl-field__label">{{ t("ux.rules.rulesets.revertConflictTitle") }}</span>
@@ -2677,20 +2644,24 @@ function rowClassName({ row }: { row: RuleItem }): string {
             class="sl-inline sl-between"
           >
             <span class="sl-mono">{{ conflict.rule_id }} ({{ conflict.reason }})</span>
-            <select v-model="revertResolutions[conflict.rule_id]" class="sl-select">
-              <option value="keep_current">{{ t("ux.rules.rulesets.keepCurrent") }}</option>
-              <option value="restore_before">{{ t("ux.rules.rulesets.restoreBefore") }}</option>
-            </select>
+            <ElSelect
+              class="sl-w-sm"
+              v-model="revertResolutions[conflict.rule_id]"
+              :placeholder="t('ux.rules.rulesets.revertConflictTitle')"
+            >
+              <ElOption value="keep_current" :label="t('ux.rules.rulesets.keepCurrent')" />
+              <ElOption value="restore_before" :label="t('ux.rules.rulesets.restoreBefore')" />
+            </ElSelect>
           </div>
         </div>
 
         <label class="sl-field">
           <span class="sl-field__label">{{ t("ux.rules.rulesets.selectDropPlaceholder") }}</span>
-          <ElSelect
+          <ElSelect class="sl-w-full"
+            :placeholder="t('common.ph.ruleIds')"
             v-model="splitDropRuleIds"
             multiple
             filterable
-            style="width: 100%"
             data-test="merge-batch-split-select"
           >
             <ElOption
@@ -2728,6 +2699,31 @@ function rowClassName({ row }: { row: RuleItem }): string {
 </template>
 
 <style scoped>
+.st-1 {
+  max-width: 240px;
+}
+
+.st-2 {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.st-3 {
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.st-4 {
+  gap: 8px;
+}
+
+.st-5 {
+  padding: 10px 12px;
+}
+
+.st-6 {
+  padding: 12px;
+}
 .sl-wrap {
   flex-wrap: wrap;
   gap: 6px;

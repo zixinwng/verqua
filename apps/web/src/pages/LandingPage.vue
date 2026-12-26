@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { ArrowRight, Search } from "@element-plus/icons-vue";
-import { ElIcon } from "element-plus";
+import { ElIcon, ElButton } from "element-plus";;
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import LocaleToggle from "../components/LocaleToggle.vue";
 import { resolveLandingPath } from "../router";
-import AppButton from "../ui-kit/AppButton.vue";
 import { useAuthStore } from "../stores/auth";
 import { useTenantStore } from "../stores/tenant";
 
@@ -88,18 +87,22 @@ function goConsole() {
       </a>
       <nav class="landing__nav-actions" :aria-label="t('landing.navAria')">
         <LocaleToggle />
-        <AppButton
+        <ElButton
           v-if="auth.hasToken"
-          variant="secondary"
-          size="sm"
-          test-id="landing-console"
+          size="small"
+          data-test="landing-console"
           @click="goConsole"
         >
           {{ t("landing.consoleAction") }}
-        </AppButton>
-        <AppButton variant="ghost" size="sm" test-id="landing-login" @click="goLogin">
+        </ElButton>
+        <ElButton
+          text
+          size="small"
+          data-test="landing-login"
+          @click="goLogin"
+        >
           {{ t("landing.loginAction") }}
-        </AppButton>
+        </ElButton>
       </nav>
     </header>
 
@@ -113,23 +116,17 @@ function goConsole() {
           <h1 class="landing__title">{{ t("landing.title") }}</h1>
           <p class="landing__subtitle">{{ t("landing.subtitle") }}</p>
           <div class="landing__actions">
-            <AppButton
-              variant="primary"
-              size="md"
+            <ElButton
+              type="primary"
               :loading="enteringDemo"
-              test-id="landing-demo-login"
+              data-test="landing-demo-login"
               @click="enterDemo"
             >
               {{ enteringDemo ? t("landing.demoLoading") : t("landing.demoAction") }}
-            </AppButton>
-            <AppButton
-              variant="secondary"
-              size="md"
-              test-id="landing-login-secondary"
-              @click="goLogin"
-            >
+            </ElButton>
+            <ElButton data-test="landing-login-secondary" @click="goLogin">
               {{ t("landing.loginAction") }}
-            </AppButton>
+            </ElButton>
           </div>
           <p
             v-if="errorText"
@@ -236,17 +233,16 @@ function goConsole() {
           <h2 class="landing__cta-title">{{ t("landing.ctaTitle") }}</h2>
           <p class="landing__cta-body">{{ t("landing.ctaBody") }}</p>
         </div>
-        <AppButton
-          variant="primary"
-          size="md"
+        <ElButton
+          type="primary"
           class="landing__cta-button"
           :loading="enteringDemo"
-          test-id="landing-demo-login-cta"
+          data-test="landing-demo-login-cta"
           @click="enterDemo"
         >
           {{ t("landing.ctaAction") }}
           <ElIcon :size="14" aria-hidden="true"><ArrowRight /></ElIcon>
-        </AppButton>
+        </ElButton>
       </section>
     </main>
 
@@ -368,7 +364,7 @@ function goConsole() {
   padding-top: 2px;
 }
 
-.landing__actions :deep(.sl-button) {
+.landing__actions :deep(.el-button) {
   height: 44px;
   padding: 0 22px;
   border-radius: var(--radius-pill);

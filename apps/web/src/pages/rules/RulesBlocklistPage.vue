@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElTabPane,
-  ElTabs,
-  ElTable,
-  ElTableColumn,
-} from "element-plus";
+import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -327,14 +318,16 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
     >
       <template #actions>
         <div class="sl-toolbar">
-          <select
+          <ElSelect
+            class="sl-w-md"
             v-model="blocklistScope"
-            class="sl-select"
             data-test="blocklist-scope-toggle"
+            size="small"
+            :placeholder="t('common.ph.scope')"
           >
-            <option value="project">{{ t("projectScope.blocklistProject") }}</option>
-            <option value="org">{{ t("projectScope.blocklistOrg") }}</option>
-          </select>
+            <ElOption value="project" :label="t('projectScope.blocklistProject')" />
+            <ElOption value="org" :label="t('projectScope.blocklistOrg')" />
+          </ElSelect>
           <ElButton
             type="primary"
             :disabled="!canMutateCurrentScope"
@@ -457,11 +450,13 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
       <div class="sl-stack">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("rules.blocklist.formDimension") }}</span>
-          <select v-model="form.dimension" class="sl-select" data-test="blocklist-form-dimension">
-            <option v-for="dimension in DIMENSIONS" :key="dimension" :value="dimension">
-              {{ dimensionLabel(dimension) }}
-            </option>
-          </select>
+          <ElSelect
+            v-model="form.dimension"
+            data-test="blocklist-form-dimension"
+            :placeholder="t('rules.blocklist.formDimension')"
+          >
+            <ElOption v-for="dimension in DIMENSIONS" :key="dimension" :value="dimension" :label="dimensionLabel(dimension)" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("rules.blocklist.formValue") }}</span>
@@ -473,17 +468,15 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("rules.blocklist.formMatchMode") }}</span>
-          <select
+          <ElSelect
             v-model="form.match_mode"
-            class="sl-select"
             :disabled="form.dimension !== 'blocked_query'"
             data-test="blocklist-form-mode"
+            :placeholder="t('rules.blocklist.formMatchMode')"
           >
-            <option value="exact">{{ t("rules.blocklist.matchExact") }}</option>
-            <option v-if="form.dimension === 'blocked_query'" value="contains">
-              {{ t("rules.blocklist.matchContains") }}
-            </option>
-          </select>
+            <ElOption value="exact" :label="t('rules.blocklist.matchExact')" />
+            <ElOption v-if="form.dimension === 'blocked_query'" value="contains" :label="t('rules.blocklist.matchContains')" />
+          </ElSelect>
           <span v-if="form.dimension !== 'blocked_query'" class="sl-field__hint">
             {{ t("rules.blocklist.nonQueryModeHint") }}
           </span>

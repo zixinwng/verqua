@@ -1,11 +1,6 @@
-import { flushPromises, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
+import { DOMWrapper, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -150,13 +145,13 @@ describe("RulesRulesetDetailPage de-JSON-ified rule form", () => {
     expect(fallback?.querySelector('[data-test="rule-payload-pins"]')).not.toBeNull();
     expect(actionSection?.querySelector('[data-test="rule-advanced-fallback"]')).toBeNull();
     expect(dialogElement?.querySelectorAll(".sl-card").length).toBe(0);
-    await field(wrapper, "rule-form-type").setValue("synonym");
+    await setControlValue(wrapper, "rule-form-type", "synonym");
     await field(wrapper, "rule-form-pattern").setValue("耳机");
     await field(wrapper, "rule-payload-terms").setValue("耳机,耳麦");
     await click(wrapper, "rule-condition-add");
     await flushPromises();
-    await field(wrapper, "rule-condition-row-0-field").setValue("category_l1");
-    await field(wrapper, "rule-condition-row-0-value").setValue("数码，家电");
+    await setControlValue(wrapper, "rule-condition-row-0-field", "category_l1");
+    await setControlValue(wrapper, "rule-condition-row-0-value", "数码，家电");
     await click(wrapper, "rule-form-submit");
     await flushPromises();
 
@@ -195,8 +190,8 @@ describe("RulesRulesetDetailPage de-JSON-ified rule form", () => {
     await flushPromises();
     await click(wrapper, "ruleset-add-rule");
     await flushPromises();
-    await field(wrapper, "rule-form-type").setValue("pin");
-    await field(wrapper, "rule-form-match-mode").setValue("any");
+    await setControlValue(wrapper, "rule-form-type", "pin");
+    await setControlValue(wrapper, "rule-form-match-mode", "any");
     await flushPromises();
     await click(wrapper, "rule-pin-add");
     await flushPromises();
@@ -254,7 +249,7 @@ describe("RulesRulesetDetailPage de-JSON-ified rule form", () => {
     await click(wrapper, "rule-edit-rul-1");
     await flushPromises();
 
-    expect(field(wrapper, "rule-condition-row-0-value").element).toHaveProperty("value", "mobile");
+    expect(controlValue(wrapper, "rule-condition-row-0-value")).toBe("mobile");
     expect(field(wrapper, "rule-pin-row-0-item").element).toHaveProperty("value", "sku_9");
     expect(field(wrapper, "rule-pin-row-0-position").element).toHaveProperty("value", "2");
 

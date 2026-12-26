@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ElButton } from "element-plus";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { nextLocale, setLocale, type SupportedLocale } from "../i18n";
@@ -19,16 +20,17 @@ function switchLanguage() {
 </script>
 
 <template>
-  <button
-    type="button"
-    class="sl-button sl-button--ghost sl-button--sm locale-toggle"
+  <ElButton
+    size="small"
+    text
+    class="locale-toggle"
     :title="t('layout.switchLocale')"
     :aria-label="t('layout.switchLocale')"
     data-test="locale-toggle"
     @click="switchLanguage"
   >
     <span>{{ buttonLabel }}</span>
-  </button>
+  </ElButton>
 </template>
 
 <style scoped>

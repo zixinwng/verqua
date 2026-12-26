@@ -354,6 +354,7 @@ onMounted(() => {
               <ElForm label-position="top">
                 <ElFormItem :label="t('suggest.fields.mode')">
                   <ElSelect
+                    :placeholder="t('common.ph.suggestMode')"
                     v-model="form.mode"
                     :disabled="!canEdit"
                     data-test="suggest-mode-select"
@@ -372,7 +373,7 @@ onMounted(() => {
               :description="t('suggest.sections.builtinDesc')"
             >
               <ElForm label-position="top">
-                <div class="sl-grid sl-grid--3">
+                <div class="sl-form-grid sl-form-grid--three">
                   <ElFormItem :label="t('suggest.fields.lookbackDays')">
                     <ElInputNumber
                       v-model="form.lookback_days"
@@ -410,7 +411,7 @@ onMounted(() => {
                     </div>
                   </ElFormItem>
                 </div>
-                <div class="sl-grid sl-grid--3">
+                <div class="sl-form-grid sl-form-grid--three">
                   <ElFormItem :label="t('suggest.fields.weightPv')">
                     <ElInputNumber
                       v-model="form.weight_pv"
@@ -448,7 +449,7 @@ onMounted(() => {
               :description="t('suggest.sections.externalDesc')"
             >
               <ElForm label-position="top">
-                <div class="sl-grid sl-grid--2">
+                <div class="sl-form-grid sl-form-grid--two">
                   <ElFormItem :label="t('suggest.fields.externalUrl')">
                     <ElInput
                       v-model="form.external_endpoint_url"
@@ -459,6 +460,7 @@ onMounted(() => {
                   </ElFormItem>
                   <ElFormItem :label="t('suggest.fields.providerPreset')">
                     <ElSelect
+                      :placeholder="t('common.ph.providerPreset')"
                       v-model="form.provider_preset"
                       :disabled="!canEdit"
                     >
@@ -471,7 +473,7 @@ onMounted(() => {
                     </ElSelect>
                   </ElFormItem>
                 </div>
-                <div class="sl-grid sl-grid--2">
+                <div class="sl-form-grid sl-form-grid--two">
                   <ElFormItem :label="t('suggest.fields.authHeader')">
                     <ElInput
                       v-model="form.auth_header"

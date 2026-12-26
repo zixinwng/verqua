@@ -16,6 +16,7 @@ import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
@@ -87,53 +88,47 @@ onMounted(state.run);
       :subtitle="t('admin.audit.subtitle')"
     />
 
-    <section class="sl-card sl-stack" data-test="audit-filter-bar">
-      <h2 class="sl-card__title">{{ t("admin.audit.filterTitle") }}</h2>
-      <div class="sl-form-grid">
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.audit.filterAction") }}</span>
-          <ElInput
-            v-model="filters.action"
-            :placeholder="t('admin.audit.filterActionPlaceholder')"
-            clearable
-            data-test="audit-filter-action"
-          />
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.audit.filterResourceType") }}</span>
-          <ElInput
-            v-model="filters.resource_type"
-            :placeholder="t('admin.audit.filterResourceTypePlaceholder')"
-            clearable
-            data-test="audit-filter-resource-type"
-          />
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.audit.filterLimit") }}</span>
-          <ElSelect
-            v-model="filters.limit"
-            style="width: 100%"
-            data-test="audit-filter-limit"
-            @change="(value) => changeLimit(Number(value))"
-          >
-            <ElOption
-              v-for="limit in LIMIT_OPTIONS"
-              :key="limit"
-              :label="String(limit)"
-              :value="limit"
-            />
-          </ElSelect>
-        </label>
-      </div>
-      <div class="sl-inline">
-        <ElButton type="primary" data-test="audit-filter-submit" @click="applyFilters">
+    <FilterBar data-test="audit-filter-bar">
+      <ElInput
+        v-model="filters.action"
+        size="small"
+        clearable
+        class="sl-w-md"
+        :placeholder="t('admin.audit.filterActionPlaceholder')"
+        data-test="audit-filter-action"
+      />
+      <ElInput
+        v-model="filters.resource_type"
+        size="small"
+        clearable
+        class="sl-w-md"
+        :placeholder="t('admin.audit.filterResourceTypePlaceholder')"
+        data-test="audit-filter-resource-type"
+      />
+      <ElSelect
+        v-model="filters.limit"
+        size="small"
+        class="sl-w-xs"
+        data-test="audit-filter-limit"
+        :placeholder="t('common.ph.limit')"
+        @change="(value) => changeLimit(Number(value))"
+      >
+        <ElOption
+          v-for="limit in LIMIT_OPTIONS"
+          :key="limit"
+          :label="String(limit)"
+          :value="limit"
+        />
+      </ElSelect>
+      <template #actions>
+        <ElButton type="primary" size="small" data-test="audit-filter-submit" @click="applyFilters">
           {{ t("admin.audit.filterApply") }}
         </ElButton>
-        <ElButton data-test="audit-filter-reset" @click="resetFilters">
+        <ElButton size="small" data-test="audit-filter-reset" @click="resetFilters">
           {{ t("common.reset") }}
         </ElButton>
-      </div>
-    </section>
+      </template>
+    </FilterBar>
 
     <ErrorState
       v-if="state.error.value"
@@ -143,18 +138,17 @@ onMounted(state.run);
       @retry="state.run"
     />
     <template v-else>
-      <ElTable
+      <ElTable class="sl-w-full"
         :data="state.data.value"
         :empty-text="t('common.empty')"
         data-test="admin-audit-table"
-        style="width: 100%"
       >
         <ElTableColumn :label="t('admin.audit.colTime')" width="190">
           <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
         </ElTableColumn>
         <ElTableColumn :label="t('admin.audit.colActor')" min-width="150">
           <template #default="{ row }">
-            <span style="font-family: var(--font-mono); font-size: 12px">
+            <span class="st-1">
               {{ row.actor_id || "—" }}
             </span>
           </template>
@@ -167,7 +161,7 @@ onMounted(state.run);
         </ElTableColumn>
         <ElTableColumn :label="t('admin.audit.colDetail')" min-width="200">
           <template #default="{ row }">
-            <span class="length-chip" style="font-family: var(--font-mono); font-size: 12px">
+            <span class="length-chip st-1">
               {{ row.detail ? JSON.stringify(row.detail) : "—" }}
             </span>
           </template>
@@ -188,7 +182,7 @@ onMounted(state.run);
         </template>
       </ElTable>
 
-      <div class="sl-inline" style="justify-content: flex-end">
+      <div class="sl-inline st-2">
         <span class="sl-card__description">
           {{ t("admin.audit.pageTotal", { page }) }}
         </span>
@@ -211,52 +205,41 @@ onMounted(state.run);
       <div v-if="selected" class="sl-stack" data-test="audit-detail-drawer">
         <section class="sl-card sl-stack">
           <h2 class="sl-card__title">{{ t("admin.audit.detailActor") }}</h2>
-          <dl class="sl-stack" style="margin: 0; gap: 8px">
-            <div class="sl-inline" style="justify-content: space-between">
+          <dl class="sl-stack st-3">
+            <div class="sl-inline st-4">
               <dt class="sl-card__description">{{ t("admin.audit.detailActorId") }}</dt>
-              <dd style="margin: 0; font-family: var(--font-mono); font-size: 12px">
+              <dd class="st-5">
                 {{ selected.actor_id || "—" }}
               </dd>
             </div>
-            <div class="sl-inline" style="justify-content: space-between">
+            <div class="sl-inline st-4">
               <dt class="sl-card__description">{{ t("admin.audit.detailActorType") }}</dt>
-              <dd style="margin: 0; font-family: var(--font-mono); font-size: 12px">
+              <dd class="st-5">
                 {{ selected.actor_type }}
               </dd>
             </div>
-            <div class="sl-inline" style="justify-content: space-between">
+            <div class="sl-inline st-4">
               <dt class="sl-card__description">{{ t("admin.audit.detailAction") }}</dt>
-              <dd style="margin: 0; font-family: var(--font-mono); font-size: 12px">
+              <dd class="st-5">
                 {{ selected.action }}
               </dd>
             </div>
-            <div class="sl-inline" style="justify-content: space-between">
+            <div class="sl-inline st-4">
               <dt class="sl-card__description">{{ t("admin.audit.detailResource") }}</dt>
-              <dd style="margin: 0; font-family: var(--font-mono); font-size: 12px">
+              <dd class="st-5">
                 {{ selected.resource_type }}{{ selected.resource_id ? `:${selected.resource_id}` : "" }}
               </dd>
             </div>
-            <div class="sl-inline" style="justify-content: space-between">
+            <div class="sl-inline st-4">
               <dt class="sl-card__description">{{ t("admin.audit.colTime") }}</dt>
-              <dd style="margin: 0; font-size: 12px">{{ formatTime(selected.created_at) }}</dd>
+              <dd class="st-6">{{ formatTime(selected.created_at) }}</dd>
             </div>
           </dl>
         </section>
         <section class="sl-card sl-stack">
           <h2 class="sl-card__title">{{ t("admin.audit.detailDetail") }}</h2>
-          <pre
+          <pre class="st-7"
             data-test="audit-detail-json"
-            style="
-              margin: 0;
-              overflow: auto;
-              padding: 12px;
-              border-radius: var(--radius-sm);
-              background: var(--surface-raised);
-              font-family: var(--font-mono);
-              font-size: 12px;
-              white-space: pre-wrap;
-              word-break: break-word;
-            "
             >{{ prettyJson(selected.detail) }}</pre
           >
         </section>
@@ -264,3 +247,46 @@ onMounted(state.run);
     </ElDrawer>
   </div>
 </template>
+
+<style scoped>
+.st-1 {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.st-2 {
+  justify-content: flex-end;
+}
+
+.st-3 {
+  margin: 0;
+  gap: 8px;
+}
+
+.st-4 {
+  justify-content: space-between;
+}
+
+.st-5 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.st-6 {
+  margin: 0;
+  font-size: 12px;
+}
+
+.st-7 {
+  margin: 0;
+  overflow: auto;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+</style>

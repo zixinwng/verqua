@@ -1,11 +1,6 @@
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -32,7 +27,7 @@ function field(wrapper: VueWrapper, testId: string): DOMWrapper<Element> {
 }
 
 async function setField(wrapper: VueWrapper, testId: string, value: string | boolean) {
-  await field(wrapper, testId).setValue(value);
+  await setControlValue(wrapper, testId, value);
 }
 
 async function click(wrapper: VueWrapper, testId: string) {
@@ -968,8 +963,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     expect(wrapper.find("h1").text()).toBe("沙箱测试");
 
     // Route query cluster_id is preselected.
-    const clusterSelect = field(wrapper, "sandbox-ai-cluster");
-    expect((clusterSelect.element as HTMLSelectElement).value).toBe("clu-1");
+    expect(controlValue(wrapper, "sandbox-ai-cluster")).toBe("clu-1");
 
     await click(wrapper, "sandbox-ai-generate");
     await flushPromises();
@@ -1488,8 +1482,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
 
     await click(wrapper, "autopilot-start");
     await flushPromises();
-    const clusterValue = (field(wrapper, "autopilot-form-cluster").element as HTMLSelectElement)
-      .value;
+    const clusterValue = (controlValue(wrapper, "autopilot-form-cluster"));
     expect(clusterValue).toBe("clu-1");
     await setField(wrapper, "autopilot-form-ruleset", "rs-1");
     await setField(wrapper, "autopilot-form-query", "降噪耳机");

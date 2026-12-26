@@ -271,6 +271,7 @@ watch(
         <div class="sl-field">
           <span class="sl-field__label">{{ t("eval.telemetryQuerySet.windowLabel") }}</span>
           <ElSelect
+            :placeholder="t('common.ph.window')"
             v-model="windowMode"
             style="width: 100%"
             data-test="telemetry-query-set-window"

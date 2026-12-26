@@ -1,11 +1,6 @@
 import { flushPromises, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -204,7 +199,7 @@ describe("p2 governance web flows", () => {
 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/experiments/new");
-    await field(wrapper, "experiment-layer").setValue("layer-1");
+    await setControlValue(wrapper, "experiment-layer", "layer-1");
     await field(wrapper, "experiment-name").setValue("算法参数实验");
     await field(wrapper, "experiment-variant-algorithm-params-0").setValue(
       '{"ranking":"bm25","top_n":50}',
@@ -360,9 +355,9 @@ describe("p2 governance web flows", () => {
     const wrapper = await mountAt(ctx, "/rules/blocklist");
     await wrapper.find('[data-test="blocklist-add"]').trigger("click");
     await flushPromises();
-    await field(wrapper, "blocklist-form-dimension").setValue("blocked_query");
+    await setControlValue(wrapper, "blocklist-form-dimension", "blocked_query");
     await field(wrapper, "blocklist-form-value").setValue("蓝牙耳机");
-    await field(wrapper, "blocklist-form-mode").setValue("contains");
+    await setControlValue(wrapper, "blocklist-form-mode", "contains");
     await wrapper.find('[data-test="blocklist-impact-button"]').trigger("click");
     await flushPromises();
     expect(impactBody).toMatchObject({

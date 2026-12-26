@@ -1,13 +1,5 @@
 <script setup lang="ts">
-import {
-  ElAlert,
-  ElButton,
-  ElDialog,
-  ElMessage,
-  ElTable,
-  ElTableColumn,
-  ElTag,
-} from "element-plus";
+import { ElAlert, ElButton, ElDialog, ElMessage, ElTable, ElTableColumn, ElTag } from "element-plus";;
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -462,13 +454,14 @@ onBeforeUnmount(stopPolling);
       </template>
       <template #actions>
         <div class="sl-inline">
-          <RouterLink
-            class="sl-button sl-button--secondary sl-button--sm"
+          <ElButton
+            tag="router-link"
+            size="small"
             to="/eval/gates"
             data-test="gate-detail-back"
           >
             {{ t("uxStandards.eval.gateDetailBack") }}
-          </RouterLink>
+          </ElButton>
           <ElButton
             size="small"
             :loading="loading"
@@ -609,15 +602,18 @@ onBeforeUnmount(stopPolling);
         <p class="sl-field__hint">{{ t("eval.gates.passActionsHint") }}</p>
         <div class="sl-inline" style="flex-wrap: wrap">
           <template v-if="isAiAnswerGate">
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
+            <ElButton
+              tag="router-link"
+              size="small"
               to="/rules/ai-answers?tab=versions"
               data-test="gate-to-ai-versions-link"
             >
               {{ t("eval.gates.goApprovalAction") }}
-            </RouterLink>
-            <RouterLink
-              class="sl-button sl-button--primary sl-button--sm"
+            </ElButton>
+            <ElButton
+              tag="router-link"
+              type="primary"
+              size="small"
               :to="{
                 path: '/experiments/list',
                 query: {
@@ -628,11 +624,12 @@ onBeforeUnmount(stopPolling);
               data-test="gate-create-ai-experiment-link"
             >
               {{ t("eval.gates.createExperimentAction") }}
-            </RouterLink>
+            </ElButton>
           </template>
           <template v-else>
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
+            <ElButton
+              tag="router-link"
+              size="small"
               :to="{
                 path: '/rules/releases',
                 query: { tab: 'rulesets', version: sourceRulesetVersion },
@@ -640,14 +637,16 @@ onBeforeUnmount(stopPolling);
               data-test="gate-to-approval-link"
             >
               {{ t("eval.gates.goApprovalAction") }}
-            </RouterLink>
-            <RouterLink
-              class="sl-button sl-button--primary sl-button--sm"
+            </ElButton>
+            <ElButton
+              tag="router-link"
+              type="primary"
+              size="small"
               :to="passExperimentRoute"
               data-test="gate-create-experiment-link"
             >
               {{ t("eval.gates.createExperimentAction") }}
-            </RouterLink>
+            </ElButton>
           </template>
         </div>
       </section>
@@ -935,13 +934,14 @@ onBeforeUnmount(stopPolling);
             >
               {{ t("eval.gates.pushRegressedAction") }}
             </ElButton>
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
+            <ElButton
+              tag="router-link"
+              size="small"
               :to="sandboxLink(serpDiffQuery.query)"
               data-test="gate-serp-sandbox-link"
             >
               {{ t("eval.gates.openSandboxAction") }}
-            </RouterLink>
+            </ElButton>
           </div>
         </template>
       </div>

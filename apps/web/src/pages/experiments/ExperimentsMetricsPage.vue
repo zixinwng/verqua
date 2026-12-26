@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElDialog, ElMessage, ElTable, ElTableColumn } from "element-plus";
+import { ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption, ElInput, ElButton } from "element-plus";;;;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -20,7 +20,6 @@ import {
 } from "../../api/client";
 import ExperimentsCenterTabs from "../../components/experiments/ExperimentsCenterTabs.vue";
 import { useProjectStore } from "../../stores/project";
-import AppButton from "../../ui-kit/AppButton.vue";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import FormSection from "../../ui-kit/FormSection.vue";
@@ -744,13 +743,9 @@ onMounted(async () => {
       :subtitle="t('ux.experiments.metrics.subtitle')"
     >
       <template #actions>
-        <AppButton
-          variant="primary"
-          test-id="metrics-create-button"
-          @click="openCreateDialog('blank')"
-        >
+        <ElButton type="primary" data-test="metrics-create-button" @click="openCreateDialog('blank')">
           {{ t("ux.experiments.metrics.createAction") }}
-        </AppButton>
+        </ElButton>
       </template>
     </PageHeader>
 
@@ -813,14 +808,13 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn :label="t('ux.experiments.metrics.colActions')" width="170">
             <template #default="{ row }">
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`metric-configure-guardrail-${row.metric_key}`"
+              <ElButton
+                size="small"
+                :data-test="`metric-configure-guardrail-${row.metric_key}`"
                 @click="openGuardrailDialog(row as ExperimentMetric)"
               >
                 {{ t("ux.experiments.metrics.configureGuardrail") }}
-              </AppButton>
+              </ElButton>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -878,14 +872,13 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn :label="t('ux.experiments.metrics.colActions')" width="170">
             <template #default="{ row }">
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`metric-configure-guardrail-${row.metric_key}`"
+              <ElButton
+                size="small"
+                :data-test="`metric-configure-guardrail-${row.metric_key}`"
                 @click="openGuardrailDialog(row as ExperimentMetric)"
               >
                 {{ t("ux.experiments.metrics.configureGuardrail") }}
-              </AppButton>
+              </ElButton>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -969,30 +962,24 @@ onMounted(async () => {
             <ElTableColumn :label="t('ux.experiments.metrics.colActions')" width="260">
               <template #default="{ row }">
                 <div class="sl-inline metrics-row-actions">
-                  <AppButton
-                    variant="secondary"
-                    size="sm"
-                    :test-id="`metric-edit-${row.metric_key}`"
-                    @click="openEditDialog(row as ExperimentMetric)"
-                  >
+                  <ElButton size="small" :data-test="`metric-edit-${row.metric_key}`" @click="openEditDialog(row as ExperimentMetric)">
                     {{ t("ux.experiments.metrics.editAction") }}
-                  </AppButton>
-                  <AppButton
-                    variant="secondary"
-                    size="sm"
-                    :test-id="`metric-configure-guardrail-${row.metric_key}`"
+                  </ElButton>
+                  <ElButton
+                    size="small"
+                    :data-test="`metric-configure-guardrail-${row.metric_key}`"
                     @click="openGuardrailDialog(row as ExperimentMetric)"
                   >
                     {{ t("ux.experiments.metrics.configureGuardrail") }}
-                  </AppButton>
-                  <AppButton
-                    variant="danger"
-                    size="sm"
-                    :test-id="`metric-archive-${row.metric_key}`"
+                  </ElButton>
+                  <ElButton
+                    type="danger"
+                    size="small"
+                    :data-test="`metric-archive-${row.metric_key}`"
                     @click="openArchiveDialog(row as ExperimentMetric)"
                   >
                     {{ t("ux.experiments.metrics.archiveAction") }}
-                  </AppButton>
+                  </ElButton>
                 </div>
               </template>
             </ElTableColumn>
@@ -1038,18 +1025,13 @@ onMounted(async () => {
           <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.experiments.metrics.form.name") }}</span>
-              <input
-                v-model="metricForm.name"
-                class="sl-input"
-                :placeholder="t('ux.experiments.metrics.form.namePlaceholder')"
-                data-test="metric-name"
-              />
+              <ElInput v-model="metricForm.name" :placeholder="t('ux.experiments.metrics.form.namePlaceholder')" data-test="metric-name" />
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.experiments.metrics.form.metricKey") }}</span>
-              <input
+              <ElInput
                 v-model="metricForm.metric_key"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.form.metricKeyPlaceholder')"
                 data-test="metric-key"
                 @input="metricKeyTouched = true"
@@ -1068,65 +1050,59 @@ onMounted(async () => {
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.experiments.metrics.form.category") }}</span>
-              <select v-model="metricForm.category" class="sl-select" data-test="metric-category">
-                <option v-for="item in CATEGORIES" :key="item" :value="item">
-                  {{ categoryLabel(item) }}
-                </option>
-              </select>
+              <ElSelect
+                v-model="metricForm.category"
+                data-test="metric-category"
+                :placeholder="t('ux.experiments.metrics.form.category')"
+              >
+                <ElOption v-for="item in CATEGORIES" :key="item" :value="item" :label="categoryLabel(item)" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.experiments.metrics.form.statType") }}</span>
-              <select
+              <ElSelect
                 v-model="metricForm.stat_type"
-                class="sl-select"
                 data-test="metric-stat-type"
+                :placeholder="t('ux.experiments.metrics.form.statType')"
               >
-                <option v-for="item in STAT_TYPES" :key="item" :value="item">
-                  {{ t(`ux.experiments.metrics.statTypeOptions.${item}`) }}
-                </option>
-              </select>
+                <ElOption v-for="item in STAT_TYPES" :key="item" :value="item" :label="t(`ux.experiments.metrics.statTypeOptions.${item}`)" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.unitScope") }}
               </span>
-              <select
+              <ElSelect
                 v-model="metricForm.unit_scope"
-                class="sl-select"
                 data-test="metric-unit-scope"
+                :placeholder="t('ux.experiments.metrics.form.unitScope')"
               >
-                <option v-for="item in UNIT_SCOPES" :key="item" :value="item">
-                  {{ unitScopeLabel(item) }}
-                </option>
-              </select>
+                <ElOption v-for="item in UNIT_SCOPES" :key="item" :value="item" :label="unitScopeLabel(item)" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.direction") }}
               </span>
-              <select
+              <ElSelect
                 v-model="metricForm.direction"
-                class="sl-select"
                 data-test="metric-direction"
+                :placeholder="t('ux.experiments.metrics.form.direction')"
               >
-                <option v-for="item in DIRECTIONS" :key="item" :value="item">
-                  {{ directionLabel(item) }}
-                </option>
-              </select>
+                <ElOption v-for="item in DIRECTIONS" :key="item" :value="item" :label="directionLabel(item)" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.valueFormat") }}
               </span>
-              <select
+              <ElSelect
                 v-model="metricForm.value_format"
-                class="sl-select"
                 data-test="metric-value-format"
+                :placeholder="t('ux.experiments.metrics.form.valueFormat')"
               >
-                <option v-for="item in VALUE_FORMATS" :key="item" :value="item">
-                  {{ t(`ux.experiments.metrics.valueFormats.${item}`) }}
-                </option>
-              </select>
+                <ElOption v-for="item in VALUE_FORMATS" :key="item" :value="item" :label="t(`ux.experiments.metrics.valueFormats.${item}`)" />
+              </ElSelect>
             </label>
           </div>
         </FormSection>
@@ -1141,15 +1117,13 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.numeratorEvent") }}
               </span>
-              <select
+              <ElSelect
                 v-model="metricForm.numerator_event"
-                class="sl-select"
                 data-test="metric-numerator-event"
+                :placeholder="t('ux.experiments.metrics.form.numeratorEvent')"
               >
-                <option v-for="item in EVENT_NAMES" :key="item" :value="item">
-                  {{ t(`ux.experiments.metrics.form.events.${item}`) }}
-                </option>
-              </select>
+                <ElOption v-for="item in EVENT_NAMES" :key="item" :value="item" :label="t(`ux.experiments.metrics.form.events.${item}`)" />
+              </ElSelect>
             </label>
             <label
               v-if="metricForm.numerator_event === 'custom'"
@@ -1158,9 +1132,9 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.numeratorCustomEventName") }}
               </span>
-              <input
+              <ElInput
                 v-model="metricForm.numerator_custom_event_name"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.form.numeratorCustomEventPlaceholder')"
                 data-test="metric-custom-event-name"
               />
@@ -1169,23 +1143,21 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.aggregation") }}
               </span>
-              <select
+              <ElSelect
                 v-model="metricForm.aggregation"
-                class="sl-select"
                 data-test="metric-aggregation"
+                :placeholder="t('ux.experiments.metrics.form.aggregation')"
               >
-                <option v-for="item in AGGREGATIONS" :key="item" :value="item">
-                  {{ t(`ux.experiments.metrics.form.aggs.${item}`) }}
-                </option>
-              </select>
+                <ElOption v-for="item in AGGREGATIONS" :key="item" :value="item" :label="t(`ux.experiments.metrics.form.aggs.${item}`)" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.valueField") }}
               </span>
-              <input
+              <ElInput
                 v-model="metricForm.value_field"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.form.valueFieldPlaceholder')"
                 data-test="metric-value-field"
               />
@@ -1194,43 +1166,33 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.denominatorMode") }}
               </span>
-              <select
+              <ElSelect
                 v-model="metricForm.denominator_mode"
-                class="sl-select"
                 data-test="metric-denominator-mode"
+                :placeholder="t('ux.experiments.metrics.form.denominatorMode')"
               >
-                <option v-for="item in DENOMINATOR_MODES" :key="item" :value="item">
-                  {{ t(`ux.experiments.metrics.form.denom.${item}`) }}
-                </option>
-              </select>
+                <ElOption v-for="item in DENOMINATOR_MODES" :key="item" :value="item" :label="t(`ux.experiments.metrics.form.denom.${item}`)" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.denominatorEvent") }}
               </span>
-              <select
+              <ElSelect
                 v-model="metricForm.denominator_event"
-                class="sl-select"
                 data-test="metric-denominator-event"
+                :empty-values="[undefined, null]"
+                :placeholder="t('common.none')"
               >
-                <option value="">{{ t("common.none") }}</option>
-                <option v-for="item in EVENT_NAMES" :key="item" :value="item">
-                  {{ t(`ux.experiments.metrics.form.events.${item}`) }}
-                </option>
-              </select>
+                <ElOption value="" :label="t('common.none')" />
+                <ElOption v-for="item in EVENT_NAMES" :key="item" :value="item" :label="t(`ux.experiments.metrics.form.events.${item}`)" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.winsorizePercentile") }}
               </span>
-              <input
-                v-model="metricForm.winsorize_percentile"
-                class="sl-input mono-text"
-                type="number"
-                step="0.01"
-                placeholder="0.99"
-                data-test="metric-winsorize"
-              />
+              <ElInput v-model="metricForm.winsorize_percentile" class="mono-text" type="number" step="0.01" placeholder="0.99" data-test="metric-winsorize" />
             </label>
           </div>
 
@@ -1239,14 +1201,9 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.filtersTitle") }}
               </span>
-              <AppButton
-                variant="secondary"
-                size="sm"
-                test-id="metric-add-filter"
-                @click="addFilter"
-              >
+              <ElButton size="small" data-test="metric-add-filter" @click="addFilter">
                 {{ t("ux.experiments.metrics.form.addFilter") }}
-              </AppButton>
+              </ElButton>
             </div>
             <p v-if="metricForm.filters.length === 0" class="sl-field__hint">
               {{ t("common.none") }}
@@ -1257,34 +1214,34 @@ onMounted(async () => {
               class="metrics-filter-row"
               :data-test="`metric-filter-row-${index}`"
             >
-              <input
+              <ElInput
                 v-model="filter.field"
-                class="sl-input mono-text"
+                class="mono-text"
                 list="metric-filter-field-options"
                 :placeholder="t('ux.experiments.metrics.form.filterField')"
                 :data-test="`metric-filter-field-${index}`"
               />
-              <select
+              <ElSelect
                 v-model="filter.op"
-                class="sl-select"
                 :data-test="`metric-filter-op-${index}`"
+                :placeholder="t('ux.experiments.metrics.guardrailDialog.operator')"
               >
-                <option v-for="op in FILTER_OPS" :key="op" :value="op">{{ op }}</option>
-              </select>
-              <input
+                <ElOption v-for="op in FILTER_OPS" :key="op" :value="op" :label="op" />
+              </ElSelect>
+              <ElInput
                 v-model="filter.value"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.form.filterValuePlaceholder')"
                 :data-test="`metric-filter-value-${index}`"
               />
-              <AppButton
-                variant="danger"
-                size="sm"
-                :test-id="`metric-filter-remove-${index}`"
+              <ElButton
+                type="danger"
+                size="small"
+                :data-test="`metric-filter-remove-${index}`"
                 @click="removeFilter(index)"
               >
                 {{ t("ux.experiments.metrics.form.removeFilter") }}
-              </AppButton>
+              </ElButton>
             </div>
             <datalist id="metric-filter-field-options">
               <option value="rank" />
@@ -1327,15 +1284,13 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.guardrailDialog.operator") }}
               </span>
-              <select
+              <ElSelect
                 v-model="metricForm.guardrail_operator"
-                class="sl-select"
                 data-test="metric-guardrail-operator"
+                :placeholder="t('ux.experiments.metrics.guardrailDialog.operator')"
               >
-                <option v-for="item in OPERATORS" :key="item" :value="item">
-                  {{ operatorLabel(item) }}
-                </option>
-              </select>
+                <ElOption v-for="item in OPERATORS" :key="item" :value="item" :label="operatorLabel(item)" />
+              </ElSelect>
             </label>
             <label
               v-if="metricForm.guardrail_operator !== 'anti_siphoning'"
@@ -1344,9 +1299,9 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.guardrailDialog.threshold") }}
               </span>
-              <input
+              <ElInput
                 v-model="metricForm.guardrail_threshold"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.guardrailDialog.thresholdPlaceholder')"
                 data-test="metric-guardrail-threshold"
               />
@@ -1355,27 +1310,19 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.guardrailDialog.severity") }}
               </span>
-              <select
+              <ElSelect
                 v-model="metricForm.guardrail_severity"
-                class="sl-select"
                 data-test="metric-guardrail-severity"
+                :placeholder="t('ux.experiments.metrics.guardrailDialog.severity')"
               >
-                <option v-for="item in SEVERITIES" :key="item" :value="item">
-                  {{ severityLabel(item) }}
-                </option>
-              </select>
+                <ElOption v-for="item in SEVERITIES" :key="item" :value="item" :label="severityLabel(item)" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.guardrailDialog.minSample") }}
               </span>
-              <input
-                v-model="metricForm.guardrail_min_sample"
-                class="sl-input mono-text"
-                type="number"
-                min="0"
-                data-test="metric-guardrail-min-sample"
-              />
+              <ElInput v-model="metricForm.guardrail_min_sample" class="mono-text" type="number" min="0" data-test="metric-guardrail-min-sample" />
             </label>
           </div>
         </FormSection>
@@ -1384,17 +1331,13 @@ onMounted(async () => {
           {{ metricFormError }}
         </p>
         <div class="sl-inline metrics-dialog-actions">
-          <AppButton
-            variant="secondary"
-            test-id="metric-form-cancel"
-            @click="metricDialogVisible = false"
-          >
+          <ElButton data-test="metric-form-cancel" @click="metricDialogVisible = false">
             {{ t("ux.experiments.metrics.createDialog.cancel") }}
-          </AppButton>
-          <AppButton
-            variant="primary"
+          </ElButton>
+          <ElButton
+            type="primary"
             :loading="savingMetric"
-            test-id="metric-form-submit"
+            data-test="metric-form-submit"
             @click="submitMetric"
           >
             {{
@@ -1402,7 +1345,7 @@ onMounted(async () => {
                 ? t("ux.experiments.metrics.createDialog.saving")
                 : t("ux.experiments.metrics.createDialog.saveAction")
             }}
-          </AppButton>
+          </ElButton>
         </div>
       </div>
     </ElDialog>
@@ -1435,23 +1378,21 @@ onMounted(async () => {
             <span class="sl-field__label">
               {{ t("ux.experiments.metrics.guardrailDialog.operator") }}
             </span>
-            <select
+            <ElSelect
               v-model="guardrailForm.operator"
-              class="sl-select"
               data-test="guardrail-operator"
+              :placeholder="t('ux.experiments.metrics.guardrailDialog.operator')"
             >
-              <option v-for="item in OPERATORS" :key="item" :value="item">
-                {{ operatorLabel(item) }}
-              </option>
-            </select>
+              <ElOption v-for="item in OPERATORS" :key="item" :value="item" :label="operatorLabel(item)" />
+            </ElSelect>
           </label>
           <label v-if="guardrailForm.operator !== 'anti_siphoning'" class="sl-field">
             <span class="sl-field__label">
               {{ t("ux.experiments.metrics.guardrailDialog.threshold") }}
             </span>
-            <input
+            <ElInput
               v-model="guardrailForm.threshold"
-              class="sl-input mono-text"
+              class="mono-text"
               :placeholder="t('ux.experiments.metrics.guardrailDialog.thresholdPlaceholder')"
               data-test="guardrail-threshold"
             />
@@ -1460,44 +1401,32 @@ onMounted(async () => {
             <span class="sl-field__label">
               {{ t("ux.experiments.metrics.guardrailDialog.severity") }}
             </span>
-            <select
+            <ElSelect
               v-model="guardrailForm.severity"
-              class="sl-select"
               data-test="guardrail-severity"
+              :placeholder="t('ux.experiments.metrics.guardrailDialog.severity')"
             >
-              <option v-for="item in SEVERITIES" :key="item" :value="item">
-                {{ severityLabel(item) }}
-              </option>
-            </select>
+              <ElOption v-for="item in SEVERITIES" :key="item" :value="item" :label="severityLabel(item)" />
+            </ElSelect>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">
               {{ t("ux.experiments.metrics.guardrailDialog.minSample") }}
             </span>
-            <input
-              v-model="guardrailForm.minSample"
-              class="sl-input mono-text"
-              type="number"
-              min="0"
-              data-test="guardrail-min-sample"
-            />
+            <ElInput v-model="guardrailForm.minSample" class="mono-text" type="number" min="0" data-test="guardrail-min-sample" />
           </label>
         </div>
         <p v-if="guardrailError" class="sl-form-error" role="alert" data-test="guardrail-error">
           {{ guardrailError }}
         </p>
         <div class="sl-inline metrics-dialog-actions">
-          <AppButton
-            variant="secondary"
-            test-id="guardrail-cancel"
-            @click="guardrailVisible = false"
-          >
+          <ElButton data-test="guardrail-cancel" @click="guardrailVisible = false">
             {{ t("common.cancel") }}
-          </AppButton>
-          <AppButton
-            variant="primary"
+          </ElButton>
+          <ElButton
+            type="primary"
             :loading="guardrailSaving"
-            test-id="guardrail-save"
+            data-test="guardrail-save"
             @click="saveGuardrailConfig"
           >
             {{
@@ -1505,7 +1434,7 @@ onMounted(async () => {
                 ? t("ux.experiments.metrics.guardrailDialog.saving")
                 : t("ux.experiments.metrics.guardrailDialog.save")
             }}
-          </AppButton>
+          </ElButton>
         </div>
       </div>
     </ElDialog>
@@ -1529,17 +1458,13 @@ onMounted(async () => {
           {{ archiveError }}
         </p>
         <div class="sl-inline metrics-dialog-actions">
-          <AppButton
-            variant="secondary"
-            test-id="metric-archive-cancel"
-            @click="archiveVisible = false"
-          >
+          <ElButton data-test="metric-archive-cancel" @click="archiveVisible = false">
             {{ t("common.cancel") }}
-          </AppButton>
-          <AppButton
-            variant="danger"
+          </ElButton>
+          <ElButton
+            type="danger"
             :loading="archiving"
-            test-id="metric-archive-confirm"
+            data-test="metric-archive-confirm"
             @click="confirmArchive"
           >
             {{
@@ -1547,7 +1472,7 @@ onMounted(async () => {
                 ? t("ux.experiments.metrics.archiveDialog.archiving")
                 : t("ux.experiments.metrics.archiveDialog.confirm")
             }}
-          </AppButton>
+          </ElButton>
         </div>
       </div>
     </ElDialog>

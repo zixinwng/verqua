@@ -1028,7 +1028,7 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
         <!-- Tab 1: Swimlane Orchestration & Structured Stage Inspector -->
         <ElTabPane :label="t('rules.pipeline.tabStages')" name="stages">
           <div class="sl-stack">
-            <div class="sl-form-grid sl-grid--2">
+            <div class="sl-form-grid sl-form-grid--two">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.pipeline.editorNameLabel") }}</span>
                 <ElInput v-model="editName" data-test="pipeline-editor-name" />
@@ -1047,7 +1047,7 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                 data-test="pipeline-editor-description"
               />
             </label>
-            <div class="sl-form-grid sl-grid--3">
+            <div class="sl-form-grid sl-form-grid--three">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.pipeline.budgetRankWindow") }}</span>
                 <ElInput
@@ -1125,7 +1125,7 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
 
               <template v-else>
                 <FormSection :title="t('ux.rules.inspector.sectionBasic')">
-                  <div class="sl-form-grid sl-grid--3">
+                  <div class="sl-form-grid sl-form-grid--three">
                     <label class="sl-field">
                       <span class="sl-field__label">{{ t("rules.pipeline.fieldStageId") }}</span>
                       <ElInput
@@ -1137,9 +1137,9 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
 
                     <label v-if="selectedStage.kind === 'rule_hook'" class="sl-field">
                       <span class="sl-field__label">{{ t("rules.pipeline.fieldHook") }}</span>
-                      <ElSelect
+                      <ElSelect class="sl-w-full"
+                        :placeholder="t('common.ph.hook')"
                         v-model="selectedStage.hook"
-                        style="width: 100%"
                         :data-test="`pipeline-editor-stage-hook-${selectedIndex}`"
                       >
                         <ElOption
@@ -1162,9 +1162,9 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
 
                     <label v-else-if="selectedStage.kind === 'fusion'" class="sl-field">
                       <span class="sl-field__label">{{ t("ux.rules.inspector.fusionStrategyLabel") }}</span>
-                      <ElSelect
+                      <ElSelect class="sl-w-full"
+                        :placeholder="t('common.ph.provider')"
                         v-model="selectedStage.provider"
-                        style="width: 100%"
                         :data-test="`pipeline-editor-stage-provider-${selectedIndex}`"
                       >
                         <ElOption
@@ -1178,12 +1178,12 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
 
                     <label v-else class="sl-field">
                       <span class="sl-field__label">{{ t("rules.pipeline.fieldProvider") }}</span>
-                      <ElSelect
+                      <ElSelect class="sl-w-full"
+                        :placeholder="t('common.ph.provider')"
                         v-model="selectedStage.provider"
                         filterable
                         allow-create
                         default-first-option
-                        style="width: 100%"
                         :data-test="`pipeline-editor-stage-provider-${selectedIndex}`"
                       >
                         <ElOption
@@ -1197,7 +1197,7 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
 
                     <label v-if="selectedStage.kind !== 'fusion'" class="sl-field">
                       <span class="sl-field__label">{{ t("rules.pipeline.fieldFailurePolicy") }}</span>
-                      <ElSelect v-model="selectedStage.failurePolicy" style="width: 100%">
+                      <ElSelect class="sl-w-full" :placeholder="t('common.ph.failurePolicy')" :empty-values="[undefined, null]" v-model="selectedStage.failurePolicy">
                         <ElOption :label="defaultFailureLabel(selectedStage.kind)" value="" />
                         <ElOption :label="t('rules.pipeline.failureRequired')" value="required" />
                         <ElOption :label="t('rules.pipeline.failureFailOpen')" value="fail_open" />
@@ -1207,8 +1207,7 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
 
                   <div
                     v-if="selectedStage.kind === 'recall' && selectedStage.parallelGroup"
-                    class="sl-inline sl-wrap"
-                    style="margin-top: 8px"
+                    class="sl-inline sl-wrap sl-mt-2"
                   >
                     <span class="sl-field__label">{{ t("ux.rules.inspector.parallelGroupLabel") }}:</span>
                     <StatusBadge :label="selectedStage.parallelGroup" tone="accent" />
@@ -1250,7 +1249,7 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                 <!-- Non-hook stages: structured execution limits, params, tunables, advanced JSON -->
                 <template v-else>
                   <FormSection :title="t('ux.rules.inspector.sectionExecution')">
-                    <div class="sl-form-grid sl-grid--2">
+                    <div class="sl-form-grid sl-form-grid--two">
                       <label v-if="selectedStage.kind !== 'fusion'" class="sl-field">
                         <span class="sl-field__label">{{ t("rules.pipeline.fieldTimeout") }}</span>
                         <ElInput
@@ -1291,11 +1290,10 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                       class="sl-field"
                     >
                       <span class="sl-field__label">{{ t("ux.rules.inspector.broadScoreScaleLabel") }}</span>
-                      <ElInput
+                      <ElInput class="st-1"
                         v-model="selectedStage.scoreScale"
                         type="number"
                         placeholder="0.85"
-                        style="max-width: 220px"
                       />
                       <span class="sl-field__hint">{{ t("ux.rules.inspector.broadScoreScaleHint") }}</span>
                     </div>
@@ -1307,11 +1305,10 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                         class="sl-field"
                       >
                         <span class="sl-field__label">{{ t("ux.rules.inspector.fusionRrfKLabel") }}</span>
-                        <ElInput
+                        <ElInput class="st-1"
                           v-model="selectedStage.rrfK"
                           type="number"
                           placeholder="60"
-                          style="max-width: 220px"
                           data-test="inspector-fusion-rrf-k"
                         />
                         <span class="sl-field__hint">{{ t("ux.rules.inspector.fusionRrfKHint") }}</span>
@@ -1329,11 +1326,10 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                           :key="branchId"
                           class="sl-inline sl-wrap"
                         >
-                          <code class="sl-mono" style="min-width: 140px">{{ branchId }}</code>
-                          <ElInput
+                          <code class="sl-mono st-2">{{ branchId }}</code>
+                          <ElInput class="st-3"
                             :model-value="selectedStage.fusionWeights[branchId] ?? '1'"
                             type="number"
-                            style="width: 140px"
                             @update:model-value="(val: string) => (selectedStage!.fusionWeights[branchId] = val)"
                           />
                         </div>
@@ -1343,7 +1339,7 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                     <!-- rank / rerank -->
                     <div
                       v-else-if="selectedStage.kind === 'rank' || selectedStage.kind === 'rerank'"
-                      class="sl-form-grid sl-grid--2"
+                      class="sl-form-grid sl-form-grid--two"
                     >
                       <label class="sl-field">
                         <span class="sl-field__label">{{ t("ux.rules.inspector.rankTopNLabel") }}</span>
@@ -1355,13 +1351,12 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                       </label>
                       <label class="sl-field">
                         <span class="sl-field__label">{{ t("ux.rules.inspector.rankFeatureFieldsLabel") }}</span>
-                        <ElSelect
+                        <ElSelect class="sl-w-full"
                           v-model="selectedStage.featureFields"
                           multiple
                           filterable
                           allow-create
                           default-first-option
-                          style="width: 100%"
                           :placeholder="t('ux.rules.inspector.rankFeatureFieldsPlaceholder')"
                         >
                           <ElOption
@@ -1378,11 +1373,10 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                     <div v-else-if="selectedStage.kind === 'ad_mix'" class="sl-stack">
                       <label class="sl-field">
                         <span class="sl-field__label">{{ t("ux.rules.inspector.adMaxAdsLabel") }}</span>
-                        <ElInput
+                        <ElInput class="st-1"
                           v-model="selectedStage.adMaxAds"
                           type="number"
                           placeholder="2"
-                          style="max-width: 220px"
                           data-test="inspector-ad-max-ads"
                         />
                       </label>
@@ -1403,13 +1397,12 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                               ×
                             </button>
                           </span>
-                          <ElInputNumber
+                          <ElInputNumber class="st-4"
                             v-model="newAdSlot"
                             :min="1"
                             :max="100"
                             size="small"
                             controls-position="right"
-                            style="width: 100px"
                           />
                           <ElButton size="small" @click="addAdSlot(selectedStage)">
                             {{ t("ux.rules.inspector.adSlotsAdd") }}
@@ -1446,12 +1439,11 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                         :key="tIdx"
                         class="sl-inline sl-wrap tunable-row"
                       >
-                        <ElInput
+                        <ElInput class="st-5"
                           v-model="tunable.key"
-                          style="width: 150px"
                           :placeholder="t('rules.pipeline.tunableKeyPlaceholder')"
                         />
-                        <ElSelect v-model="tunable.type" style="width: 110px">
+                        <ElSelect class="st-6" :placeholder="t('common.ph.tunableType')" v-model="tunable.type">
                           <ElOption :label="t('rules.ia.tunableTypeNumber')" value="number" />
                           <ElOption :label="t('rules.ia.tunableTypeBoolean')" value="boolean" />
                           <ElOption :label="t('rules.ia.tunableTypeString')" value="string" />
@@ -1464,34 +1456,29 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                           :inactive-text="t('ux.rules.inspector.tunableBoolFalse')"
                         />
                         <template v-else-if="tunable.type === 'number'">
-                          <ElInput
+                          <ElInput class="st-6"
                             v-model="tunable.defaultValue"
                             type="number"
-                            style="width: 110px"
                             :placeholder="t('rules.pipeline.tunableDefaultPlaceholder')"
                           />
-                          <ElInput
+                          <ElInput class="st-7"
                             v-model="tunable.min"
                             type="number"
-                            style="width: 90px"
                             :placeholder="t('ux.rules.inspector.tunableMinLabel')"
                           />
-                          <ElInput
+                          <ElInput class="st-7"
                             v-model="tunable.max"
                             type="number"
-                            style="width: 90px"
                             :placeholder="t('ux.rules.inspector.tunableMaxLabel')"
                           />
                         </template>
                         <template v-else>
-                          <ElInput
+                          <ElInput class="st-8"
                             v-model="tunable.defaultValue"
-                            style="width: 130px"
                             :placeholder="t('rules.pipeline.tunableDefaultPlaceholder')"
                           />
-                          <ElInput
+                          <ElInput class="st-9"
                             v-model="tunable.enumText"
-                            style="width: 180px"
                             :placeholder="t('ux.rules.inspector.tunableEnumPlaceholder')"
                           />
                         </template>
@@ -1673,6 +1660,41 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
 </template>
 
 <style scoped>
+.st-1 {
+  max-width: 220px;
+}
+
+.st-2 {
+  min-width: 140px;
+}
+
+.st-3 {
+  width: 140px;
+}
+
+.st-4 {
+  width: 100px;
+}
+
+.st-5 {
+  width: 150px;
+}
+
+.st-6 {
+  width: 110px;
+}
+
+.st-7 {
+  width: 90px;
+}
+
+.st-8 {
+  width: 130px;
+}
+
+.st-9 {
+  width: 180px;
+}
 .inspector-panel {
   padding: 16px;
   border: 1px solid var(--line);
@@ -1719,17 +1741,9 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
   gap: 8px;
 }
 
-.sl-grid--2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.sl-grid--3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 @media (max-width: 960px) {
-  .sl-grid--2,
-  .sl-grid--3 {
+  .sl-form-grid--two,
+  .sl-form-grid--three {
     grid-template-columns: 1fr;
   }
 }

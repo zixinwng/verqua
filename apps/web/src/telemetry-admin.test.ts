@@ -1,12 +1,7 @@
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatTime } from "./utils/format";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -33,7 +28,7 @@ function field(wrapper: VueWrapper, testId: string): DOMWrapper<Element> {
 }
 
 async function setField(wrapper: VueWrapper, testId: string, value: string | boolean) {
-  await field(wrapper, testId).setValue(value);
+  await setControlValue(wrapper, testId, value);
 }
 
 async function click(wrapper: VueWrapper, testId: string) {

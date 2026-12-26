@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton } from "element-plus";
+import { ElButton } from "element-plus";;
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AutopilotClusterContext, AutopilotRun } from "../../api/client";
@@ -274,14 +274,15 @@ function syncTone(status: string | undefined): StatusTone {
       <ul class="decision-card__brief-actions">
         <li v-for="(action, index) in brief.recommended_actions" :key="index">{{ action }}</li>
       </ul>
-      <router-link
+      <ElButton
+        tag="router-link"
+        size="small"
         v-if="clusterId"
-        class="sl-button sl-button--secondary sl-button--sm"
         :to="`/cases/clusters/${clusterId}`"
         :data-test="`autopilot-brief-cluster-link-${run.run_id}`"
       >
         {{ t("overview.autopilot.triage.openCluster") }}
-      </router-link>
+      </ElButton>
     </div>
 
     <div v-if="run.suggestion?.warnings && run.suggestion.warnings.length > 0" class="decision-card__warnings">
@@ -316,7 +317,7 @@ function syncTone(status: string | undefined): StatusTone {
           :data-test="`autopilot-more-menu-${run.run_id}`"
         >
           <summary
-            class="sl-button sl-button--secondary sl-button--sm decision-card__more-trigger"
+            class="decision-card__more-trigger"
             :data-test="`autopilot-more-${run.run_id}`"
             :title="t('ux.autopilot.decision.moreActionsHint')"
           >
@@ -544,7 +545,21 @@ function syncTone(status: string | undefined): StatusTone {
 .decision-card__more-trigger {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  box-sizing: border-box;
+  height: var(--control-sm);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   list-style: none;
   cursor: pointer;
   user-select: none;

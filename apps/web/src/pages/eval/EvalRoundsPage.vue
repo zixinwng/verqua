@@ -22,6 +22,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime } from "../../utils/format";
 
 const { t } = useI18n();
@@ -150,6 +151,18 @@ async function loadAll() {
 }
 
 onMounted(loadAll);
+
+const roundsAppliedCount = computed(
+  () =>
+    (statusFilter.value ? 1 : 0) +
+    (typeFilter.value !== "all" ? 1 : 0) +
+    (targetFilter.value !== "all" ? 1 : 0),
+);
+function resetRoundFilters() {
+  statusFilter.value = "";
+  typeFilter.value = "all";
+  targetFilter.value = "all";
+}
 </script>
 
 <template>
@@ -173,28 +186,36 @@ onMounted(loadAll);
       compact
     />
 
-    <div class="rounds-filter-bar">
-      <ElRadioGroup v-model="typeFilter" size="small" data-test="rounds-type-filter">
-        <ElRadioButton value="all">{{ t("eval.roundsExt.typeAll") }}</ElRadioButton>
-        <ElRadioButton value="regular">{{ t("eval.roundsExt.typeRegular") }}</ElRadioButton>
-        <ElRadioButton value="gate">{{ t("eval.roundsExt.typeGate") }}</ElRadioButton>
-      </ElRadioGroup>
-      <ElRadioGroup
+    <FilterBar
+      :applied-count="roundsAppliedCount"
+      data-test="rounds-filter-bar"
+      @reset="resetRoundFilters"
+    >
+      <template #primary>
+        <ElRadioGroup v-model="typeFilter" size="small" data-test="rounds-type-filter">
+          <ElRadioButton value="all">{{ t("eval.roundsExt.typeAll") }}</ElRadioButton>
+          <ElRadioButton value="regular">{{ t("eval.roundsExt.typeRegular") }}</ElRadioButton>
+          <ElRadioButton value="gate">{{ t("eval.roundsExt.typeGate") }}</ElRadioButton>
+        </ElRadioGroup>
+      </template>
+      <ElSelect
         v-if="showAiAnswerFilter"
         v-model="targetFilter"
         size="small"
+        class="sl-w-md"
+        :placeholder="t('eval.roundsExt.targetAll')"
         data-test="rounds-target-filter"
       >
-        <ElRadioButton value="all">{{ t("eval.roundsExt.typeAll") }}</ElRadioButton>
-        <ElRadioButton value="search">{{ t("aiAnswer.evalWizard.targetSearch") }}</ElRadioButton>
-        <ElRadioButton value="ai_answer">{{ t("nav.sidebar.rules.aiAnswers") }}</ElRadioButton>
-      </ElRadioGroup>
+        <ElOption value="all" :label="t('eval.roundsExt.targetAll')" />
+        <ElOption value="search" :label="t('aiAnswer.evalWizard.targetSearch')" />
+        <ElOption value="ai_answer" :label="t('nav.sidebar.rules.aiAnswers')" />
+      </ElSelect>
       <ElSelect
         v-model="statusFilter"
         clearable
         size="small"
+        class="sl-w-sm"
         :placeholder="t('eval.rounds.colStatus')"
-        style="width: 160px"
         data-test="rounds-status-filter"
       >
         <ElOption value="draft" :label="statusLabel('draft')" />
@@ -202,7 +223,7 @@ onMounted(loadAll);
         <ElOption value="arbitrating" :label="statusLabel('arbitrating')" />
         <ElOption value="done" :label="statusLabel('done')" />
       </ElSelect>
-    </div>
+    </FilterBar>
 
     <ErrorState
       v-if="roundsState.error.value"
@@ -319,13 +340,6 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
-.rounds-filter-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
 .rounds-name-cell {
   display: flex;
   align-items: center;

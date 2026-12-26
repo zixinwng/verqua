@@ -1,17 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElTabPane,
-  ElTable,
-  ElTableColumn,
-  ElTabs,
-  ElTimeline,
-  ElTimelineItem,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTimeline, ElTimelineItem, ElTooltip, ElSelect, ElOption } from "element-plus";;;
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -44,6 +32,7 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
 import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { useTimeWindow } from "../../composables/useTimeWindow";
 import { downloadTextFile } from "../../utils/evalMetrics";
 import { formatTime, prettyJson } from "../../utils/format";
@@ -1380,10 +1369,7 @@ onMounted(loadAll);
       :master-disabled="masterAiDisabled"
     />
 
-    <section
-      class="sl-card sl-inline sl-wrap detail-window-bar"
-      data-test="cluster-detail-window-bar"
-    >
+    <FilterBar class="detail-window-bar" data-test="cluster-detail-window-bar">
       <span class="sl-field__label">{{ t("ux.cases.detail.windowLabel") }}</span>
       <TimeRangeFilter
         :model-value="days"
@@ -1395,7 +1381,7 @@ onMounted(loadAll);
         test-id="cluster-detail-window"
         @update:model-value="setDays"
       />
-    </section>
+    </FilterBar>
 
     <ErrorState
       v-if="loadError"
@@ -1464,7 +1450,7 @@ onMounted(loadAll);
           <div class="sl-stack">
       <section class="cluster-aggregates sl-stack" data-test="cluster-aggregate-metrics">
         <div class="agg-panel sl-stack" data-test="cluster-online-aggregate">
-          <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
+          <div class="sl-inline sl-wrap st-1">
             <h2 class="agg-panel__title">{{ t("ux.cases.detail.aggregateOnlineTitle") }}</h2>
           </div>
           <div v-if="onlineAggregate?.known" class="agg-grid">
@@ -1495,7 +1481,7 @@ onMounted(loadAll);
         </div>
 
         <div class="agg-panel sl-stack" data-test="cluster-offline-aggregate">
-          <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
+          <div class="sl-inline sl-wrap st-1">
             <h2 class="agg-panel__title">{{ t("ux.cases.detail.aggregateOfflineTitle") }}</h2>
             <StatusBadge
               :label="
@@ -1543,9 +1529,8 @@ onMounted(loadAll);
         data-test="cluster-attribution-card"
       >
         <div
-          class="sl-inline sl-wrap"
+          class="sl-inline sl-wrap st-2"
           data-test="cluster-attribution-meta"
-          style="gap: 8px; align-items: center"
         >
           <span class="sl-field__hint">{{ attributionMetaLabel }}</span>
           <span v-if="stageText" class="sl-field__hint">
@@ -1591,9 +1576,8 @@ onMounted(loadAll);
           </div>
           <div
             v-if="humanAttribution"
-            class="sl-stack"
+            class="sl-stack st-3"
             data-test="cluster-attribution-human"
-            style="gap: 4px"
           >
             <span class="sl-field__label">
               {{ t("cases.governance.attribution.humanRecord") }}
@@ -1613,7 +1597,7 @@ onMounted(loadAll);
               }}
             </span>
           </div>
-          <div class="sl-stack" data-test="cluster-attribution-ai-original" style="gap: 4px">
+          <div class="sl-stack st-3" data-test="cluster-attribution-ai-original">
             <span class="sl-field__label">{{ t("cases.governance.attribution.aiOriginal") }}</span>
             <span v-if="aiAttribution" class="sl-field__hint">
               {{ rootCauseLabel(aiAttribution.category) }} · {{ aiAttribution.hypothesis }}
@@ -1676,7 +1660,7 @@ onMounted(loadAll);
         data-test="cluster-members-section"
       >
         <div class="sl-inline cluster-section-head">
-          <div class="sl-stack" style="gap: 2px">
+          <div class="sl-stack st-4">
             <h2 class="sl-card__title">{{ t("ux.cases.detail.membersTitle") }}</h2>
           </div>
           <div class="sl-inline">
@@ -1706,13 +1690,12 @@ onMounted(loadAll);
           </div>
         </div>
         <div class="cases-table-scroll">
-          <ElTable
+          <ElTable class="sl-w-full"
             ref="memberTableRef"
             :data="members"
             row-key="id"
             :empty-text="t('cases.clusterDetail.membersEmpty')"
             data-test="cluster-members-table"
-            style="width: 100%"
             @selection-change="onMemberSelection"
             @row-click="openMemberDetail"
           >
@@ -1734,7 +1717,7 @@ onMounted(loadAll);
               width="132"
             >
               <template #default="{ row }">
-                <div class="sl-inline" style="gap: 6px; align-items: center">
+                <div class="sl-inline st-5">
                   <strong>{{ formatPv(memberPv(row as UxCaseItem)) }}</strong>
                   <span
                     v-if="row.pv_source !== 'live'"
@@ -1846,8 +1829,7 @@ onMounted(loadAll);
             <span class="sl-field__label">{{ t("ux.cases.detail.provenanceDisposition") }}</span>
             <div
               v-if="clusterProvenanceView.links.length > 0"
-              class="sl-inline sl-wrap"
-              style="gap: 6px"
+              class="sl-inline sl-wrap st-6"
             >
               <RouterLink
                 v-for="(link, index) in clusterProvenanceView.links"
@@ -1865,8 +1847,8 @@ onMounted(loadAll);
       </section>
 
       <section class="sl-card sl-stack" data-test="cluster-routing-panel">
-        <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
-          <div class="sl-inline sl-wrap" style="align-items: center">
+        <div class="sl-inline sl-wrap st-1">
+          <div class="sl-inline sl-wrap st-7">
             <h2 class="sl-card__title">{{ t("cases.governance.routing.title") }}</h2>
             <StatusBadge :label="trackLabel(effectiveTrack)" tone="accent" />
           </div>
@@ -1892,20 +1874,22 @@ onMounted(loadAll);
                   : t("cases.governance.routing.handoffActionMitigation")
             }}
           </ElButton>
-          <RouterLink
-            class="sl-button sl-button--secondary sl-button--sm"
+          <ElButton
+            tag="router-link"
+            size="small"
             :to="{ path: '/rules/sandbox', query: { cluster_id: clusterId } }"
             data-test="cluster-handoff-sandbox-link"
           >
             {{ t("cases.clusterDetail.handoffSandboxLink") }}
-          </RouterLink>
-          <RouterLink
-            class="sl-button sl-button--secondary sl-button--sm"
+          </ElButton>
+          <ElButton
+            tag="router-link"
+            size="small"
             :to="{ path: '/overview/autopilot', query: { cluster_id: clusterId } }"
             data-test="cluster-handoff-autopilot-link"
           >
             {{ t("cases.clusterDetail.handoffAutopilotLink") }}
-          </RouterLink>
+          </ElButton>
         </div>
 
         <p
@@ -1931,7 +1915,7 @@ onMounted(loadAll);
               <p class="sl-card__description">
                 {{ t("cases.governance.routing.problemPattern") }}: {{ modelBrief.problem_pattern }}
               </p>
-              <div class="sl-stack" style="gap: 4px">
+              <div class="sl-stack st-3">
                 <span class="sl-field__label">{{ t("cases.governance.routing.representativeQueries") }}</span>
                 <div class="sl-inline sl-wrap">
                   <span
@@ -1943,13 +1927,12 @@ onMounted(loadAll);
                   </span>
                 </div>
               </div>
-              <div class="sl-stack" style="gap: 4px">
+              <div class="sl-stack st-3">
                 <span class="sl-field__label">{{ t("cases.governance.routing.samplePairs") }}</span>
                 <div
                   v-for="pair in modelBrief.sample_pairs"
                   :key="pair.case_id"
-                  class="sl-stack"
-                  style="gap: 2px"
+                  class="sl-stack st-4"
                 >
                   <strong>{{ pair.query }}</strong>
                   <span class="sl-field__hint">
@@ -1981,7 +1964,7 @@ onMounted(loadAll);
                   </div>
                 </div>
               </div>
-              <div class="sl-stack" style="gap: 4px">
+              <div class="sl-stack st-3">
                 <span class="sl-field__label">{{ t("cases.governance.routing.featureEvidence") }}</span>
                 <div
                   v-for="evidence in modelBrief.feature_evidence.slice(0, 10)"
@@ -2040,7 +2023,7 @@ onMounted(loadAll);
               <p class="sl-card__description">
                 {{ t("cases.governance.routing.problemPattern") }}: {{ dataBrief.problem_pattern }}
               </p>
-              <div class="sl-stack" style="gap: 4px">
+              <div class="sl-stack st-3">
                 <span class="sl-field__label">{{ t("cases.governance.routing.abnormalItems") }}</span>
                 <div
                   v-for="item in dataBrief.abnormal_items.slice(0, 15)"
@@ -2051,7 +2034,7 @@ onMounted(loadAll);
                   {{ item.rank ?? "—" }} · {{ item.category ?? "—" }}
                 </div>
               </div>
-              <div class="sl-stack" style="gap: 4px">
+              <div class="sl-stack st-3">
                 <span class="sl-field__label">{{ t("cases.governance.routing.serpSnapshots") }}</span>
                 <div
                   v-for="snapshot in dataBrief.serp_snapshots.slice(0, 10)"
@@ -2061,7 +2044,7 @@ onMounted(loadAll);
                   {{ snapshot.query }} · {{ snapshot.snapshot_items.length }} items · {{ formatTime(snapshot.captured_at) }}
                 </div>
               </div>
-              <div class="sl-stack" style="gap: 4px">
+              <div class="sl-stack st-3">
                 <span class="sl-field__label">{{ t("cases.governance.routing.reproQueries") }}</span>
                 <div class="sl-inline sl-wrap">
                   <span
@@ -2133,9 +2116,9 @@ onMounted(loadAll);
             <p v-if="aiAnswerBrief" class="sl-card__description">
               {{ aiAnswerBrief.suggested_action }}
             </p>
-            <div v-if="aiAnswerBrief?.prompt_revision_diff" class="sl-stack" style="gap: 4px" data-test="cluster-ai-answer-prompt-diff">
+            <div v-if="aiAnswerBrief?.prompt_revision_diff" class="sl-stack st-3" data-test="cluster-ai-answer-prompt-diff">
               <span class="sl-field__label">{{ t("aiAnswer.badcases.promptDiff") }}</span>
-              <pre class="sl-mono" style="margin: 0; padding: 10px; background: var(--surface-muted); border-radius: 6px; font-size: 12px; white-space: pre-wrap">- {{ aiAnswerBrief.prompt_revision_diff.before }}
+              <pre class="sl-mono st-8">- {{ aiAnswerBrief.prompt_revision_diff.before }}
 + {{ aiAnswerBrief.prompt_revision_diff.after }}</pre>
             </div>
             <div v-if="aiAnswerBrief?.evidence_queries?.length" class="sl-inline sl-wrap">
@@ -2168,8 +2151,7 @@ onMounted(loadAll);
           <div
             v-for="ticket in tickets"
             :key="ticket.id"
-            class="sl-inline sl-wrap"
-            style="align-items: center"
+            class="sl-inline sl-wrap st-7"
             :data-test="`cluster-ticket-${ticket.id}`"
           >
             <strong>{{ ticket.title }}</strong>
@@ -2201,12 +2183,12 @@ onMounted(loadAll);
         class="sl-card sl-stack"
         data-test="cluster-verification-panel"
       >
-        <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
-          <div class="sl-stack" style="gap: 2px">
+        <div class="sl-inline sl-wrap st-1">
+          <div class="sl-stack st-4">
             <h2 class="sl-card__title">{{ t("cases.governance.verification.title") }}</h2>
             <span class="sl-field__hint">{{ t("cases.governance.verification.subtitle") }}</span>
           </div>
-          <div class="sl-inline sl-wrap verification-window-tools" style="align-items: center; gap: 10px">
+          <div class="sl-inline sl-wrap verification-window-tools st-9">
             <StatusBadge
               v-if="cluster.status === 'closed'"
               :label="t('cases.governance.verification.closedBadge')"
@@ -2221,7 +2203,7 @@ onMounted(loadAll);
           {{ verificationError }}
         </p>
         <template v-if="verification">
-          <div class="sl-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+          <div class="sl-grid st-10">
             <div class="sl-stack" data-test="verification-linked">
               <span class="sl-field__label">{{ t("cases.governance.verification.linkedVersion") }}</span>
               <div class="sl-inline sl-wrap">
@@ -2284,7 +2266,7 @@ onMounted(loadAll);
                   }}
                 </span>
               </div>
-              <div class="sl-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+              <div class="sl-grid st-10">
                 <MetricTile
                   :label="t('cases.governance.verification.storedPv')"
                   :value="formatPv(verification.stored_affected_pv)"
@@ -2351,7 +2333,7 @@ onMounted(loadAll);
         </template>
 
         <div class="sl-stack" data-test="verification-serp">
-          <div class="sl-inline sl-wrap" style="justify-content: space-between; align-items: center">
+          <div class="sl-inline sl-wrap st-1">
             <span class="sl-field__label">{{ t("cases.governance.verification.serpTitle") }}</span>
             <ElButton
               size="small"
@@ -2385,9 +2367,8 @@ onMounted(loadAll);
                 {{ t("cases.governance.verification.serpResultCount") }}: {{ serpSample.result_count }}
               </span>
             </div>
-            <ElTable
+            <ElTable class="sl-w-full"
               :data="serpSample.snapshot_items"
-              style="width: 100%"
               data-test="cluster-serp-table"
             >
               <ElTableColumn :label="t('cases.governance.verification.serpColRank')" width="72">
@@ -2441,14 +2422,14 @@ onMounted(loadAll);
             :timestamp="formatTime(event.created_at)"
             placement="top"
           >
-            <div class="sl-stack" style="gap: 4px" :data-test="`cluster-event-${event.id}`">
+            <div class="sl-stack st-3" :data-test="`cluster-event-${event.id}`">
               <div class="sl-inline sl-wrap">
                 <StatusBadge :label="eventKindLabel(event.kind)" tone="info" />
                 <span>{{ formatEventSummary(event) }}</span>
               </div>
               <details v-if="event.payload" class="cluster-event-raw">
                 <summary class="sl-field__hint">{{ t("cases.clusterDetail.eventRawJson") }}</summary>
-                <pre class="sl-textarea" style="overflow: auto; margin: 6px 0 0; font-size: 12px">{{ prettyJson(event.payload) }}</pre>
+                <pre class="sl-textarea st-11">{{ prettyJson(event.payload) }}</pre>
               </details>
             </div>
           </ElTimelineItem>
@@ -2470,11 +2451,13 @@ onMounted(loadAll);
     >
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.clusterDetail.statusSelectLabel") }}</span>
-        <select v-model="nextStatus" class="sl-select" data-test="cluster-status-select">
-          <option v-for="status in statusTransitions" :key="status" :value="status">
-            {{ statusLabel(status) }}
-          </option>
-        </select>
+        <ElSelect
+          v-model="nextStatus"
+          data-test="cluster-status-select"
+          :placeholder="t('cases.clusterDetail.statusSelectLabel')"
+        >
+          <ElOption v-for="status in statusTransitions" :key="status" :value="status" :label="statusLabel(status)" />
+        </ElSelect>
       </label>
       <template #footer>
         <ElButton @click="statusDialogVisible = false">{{ t("common.cancel") }}</ElButton>
@@ -2560,7 +2543,7 @@ onMounted(loadAll);
         <p class="sl-card__description">
           {{ t("cases.governance.attribution.confirmDialogHint") }}
         </p>
-        <div class="sl-stack" style="gap: 4px">
+        <div class="sl-stack st-3">
           <span class="sl-field__hint">
             {{ t("cases.governance.attribution.categoryLabel") }}: {{ rootCauseLabel(cluster.root_cause_category) }}
           </span>
@@ -2610,48 +2593,39 @@ onMounted(loadAll);
         <div class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.governance.attribution.categoryLabel") }}</span>
-            <select
+            <ElSelect
               v-model="attributionForm.root_cause_category"
-              class="sl-select"
               data-test="attribution-form-category"
+              :empty-values="[undefined, null]"
+              :placeholder="t('cases.clusters.allRootCauses')"
             >
-              <option value="">{{ t("cases.clusters.allRootCauses") }}</option>
-              <option v-for="category in ROOT_CAUSES" :key="category" :value="category">
-                {{ rootCauseLabel(category) }}
-              </option>
-            </select>
+              <ElOption value="" :label="t('cases.clusters.allRootCauses')" />
+              <ElOption v-for="category in ROOT_CAUSES" :key="category" :value="category" :label="rootCauseLabel(category)" />
+            </ElSelect>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.governance.attribution.severityLabel") }}</span>
-            <select
+            <ElSelect
               v-model="attributionForm.severity"
-              class="sl-select"
               data-test="attribution-form-severity"
+              :placeholder="t('cases.governance.attribution.severityLabel')"
             >
-              <option v-for="severity in SEVERITIES" :key="severity" :value="severity">
-                {{ severityLabel(severity) }}
-              </option>
-            </select>
+              <ElOption v-for="severity in SEVERITIES" :key="severity" :value="severity" :label="severityLabel(severity)" />
+            </ElSelect>
           </label>
         </div>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.attribution.ownerLabel") }}</span>
-          <select
+          <ElSelect
             v-model="attributionForm.assignee_id"
-            class="sl-select"
             data-test="attribution-form-owner"
+            :empty-values="[undefined, null]"
+            :placeholder="t('cases.governance.attribution.ownerUnassigned')"
           >
-            <option value="">{{ t("cases.governance.attribution.ownerUnassigned") }}</option>
-            <option
-              v-if="attributionForm.assignee_id && !ownerOptions.some((entry) => entry.id === attributionForm.assignee_id)"
-              :value="attributionForm.assignee_id"
-            >
-              {{ attributionForm.assignee_id }}
-            </option>
-            <option v-for="option in ownerOptions" :key="option.id" :value="option.id">
-              {{ option.label }}
-            </option>
-          </select>
+            <ElOption value="" :label="t('cases.governance.attribution.ownerUnassigned')" />
+            <ElOption v-if="attributionForm.assignee_id && !ownerOptions.some((entry) => entry.id === attributionForm.assignee_id)" :value="attributionForm.assignee_id" :label="attributionForm.assignee_id" />
+            <ElOption v-for="option in ownerOptions" :key="option.id" :value="option.id" :label="option.label" />
+          </ElSelect>
           <span v-if="ownerLoadFailed" class="sl-field__hint">
             {{ t("cases.governance.attribution.ownerLoadFailed") }}
           </span>
@@ -2719,22 +2693,16 @@ onMounted(loadAll);
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketAssigneeLabel") }}</span>
-          <select
+          <ElSelect
             v-model="ticketForm.assignee_id"
-            class="sl-select"
             data-test="ticket-form-assignee"
+            :empty-values="[undefined, null]"
+            :placeholder="t('cases.governance.attribution.ownerUnassigned')"
           >
-            <option value="">{{ t("cases.governance.attribution.ownerUnassigned") }}</option>
-            <option
-              v-if="ticketForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketForm.assignee_id)"
-              :value="ticketForm.assignee_id"
-            >
-              {{ ticketForm.assignee_id }}
-            </option>
-            <option v-for="option in ownerOptions" :key="option.id" :value="option.id">
-              {{ option.label }}
-            </option>
-          </select>
+            <ElOption value="" :label="t('cases.governance.attribution.ownerUnassigned')" />
+            <ElOption v-if="ticketForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketForm.assignee_id)" :value="ticketForm.assignee_id" :label="ticketForm.assignee_id" />
+            <ElOption v-for="option in ownerOptions" :key="option.id" :value="option.id" :label="option.label" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketNoteLabel") }}</span>
@@ -2745,7 +2713,7 @@ onMounted(loadAll);
             data-test="ticket-form-note"
           />
         </label>
-        <label class="sl-inline" style="align-items: center; gap: 8px">
+        <label class="sl-inline st-12">
           <input
             v-model="ticketForm.persist_query_set"
             type="checkbox"
@@ -2787,34 +2755,26 @@ onMounted(loadAll);
       <div class="sl-stack">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketStatusLabel") }}</span>
-          <select
+          <ElSelect
             v-model="ticketEditForm.status"
-            class="sl-select"
             data-test="ticket-update-status"
+            :placeholder="t('cases.governance.routing.ticketStatusLabel')"
           >
-            <option v-for="status in TICKET_STATUSES" :key="status" :value="status">
-              {{ ticketStatusLabel(status) }}
-            </option>
-          </select>
+            <ElOption v-for="status in TICKET_STATUSES" :key="status" :value="status" :label="ticketStatusLabel(status)" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketAssigneeLabel") }}</span>
-          <select
+          <ElSelect
             v-model="ticketEditForm.assignee_id"
-            class="sl-select"
             data-test="ticket-update-assignee"
+            :empty-values="[undefined, null]"
+            :placeholder="t('cases.governance.attribution.ownerUnassigned')"
           >
-            <option value="">{{ t("cases.governance.attribution.ownerUnassigned") }}</option>
-            <option
-              v-if="ticketEditForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketEditForm.assignee_id)"
-              :value="ticketEditForm.assignee_id"
-            >
-              {{ ticketEditForm.assignee_id }}
-            </option>
-            <option v-for="option in ownerOptions" :key="option.id" :value="option.id">
-              {{ option.label }}
-            </option>
-          </select>
+            <ElOption value="" :label="t('cases.governance.attribution.ownerUnassigned')" />
+            <ElOption v-if="ticketEditForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketEditForm.assignee_id)" :value="ticketEditForm.assignee_id" :label="ticketEditForm.assignee_id" />
+            <ElOption v-for="option in ownerOptions" :key="option.id" :value="option.id" :label="option.label" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketExternalRefLabel") }}</span>
@@ -2897,6 +2857,65 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
+.st-1 {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.st-2 {
+  gap: 8px;
+  align-items: center;
+}
+
+.st-3 {
+  gap: 4px;
+}
+
+.st-4 {
+  gap: 2px;
+}
+
+.st-5 {
+  gap: 6px;
+  align-items: center;
+}
+
+.st-6 {
+  gap: 6px;
+}
+
+.st-7 {
+  align-items: center;
+}
+
+.st-8 {
+  margin: 0;
+  padding: 10px;
+  background: var(--surface-muted);
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.st-9 {
+  align-items: center;
+  gap: 10px;
+}
+
+.st-10 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.st-11 {
+  overflow: auto;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.st-12 {
+  align-items: center;
+  gap: 8px;
+}
 .cluster-kpis {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }

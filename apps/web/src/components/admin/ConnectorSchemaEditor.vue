@@ -243,6 +243,7 @@ async function executeDryRun() {
       <ElTableColumn :label="t('connectorSchema.colType')" width="110">
         <template #default="{ row, $index }">
           <ElSelect
+            :placeholder="t('common.ph.fieldType')"
             :model-value="row.es_type"
             size="small"
             style="width: 100%"

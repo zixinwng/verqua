@@ -1,12 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElMessage,
-  ElMessageBox,
-  ElTable,
-  ElTableColumn,
-} from "element-plus";
+import { ElButton, ElDialog, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElSelect, ElOption, ElInput } from "element-plus";;;
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -256,17 +249,17 @@ onMounted(loadAll);
         <ElTableColumn prop="email" :label="t('adminMembers.colEmail')" min-width="200" />
         <ElTableColumn :label="t('adminMembers.colRole')" width="170">
           <template #default="{ row }">
-            <select
-              class="sl-select"
-              :value="row.role"
+            <ElSelect
+              class="sl-w-xs"
+              :model-value="row.role"
               :disabled="!canManageOwners && ['owner', 'admin'].includes(row.role)"
               :data-test="`member-role-${row.user_id}`"
-              @change="updateRole(row as TenantMember, ($event.target as HTMLSelectElement).value)"
+              @update:model-value="updateRole(row as TenantMember, $event)"
+              size="small"
+              :placeholder="t('adminMembers.formRole')"
             >
-              <option v-for="role in TENANT_ROLES" :key="role" :value="role">
-                {{ roleLabel(role) }}
-              </option>
-            </select>
+              <ElOption v-for="role in TENANT_ROLES" :key="role" :value="role" :label="roleLabel(role)" />
+            </ElSelect>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="t('adminMembers.colCreated')" min-width="170">
@@ -304,28 +297,25 @@ onMounted(loadAll);
       <div class="sl-stack" data-test="member-form-dialog">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.formEmail") }}</span>
-          <input v-model="form.email" class="sl-input" data-test="member-form-email" />
+          <ElInput v-model="form.email" data-test="member-form-email" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.formName") }}</span>
-          <input v-model="form.name" class="sl-input" data-test="member-form-name" />
+          <ElInput v-model="form.name" data-test="member-form-name" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.formRole") }}</span>
-          <select v-model="form.role" class="sl-select" data-test="member-form-role">
-            <option v-for="role in TENANT_ROLES" :key="role" :value="role">
-              {{ roleLabel(role) }}
-            </option>
-          </select>
+          <ElSelect
+            v-model="form.role"
+            data-test="member-form-role"
+            :placeholder="t('adminMembers.formRole')"
+          >
+            <ElOption v-for="role in TENANT_ROLES" :key="role" :value="role" :label="roleLabel(role)" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.formPassword") }}</span>
-          <input
-            v-model="form.password"
-            class="sl-input"
-            type="password"
-            data-test="member-form-password"
-          />
+          <ElInput v-model="form.password" type="password" data-test="member-form-password" />
         </label>
         <p v-if="formError" class="sl-form-error" role="alert">{{ formError }}</p>
         <div class="sl-inline">
@@ -349,24 +339,24 @@ onMounted(loadAll);
         </p>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.projectLabel") }}</span>
-          <select
+          <ElSelect
             v-model="projectId"
-            class="sl-select"
             data-test="project-member-project"
             @change="loadProjectMembers"
+            :placeholder="t('adminMembers.projectLabel')"
           >
-            <option v-for="project in projects" :key="project.id" :value="project.id">
-              {{ project.name }} ({{ project.slug }})
-            </option>
-          </select>
+            <ElOption v-for="project in projects" :key="project.id" :value="project.id" :label="project.name + ' (' + project.slug + ')'" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.projectRoleLabel") }}</span>
-          <select v-model="projectRole" class="sl-select" data-test="project-member-role">
-            <option v-for="role in PROJECT_ROLES" :key="role" :value="role">
-              {{ roleLabel(role) }}
-            </option>
-          </select>
+          <ElSelect
+            v-model="projectRole"
+            data-test="project-member-role"
+            :placeholder="t('adminMembers.projectRoleLabel')"
+          >
+            <ElOption v-for="role in PROJECT_ROLES" :key="role" :value="role" :label="roleLabel(role)" />
+          </ElSelect>
         </label>
         <div class="sl-inline">
           <ElButton

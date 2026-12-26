@@ -1,7 +1,8 @@
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import { ElInput, ElInputNumber, ElOption, ElSelect } from "element-plus";
 import { vi } from "vitest";
-import type { Plugin } from "vue";
+import { nextTick, type Plugin } from "vue";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, type Router } from "vue-router";
 import App from "../App.vue";
@@ -230,3 +231,150 @@ export const defaultMockHandler = (url: string): MockRoute => {
   }
   return { body: { items: [] } };
 };
+
+export function findElSelectControl(wrapper: VueWrapper, testId: string) {
+  const root = wrapper.find(`[data-test="${testId}"]`);
+  const selects = wrapper.findAllComponents(ElSelect);
+  for (const candidate of selects) {
+    if (candidate.attributes("data-test") === testId) return candidate;
+  }
+  if (root.exists()) {
+    for (const candidate of selects) {
+      if (candidate.element === root.element || root.element.contains(candidate.element)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function findRootInDoc(wrapper: VueWrapper, testId: string) {
+  const local = wrapper.find(`[data-test="${testId}"]`);
+  if (local.exists()) return local;
+  const globalEl = document.body.querySelector(`[data-test="${testId}"]`);
+  return globalEl ? new DOMWrapper(globalEl) : local;
+}
+
+function findInputComponentForControl(wrapper: VueWrapper, testId: string) {
+  for (const Comp of [ElInput, ElInputNumber]) {
+    for (const candidate of wrapper.findAllComponents(Comp)) {
+      if (candidate.attributes("data-test") === testId) return candidate;
+      const inner = candidate.find("input, textarea");
+      if (inner.exists() && inner.attributes("data-test") === testId) return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Set a form control value by data-test regardless of whether it is rendered as a
+ * native input/select or an Element Plus ElInput/ElSelect/ElInputNumber (including
+ * teleported dialogs).
+ */
+export async function setControlValue(
+  wrapper: VueWrapper,
+  testId: string,
+  value: unknown,
+): Promise<void> {
+  const root = findRootInDoc(wrapper, testId);
+  if (root.exists()) {
+    const tag = root.element.tagName;
+    if (tag === "SELECT") {
+      await root.setValue(value as string);
+      await flushPromises();
+      return;
+    }
+    if (tag === "INPUT" || tag === "TEXTAREA") {
+      const input = root.element as HTMLInputElement;
+      if (input.type === "checkbox" || input.type === "radio") {
+        await root.setValue(value as boolean);
+      } else {
+        await root.setValue(String(value ?? ""));
+      }
+      await flushPromises();
+      return;
+    }
+  }
+
+  const select = findElSelectControl(wrapper, testId);
+  if (select) {
+    select.vm.$emit("update:modelValue", value);
+    select.vm.$emit("change", value);
+    await nextTick();
+    await flushPromises();
+    return;
+  }
+
+  const inputComp = findInputComponentForControl(wrapper, testId);
+  if (inputComp) {
+    await inputComp.find("input, textarea").setValue(String(value ?? ""));
+    await nextTick();
+    await flushPromises();
+    return;
+  }
+
+  if (root.exists()) {
+    const innerInput = root.find("input, textarea");
+    if (innerInput.exists()) {
+      const input = innerInput.element as HTMLInputElement;
+      if (input.type === "checkbox" || input.type === "radio") {
+        await innerInput.setValue(value as boolean);
+      } else {
+        await innerInput.setValue(String(value ?? ""));
+      }
+      await nextTick();
+      await flushPromises();
+      return;
+    }
+  }
+
+  throw new Error(`setControlValue: control "${testId}" not found or unsupported`);
+}
+
+/** Read the current model value of a native input/select or Element Plus control. */
+export function controlValue(wrapper: VueWrapper, testId: string): unknown {
+  const root = findRootInDoc(wrapper, testId);
+  if (root.exists()) {
+    const tag = root.element.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") {
+      const input = root.element as HTMLInputElement;
+      if (input.type === "checkbox") return input.checked;
+      return input.value;
+    }
+  }
+  const select = findElSelectControl(wrapper, testId);
+  if (select) return select.props("modelValue");
+  const inputComp = findInputComponentForControl(wrapper, testId);
+  if (inputComp) {
+    return (inputComp.find("input, textarea").element as HTMLInputElement).value;
+  }
+  if (root.exists()) {
+    const innerInput = root.find("input, textarea");
+    if (innerInput.exists()) {
+      return (innerInput.element as HTMLInputElement).value;
+    }
+  }
+  return undefined;
+}
+
+
+export function controlOptions(
+  wrapper: VueWrapper,
+  testId: string,
+): Array<{ value: unknown; label: string }> {
+  const select = findElSelectControl(wrapper, testId);
+  if (select) {
+    return select.findAllComponents(ElOption).map((opt) => ({
+      value: opt.props("value"),
+      label: String(opt.props("label") ?? opt.props("value") ?? ""),
+    }));
+  }
+  const root = findRootInDoc(wrapper, testId);
+  if (root.exists() && root.element.tagName === "SELECT") {
+    return Array.from(root.element.querySelectorAll("option")).map((opt) => ({
+      value: opt.value,
+      label: opt.textContent ?? "",
+    }));
+  }
+  return [];
+}

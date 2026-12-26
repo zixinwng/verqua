@@ -1,12 +1,7 @@
 import { flushPromises, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rulesApi, setStoredToken } from "./api/client";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -350,7 +345,7 @@ describe("RulesSandboxPage batch replay and structured diff", () => {
     await wrapper.find("#tab-replay").trigger("click");
     await flushPromises();
 
-    expect(wrapper.find('[data-test="sandbox-replay-mode"]').element).toHaveProperty("value", "cluster");
+    expect(controlValue(wrapper, 'sandbox-replay-mode')).toBe("cluster");
     expect(wrapper.find('[data-test="sandbox-batch-auto-hint"]').text()).toContain("2");
     expect(wrapper.find('[data-test="sandbox-batch-cluster"]').exists()).toBe(true);
 
@@ -382,13 +377,13 @@ describe("RulesSandboxPage batch replay and structured diff", () => {
     expect(card.find('[data-test="serp-rule-rul-1"]').text()).toContain("draft:main");
     expect(card.find('[data-test="serp-diff-panel"]').exists()).toBe(true);
 
-    await field(wrapper, "sandbox-batch-filter").setValue("regressed");
+    await setControlValue(wrapper, "sandbox-batch-filter", "regressed");
     await flushPromises();
     expect(wrapper.find('[data-test="sandbox-batch-query-2"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="sandbox-batch-query-0"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="sandbox-batch-query-1"]').exists()).toBe(false);
 
-    await field(wrapper, "sandbox-batch-filter").setValue("conflict");
+    await setControlValue(wrapper, "sandbox-batch-filter", "conflict");
     await flushPromises();
     expect(wrapper.find('[data-test="sandbox-batch-query-1"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="sandbox-batch-conflict-1"]').exists()).toBe(true);
@@ -417,7 +412,7 @@ describe("RulesSandboxPage batch replay and structured diff", () => {
     await flushPromises();
     await wrapper.find("#tab-replay").trigger("click");
     await flushPromises();
-    expect(wrapper.find('[data-test="sandbox-replay-mode"]').element).toHaveProperty("value", "query_set");
+    expect(controlValue(wrapper, 'sandbox-replay-mode')).toBe("query_set");
     expect(wrapper.find('[data-test="sandbox-batch-query-set"]').exists()).toBe(true);
     await click(wrapper, "sandbox-batch-run");
     await flushPromises();

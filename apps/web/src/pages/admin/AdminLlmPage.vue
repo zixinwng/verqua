@@ -336,7 +336,7 @@ onMounted(state.run);
           />
         </ElFormItem>
         <ElFormItem :label="t('admin.llm.formKind')">
-          <ElSelect v-model="form.kind" style="width: 100%" data-test="llm-form-kind">
+          <ElSelect :placeholder="t('common.ph.llmKind')" v-model="form.kind" style="width: 100%" data-test="llm-form-kind">
             <ElOption
               v-for="kind in LLM_KINDS"
               :key="kind"

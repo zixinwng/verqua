@@ -1,10 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElMessage,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElDialog, ElMessage, ElTooltip, ElSelect, ElOption, ElInput } from "element-plus";;;;;
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
@@ -1189,15 +1184,16 @@ onBeforeUnmount(stopPolling);
         <p>{{ feedback.description }}</p>
         <div v-if="feedback.links.length > 0" class="sl-inline sl-wrap">
           <template v-for="link in feedback.links" :key="link.testId">
-            <router-link
+            <ElButton
+              tag="router-link"
+              size="small"
               v-if="link.to"
-              class="sl-button sl-button--secondary sl-button--sm"
               :to="link.to"
               :data-test="link.testId"
               @click="closeFeedback"
             >
               {{ link.label }}
-            </router-link>
+            </ElButton>
             <ElButton
               v-else
               size="small"
@@ -1318,36 +1314,38 @@ onBeforeUnmount(stopPolling);
                       <span>{{ t("ux.autopilot.pending.guideProgressAction") }} →</span>
                     </button>
                     <div class="sl-inline sl-wrap">
-                      <button
+                      <ElButton
+                        size="small"
+                        text
                         v-for="run in gateOrApprovalRuns"
                         :key="run.run_id"
-                        type="button"
-                        class="sl-button sl-button--ghost sl-button--sm"
                         :data-test="`autopilot-guide-progress-item-${run.run_id}`"
                         @click="focusProgressRun(run)"
                       >
                         {{ decisionRunTitle(run) }}
-                      </button>
+                      </ElButton>
                     </div>
                   </div>
                   <p v-else class="sl-field__hint" data-test="autopilot-guide-progress-empty">
                     {{ t("ux.autopilot.pending.guideProgressEmpty") }}
                   </p>
                   <div class="sl-inline sl-wrap">
-                    <router-link
-                      class="sl-button sl-button--secondary sl-button--sm"
+                    <ElButton
+                      tag="router-link"
+                      size="small"
                       to="/experiments/list"
                       data-test="autopilot-guide-experiments"
                     >
                       {{ t("ux.autopilot.pending.guideExperiments") }}
-                    </router-link>
-                    <router-link
-                      class="sl-button sl-button--secondary sl-button--sm"
+                    </ElButton>
+                    <ElButton
+                      tag="router-link"
+                      size="small"
                       to="/cases/items"
                       data-test="autopilot-guide-cases"
                     >
                       {{ t("ux.autopilot.pending.guideCases") }}
-                    </router-link>
+                    </ElButton>
                     <ElTooltip :disabled="autopilotAiEnabled" :content="autopilotDisabledTooltip">
                       <span>
                         <ElButton
@@ -1472,42 +1470,31 @@ onBeforeUnmount(stopPolling);
         <p class="sl-card__description">{{ t("overview.autopilot.startDialogHint") }}</p>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.formRuleset") }}</span>
-          <select
+          <ElSelect
             v-model="startForm.rulesetId"
-            class="sl-select"
             data-test="autopilot-form-ruleset"
+            :empty-values="[undefined, null]"
+            :placeholder="t('overview.autopilot.defaultRuleset')"
           >
-            <option value="">{{ t("overview.autopilot.defaultRuleset") }}</option>
-            <option v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id">
-              {{ ruleset.name }} ({{ ruleset.slug }})
-            </option>
-          </select>
+            <ElOption value="" :label="t('overview.autopilot.defaultRuleset')" />
+            <ElOption v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id" :label="ruleset.name + ' (' + ruleset.slug + ')'" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.formCluster") }}</span>
-          <select
+          <ElSelect
             v-model="startForm.clusterId"
-            class="sl-select"
             data-test="autopilot-form-cluster"
+            :empty-values="[undefined, null]"
+            :placeholder="t('overview.autopilot.formClusterPlaceholder')"
           >
-            <option value="">{{ t("overview.autopilot.formClusterPlaceholder") }}</option>
-            <option
-              v-for="cluster in clustersState.data.value"
-              :key="cluster.cluster_id"
-              :value="cluster.cluster_id"
-            >
-              {{ cluster.title }} ({{ cluster.cluster_id }})
-            </option>
-          </select>
+            <ElOption value="" :label="t('overview.autopilot.formClusterPlaceholder')" />
+            <ElOption v-for="cluster in clustersState.data.value" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title + ' (' + cluster.cluster_id + ')'" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.formQuery") }}</span>
-          <input
-            v-model="startForm.query"
-            class="sl-input"
-            :placeholder="t('overview.autopilot.formQueryPlaceholder')"
-            data-test="autopilot-form-query"
-          />
+          <ElInput v-model="startForm.query" :placeholder="t('overview.autopilot.formQueryPlaceholder')" data-test="autopilot-form-query" />
         </label>
         <label class="sl-inline" style="gap: 8px">
           <input
@@ -1549,12 +1536,15 @@ onBeforeUnmount(stopPolling);
         <p class="sl-card__description">{{ t("overview.autopilot.decision.adoptDialogHint") }}</p>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.acceptTargetRuleset") }}</span>
-          <select v-model="adoptRulesetId" class="sl-select" data-test="autopilot-adopt-ruleset">
-            <option value="">{{ t("overview.autopilot.defaultRuleset") }}</option>
-            <option v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id">
-              {{ ruleset.name }} ({{ ruleset.slug }})
-            </option>
-          </select>
+          <ElSelect
+            v-model="adoptRulesetId"
+            data-test="autopilot-adopt-ruleset"
+            :empty-values="[undefined, null]"
+            :placeholder="t('overview.autopilot.defaultRuleset')"
+          >
+            <ElOption value="" :label="t('overview.autopilot.defaultRuleset')" />
+            <ElOption v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id" :label="ruleset.name + ' (' + ruleset.slug + ')'" />
+          </ElSelect>
         </label>
         <label class="sl-inline" style="gap: 8px">
           <input
@@ -1675,20 +1665,15 @@ onBeforeUnmount(stopPolling);
         </span>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.acceptTargetRuleset") }}</span>
-          <select
+          <ElSelect
             v-model="acceptRulesetId"
-            class="sl-select"
             data-test="autopilot-accept-ruleset"
+            :empty-values="[undefined, null]"
+            :placeholder="t('overview.autopilot.formRulesetPlaceholder')"
           >
-            <option value="">{{ t("overview.autopilot.formRulesetPlaceholder") }}</option>
-            <option
-              v-for="ruleset in rulesetsState.data.value"
-              :key="ruleset.id"
-              :value="ruleset.id"
-            >
-              {{ ruleset.name }} ({{ ruleset.slug }})
-            </option>
-          </select>
+            <ElOption value="" :label="t('overview.autopilot.formRulesetPlaceholder')" />
+            <ElOption v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id" :label="ruleset.name + ' (' + ruleset.slug + ')'" />
+          </ElSelect>
         </label>
         <p v-if="acceptError" class="sl-form-error" role="alert" data-test="autopilot-accept-error">
           {{ acceptError }}
@@ -1818,14 +1803,15 @@ onBeforeUnmount(stopPolling);
                 {{ action }}
               </li>
             </ul>
-            <router-link
+            <ElButton
+              tag="router-link"
+              size="small"
               v-if="activeClusterId"
-              class="sl-button sl-button--secondary sl-button--sm"
               :to="`/cases/clusters/${activeClusterId}`"
               :data-test="`autopilot-detail-brief-cluster-link-${activeRun.run_id}`"
             >
               {{ t("overview.autopilot.triage.openCluster") }}
-            </router-link>
+            </ElButton>
           </div>
         </section>
 

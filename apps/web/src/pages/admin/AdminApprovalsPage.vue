@@ -17,6 +17,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
@@ -264,28 +265,30 @@ onMounted(() => {
       :subtitle="t('admin.approvals.subtitle')"
     />
 
-    <section class="sl-card sl-inline" style="align-items: flex-end; flex-wrap: wrap">
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("admin.approvals.filterStatus") }}</span>
-        <ElSelect
-          v-model="statusFilter"
-          style="width: 220px"
-          data-test="approvals-filter-status"
-          @change="load"
-        >
-          <ElOption :label="t('admin.approvals.allStatuses')" value="" />
-          <ElOption
-            v-for="status in STATUSES"
-            :key="status"
-            :label="statusLabel(status)"
-            :value="status"
-          />
-        </ElSelect>
-      </label>
-      <ElButton data-test="approvals-refresh" @click="load">
-        {{ t("common.refresh") }}
-      </ElButton>
-    </section>
+    <FilterBar>
+      <ElSelect
+        v-model="statusFilter"
+        size="small"
+        class="sl-w-md"
+        :empty-values="[undefined, null]"
+        :placeholder="t('admin.approvals.allStatuses')"
+        data-test="approvals-filter-status"
+        @change="load"
+      >
+        <ElOption :label="t('admin.approvals.allStatuses')" value="" />
+        <ElOption
+          v-for="status in STATUSES"
+          :key="status"
+          :label="statusLabel(status)"
+          :value="status"
+        />
+      </ElSelect>
+      <template #actions>
+        <ElButton size="small" data-test="approvals-refresh" @click="load">
+          {{ t("common.refresh") }}
+        </ElButton>
+      </template>
+    </FilterBar>
 
     <ErrorState
       v-if="state.error.value"

@@ -642,24 +642,29 @@ textarea {
   flex: 0 1 auto;
 }
 
-/* ── FilterBar ────────────────────────────────────────────────────────────── */
+/* ── FilterBar (lightweight toolbar, no card frame) ───────────────────────── */
 .sl-filter-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: 10px 12px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  justify-content: flex-start;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  padding: 0;
+  background: transparent;
+}
+
+.sl-filter-bar__primary {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
 }
 
 .sl-filter-bar__fields {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-start;
   gap: var(--space-2);
   flex: 1 1 auto;
   min-width: 0;
@@ -670,25 +675,7 @@ textarea {
   align-items: center;
   gap: var(--space-2);
   flex: 0 0 auto;
-}
-
-.sl-filter-bar__reset {
-  height: var(--control-md);
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text-muted);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background var(--motion), color var(--motion), border-color var(--motion);
-}
-
-.sl-filter-bar__reset:hover {
-  background: var(--surface-raised);
-  color: var(--text);
+  margin-left: auto;
 }
 
 /* ── EmptyState & ErrorState ──────────────────────────────────────────────── */
@@ -985,5 +972,9 @@ textarea {
   .sl-filter-bar__fields {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .sl-filter-bar__actions {
+    margin-left: 0;
   }
 }

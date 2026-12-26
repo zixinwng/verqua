@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs } from "element-plus";
+import { ElAlert, ElButton, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs, ElInput } from "element-plus";;;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
@@ -1165,10 +1165,16 @@ onMounted(async () => {
                 <p class="sl-card__description">{{ t("rules.ia.sandboxConfigDesc") }}</p>
               </div>
               <div class="sl-toolbar">
-                <select v-model="sandboxEnv" class="sl-select" data-test="sandbox-env-select">
-                  <option value="primary">{{ t("projectScope.envPrimary") }}</option>
-                  <option value="staging">{{ t("projectScope.envStaging") }}</option>
-                </select>
+                <ElSelect
+                  class="sl-w-sm"
+                  v-model="sandboxEnv"
+                  data-test="sandbox-env-select"
+                  size="small"
+                  :placeholder="t('common.ph.env')"
+                >
+                  <ElOption value="primary" :label="t('projectScope.envPrimary')" />
+                  <ElOption value="staging" :label="t('projectScope.envStaging')" />
+                </ElSelect>
                 <StatusBadge
                   v-if="(replayMode === 'single' ? previewResult?.connector?.name : batchResult?.connector?.name)"
                   :label="(replayMode === 'single' ? previewResult?.connector?.name : batchResult?.connector?.name) ?? ''"
@@ -1180,16 +1186,21 @@ onMounted(async () => {
 
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.sandbox.replayModeLabel") }}</span>
-              <select v-model="replayMode" class="sl-select" data-test="sandbox-replay-mode">
-                <option value="single">{{ t("rules.sandbox.modeSingle") }}</option>
-                <option value="cluster">{{ t("rules.sandbox.modeCluster") }}</option>
-                <option value="query_set">{{ t("rules.sandbox.modeQuerySet") }}</option>
-              </select>
+              <ElSelect
+                v-model="replayMode"
+                data-test="sandbox-replay-mode"
+                :placeholder="t('rules.sandbox.replayModeLabel')"
+              >
+                <ElOption value="single" :label="t('rules.sandbox.modeSingle')" />
+                <ElOption value="cluster" :label="t('rules.sandbox.modeCluster')" />
+                <ElOption value="query_set" :label="t('rules.sandbox.modeQuerySet')" />
+              </ElSelect>
             </label>
 
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.rules.sandbox.pipelineLabel") }}</span>
               <ElSelect
+                :placeholder="t('common.ph.pipeline')"
                 v-model="selectedPipelineKey"
                 style="width: 100%"
                 data-test="sandbox-pipeline-select"
@@ -1211,6 +1222,7 @@ onMounted(async () => {
             >
               <span class="sl-field__label">{{ t("rankingModels.sandbox.modelCompareLabel") }}</span>
               <ElSelect
+                :placeholder="t('rankingModels.sandbox.modelCompareNone')"
                 v-model="selectedRankingEndpointSlug"
                 clearable
                 style="width: 100%"
@@ -1246,16 +1258,16 @@ onMounted(async () => {
 
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.rules.sandbox.strategyLabel") }}</span>
-              <select
+              <ElSelect
                 v-model="rulesetMode"
-                class="sl-select"
                 data-test="sandbox-ruleset-mode"
                 @change="userSelectedRulesetMode = true"
+                :placeholder="t('ux.rules.sandbox.strategyLabel')"
               >
-                <option value="main">{{ t("ux.rules.sandbox.strategyMainOnly") }}</option>
-                <option value="main_overlay">{{ t("ux.rules.sandbox.strategyMainPlusOverlay") }}</option>
-                <option value="json">{{ t("rules.ia.sandboxSourceJson") }}</option>
-              </select>
+                <ElOption value="main" :label="t('ux.rules.sandbox.strategyMainOnly')" />
+                <ElOption value="main_overlay" :label="t('ux.rules.sandbox.strategyMainPlusOverlay')" />
+                <ElOption value="json" :label="t('rules.ia.sandboxSourceJson')" />
+              </ElSelect>
             </label>
 
             <label v-if="rulesetMode === 'main_overlay'" class="sl-field">
@@ -1291,24 +1303,11 @@ onMounted(async () => {
               <div class="sl-form-grid">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.queryLabel") }}</span>
-                  <input
-                    v-model="liveQuery"
-                    class="sl-input"
-                    :placeholder="t('rules.sandbox.queryPlaceholder')"
-                    data-test="sandbox-query"
-                    @keyup.enter="runPreview"
-                  />
+                  <ElInput v-model="liveQuery" :placeholder="t('rules.sandbox.queryPlaceholder')" data-test="sandbox-query" @keyup.enter="runPreview" />
                 </label>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.topKLabel") }}</span>
-                  <input
-                    v-model="topK"
-                    class="sl-input"
-                    type="number"
-                    min="1"
-                    max="100"
-                    data-test="sandbox-top-k"
-                  />
+                  <ElInput v-model="topK" type="number" min="1" max="100" data-test="sandbox-top-k" />
                 </label>
               </div>
               <div class="sl-inline">
@@ -1370,25 +1369,11 @@ onMounted(async () => {
               <div class="sl-form-grid">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.batchLimitLabel") }}</span>
-                  <input
-                    v-model="batchLimit"
-                    class="sl-input"
-                    type="number"
-                    min="1"
-                    max="25"
-                    data-test="sandbox-batch-limit"
-                  />
+                  <ElInput v-model="batchLimit" type="number" min="1" max="25" data-test="sandbox-batch-limit" />
                 </label>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.topKLabel") }}</span>
-                  <input
-                    v-model="topK"
-                    class="sl-input"
-                    type="number"
-                    min="1"
-                    max="100"
-                    data-test="sandbox-top-k"
-                  />
+                  <ElInput v-model="topK" type="number" min="1" max="100" data-test="sandbox-top-k" />
                 </label>
               </div>
               <div class="sl-inline">
@@ -1563,13 +1548,19 @@ onMounted(async () => {
               <div class="sl-inline sl-wrap">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.batchFilterLabel") }}</span>
-                  <select v-model="batchFilter" class="sl-select" data-test="sandbox-batch-filter">
-                    <option value="all">{{ t("rules.sandbox.batchFilterAll") }}</option>
-                    <option value="improved">{{ t("rules.sandbox.batchFilterImproved") }}</option>
-                    <option value="unchanged">{{ t("rules.sandbox.batchFilterUnchanged") }}</option>
-                    <option value="regressed">{{ t("rules.sandbox.batchFilterRegressed") }}</option>
-                    <option value="conflict">{{ t("rules.sandbox.batchFilterConflict") }}</option>
-                  </select>
+                  <ElSelect
+                    class="sl-w-sm"
+                    v-model="batchFilter"
+                    data-test="sandbox-batch-filter"
+                    size="small"
+                    :placeholder="t('rules.sandbox.batchFilterLabel')"
+                  >
+                    <ElOption value="all" :label="t('rules.sandbox.batchFilterAll')" />
+                    <ElOption value="improved" :label="t('rules.sandbox.batchFilterImproved')" />
+                    <ElOption value="unchanged" :label="t('rules.sandbox.batchFilterUnchanged')" />
+                    <ElOption value="regressed" :label="t('rules.sandbox.batchFilterRegressed')" />
+                    <ElOption value="conflict" :label="t('rules.sandbox.batchFilterConflict')" />
+                  </ElSelect>
                 </label>
                 <span class="sl-field__label">{{ t("rules.sandbox.batchQueriesTitle") }}</span>
               </div>
@@ -1671,8 +1662,9 @@ onMounted(async () => {
                 data-test="sandbox-release-result"
               >
                 <span>{{ handoffSuccessText }}</span>
-                <RouterLink
-                  class="sl-button sl-button--secondary sl-button--sm"
+                <ElButton
+                  tag="router-link"
+                  size="small"
                   :to="{
                     path: '/rules/releases',
                     query: { ruleset_version: handoffResult.release.ruleset_version },
@@ -1680,7 +1672,7 @@ onMounted(async () => {
                   data-test="sandbox-release-link"
                 >
                   {{ t("rules.sandbox.handoff.viewReleases") }}
-                </RouterLink>
+                </ElButton>
               </div>
             </div>
           </section>
@@ -1697,46 +1689,39 @@ onMounted(async () => {
           <div class="sl-form-grid">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.sandbox.clusterLabel") }}</span>
-              <select v-model="aiClusterId" class="sl-select" data-test="sandbox-ai-cluster">
-                <option value="">{{ t("rules.sandbox.clusterPlaceholder") }}</option>
-                <option
-                  v-if="
+              <ElSelect
+                v-model="aiClusterId"
+                data-test="sandbox-ai-cluster"
+                :empty-values="[undefined, null]"
+                :placeholder="t('rules.sandbox.clusterPlaceholder')"
+              >
+                <ElOption value="" :label="t('rules.sandbox.clusterPlaceholder')" />
+                <ElOption v-if="
                     routeClusterId &&
                     !clustersState.data.value.some((cluster) => cluster.cluster_id === routeClusterId)
-                  "
-                  :value="routeClusterId"
-                >
-                  {{ routeClusterId }}
-                </option>
-                <option
-                  v-for="cluster in clustersState.data.value"
-                  :key="cluster.cluster_id"
-                  :value="cluster.cluster_id"
-                >
-                  {{ cluster.title }} ({{ cluster.cluster_id }})
-                </option>
-              </select>
+                  " :value="routeClusterId" :label="routeClusterId" />
+                <ElOption v-for="cluster in clustersState.data.value" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title + ' (' + cluster.cluster_id + ')'" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.sandbox.rulesetTargetLabel") }}</span>
-              <select v-model="aiRulesetId" class="sl-select" data-test="sandbox-ai-ruleset">
-                <option value="">{{ t("rules.sandbox.rulesetTargetPlaceholder") }}</option>
-                <option
-                  v-for="ruleset in rulesetsState.data.value"
-                  :key="ruleset.id"
-                  :value="ruleset.id"
-                >
-                  {{ ruleset.name }} ({{ ruleset.slug }})
-                </option>
-              </select>
+              <ElSelect
+                v-model="aiRulesetId"
+                data-test="sandbox-ai-ruleset"
+                :empty-values="[undefined, null]"
+                :placeholder="t('rules.sandbox.rulesetTargetPlaceholder')"
+              >
+                <ElOption value="" :label="t('rules.sandbox.rulesetTargetPlaceholder')" />
+                <ElOption v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id" :label="ruleset.name + ' (' + ruleset.slug + ')'" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.sandbox.queryLabel") }}</span>
-              <input v-model="aiQuery" class="sl-input" data-test="sandbox-ai-query" />
+              <ElInput v-model="aiQuery" data-test="sandbox-ai-query" />
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.sandbox.descriptionLabel") }}</span>
-              <input v-model="aiDescription" class="sl-input" data-test="sandbox-ai-description" />
+              <ElInput v-model="aiDescription" data-test="sandbox-ai-description" />
             </label>
           </div>
           <div class="sl-inline">

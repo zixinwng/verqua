@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
+import { ElMessage, ElButton } from "element-plus";;
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -247,20 +247,17 @@ async function generateRule() {
         <h2 class="sl-card__title">{{ t("ux.workbench.ai.title") }}</h2>
         <p class="sl-card__description">{{ t("ux.workbench.ai.description") }}</p>
       </div>
-      <button
-        type="button"
-        class="sl-button sl-button--primary"
+      <ElButton
+        type="primary"
         :disabled="running || !canDiagnose || !diagnosisAiEnabled"
-        :title="
-          !diagnosisAiEnabled
+        :title="!diagnosisAiEnabled
             ? t('aiCapability.disabledNotice', { capability: t('admin.projects.form.aiDiagnosis') })
-            : undefined
-        "
+            : undefined"
         data-test="workbench-ai-diagnose"
         @click="runAi"
       >
         {{ running ? t("ux.workbench.ai.running") : t("ux.workbench.ai.action") }}
-      </button>
+      </ElButton>
     </header>
 
     <p
@@ -303,14 +300,15 @@ async function generateRule() {
           data-test="workbench-ai-fallback"
         >
           <span>{{ t("ux.workbench.ai.fallbackNote") }}</span>
-          <RouterLink
+          <ElButton
+            tag="router-link"
+            size="small"
             v-if="isAdmin"
-            class="sl-button sl-button--secondary sl-button--sm"
             to="/admin/llm"
             data-test="workbench-ai-llm-link"
           >
             {{ t("ux.workbench.ai.configureLlm") }}
-          </RouterLink>
+          </ElButton>
         </div>
 
         <div v-if="result.diagnosis.evidence.length > 0" class="workbench-ai__evidence">
@@ -328,9 +326,8 @@ async function generateRule() {
         </div>
 
         <div class="sl-inline workbench-ai__actions">
-          <button
-            type="button"
-            class="sl-button sl-button--primary"
+          <ElButton
+            type="primary"
             :disabled="archiving"
             data-test="workbench-ai-archive-badcase"
             @click="archiveBadcase"
@@ -340,16 +337,12 @@ async function generateRule() {
                 ? t("ux.workbench.ai.archiving")
                 : t("ux.workbench.ai.archiveBadcase")
             }}
-          </button>
-          <button
-            type="button"
-            class="sl-button sl-button--secondary"
+          </ElButton>
+          <ElButton
             :disabled="generatingRule || !autopilotAiEnabled"
-            :title="
-              !autopilotAiEnabled
+            :title="!autopilotAiEnabled
                 ? t('aiCapability.disabledNotice', { capability: t('admin.projects.form.aiAutopilot') })
-                : undefined
-            "
+                : undefined"
             data-test="workbench-ai-generate-rule"
             @click="generateRule"
           >
@@ -358,7 +351,7 @@ async function generateRule() {
                 ? t("ux.workbench.ai.generatingRule")
                 : t("ux.workbench.ai.generateRule")
             }}
-          </button>
+          </ElButton>
         </div>
 
         <p
@@ -433,28 +426,31 @@ async function generateRule() {
             </li>
           </ul>
           <div class="sl-inline workbench-ai__links">
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
+            <ElButton
+              tag="router-link"
+              size="small"
               :to="sandboxLink"
               data-test="workbench-ai-go-sandbox"
             >
               {{ t("ux.workbench.ai.openSandbox") }}
-            </RouterLink>
-            <RouterLink
+            </ElButton>
+            <ElButton
+              tag="router-link"
+              size="small"
               v-if="suggestion.ruleset_id"
-              class="sl-button sl-button--secondary sl-button--sm"
               :to="`/rules/rulesets/${suggestion.ruleset_id}`"
               data-test="workbench-ai-go-ruleset"
             >
               {{ t("ux.workbench.ai.openRuleset") }}
-            </RouterLink>
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
+            </ElButton>
+            <ElButton
+              tag="router-link"
+              size="small"
               to="/overview/autopilot"
               data-test="workbench-ai-go-autopilot"
             >
               {{ t("ux.workbench.ai.openAutopilot") }}
-            </RouterLink>
+            </ElButton>
           </div>
         </div>
       </div>

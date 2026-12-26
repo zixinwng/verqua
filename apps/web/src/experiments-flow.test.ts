@@ -1,11 +1,6 @@
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -32,7 +27,7 @@ function field(wrapper: VueWrapper, testId: string): DOMWrapper<Element> {
 }
 
 async function setField(wrapper: VueWrapper, testId: string, value: string | boolean) {
-  await field(wrapper, testId).setValue(value);
+  await setControlValue(wrapper, testId, value);
 }
 
 async function click(wrapper: VueWrapper, testId: string) {
@@ -598,9 +593,7 @@ describe("Wave 6E experiments closed-loop flow", () => {
     expect((field(wrapper, "experiment-description").element as HTMLTextAreaElement).value).toBe(
       "验证同义词规则对搜索点击率的提升",
     );
-    expect(
-      (field(wrapper, "experiment-assignment-unit").element as HTMLSelectElement).value,
-    ).toBe("user");
+    expect(controlValue(wrapper, "experiment-assignment-unit")).toBe("user");
     expect((field(wrapper, "experiment-range-start").element as HTMLInputElement).value).toBe("0");
     expect((field(wrapper, "experiment-range-end").element as HTMLInputElement).value).toBe("2000");
     expect(
@@ -612,7 +605,7 @@ describe("Wave 6E experiments closed-loop flow", () => {
     expect((field(wrapper, "experiment-variant-key-1").element as HTMLInputElement).value).toBe(
       "treatment",
     );
-    expect((field(wrapper, "experiment-variant-ruleset-1").element as HTMLInputElement).value).toBe(
+    expect(controlValue(wrapper, "experiment-variant-ruleset-1")).toBe(
       "rp-main-v1",
     );
 
@@ -805,10 +798,10 @@ describe("Wave 6E experiments closed-loop flow", () => {
 
     await click(wrapper, "experiment-adopt-recommendation");
     await flushPromises();
-    expect((field(wrapper, "conclusion-decision").element as HTMLSelectElement).value).toBe(
+    expect(controlValue(wrapper, "conclusion-decision")).toBe(
       "rollback",
     );
-    expect((field(wrapper, "conclusion-variant").element as HTMLSelectElement).value).toBe(
+    expect(controlValue(wrapper, "conclusion-variant")).toBe(
       "treatment",
     );
     expect((field(wrapper, "conclusion-reason").element as HTMLTextAreaElement).value).toContain(

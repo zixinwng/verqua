@@ -308,7 +308,7 @@ onMounted(loadAll);
         </label>
         <label class="qu-field">
           <span>{{ t("qu.mode") }}</span>
-          <ElSelect v-model="config.mode" data-test="qu-mode-select">
+          <ElSelect :placeholder="t('common.ph.quMode')" v-model="config.mode" data-test="qu-mode-select">
             <ElOption :label="t('qu.modes.builtin')" value="builtin" />
             <ElOption :label="t('qu.modes.external')" value="external" />
             <ElOption :label="t('qu.modes.hybrid')" value="hybrid" />
@@ -451,7 +451,7 @@ onMounted(loadAll);
           <ElInput v-model="entryForm.term" data-test="qu-entry-term" />
         </ElFormItem>
         <ElFormItem :label="t('qu.colEntityType')">
-          <ElSelect v-model="entryForm.entity_type" style="width: 100%">
+          <ElSelect :placeholder="t('common.ph.entityType')" v-model="entryForm.entity_type" style="width: 100%">
             <ElOption
               v-for="et in ENTITY_TYPES"
               :key="et"
@@ -472,7 +472,7 @@ onMounted(loadAll);
         <ElFormItem v-if="entryForm.entity_type === 'modifier'" :label="t('qu.colSort')">
           <div class="sl-inline" style="gap: 8px; width: 100%">
             <ElInput v-model="entryForm.sort_field" placeholder="price" />
-            <ElSelect v-model="entryForm.sort_order" style="width: 120px">
+            <ElSelect :placeholder="t('common.ph.sortOrder')" v-model="entryForm.sort_order" style="width: 120px">
               <ElOption label="ASC" value="asc" />
               <ElOption label="DESC" value="desc" />
             </ElSelect>

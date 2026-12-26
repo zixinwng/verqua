@@ -1,11 +1,6 @@
 import { flushPromises, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -583,13 +578,13 @@ describe("pipeline visibility & IA overhaul in the intervention console", () => 
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/experiments/new");
     await flushPromises();
-    await field(wrapper, "experiment-layer").setValue("layer-1");
+    await setControlValue(wrapper, "experiment-layer", "layer-1");
     await field(wrapper, "experiment-name").setValue("管线绑定实验");
     await field(wrapper, "experiment-variant-algorithm-params-0").setValue('{"other":true}');
     await field(wrapper, "experiment-variant-override-pipeline-0").setValue(true);
     await flushPromises();
-    await field(wrapper, "experiment-variant-pipeline-profile-0").setValue("alt::pl-alt-v2");
-    await field(wrapper, "experiment-variant-ruleset-0").setValue("rp-main-v1");
+    await setControlValue(wrapper, "experiment-variant-pipeline-profile-0", "alt::pl-alt-v2");
+    await setControlValue(wrapper, "experiment-variant-ruleset-0", "rp-main-v1");
     await wrapper.find('[data-test="experiment-variant-add-tunable-0"]').trigger("click");
     await field(wrapper, "experiment-variant-tunable-stage-0-0").setValue("rerank");
     await field(wrapper, "experiment-variant-tunable-key-0-0").setValue("top_n");
@@ -634,7 +629,7 @@ describe("pipeline visibility & IA overhaul in the intervention console", () => 
     });
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/experiments/new");
-    await field(wrapper, "experiment-layer").setValue("layer-1");
+    await setControlValue(wrapper, "experiment-layer", "layer-1");
     await field(wrapper, "experiment-name").setValue("不完整参数实验");
     await wrapper.find('[data-test="experiment-variant-add-tunable-0"]').trigger("click");
     await field(wrapper, "experiment-variant-tunable-stage-0-0").setValue("rerank");

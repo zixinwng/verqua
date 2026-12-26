@@ -30,6 +30,7 @@ import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -335,6 +336,19 @@ onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
   await loadConfig();
 });
+
+const symptomKeyword = ref("");
+const visibleSymptomRows = computed(() => {
+  const kw = symptomKeyword.value.trim().toLowerCase();
+  return form.symptomTags
+    .map((tag, idx) => ({ tag, idx }))
+    .filter(
+      ({ tag }) =>
+        !kw ||
+        String(tag.key).toLowerCase().includes(kw) ||
+        String(tag.label).toLowerCase().includes(kw),
+    );
+});
 </script>
 
 <template>
@@ -424,22 +438,36 @@ onMounted(async () => {
 
               <div class="sl-field" style="max-width: 240px">
                 <span class="sl-field__label">{{ t("eval.settingsExt.requireBelowGrade") }}</span>
-                <ElSelect v-model="form.requireBelowGrade" style="width: 100%">
+                <ElSelect :placeholder="t('common.ph.gradeThreshold')" v-model="form.requireBelowGrade" style="width: 100%">
                   <ElOption v-for="item in scalePreview" :key="item.value" :value="item.value" :label="`${item.value} · ${item.label}`" />
                 </ElSelect>
               </div>
 
+              <FilterBar
+                :applied-count="symptomKeyword ? 1 : 0"
+                @reset="symptomKeyword = ''"
+              >
+                <ElInput
+                  v-model="symptomKeyword"
+                  size="small"
+                  clearable
+                  class="sl-w-md"
+                  :placeholder="t('eval.settingsExt.symptomKeyPlaceholder')"
+                  data-test="symptom-tag-filter"
+                />
+                <template #actions>
+                  <ElButton size="small" data-test="add-symptom-tag-row" @click="addSymptomRow">
+                    {{ t("eval.settingsExt.symptomAddRow") }}
+                  </ElButton>
+                </template>
+              </FilterBar>
+
               <div class="settings-tag-rows">
-                <div v-for="(tag, idx) in form.symptomTags" :key="idx" class="settings-tag-row">
+                <div v-for="({ tag, idx }) in visibleSymptomRows" :key="idx" class="settings-tag-row">
                   <ElInput v-model="tag.key" :placeholder="t('eval.settingsExt.symptomKeyPlaceholder')" />
                   <ElInput v-model="tag.label" :placeholder="t('eval.settingsExt.symptomLabelPlaceholder')" />
                   <ElButton type="danger" plain size="small" @click="removeSymptomRow(idx)">
                     {{ t("common.delete") }}
-                  </ElButton>
-                </div>
-                <div>
-                  <ElButton size="small" data-test="add-symptom-tag-row" @click="addSymptomRow">
-                    {{ t("eval.settingsExt.symptomAddRow") }}
                   </ElButton>
                 </div>
               </div>
@@ -616,7 +644,7 @@ onMounted(async () => {
                 </div>
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerAction") }}</span>
-                  <ElSelect v-model="form.qcConfig.breaker_action" style="width: 100%" data-test="qc-breaker-action">
+                  <ElSelect :placeholder="t('common.ph.breakerAction')" v-model="form.qcConfig.breaker_action" style="width: 100%" data-test="qc-breaker-action">
                     <ElOption value="suspend" :label="t('eval.settingsExt.qcBreakerSuspend')" />
                     <ElOption value="alert" :label="t('eval.settingsExt.qcBreakerAlert')" />
                   </ElSelect>

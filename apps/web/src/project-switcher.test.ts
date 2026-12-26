@@ -1,12 +1,8 @@
 import { flushPromises } from "@vue/test-utils";
+import { ElOption } from "element-plus";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useProjectStore } from "./stores/project";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlOptions, findElSelectControl } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -61,7 +57,7 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
 
     const switcher = wrapper.find('[data-test="project-switcher"]');
     expect(switcher.exists()).toBe(true);
-    await switcher.setValue("proj_shop");
+    await setControlValue(wrapper, 'project-switcher', "proj_shop");
     await flushPromises();
     expect(store.activeProjectId).toBe("proj_shop");
     expect(wrapper.find('[data-test="admin-org-badge"]').exists()).toBe(false);
@@ -145,8 +141,8 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
     const wrapper = await mountAt(ctx, "/rules/sandbox");
     await flushPromises();
 
-    await wrapper.find('[data-test="sandbox-env-select"]').setValue("staging");
-    await wrapper.find('[data-test="sandbox-ruleset-mode"]').setValue("override");
+    await setControlValue(wrapper, 'sandbox-env-select', "staging");
+    await setControlValue(wrapper, 'sandbox-ruleset-mode', "override");
     await flushPromises();
     await wrapper.find('[data-test="sandbox-query"]').setValue("耳机");
     await wrapper.find('[data-test="sandbox-run"]').trigger("click");
@@ -176,7 +172,7 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
     const wrapper = await mountAt(ctx, "/rules/blocklist");
     await flushPromises();
 
-    await wrapper.find('[data-test="blocklist-scope-toggle"]').setValue("org");
+    await setControlValue(wrapper, 'blocklist-scope-toggle', "org");
     await flushPromises();
     await wrapper.find('[data-test="blocklist-add"]').trigger("click");
     await flushPromises();
@@ -202,7 +198,7 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/cases/clusters/clu_1");
 
-    await wrapper.find('[data-test="project-switcher"]').setValue("proj_shop");
+    await setControlValue(wrapper, 'project-switcher', "proj_shop");
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/cases/clusters");
   });
@@ -242,15 +238,17 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
     await flushPromises();
 
     const store = useProjectStore(ctx.pinia);
-    const switcher = wrapper.find('[data-test="project-switcher"]');
-    const options = switcher.findAll("option");
-    expect(options.length).toBe(3);
-    expect(options[0].text()).toContain("全部项目（组织视角）");
-    expect(options[0].attributes("value")).toBe("all");
-    expect(switcher.find('[data-test="project-switcher-all-option"]').exists()).toBe(true);
+    const switcherOptions = controlOptions(wrapper, "project-switcher");
+    expect(switcherOptions.length).toBe(3);
+    expect(switcherOptions[0]!.label).toContain("全部项目（组织视角）");
+    expect(switcherOptions[0]!.value).toBe("all");
+    const switcherSelect = findElSelectControl(wrapper, "project-switcher")!;
+    expect(
+      switcherSelect.findAllComponents(ElOption).some((o) => o.props("value") === "all"),
+    ).toBe(true);
     expect(store.isAllProjects).toBe(false);
 
-    await switcher.setValue("all");
+    await setControlValue(wrapper, 'project-switcher', "all");
     await flushPromises();
     expect(store.isAllProjects).toBe(true);
     expect(store.activeProjectId).toBe("proj_main");
@@ -259,7 +257,7 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
     expect(lastAll).toContain("scope=all");
     expect(lastAll).not.toContain("project_id=");
 
-    await switcher.setValue("proj_shop");
+    await setControlValue(wrapper, 'project-switcher', "proj_shop");
     await flushPromises();
     expect(store.isAllProjects).toBe(false);
     expect(store.activeProjectId).toBe("proj_shop");
@@ -279,9 +277,11 @@ describe("Global Project Switcher & Project-Scoped Pages", () => {
     const wrapper = await mountAt(ctx, "/overview");
     await flushPromises();
 
-    const switcher = wrapper.find('[data-test="project-switcher"]');
-    expect(switcher.find('[data-test="project-switcher-all-option"]').exists()).toBe(false);
-    expect(switcher.findAll("option").map((option) => option.text())).toEqual([
+    const switcherSelect = findElSelectControl(wrapper, "project-switcher")!;
+    expect(switcherSelect.findAllComponents(ElOption).some((o) => o.props("value") === "all")).toBe(
+      false,
+    );
+    expect(controlOptions(wrapper, "project-switcher").map((option) => option.label)).toEqual([
       "主搜 (main-search)",
       "商家搜索 (shop-search)",
     ]);

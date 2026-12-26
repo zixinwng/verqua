@@ -764,3 +764,15 @@ These standards are enforced by `apps/web/src/ui-kit` primitives, locale parity 
 - Slider + numeric inputs for the same range are one `PercentRangeControl` compound widget: dual-handle slider, inline start/end percentage inputs and a live conversion summary. Raw bucket inputs only live in a default-collapsed advanced disclosure.
 - Raw JSON / developer representations paired with structured controls live in `AdvancedJsonDisclosure` (native `<details>`, collapsed by default, low-emphasis summary); structured controls remain the primary editing path.
 - Form layout helpers: `.sl-form-grid--compact`, `.sl-form-grid--two`, `.sl-form-grid--three`, `.sl-form-field--full`; avoid new inline layout styles on pages.
+
+### 5. Unified control stack, sizing tiers and filter bars
+- Element Plus bridged through `ui-kit/el-overrides.css` is the single interactive control stack:
+  - Selects: `ElSelect` + `ElOption` (never native `<select>`; `value=""` real options pair with `:empty-values="[undefined, null]"` and every `ElSelect` declares a semantic bilingual `:placeholder`).
+  - Text inputs: `ElInput` / `ElInputNumber` (no `AppInput` or business `<input class="sl-input">`).
+  - Buttons: `ElButton` (no `AppButton` or `.sl-button` buttons; use `RouterLink` or `ElButton tag="router-link"` for navigation).
+  - Segmented controls: `ElRadioGroup` + `ElRadioButton` (never `.sl-segmented`).
+- Two canonical control heights: default 36px (`--control-md`, forms and dialogs) and compact `size="small"` 28px (`--control-sm`, filter bars, table-inline controls and card toolbars). Segmented radio groups match the same 36px / 28px outer heights. Never mix 28px and 36px controls in the same toolbar row.
+- Multi-column `.sl-form-grid` uses `align-items: start` with `.sl-field__label` at `line-height: 1.4` so field hints flow downward without shifting sibling labels. Use `.sl-form-grid__action` only for a trailing inline button column. Column modifiers are `.sl-form-grid--two` / `.sl-form-grid--three` (never redefine `.sl-grid--2` / `.sl-grid--3`).
+- List filter bars render through `ui-kit/FilterBar.vue` as a borderless, shadowless toolbar (`margin-bottom: var(--space-3)`): `#primary` holds at most one main-dimension `ElRadioGroup size="small"`, the default slot holds compact `size="small"` secondary filters at `gap: var(--space-2)` with wrapping, and `#actions` right-aligns auxiliary actions plus the automatic `data-test="filter-reset"` button when `appliedCount > 0`.
+- `App.vue` wraps `<router-view />` in a reactive `<ElConfigProvider>` driven by vue-i18n locale so Element Plus built-in strings switch immediately between `zh-CN` and `en-US`.
+- Prefer shared layout utilities (`sl-w-xs/sm/md/lg/full`, `sl-mt-*`/`sl-mb-*`, `sl-inline--between`, `sl-flex-1`/`sl-flex-none`) or scoped classes over static inline `style="..."`; keep `:style` bindings for data-driven values only. Source guards live in `apps/web/src/ui-consistency.test.ts`.

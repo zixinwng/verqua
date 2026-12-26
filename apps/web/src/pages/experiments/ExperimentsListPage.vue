@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
+import { ElMessage, ElSelect, ElOption, ElButton } from "element-plus";;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -17,12 +17,12 @@ import ExperimentCreateDialog, {
 import ExperimentsCenterTabs from "../../components/experiments/ExperimentsCenterTabs.vue";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
-import AppButton from "../../ui-kit/AppButton.vue";
 import DataTable from "../../ui-kit/DataTable.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { DataTableColumn, DataTableRow, StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { joinWithSeparator } from "../../utils/separator";
 
 const { t } = useI18n();
@@ -423,13 +423,9 @@ onMounted(async () => {
       :subtitle="t('experiments.list.subtitle')"
     >
       <template #actions>
-        <AppButton
-          variant="primary"
-          test-id="experiment-create-open"
-          @click="openCreateDialog(null)"
-        >
+        <ElButton type="primary" data-test="experiment-create-open" @click="openCreateDialog(null)">
           {{ t("ux.experiments.list.createAction") }}
-        </AppButton>
+        </ElButton>
       </template>
     </PageHeader>
 
@@ -438,16 +434,18 @@ onMounted(async () => {
       :open-alert-count="openAlertsState.data.value.length"
     />
 
-    <section class="sl-card sl-inline experiments-layer-filter">
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("experiments.list.layerFilterLabel") }}</span>
-        <select v-model="selectedLayer" class="sl-select" data-test="experiments-layer-filter">
-          <option value="">{{ t("experiments.list.layerFilterAll") }}</option>
-          <option v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id">
-            {{ layer.name }}
-          </option>
-        </select>
-      </label>
+    <FilterBar class="experiments-layer-filter">
+      <ElSelect
+        v-model="selectedLayer"
+        size="small"
+        class="sl-w-md"
+        :empty-values="[undefined, null]"
+        :placeholder="t('experiments.list.layerFilterAll')"
+        data-test="experiments-layer-filter"
+      >
+        <ElOption value="" :label="t('experiments.list.layerFilterAll')" />
+        <ElOption v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id" :label="layer.name" />
+      </ElSelect>
       <label class="experiments-guardrail-toggle">
         <input
           v-model="onlyGuardrailAlerts"
@@ -464,7 +462,7 @@ onMounted(async () => {
         />
         <span>{{ t("aiAnswer.expList.onlyAiAnswer") }}</span>
       </label>
-    </section>
+    </FilterBar>
 
     <ErrorState
       v-if="state.error.value"
@@ -536,12 +534,12 @@ onMounted(async () => {
       </template>
       <template #cell-actions="{ row }">
         <div class="sl-inline experiments-actions">
-          <AppButton
+          <ElButton
             v-if="row.status === 'draft'"
-            variant="primary"
-            size="sm"
+            type="primary"
+            size="small"
             :loading="startingId === row.id"
-            :test-id="`experiment-start-${row.id}`"
+            :data-test="`experiment-start-${row.id}`"
             @click="startExperiment(String(row.id ?? ''))"
           >
             {{
@@ -549,14 +547,15 @@ onMounted(async () => {
                 ? t("experiments.list.starting")
                 : t("experiments.list.startAction")
             }}
-          </AppButton>
-          <RouterLink
-            class="sl-button sl-button--secondary sl-button--sm"
+          </ElButton>
+          <ElButton
+            tag="router-link"
+            size="small"
             :to="`/experiments/${row.id}`"
             :data-test="`experiment-view-${row.id}`"
           >
             {{ t("experiments.list.viewDetail") }}
-          </RouterLink>
+          </ElButton>
         </div>
       </template>
     </DataTable>

@@ -1,7 +1,5 @@
 export { default as AppShell } from "./AppShell.vue";
 export { default as AppSkeleton } from "./AppSkeleton.vue";
-export { default as AppButton } from "./AppButton.vue";
-export { default as AppInput } from "./AppInput.vue";
 export { default as AppSwitch } from "./AppSwitch.vue";
 export { default as AiInsightCard } from "./AiInsightCard.vue";
 export { default as CascadeFunnel } from "./CascadeFunnel.vue";

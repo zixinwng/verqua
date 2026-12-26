@@ -1,22 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElCheckbox,
-  ElDialog,
-  ElForm,
-  ElFormItem,
-  ElInput,
-  ElInputNumber,
-  ElMessage,
-  ElOption,
-  ElSelect,
-  ElTable,
-  ElTableColumn,
-  ElTabPane,
-  ElTabs,
-  ElTag,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElTabPane, ElTabs, ElTag, ElTooltip } from "element-plus";;;;
 import { aiAnswerApi } from "../../api/ai-answer";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -1408,7 +1391,7 @@ onBeforeUnmount(stopPolling);
         class="sl-card rd-summary-bar"
         data-test="round-execution-summary"
       >
-        <div class="sl-inline sl-wrap" style="gap: 8px">
+        <div class="sl-inline sl-wrap st-1">
           <template v-if="executionSnapshot">
             <StatusBadge
               :label="t(`ux.eval.roundDetail.summaryEvalMode.${executionSnapshot.eval_mode}`)"
@@ -1464,11 +1447,10 @@ onBeforeUnmount(stopPolling);
             {{ t("ux.eval.roundDetail.configLegacyNotice") }}
           </span>
         </div>
-        <div class="sl-inline sl-wrap" style="gap: 8px">
+        <div class="sl-inline sl-wrap st-1">
           <div
             v-if="comparisonTargetLabel"
-            class="sl-inline sl-wrap"
-            style="gap: 6px"
+            class="sl-inline sl-wrap st-2"
             data-test="round-comparison-target"
           >
             <span class="sl-field__hint">{{ t("eval.roundDetail.comparisonCard", { target: comparisonTargetLabel }) }}</span>
@@ -1526,7 +1508,7 @@ onBeforeUnmount(stopPolling);
         class="sl-stack"
         data-test="ai-answer-round-detail"
       >
-        <div class="sl-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
+        <div class="sl-grid st-3">
           <MetricTile
             :label="t('aiAnswer.eval.faithfulness')"
             :value="`${(aiAnswerSummary.summary.avg_faithfulness * 100).toFixed(1)}%`"
@@ -1548,7 +1530,7 @@ onBeforeUnmount(stopPolling);
             :tone="aiAnswerSummary.summary.severe_hallucination_count > 0 ? 'danger' : 'success'"
           />
         </div>
-        <div class="sl-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
+        <div class="sl-grid st-3">
           <MetricTile
             :label="t('aiAnswer.eval.trigger')"
             :value="`${(aiAnswerSummary.summary.avg_trigger_appropriateness * 100).toFixed(1)}%`"
@@ -1579,7 +1561,7 @@ onBeforeUnmount(stopPolling);
             <ElTableColumn :label="t('aiAnswer.eval.answerCol')" min-width="240">
               <template #default="{ row }">
                 <div>{{ (row as any).abstained ? t("aiAnswer.sandbox.abstained", { reason: (row as any).trigger_reason || "abstained" }) : (row as any).answer_text.slice(0, 160) }}</div>
-                <div class="sl-inline sl-wrap" style="gap: 4px; margin-top: 4px">
+                <div class="sl-inline sl-wrap st-4">
                   <ElTag
                     v-for="c in (row as any).citations"
                     :key="c.index"
@@ -1631,7 +1613,7 @@ onBeforeUnmount(stopPolling);
       <ElTabs v-else v-model="activeTab" data-test="round-detail-tabs">
         <ElTabPane :label="t('eval.roundDetail.tabs.overview')" name="overview">
           <div class="sl-stack">
-            <div class="sl-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
+            <div class="sl-grid st-3">
               <MetricTile
                 :label="t('eval.roundDetail.kpi.totalQueries')"
                 :value="summary.totalQueries"
@@ -1658,7 +1640,7 @@ onBeforeUnmount(stopPolling);
               />
             </div>
 
-            <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+            <div class="sl-grid st-5">
               <MetricTile
                 label="NDCG@10"
                 :value="formatMetric(currentMetrics.ndcg)"
@@ -1749,7 +1731,7 @@ onBeforeUnmount(stopPolling);
                 </div>
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.roundDetail.configPipeline") }}</span>
-                  <div v-if="executionSnapshot.pipeline" class="sl-inline sl-wrap" style="gap: 6px">
+                  <div v-if="executionSnapshot.pipeline" class="sl-inline sl-wrap st-2">
                     <RouterLink
                       v-if="executionSnapshot.pipeline.profile_id"
                       :to="`/rules/pipelines/${executionSnapshot.pipeline.profile_id}`"
@@ -1769,7 +1751,7 @@ onBeforeUnmount(stopPolling);
                 </div>
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.roundDetail.configRuleset") }}</span>
-                  <div v-if="executionSnapshot.ruleset" class="sl-inline sl-wrap" style="gap: 6px">
+                  <div v-if="executionSnapshot.ruleset" class="sl-inline sl-wrap st-2">
                     <RouterLink
                       v-if="executionSnapshot.ruleset.ruleset_id"
                       :to="`/rules/rulesets/${executionSnapshot.ruleset.ruleset_id}`"
@@ -1802,7 +1784,7 @@ onBeforeUnmount(stopPolling);
             </section>
 
             <section class="sl-card sl-stack">
-              <div class="sl-inline sl-wrap" style="justify-content: space-between; gap: 8px">
+              <div class="sl-inline sl-wrap st-6">
                 <div>
                   <h2 class="sl-card__title">{{ t("ux.eval.roundDetail.hitsSummaryTitle") }}</h2>
                   <p class="sl-card__description">{{ t("ux.eval.roundDetail.hitsSummaryHint") }}</p>
@@ -1827,17 +1809,16 @@ onBeforeUnmount(stopPolling);
               >
                 {{ t("ux.eval.roundDetail.hitsEmpty") }}
               </div>
-              <ElTable
+              <ElTable class="sl-w-full"
                 v-else
                 :data="matchedRulesSummary"
                 row-key="rule_id"
                 data-test="round-matched-rules-table"
-                style="width: 100%"
                 @row-click="toggleRuleFilter"
               >
                 <ElTableColumn :label="t('ux.eval.roundDetail.hitsColRule')" min-width="220">
                   <template #default="{ row }">
-                    <div class="sl-stack" style="gap: 2px">
+                    <div class="sl-stack st-7">
                       <strong>{{ formatRuleHitLabel(row as EvalMatchedRuleSummary) }}</strong>
                       <span class="sl-field__hint mono-text">{{ row.rule_id }}</span>
                     </div>
@@ -1879,8 +1860,8 @@ onBeforeUnmount(stopPolling);
                 class="sl-surface-muted sl-stack"
                 :data-test="`round-query-hit-${entry.query.id}`"
               >
-                <div class="sl-inline sl-wrap" style="justify-content: space-between; gap: 8px">
-                  <div class="sl-inline sl-wrap" style="gap: 8px">
+                <div class="sl-inline sl-wrap st-6">
+                  <div class="sl-inline sl-wrap st-1">
                     <strong>{{ entry.query.text }}</strong>
                     <span
                       v-if="entry.trace && entry.trace.effective_query !== entry.query.text"
@@ -1895,7 +1876,7 @@ onBeforeUnmount(stopPolling);
                       {{ t("ux.eval.roundDetail.queryHitsExpanded", { queries: entry.trace.expanded_queries.join(", ") }) }}
                     </span>
                   </div>
-                  <div class="sl-inline sl-wrap" style="gap: 4px">
+                  <div class="sl-inline sl-wrap st-8">
                     <StatusBadge
                       v-for="hit in (entry.trace?.matched_rules ?? []).slice(0, 6)"
                       :key="`${entry.query.id}-${hit.rule_id}`"
@@ -1929,7 +1910,7 @@ onBeforeUnmount(stopPolling);
                       :label="t('ux.eval.roundDetail.queryHitsGrade', { grade: itemEntry.grade })"
                       :tone="itemEntry.grade >= 2 ? 'success' : 'warning'"
                     />
-                    <div v-if="itemEntry.matched_rules.length > 0" class="sl-inline sl-wrap" style="gap: 4px">
+                    <div v-if="itemEntry.matched_rules.length > 0" class="sl-inline sl-wrap st-8">
                       <StatusBadge
                         v-for="hit in itemEntry.matched_rules.slice(0, 4)"
                         :key="`${itemEntry.item.id}-${hit.rule_id}`"
@@ -1948,7 +1929,7 @@ onBeforeUnmount(stopPolling);
         <ElTabPane :label="t('eval.roundDetail.tabs.insights')" name="insights">
           <div class="sl-stack">
             <section class="sl-card sl-stack">
-              <div class="sl-inline" style="justify-content: space-between">
+              <div class="sl-inline st-9">
                 <h2 class="sl-card__title">{{ t("eval.roundDetail.insights.title") }}</h2>
                 <ElTooltip
                   :content="evalAssistDisabledTip"
@@ -1996,27 +1977,20 @@ onBeforeUnmount(stopPolling);
 
             <section class="sl-card sl-stack">
               <h2 class="sl-card__title">{{ t("eval.roundDetail.lowScore.title") }}</h2>
-              <div class="sl-inline" style="flex-wrap: wrap; align-items: flex-end">
+              <div class="sl-inline st-10">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("eval.roundDetail.lowScore.maxScore") }}</span>
-                  <input
-                    v-model="maxScoreInput"
-                    class="sl-input"
-                    type="number"
-                    step="0.1"
-                    data-test="low-score-max-score"
-                  />
+                  <ElInput v-model="maxScoreInput" type="number" step="0.1" data-test="low-score-max-score" />
                 </label>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("eval.roundDetail.lowScore.symptomTag") }}</span>
-                  <ElSelect
+                  <ElSelect class="st-11"
                     v-if="availableSymptomTags.length > 0"
                     v-model="symptomTagInput"
                     clearable
                     filterable
                     allow-create
                     :placeholder="t('eval.roundDetail.lowScore.symptomTagPlaceholder')"
-                    style="width: 200px"
                     data-test="low-score-symptom-tag"
                   >
                     <ElOption
@@ -2026,26 +2000,19 @@ onBeforeUnmount(stopPolling);
                       :label="tag.label"
                     />
                   </ElSelect>
-                  <input
-                    v-else
-                    v-model="symptomTagInput"
-                    class="sl-input"
-                    :placeholder="t('eval.roundDetail.lowScore.symptomTagPlaceholder')"
-                    data-test="low-score-symptom-tag"
-                  />
+                  <ElInput v-else v-model="symptomTagInput" :placeholder="t('eval.roundDetail.lowScore.symptomTagPlaceholder')" data-test="low-score-symptom-tag" />
                 </label>
                 <ElButton data-test="low-score-apply" @click="refreshLowScore">
                   {{ t("eval.roundDetail.lowScore.apply") }}
                 </ElButton>
               </div>
 
-              <ElTable
+              <ElTable class="sl-w-full"
                 :data="lowScore.queries ?? []"
                 v-loading="lowScoreLoading"
                 :empty-text="t('common.empty')"
                 row-key="query_id"
                 data-test="low-score-table"
-                style="width: 100%"
               >
                 <ElTableColumn :label="t('eval.roundDetail.lowScore.colSelect')" width="70">
                   <template #default="{ row }">
@@ -2081,7 +2048,7 @@ onBeforeUnmount(stopPolling);
                 </template>
               </ElTable>
 
-              <div class="sl-inline" style="flex-wrap: wrap">
+              <div class="sl-inline st-12">
                 <ElButton
                   type="primary"
                   :loading="pushing"
@@ -2102,14 +2069,15 @@ onBeforeUnmount(stopPolling);
                 >
                   {{ t("eval.roundDetail.lowScore.saveQuerySet") }}
                 </ElButton>
-                <RouterLink
+                <ElButton
+                  tag="router-link"
+                  size="small"
                   v-if="experimentQuerySetRoute"
-                  class="sl-button sl-button--secondary sl-button--sm"
                   :to="experimentQuerySetRoute"
                   data-test="experiment-query-set-link"
                 >
                   {{ t("eval.roundDetail.lowScore.openExperiment") }}
-                </RouterLink>
+                </ElButton>
               </div>
 
               <p v-if="pushError" class="sl-form-error" role="alert">{{ pushError }}</p>
@@ -2119,7 +2087,7 @@ onBeforeUnmount(stopPolling);
                 data-test="push-result"
               >
                 <span>{{ t("eval.roundDetail.lowScore.pushDone", { count: pushResult.pushed }) }}</span>
-                <div v-if="pushResult.cluster_ids.length > 0" class="sl-inline" style="flex-wrap: wrap">
+                <div v-if="pushResult.cluster_ids.length > 0" class="sl-inline st-12">
                   <span>{{ t("eval.roundDetail.lowScore.pushClustersLabel") }}</span>
                   <RouterLink
                     v-for="cluster in pushResult.cluster_ids"
@@ -2150,20 +2118,19 @@ onBeforeUnmount(stopPolling);
         <ElTabPane :label="t('eval.roundDetail.tabs.compare')" name="compare">
           <div class="sl-stack">
             <section class="sl-card sl-stack">
-              <div class="sl-inline" style="flex-wrap: wrap; align-items: flex-end">
+              <div class="sl-inline st-10">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("eval.roundDetail.compare.baseline") }}</span>
-                  <select
+                  <ElSelect
                     v-model="baselineRoundId"
-                    class="sl-select"
                     data-test="baseline-round-select"
                     @change="onBaselineChange"
+                    :empty-values="[undefined, null]"
+                    :placeholder="t('eval.roundDetail.compare.noBaseline')"
                   >
-                    <option value="">{{ t("eval.roundDetail.compare.noBaseline") }}</option>
-                    <option v-for="round in availableBaselines" :key="round.id" :value="round.id">
-                      {{ round.name }}
-                    </option>
-                  </select>
+                    <ElOption value="" :label="t('eval.roundDetail.compare.noBaseline')" />
+                    <ElOption v-for="round in availableBaselines" :key="round.id" :value="round.id" :label="round.name" />
+                  </ElSelect>
                 </label>
                 <div class="sl-inline">
                   <ElButton data-test="export-metrics-json" @click="exportMetricsJson">
@@ -2175,7 +2142,7 @@ onBeforeUnmount(stopPolling);
                 </div>
               </div>
 
-              <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+              <div class="sl-grid st-5">
                 <MetricTile
                   :label="t('eval.roundDetail.compare.metricNdcg')"
                   :value="formatMetric(currentMetrics.ndcg)"
@@ -2235,11 +2202,10 @@ onBeforeUnmount(stopPolling);
               </div>
             </section>
 
-            <ElTable
+            <ElTable class="sl-w-full"
               :data="comparisonRows"
               :empty-text="t('eval.roundDetail.compare.empty')"
               data-test="compare-table"
-              style="width: 100%"
             >
               <ElTableColumn :label="t('eval.roundDetail.compare.colQuery')" prop="query" min-width="160" />
               <ElTableColumn :label="t('eval.roundDetail.compare.colCurrent')" width="120">
@@ -2280,19 +2246,18 @@ onBeforeUnmount(stopPolling);
             <section class="sl-card sl-stack">
               <h2 class="sl-card__title">{{ t("eval.roundDetail.blind.title") }}</h2>
               <p class="sl-card__description">{{ t("eval.roundDetail.blind.hint") }}</p>
-              <div class="sl-inline" style="flex-wrap: wrap; align-items: flex-end">
+              <div class="sl-inline st-10">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("eval.roundDetail.blind.baseline") }}</span>
-                  <select
+                  <ElSelect
                     v-model="blindBaselineRoundId"
-                    class="sl-select"
                     data-test="blind-baseline-select"
+                    :empty-values="[undefined, null]"
+                    :placeholder="t('eval.roundDetail.blind.noBaseline')"
                   >
-                    <option value="">{{ t("eval.roundDetail.blind.noBaseline") }}</option>
-                    <option v-for="round in availableBaselines" :key="round.id" :value="round.id">
-                      {{ round.name }}
-                    </option>
-                  </select>
+                    <ElOption value="" :label="t('eval.roundDetail.blind.noBaseline')" />
+                    <ElOption v-for="round in availableBaselines" :key="round.id" :value="round.id" :label="round.name" />
+                  </ElSelect>
                 </label>
                 <ElButton
                   :loading="blindLoading"
@@ -2318,16 +2283,16 @@ onBeforeUnmount(stopPolling);
               class="sl-card sl-stack"
               :data-test="`blind-pair-${pair.query_id}`"
             >
-              <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
+              <div class="sl-inline st-13">
                 <strong>{{ pair.query }}</strong>
                 <span v-if="latestVoteFor(pair.query_id)" class="sl-field__hint">
                   {{ t("eval.roundDetail.blind.voted", { vote: latestVoteFor(pair.query_id) }) }}
                 </span>
               </div>
-              <div class="sl-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+              <div class="sl-grid st-14">
                 <div class="sl-stack">
                   <span class="sl-field__label">{{ t("eval.roundDetail.blind.sideA") }}</span>
-                  <ol class="sl-stack" style="margin: 0; padding-left: 18px">
+                  <ol class="sl-stack st-15">
                     <li v-for="entry in pair.side_a.items" :key="entry.item_id">
                       {{ entry.title }} <span class="sl-field__hint">({{ entry.item_id }})</span>
                     </li>
@@ -2335,7 +2300,7 @@ onBeforeUnmount(stopPolling);
                 </div>
                 <div class="sl-stack">
                   <span class="sl-field__label">{{ t("eval.roundDetail.blind.sideB") }}</span>
-                  <ol class="sl-stack" style="margin: 0; padding-left: 18px">
+                  <ol class="sl-stack st-15">
                     <li v-for="entry in pair.side_b.items" :key="entry.item_id">
                       {{ entry.title }} <span class="sl-field__hint">({{ entry.item_id }})</span>
                     </li>
@@ -2372,7 +2337,7 @@ onBeforeUnmount(stopPolling);
         <ElTabPane :label="t('eval.roundDetail.tabs.qc')" name="qc">
           <div class="sl-stack" data-test="qc-arbitration-panel">
             <section class="sl-card sl-stack">
-              <div class="sl-inline" style="justify-content: space-between">
+              <div class="sl-inline st-9">
                 <h2 class="sl-card__title">{{ t("eval.roundDetail.qc.title") }}</h2>
                 <ElButton
                   size="small"
@@ -2384,7 +2349,7 @@ onBeforeUnmount(stopPolling);
                 </ElButton>
               </div>
               <p v-if="qcError" class="sl-form-error" role="alert">{{ qcError }}</p>
-              <div v-if="qcSummary" class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+              <div v-if="qcSummary" class="sl-grid st-5">
                 <MetricTile
                   :label="t('eval.roundDetail.qc.totalQcItems')"
                   :value="qcSummary.total_qc_items"
@@ -2407,7 +2372,7 @@ onBeforeUnmount(stopPolling);
             </section>
 
             <section v-if="qcSummary?.golden_stats" class="sl-card sl-stack" data-test="qc-golden-panel">
-              <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
+              <div class="sl-inline st-13">
                 <h3 class="sl-card__title">{{ t("eval.roundsExt.goldenAccuracy") }}</h3>
                 <ElTag :type="(qcSummary.golden_stats.accuracy ?? 1) >= 0.7 ? 'success' : 'danger'">
                   {{
@@ -2422,8 +2387,7 @@ onBeforeUnmount(stopPolling);
                 <div
                   v-for="rater in qcSummary.suspended_raters"
                   :key="rater.user_id"
-                  class="sl-inline"
-                  style="justify-content: space-between"
+                  class="sl-inline st-9"
                 >
                   <span>{{ rater.user_id }} · {{ rater.suspend_reason || "—" }}</span>
                   <ElButton
@@ -2447,10 +2411,9 @@ onBeforeUnmount(stopPolling);
               >
                 {{ t("eval.roundDetail.qc.noDisagreements") }}
               </span>
-              <ElTable
+              <ElTable class="sl-w-full"
                 v-if="qcSummary && qcSummary.disagreements.length > 0"
                 :data="qcSummary.disagreements"
-                style="width: 100%"
               >
                 <ElTableColumn :label="t('eval.roundDetail.qc.colItem')" min-width="180">
                   <template #default="{ row }">
@@ -2467,25 +2430,23 @@ onBeforeUnmount(stopPolling);
                 </ElTableColumn>
                 <ElTableColumn :label="t('eval.roundDetail.qc.colArbitration')" min-width="320">
                   <template #default="{ row }">
-                    <div class="sl-stack" style="gap: 6px">
-                      <div class="sl-inline" style="gap: 6px; flex-wrap: nowrap">
-                        <select
-                          v-model="qcGrades[row.item_row_id]"
-                          class="sl-select"
-                          style="width: 72px; flex: 0 0 auto"
-                          :data-test="`qc-arbitrate-grade-${row.item_row_id}`"
-                        >
-                          <option v-for="grade in gradeOptions" :key="grade" :value="String(grade)">
-                            {{ grade }}
-                          </option>
-                        </select>
+                    <div class="sl-stack st-2">
+                      <div class="sl-inline st-16">
                         <ElSelect
+                          v-model="qcGrades[row.item_row_id]"
+                                                    :data-test="`qc-arbitrate-grade-${row.item_row_id}`"
+                          size="small"
+                          class="qc-grade-select"
+                          :placeholder="t('common.ph.generic')"
+                        >
+                          <ElOption v-for="grade in gradeOptions" :key="grade" :value="String(grade)" :label="grade" />
+                        </ElSelect>
+                        <ElSelect class="st-17"
                           v-if="availableSymptomTags.length > 0"
                           v-model="qcSymptomTags[row.item_row_id]"
                           multiple
                           collapse-tags
                           size="small"
-                          style="flex: 1 1 auto; min-width: 140px"
                           :placeholder="t('eval.workbench.symptomTitle')"
                         >
                           <ElOption
@@ -2496,13 +2457,13 @@ onBeforeUnmount(stopPolling);
                           />
                         </ElSelect>
                       </div>
-                      <div class="sl-inline" style="gap: 6px; flex-wrap: nowrap">
-                        <input
+                      <div class="sl-inline st-16">
+                        <ElInput
                           v-model="qcReasons[row.item_row_id]"
-                          class="sl-input"
-                          style="flex: 1 1 auto; min-width: 140px"
+                          class="qc-reason-input"
                           :placeholder="t('eval.roundDetail.qc.arbitrateReasonPlaceholder')"
                           :data-test="`qc-arbitrate-reason-${row.item_row_id}`"
+                          size="small"
                         />
                         <ElButton
                           type="primary"
@@ -2560,8 +2521,7 @@ onBeforeUnmount(stopPolling);
       <div class="sl-stack judgment-dialog__body" data-test="judgment-drawer">
         <div
           v-if="drilldownQueryTrace && (drilldownQueryTrace.effective_query !== drilldownQueryTrace.query || drilldownQueryTrace.expanded_queries.length > 0)"
-          class="sl-surface-muted sl-inline sl-wrap"
-          style="gap: 8px"
+          class="sl-surface-muted sl-inline sl-wrap st-1"
         >
           <span
             v-if="drilldownQueryTrace.effective_query !== drilldownQueryTrace.query"
@@ -2585,7 +2545,7 @@ onBeforeUnmount(stopPolling);
           class="sl-surface-muted sl-stack"
           :data-test="`drilldown-item-${item.id}`"
         >
-          <header class="sl-inline" style="justify-content: space-between">
+          <header class="sl-inline st-9">
             <strong>{{ item.rank }}. {{ item.title }}</strong>
             <StatusBadge
               :label="`${t('eval.roundDetail.drilldown.grade')}: ${itemResolved(item).grade ?? '—'}`"
@@ -2594,8 +2554,7 @@ onBeforeUnmount(stopPolling);
           </header>
           <div
             v-if="parseItemTrace(item).matched_rules.length > 0"
-            class="sl-inline sl-wrap"
-            style="gap: 4px"
+            class="sl-inline sl-wrap st-8"
             :data-test="`drilldown-item-rules-${item.id}`"
           >
             <span class="sl-field__hint">{{ t("ux.eval.roundDetail.drilldownRulesLabel") }}:</span>
@@ -2607,7 +2566,7 @@ onBeforeUnmount(stopPolling);
               tone="accent"
             />
           </div>
-          <div class="sl-stack" style="gap: 4px">
+          <div class="sl-stack st-8">
             <span>
               {{ t("eval.roundDetail.drilldown.rank") }}: {{ item.rank }}
             </span>
@@ -2644,33 +2603,25 @@ onBeforeUnmount(stopPolling);
             <div class="sl-form-grid">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("eval.roundDetail.drilldown.manualGrade") }}</span>
-                <select
+                <ElSelect
                   v-model="manualGrades[item.id]"
-                  class="sl-select"
                   :data-test="`manual-grade-${item.id}`"
+                  :placeholder="t('eval.roundDetail.drilldown.manualGrade')"
                 >
-                  <option v-for="grade in gradeOptions" :key="grade" :value="String(grade)">
-                    {{ grade }}
-                  </option>
-                </select>
+                  <ElOption v-for="grade in gradeOptions" :key="grade" :value="String(grade)" :label="grade" />
+                </ElSelect>
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("eval.roundDetail.drilldown.manualReason") }}</span>
-                <input
-                  v-model="manualReasons[item.id]"
-                  class="sl-input"
-                  :placeholder="t('eval.roundDetail.drilldown.manualReasonPlaceholder')"
-                  :data-test="`manual-reason-${item.id}`"
-                />
+                <ElInput v-model="manualReasons[item.id]" :placeholder="t('eval.roundDetail.drilldown.manualReasonPlaceholder')" :data-test="`manual-reason-${item.id}`" />
               </label>
             </div>
             <div v-if="availableSymptomTags.length > 0" class="sl-field">
               <span class="sl-field__label">{{ t("eval.workbench.symptomTitle") }}</span>
-              <ElSelect
+              <ElSelect class="sl-w-full"
                 v-model="manualSymptomTags[item.id]"
                 multiple
                 collapse-tags
-                style="width: 100%"
                 :placeholder="t('eval.workbench.symptomTitle')"
               >
                 <ElOption
@@ -2681,7 +2632,7 @@ onBeforeUnmount(stopPolling);
                 />
               </ElSelect>
             </div>
-            <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+            <div class="sl-inline st-18">
               <ElButton
                 size="small"
                 type="primary"
@@ -2764,6 +2715,85 @@ onBeforeUnmount(stopPolling);
 </template>
 
 <style scoped>
+.st-1 {
+  gap: 8px;
+}
+
+.st-2 {
+  gap: 6px;
+}
+
+.st-3 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.st-4 {
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.st-5 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.st-6 {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.st-7 {
+  gap: 2px;
+}
+
+.st-8 {
+  gap: 4px;
+}
+
+.st-9 {
+  justify-content: space-between;
+}
+
+.st-10 {
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.st-11 {
+  width: 200px;
+}
+
+.st-12 {
+  flex-wrap: wrap;
+}
+
+.st-13 {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.st-14 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.st-15 {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.st-16 {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.st-17 {
+  flex: 1 1 auto;
+  min-width: 140px;
+}
+
+.st-18 {
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .rd-summary-bar {
   display: flex;
   align-items: center;
@@ -2891,5 +2921,15 @@ onBeforeUnmount(stopPolling);
   .rd-stages {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.qc-grade-select {
+  width: 72px;
+  flex: 0 0 auto;
+}
+
+.qc-reason-input {
+  flex: 1 1 auto;
+  min-width: 140px;
 }
 </style>

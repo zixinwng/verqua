@@ -1,11 +1,6 @@
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -324,10 +319,8 @@ describe("Autopilot suggestion review and readable runs", () => {
     await flushPromises();
     const acceptDialog = resolveElement(wrapper, "autopilot-accept-dialog");
     expect(acceptDialog).not.toBeNull();
-    expect(
-      (field(wrapper, "autopilot-accept-ruleset").element as HTMLSelectElement).value,
-    ).toBe("rs-1");
-    await field(wrapper, "autopilot-accept-ruleset").setValue("rs-2");
+    expect(controlValue(wrapper, "autopilot-accept-ruleset")).toBe("rs-1");
+    await setControlValue(wrapper, "autopilot-accept-ruleset", "rs-2");
     await click(wrapper, "autopilot-accept-confirm");
     await flushPromises();
     expect(acceptBodies).toEqual([{ ruleset_id: "rs-2", accepted_indexes: [0, 1] }]);

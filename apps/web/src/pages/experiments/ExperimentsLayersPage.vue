@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElMessage } from "element-plus";
+import { ElButton, ElDialog, ElMessage, ElInput } from "element-plus";;;
 import { onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -11,7 +11,6 @@ import {
 import ExperimentsCenterTabs from "../../components/experiments/ExperimentsCenterTabs.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
-import AppButton from "../../ui-kit/AppButton.vue";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
@@ -161,13 +160,9 @@ onMounted(async () => {
       :subtitle="t('uxStandards.experiments.layersPageSubtitle')"
     >
       <template #actions>
-        <AppButton
-          variant="primary"
-          test-id="experiment-layers-create-open"
-          @click="openCreateDialog"
-        >
+        <ElButton type="primary" data-test="experiment-layers-create-open" @click="openCreateDialog">
           {{ t("ux.experiments.layers.createAction") }}
-        </AppButton>
+        </ElButton>
       </template>
     </PageHeader>
 
@@ -277,12 +272,7 @@ onMounted(async () => {
         </p>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("experiments.list.layerName") }}</span>
-          <input
-            v-model="layerForm.name"
-            class="sl-input"
-            :placeholder="t('experiments.list.layerNamePlaceholder')"
-            data-test="experiment-layer-name"
-          />
+          <ElInput v-model="layerForm.name" :placeholder="t('experiments.list.layerNamePlaceholder')" data-test="experiment-layer-name" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("experiments.list.layerDescription") }}</span>
@@ -295,12 +285,7 @@ onMounted(async () => {
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("experiments.list.layerSalt") }}</span>
-          <input
-            v-model="layerForm.salt"
-            class="sl-input"
-            :placeholder="t('experiments.list.layerSaltPlaceholder')"
-            data-test="experiment-layer-salt"
-          />
+          <ElInput v-model="layerForm.salt" :placeholder="t('experiments.list.layerSaltPlaceholder')" data-test="experiment-layer-salt" />
           <span class="sl-field__hint">{{ t("experiments.list.layerSaltHint") }}</span>
         </label>
         <p

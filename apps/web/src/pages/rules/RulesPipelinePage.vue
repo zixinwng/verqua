@@ -444,7 +444,7 @@ onMounted(loadAll);
 
     <!-- Global Guardrail Strip -->
     <section class="sl-card sl-stack" data-test="pipeline-guardrail-strip">
-      <div class="sl-grid sl-grid--3">
+      <div class="sl-grid pipeline-guardrail-grid">
         <button
           type="button"
           class="guardrail-tile"
@@ -843,7 +843,7 @@ onMounted(loadAll);
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("rules.ia.cloneTemplateLabel") }}</span>
-          <ElSelect v-model="createForm.cloneFrom" style="width: 100%" data-test="pipeline-create-clone">
+          <ElSelect :placeholder="t('common.ph.cloneFrom')" v-model="createForm.cloneFrom" style="width: 100%" data-test="pipeline-create-clone">
             <ElOption :label="t('rules.ia.systemDefaultOption')" value="builtin_default" />
             <ElOption
               v-for="profile in profiles"
@@ -1020,7 +1020,7 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
-.sl-grid--3 {
+.pipeline-guardrail-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
@@ -1190,7 +1190,7 @@ onMounted(loadAll);
 }
 
 @media (max-width: 960px) {
-  .sl-grid--3 {
+  .pipeline-guardrail-grid {
     grid-template-columns: 1fr;
   }
 

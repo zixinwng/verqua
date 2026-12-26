@@ -1,11 +1,7 @@
 import { flushPromises, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
+import { ElOption, ElOptionGroup } from "element-plus";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, findElSelectControl, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -162,18 +158,18 @@ describe("Ruleset rule editor UX-RU-01 information architecture", () => {
     expect(advanced.find('[data-test="rule-form-source-cluster"]').exists()).toBe(true);
     expect(advanced.find('[data-test="rule-payload-json-preview"]').exists()).toBe(true);
 
-    const typeSelect = field(wrapper, "rule-form-type");
-    expect(typeSelect.element.querySelectorAll("optgroup")).toHaveLength(4);
-    expect(typeSelect.element.querySelectorAll("option")).toHaveLength(8);
+    const typeSelect = findElSelectControl(wrapper, "rule-form-type")!;
+    expect(typeSelect.findAllComponents(ElOptionGroup)).toHaveLength(4);
+    expect(typeSelect.findAllComponents(ElOption)).toHaveLength(8);
 
     await click(wrapper, "rule-intent-traffic_control");
-    expect((field(wrapper, "rule-form-type").element as HTMLSelectElement).value).toBe("boost");
+    expect(controlValue(wrapper, "rule-form-type")).toBe("boost");
     await click(wrapper, "rule-intent-block_filter");
-    expect((field(wrapper, "rule-form-type").element as HTMLSelectElement).value).toBe("block");
+    expect(controlValue(wrapper, "rule-form-type")).toBe("block");
     await click(wrapper, "rule-intent-position_fallback");
-    expect((field(wrapper, "rule-form-type").element as HTMLSelectElement).value).toBe("pin");
+    expect(controlValue(wrapper, "rule-form-type")).toBe("pin");
     await click(wrapper, "rule-intent-semantic_recall");
-    expect((field(wrapper, "rule-form-type").element as HTMLSelectElement).value).toBe("synonym");
+    expect(controlValue(wrapper, "rule-form-type")).toBe("synonym");
 
     expect(findRoot(wrapper, "rule-form-preview").text()).toContain("待完善动作参数");
     await field(wrapper, "rule-form-pattern").setValue("耳机");
@@ -193,7 +189,7 @@ describe("Ruleset rule editor UX-RU-01 information architecture", () => {
     await click(wrapper, "rule-intent-traffic_control");
     await flushPromises();
     await field(wrapper, "rule-form-pattern").setValue("咖啡机");
-    await field(wrapper, "rule-payload-scope").setValue("shops");
+    await setControlValue(wrapper, "rule-payload-scope", "shops");
     await flushPromises();
 
     expect(findRoot(wrapper, "rule-payload-shops").exists()).toBe(true);
@@ -313,7 +309,7 @@ describe("Ruleset rule editor UX-RU-01 information architecture", () => {
     await click(wrapper, "rule-intent-traffic_control");
     await flushPromises();
     await field(wrapper, "rule-form-pattern").setValue("咖啡机");
-    await field(wrapper, "rule-payload-scope").setValue("shops");
+    await setControlValue(wrapper, "rule-payload-scope", "shops");
     await flushPromises();
     expect(document.body.querySelector('[data-test="rule-payload-shops"]')).toBeNull();
     const manual = findRoot(wrapper, "rule-payload-values");
@@ -500,7 +496,7 @@ describe("Ruleset rule editor UX-RU-01 information architecture", () => {
 
     await click(wrapper, "ruleset-add-rule");
     await flushPromises();
-    expect((field(wrapper, "rule-form-type").element as HTMLSelectElement).value).toBe("boost");
+    expect(controlValue(wrapper, "rule-form-type")).toBe("boost");
     (document.body.querySelector(".el-dialog__headerbtn") as HTMLButtonElement | null)?.click();
     await flushPromises();
 
