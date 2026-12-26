@@ -13,7 +13,10 @@ import {
   type PipelineOverviewBranch,
   type PipelineOverviewHookBreakdown,
   type PipelineOverviewResponse,
+  type PipelineStageDefinition,
+  type PipelineStageKind,
 } from "../../api/client";
+import PipelineSwimlane, { type HookRuleCountSummary } from "../../components/rules/PipelineSwimlane.vue";
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
@@ -51,6 +54,32 @@ watch(
 
 const overview = computed(() => overviewState.data.value);
 const defaultPipeline = computed(() => overview.value.default_pipeline ?? null);
+const defaultPipelineStages = computed<PipelineStageDefinition[]>(() =>
+  (defaultPipeline.value?.stages ?? []).map((stage) => ({
+    stage_id: stage.stage_id,
+    kind: stage.kind as PipelineStageKind,
+    ...(stage.provider ? { provider: stage.provider } : {}),
+    ...(stage.hook ? { hook: stage.hook } : {}),
+    ...(stage.parallel_group ? { parallel_group: stage.parallel_group } : {}),
+    ...(stage.failure_policy === "required" || stage.failure_policy === "fail_open"
+      ? { failure_policy: stage.failure_policy }
+      : {}),
+    ...(stage.timeout_ms !== undefined ? { timeout_ms: stage.timeout_ms } : {}),
+    ...(stage.max_candidates !== undefined ? { max_candidates: stage.max_candidates } : {}),
+  })),
+);
+const baselineHookCounts = computed<Record<string, HookRuleCountSummary>>(() => {
+  const baselineBranch = (overview.value.branches ?? []).find((b) => b.source === "default");
+  const out: Record<string, HookRuleCountSummary> = {};
+  for (const row of baselineBranch?.stage_rule_counts ?? []) {
+    out[row.hook] = {
+      main: row.main_count ?? 0,
+      overlay: row.overlay_count ?? 0,
+      total: row.total_count ?? 0,
+    };
+  }
+  return out;
+});
 const mainRuleset = computed(() => overview.value.main_ruleset ?? null);
 const blocklistSummary = computed(
   () =>
@@ -203,6 +232,27 @@ onMounted(overviewState.run);
               }}
             </span>
           </button>
+        </div>
+        <div v-if="defaultPipelineStages.length > 0" class="sl-stack">
+          <div class="overview-card-head">
+            <span class="sl-field__hint">{{ t("ux.rules.overview.defaultPipeline") }}</span>
+            <ElButton
+              v-if="defaultPipeline?.profile_id"
+              link
+              size="small"
+              data-test="overview-edit-default-pipeline"
+              @click="router.push(`/rules/pipelines/${defaultPipeline.profile_id}`)"
+            >
+              {{ t("ux.rules.swimlane.openPipelineDetail") }} →
+            </ElButton>
+          </div>
+          <PipelineSwimlane
+            :stages="defaultPipelineStages"
+            :hook-rule-counts="baselineHookCounts"
+            mode="readonly"
+            compact
+            @drilldown-hook="openBaselineHooks"
+          />
         </div>
       </section>
 

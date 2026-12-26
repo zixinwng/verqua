@@ -14,6 +14,13 @@ describe("rules pipeline catalog", () => {
       source: string;
       default_profile: string;
       profiles: Array<{ pipeline_id: string; pipeline_version: string; stages: Array<{ stage_id: string }> }>;
+      templates: Array<{
+        id: string;
+        definition: {
+          stages: Array<{ stage_id: string; kind: string; provider?: string; parallel_group?: string }>;
+        };
+      }>;
+      stage_kinds: string[];
       hooks: Array<{ hook: string; rule_types: string[] }>;
       provider_slots: Array<{ kind: string; builtin: string[]; external: string[] }>;
       config_source: string;
@@ -21,6 +28,7 @@ describe("rules pipeline catalog", () => {
     expect(body.source).toBe("builtin");
     expect(body.default_profile).toBe("default");
     expect(body.config_source).toBe("gateway_yaml");
+    expect(body.stage_kinds).toContain("fusion");
     expect(body.profiles[0]).toMatchObject({
       pipeline_id: "default",
       pipeline_version: "pl-default-v1",
@@ -33,11 +41,20 @@ describe("rules pipeline catalog", () => {
       { hook: "finalize", rule_types: ["pin"] },
     ]);
     expect(body.provider_slots).toEqual([
-      { kind: "recall", builtin: ["adapter"], external: [] },
+      { kind: "recall", builtin: ["adapter", "adapter_broad"], external: [] },
+      { kind: "fusion", builtin: ["rrf", "weighted", "max_score"], external: [] },
       { kind: "rank", builtin: ["baseline"], external: ["rest_json"] },
       { kind: "rerank", builtin: [], external: ["rest_json"] },
       { kind: "ad_mix", builtin: [], external: ["rest_json"] },
     ]);
+    const multiRecall = body.templates.find((tpl) => tpl.id === "multi-recall-fusion");
+    expect(multiRecall).toBeDefined();
+    expect(
+      multiRecall!.definition.stages.filter((s) => s.parallel_group === "main_recall").map((s) => s.provider),
+    ).toEqual(["adapter", "adapter_broad"]);
+    expect(multiRecall!.definition.stages.find((s) => s.kind === "fusion")).toMatchObject({
+      provider: "rrf",
+    });
   });
 
   it("rejects unauthenticated catalog requests", async () => {

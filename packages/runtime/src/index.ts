@@ -50,6 +50,8 @@ export {
   DEFAULT_PIPELINE,
   DEFAULT_PIPELINE_ID,
   DEFAULT_PIPELINE_VERSION,
+  FUSION_STRATEGIES,
+  PARALLEL_GROUP_PATTERN,
   PIPELINE_ID_PATTERN,
   PIPELINE_VERSION_PATTERN,
   PipelineDefinitionError,
@@ -72,9 +74,12 @@ export {
 export { executePipeline } from "./pipeline/engine.js";
 export {
   BASELINE_RANK_PROVIDER,
+  DEFAULT_BROAD_SCORE_SCALE,
   DEFAULT_UPSTREAM_TIMEOUT_MS,
   createAdapterRecallProvider,
+  createBroadAdapterRecallProvider,
   createDefaultProviders,
+  deriveBroadSubQueries,
   mergeProviderRegistries,
 } from "./pipeline/providers.js";
 export {
@@ -94,6 +99,7 @@ export type {
   CandidateView,
   DeliveredRankingEndpoint,
   FailurePolicy,
+  FusionStrategy,
   PipelineBudget,
   PipelineDefinition,
   PipelineRunInput,

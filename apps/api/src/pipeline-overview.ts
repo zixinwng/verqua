@@ -598,6 +598,7 @@ export async function buildPipelineOverview(
         kind: stage.kind,
         ...(stage.provider ? { provider: stage.provider } : {}),
         ...(stage.hook ? { hook: stage.hook } : {}),
+        ...(stage.parallel_group ? { parallel_group: stage.parallel_group } : {}),
         ...(stage.failure_policy ? { failure_policy: stage.failure_policy } : {}),
         ...(stage.timeout_ms !== undefined ? { timeout_ms: stage.timeout_ms } : {}),
         ...(stage.max_candidates !== undefined

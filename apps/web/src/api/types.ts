@@ -1704,6 +1704,7 @@ export interface SandboxStageTrace {
   duration_ms: number;
   input_count: number;
   output_count: number;
+  parallel_group?: string;
   warning_code?: string;
 }
 
@@ -1911,13 +1912,20 @@ export interface PipelineTunableSpec {
   enum?: string[];
 }
 
-export type PipelineStageKind = "recall" | "rank" | "rerank" | "ad_mix" | "rule_hook";
+export type PipelineStageKind =
+  | "recall"
+  | "fusion"
+  | "rank"
+  | "rerank"
+  | "ad_mix"
+  | "rule_hook";
 
 export interface PipelineStageDefinition {
   stage_id: string;
   kind: PipelineStageKind;
   provider?: string;
   hook?: string;
+  parallel_group?: string;
   max_candidates?: number;
   timeout_ms?: number;
   failure_policy?: "required" | "fail_open";
@@ -2060,6 +2068,7 @@ export interface PipelineOverviewStage {
   kind: PipelineStageKind | string;
   provider?: string;
   hook?: string;
+  parallel_group?: string;
   failure_policy?: string;
   timeout_ms?: number;
   max_candidates?: number;

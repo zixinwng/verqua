@@ -2983,6 +2983,7 @@ export default {
       configNoteBody: "Configuration entry: declare pipeline.profiles and pipeline.providers in apps/gateway YAML/JSON; rules are still released through existing rulesets, and experiment variants bind profiles and tunables via algorithm_params.pipeline.",
       kinds: {
         recall: "Recall",
+        fusion: "Fusion",
         rank: "Rank",
         rerank: "Rerank",
         ad_mix: "Ad Mix",
@@ -2990,6 +2991,10 @@ export default {
       },
       providers: {
         adapter: "Main search adapter",
+        adapter_broad: "Broad recall adapter",
+        rrf: "RRF fusion",
+        weighted: "Weighted fusion",
+        max_score: "Max score merge",
         baseline: "Baseline score ranking",
         rest_json: "HTTP JSON Provider",
       },

@@ -6,8 +6,10 @@ import {
   type SearchEngineAdapterConfig,
 } from "@verqua/adapters";
 import {
+  FUSION_STRATEGIES,
   PipelineDefinitionError,
   validatePipelineDefinition,
+  type FusionStrategy,
   type PipelineDefinition,
 } from "@verqua/runtime";
 
@@ -682,7 +684,12 @@ function normalizePipeline(raw: unknown, issues: ConfigIssue[]): GatewayPipeline
       const provider = stage.provider ?? "";
       let known = false;
       if (stage.kind === "recall") {
-        known = provider === "adapter" || Boolean(providers?.recall?.[provider]);
+        known =
+          provider === "adapter" ||
+          provider === "adapter_broad" ||
+          Boolean(providers?.recall?.[provider]);
+      } else if (stage.kind === "fusion") {
+        known = FUSION_STRATEGIES.includes(provider as FusionStrategy);
       } else if (stage.kind === "rank") {
         known = provider === "baseline" || Boolean(providers?.rank?.[provider]);
       } else if (stage.kind === "rerank") {

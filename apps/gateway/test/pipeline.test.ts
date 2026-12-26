@@ -417,6 +417,65 @@ describe("gateway pipeline metadata and experiment binding", () => {
       degraded.meta.stage_traces.find((trace: any) => trace.stage_id === "rank"),
     ).toMatchObject({ status: "failed_open", warning_code: "STAGE_FAILED_OPEN" });
   });
+
+  it("accepts built-in adapter_broad recall and fusion strategies without remote provider config", async () => {
+    const adapter = stubAdapter({
+      items: [
+        { item_id: "a", title: "Alpha", score: 10, rank: 1 },
+        { item_id: "b", title: "Beta", score: 8, rank: 2 },
+      ],
+    });
+    const config = baseConfig({
+      pipeline: {
+        default: "multi",
+        profiles: {
+          multi: {
+            schema_version: "1.0",
+            pipeline_id: "multi",
+            pipeline_version: "pl-multi-v1",
+            stages: [
+              { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
+              {
+                stage_id: "primary_recall",
+                kind: "recall",
+                provider: "adapter",
+                parallel_group: "main_recall",
+                failure_policy: "required",
+              },
+              {
+                stage_id: "broad_recall",
+                kind: "recall",
+                provider: "adapter_broad",
+                parallel_group: "main_recall",
+                failure_policy: "fail_open",
+                config: { score_scale: 0.85 },
+              },
+              {
+                stage_id: "recall_fusion",
+                kind: "fusion",
+                provider: "rrf",
+                config: { rrf_k: 60 },
+              },
+              { stage_id: "baseline_rank", kind: "rank", provider: "baseline" },
+            ],
+          },
+        },
+      },
+    });
+    const gateway = createGateway(config, { startPolling: false, adapter });
+    const res = await postSearch(gateway.app, { query: "无线降噪耳机", top_k: 5 });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.meta.pipeline_id).toBe("multi");
+    const traces = body.meta.stage_traces as Array<{
+      stage_id: string;
+      kind: string;
+      parallel_group?: string;
+    }>;
+    expect(traces.find((t) => t.stage_id === "primary_recall")?.parallel_group).toBe("main_recall");
+    expect(traces.find((t) => t.stage_id === "broad_recall")?.parallel_group).toBe("main_recall");
+    expect(traces.find((t) => t.stage_id === "recall_fusion")?.kind).toBe("fusion");
+  });
 });
 
 void UUID;

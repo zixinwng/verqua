@@ -11,7 +11,9 @@ import type {
   UserContext,
 } from "../types.js";
 
-export type PipelineStageKind = "recall" | "rank" | "rerank" | "ad_mix" | "rule_hook";
+export type PipelineStageKind = "recall" | "fusion" | "rank" | "rerank" | "ad_mix" | "rule_hook";
+
+export type FusionStrategy = "rrf" | "weighted" | "max_score";
 
 export type RuleHookName = "pre_recall" | "post_recall" | "score_adjust" | "finalize";
 
@@ -28,10 +30,12 @@ export interface PipelineTunableSpec {
 export interface PipelineStageDefinition {
   stage_id: string;
   kind: PipelineStageKind;
-  /** Required for non-hook stages. */
+  /** Required for non-hook stages (optional for fusion, defaults to "rrf"). */
   provider?: string;
   /** Required for rule_hook stages. */
   hook?: RuleHookName;
+  /** Optional wave identifier for contiguous parallel recall stages. */
+  parallel_group?: string;
   max_candidates?: number;
   timeout_ms?: number;
   failure_policy?: FailurePolicy;
@@ -176,6 +180,7 @@ export interface StageTrace {
   duration_ms: number;
   input_count: number;
   output_count: number;
+  parallel_group?: string;
   warning_code?: string;
 }
 

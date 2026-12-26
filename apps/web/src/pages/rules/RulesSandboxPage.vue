@@ -23,6 +23,12 @@ import { rankingApi, type RankingEndpoint } from "../../api/ranking";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
+import type {
+  PipelineStageDefinition,
+  PipelineStageKind,
+  SandboxStageTrace,
+} from "../../api/types";
+import PipelineSwimlane, { type HookRuleCountSummary } from "../../components/rules/PipelineSwimlane.vue";
 import SerpQueriesDiffPanel from "../../components/rules/SerpDiffPanel.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import SerpDiffPanel from "../../ui-kit/SerpDiffPanel.vue";
@@ -541,6 +547,7 @@ const previewView = computed(() => {
         durationMs: asNumber(entry.duration_ms) ?? 0,
         inputCount: asNumber(entry.input_count) ?? 0,
         outputCount: asNumber(entry.output_count) ?? 0,
+        parallelGroup: asString(entry.parallel_group) || undefined,
         warningCode: asString(entry.warning_code),
       }))
     : [];
@@ -569,6 +576,79 @@ const previewView = computed(() => {
     expandedQueries,
     warnings,
   };
+});
+
+const DEFAULT_STAGE_META: Record<string, { provider?: string; hook?: string }> = {
+  query_rules: { hook: "pre_recall" },
+  primary_recall: { provider: "adapter" },
+  broad_recall: { provider: "adapter_broad" },
+  recall_fusion: { provider: "rrf" },
+  recall_rules: { hook: "post_recall" },
+  score_rules: { hook: "score_adjust" },
+  baseline_rank: { provider: "baseline" },
+  finalize_rules: { hook: "finalize" },
+};
+
+const RULE_TYPE_TO_HOOK: Record<string, string> = {
+  rewrite: "pre_recall",
+  synonym: "pre_recall",
+  block: "post_recall",
+  fallback: "post_recall",
+  filter: "post_recall",
+  boost: "score_adjust",
+  bury: "score_adjust",
+  pin: "finalize",
+};
+
+const traceSwimlaneStages = computed<PipelineStageDefinition[]>(() => {
+  const view = previewView.value;
+  if (!view) return [];
+  const profileStages = selectedProfile.value?.draft?.stages ?? [];
+  const byId = new Map(profileStages.map((s) => [s.stage_id, s]));
+  return view.stageTraces.map((trace) => {
+    const def = byId.get(trace.stageId);
+    const fallback = DEFAULT_STAGE_META[trace.stageId];
+    const provider = def?.provider ?? fallback?.provider;
+    const hook = def?.hook ?? fallback?.hook;
+    return {
+      stage_id: trace.stageId,
+      kind: trace.kind as PipelineStageKind,
+      ...(provider ? { provider } : {}),
+      ...(hook ? { hook } : {}),
+      ...(trace.parallelGroup ? { parallel_group: trace.parallelGroup } : {}),
+    };
+  });
+});
+
+const traceHookRuleCounts = computed<Record<string, HookRuleCountSummary>>(() => {
+  const rules = Array.isArray(previewResult.value?.applied_rules)
+    ? previewResult.value!.applied_rules!
+    : [];
+  const out: Record<string, HookRuleCountSummary> = {};
+  for (const rule of rules) {
+    const hook = RULE_TYPE_TO_HOOK[String(rule.type)] ?? "";
+    if (!hook) continue;
+    const current = out[hook] ?? { main: 0, overlay: 0, total: 0 };
+    current.main += 1;
+    current.total += 1;
+    out[hook] = current;
+  }
+  return out;
+});
+
+const traceSwimlaneTraces = computed<SandboxStageTrace[]>(() => {
+  const view = previewView.value;
+  if (!view) return [];
+  return view.stageTraces.map((trace) => ({
+    stage_id: trace.stageId,
+    kind: trace.kind,
+    status: trace.status,
+    duration_ms: trace.durationMs,
+    input_count: trace.inputCount,
+    output_count: trace.outputCount,
+    ...(trace.parallelGroup ? { parallel_group: trace.parallelGroup } : {}),
+    ...(trace.warningCode ? { warning_code: trace.warningCode } : {}),
+  }));
 });
 
 const singleSerpItems = computed<SerpItemView[]>(() => {
@@ -1403,24 +1483,12 @@ onMounted(async () => {
                     tone="accent"
                   />
                 </div>
-                <div
-                  v-for="trace in previewView.stageTraces"
-                  :key="trace.key"
-                  class="sl-card sl-inline sl-wrap"
-                  :data-test="`sandbox-stage-trace-${trace.stageId}`"
-                >
-                  <strong>{{ trace.stageId }}</strong>
-                  <StatusBadge :label="stageKindLabel(trace.kind)" tone="info" />
-                  <StatusBadge :label="stageStatusLabel(trace.status)" :tone="stageStatusTone(trace.status)" />
-                  <span class="sl-field__hint">{{ trace.durationMs }}ms</span>
-                  <span class="sl-field__hint">{{ trace.inputCount }} → {{ trace.outputCount }}</span>
-                  <StatusBadge
-                    v-if="trace.warningCode"
-                    :label="warningCodeLabel(trace.warningCode)"
-                    :title="trace.warningCode"
-                    tone="warning"
-                  />
-                </div>
+                <PipelineSwimlane
+                  :stages="traceSwimlaneStages"
+                  :traces="traceSwimlaneTraces"
+                  :hook-rule-counts="traceHookRuleCounts"
+                  mode="trace"
+                />
               </div>
 
               <div v-if="previewView.conflicts.length > 0" class="sl-stack" data-test="sandbox-conflicts">

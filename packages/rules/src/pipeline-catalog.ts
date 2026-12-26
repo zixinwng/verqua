@@ -16,7 +16,7 @@ export interface PipelineCatalogHook {
 }
 
 export interface PipelineCatalogProviderSlot {
-  kind: "recall" | "rank" | "rerank" | "ad_mix";
+  kind: "recall" | "fusion" | "rank" | "rerank" | "ad_mix";
   builtin: string[];
   external: string[];
 }
@@ -84,7 +84,7 @@ export const PIPELINE_TEMPLATES: readonly PipelineTemplate[] = [
   {
     id: "multi-recall-fusion",
     name: "多路召回融合模板",
-    description: "预留主路与语义副路召回 + RRF 融合结构占位，兼容现有单路检索适配器",
+    description: "主路与宽召回副路并发执行，通过 RRF 倒数排名融合汇总候选，兼容现有单路检索适配器",
     readonly: true,
     definition: {
       schema_version: "1.0",
@@ -92,13 +92,30 @@ export const PIPELINE_TEMPLATES: readonly PipelineTemplate[] = [
       pipeline_version: "pl-multi-recall-fusion-v1",
       stages: [
         { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
-        { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
         {
-          stage_id: "semantic_recall",
+          stage_id: "primary_recall",
           kind: "recall",
           provider: "adapter",
+          parallel_group: "main_recall",
+          failure_policy: "required",
+          timeout_ms: 800,
+        },
+        {
+          stage_id: "broad_recall",
+          kind: "recall",
+          provider: "adapter_broad",
+          parallel_group: "main_recall",
           failure_policy: "fail_open",
-          config: { channel: "semantic", fusion: "rrf" },
+          timeout_ms: 350,
+          config: { score_scale: 0.85 },
+        },
+        {
+          stage_id: "recall_fusion",
+          kind: "fusion",
+          provider: "rrf",
+          max_candidates: 80,
+          config: { rrf_k: 60, weights: { primary_recall: 1, broad_recall: 0.7 } },
+          tunables: { rrf_k: { type: "number", default: 60, min: 10, max: 200 } },
         },
         { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
         { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
@@ -179,7 +196,8 @@ export function buildPipelineCatalog(): PipelineCatalogResponse {
     hooks,
     rule_hook_for_type: { ...RULE_HOOK_FOR_TYPE },
     provider_slots: [
-      { kind: "recall", builtin: ["adapter"], external: [] },
+      { kind: "recall", builtin: ["adapter", "adapter_broad"], external: [] },
+      { kind: "fusion", builtin: ["rrf", "weighted", "max_score"], external: [] },
       { kind: "rank", builtin: ["baseline"], external: ["rest_json"] },
       { kind: "rerank", builtin: [], external: ["rest_json"] },
       { kind: "ad_mix", builtin: [], external: ["rest_json"] },

@@ -1,5 +1,7 @@
+import { createDemoAdapter } from "@verqua/adapters";
 import { DEMO_SKUS, getDemoCatalog } from "@verqua/demo-search";
 import { computeExperimentReport } from "@verqua/experiments";
+import type { PipelineDefinition } from "@verqua/runtime";
 import { describe, expect, it } from "vitest";
 import { createApi } from "../src/index.js";
 import { DEMO_CONNECTOR_URL, seedDemoData, seedDemoTenant } from "../src/seed.js";
@@ -440,8 +442,8 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(await count(api.db, "rule_releases", tenantId)).toBe(6);
       expect(await count(api.db, "rule_approvals", tenantId)).toBe(5);
       expect(await count(api.db, "rule_blocklist_entries", tenantId)).toBe(4);
-      expect(await count(api.db, "rule_pipeline_profiles", tenantId)).toBe(3);
-      expect(await count(api.db, "rule_pipeline_versions", tenantId)).toBe(5);
+      expect(await count(api.db, "rule_pipeline_profiles", tenantId)).toBe(4);
+      expect(await count(api.db, "rule_pipeline_versions", tenantId)).toBe(7);
       expect(await count(api.db, "rule_merge_batches", tenantId)).toBe(1);
       expect(await count(api.db, "rule_autopilot_runs", tenantId)).toBe(6);
 
@@ -531,10 +533,14 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(pipelines.map((row) => row.slug)).toEqual([
         "fast-lexical",
         "ltr-gmv-rank",
+        "multi-recall-demo",
         "semantic-rerank",
       ]);
       expect(pipelines.find((row) => row.slug === "fast-lexical")?.active_version).toBe(
         "pl-fast-lexical-v1",
+      );
+      expect(pipelines.find((row) => row.slug === "multi-recall-demo")?.active_version).toBe(
+        "pl-multi-recall-demo-v1",
       );
       expect(pipelines.find((row) => row.slug === "ltr-gmv-rank")?.active_version).toBeNull();
       const pipelineVersions = await api.db.all<{ pipeline_version: string; status: string }>(
@@ -546,6 +552,8 @@ describe("Demo v2 rich idempotent seed", () => {
       ).toEqual({
         "pl-fast-lexical-v1": "active",
         "pl-ltr-gmv-rank-v1": "published_experiment",
+        "pl-multi-recall-demo-v1": "active",
+        "pl-multi-recall-demo-v2": "pending_approval",
         "pl-semantic-rerank-v1": "active",
         "pl-semantic-rerank-v2": "pending_approval",
         "pl-semantic-rerank-v3": "draft",
@@ -901,6 +909,10 @@ describe("Demo v2 rich idempotent seed", () => {
       );
       expect(overviewRes.status).toBe(200);
       const overviewBody = (await overviewRes.json()) as {
+        pipelines: Array<{
+          slug: string;
+          stages: Array<{ stage_id: string; kind: string; parallel_group?: string }>;
+        }>;
         branches: Array<{
           experiment_id: string | null;
           variant_key: string | null;
@@ -909,6 +921,42 @@ describe("Demo v2 rich idempotent seed", () => {
           overlay_ruleset_version: string | null;
         }>;
       };
+      const multiRecallPipeline = overviewBody.pipelines.find((p) => p.slug === "multi-recall-demo");
+      expect(multiRecallPipeline).toBeDefined();
+      expect(
+        multiRecallPipeline!.stages
+          .filter((s) => s.parallel_group === "main_recall")
+          .map((s) => s.stage_id),
+      ).toEqual(["primary_recall", "broad_recall"]);
+      expect(
+        multiRecallPipeline!.stages.find((s) => s.kind === "fusion")?.stage_id,
+      ).toBe("recall_fusion");
+
+      const multiVersionRow = await api.db.get<{ definition_json: string }>(
+        "SELECT definition_json FROM rule_pipeline_versions WHERE tenant_id = ? AND pipeline_version = 'pl-multi-recall-demo-v1'",
+        [tenantId],
+      );
+      expect(multiVersionRow).toBeDefined();
+      const multiDef = JSON.parse(multiVersionRow!.definition_json) as PipelineDefinition;
+      const multiPreview = await api.services.rules.preview({
+        tenant_id: tenantId,
+        project_id: "proj_demo_main",
+        query: "无线降噪耳机",
+        rules: [],
+        pipeline: multiDef,
+        adapter: createDemoAdapter({ mode: "in-process" }),
+        top_k: 5,
+      });
+      const traces = multiPreview.result.stage_traces ?? [];
+      expect(
+        traces.filter((t) => t.parallel_group === "main_recall").map((t) => t.stage_id),
+      ).toEqual(["primary_recall", "broad_recall"]);
+      expect(traces.find((t) => t.stage_id === "recall_fusion")).toMatchObject({
+        kind: "fusion",
+        status: "ok",
+      });
+      expect(multiPreview.result.items.length).toBeGreaterThan(0);
+
       const rankV2 = overviewBody.branches.find(
         (b) => b.experiment_id === "exp_demo_search_rank" && b.variant_key === "v2",
       );

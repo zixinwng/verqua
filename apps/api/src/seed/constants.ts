@@ -58,11 +58,14 @@ export const DEMO_MERGE_BATCH_SYNONYM_ID = "mb_demo_001";
 export const DEMO_PIPELINE_SEMANTIC_PROFILE_ID = "rpp_demo_semantic";
 export const DEMO_PIPELINE_FAST_PROFILE_ID = "rpp_demo_fast";
 export const DEMO_PIPELINE_LTR_GMV_PROFILE_ID = "rpp_demo_ltr_gmv";
+export const DEMO_PIPELINE_MULTI_RECALL_PROFILE_ID = "rpp_demo_multi_recall";
 export const DEMO_PIPELINE_SEMANTIC_V1 = "pl-semantic-rerank-v1";
 export const DEMO_PIPELINE_SEMANTIC_V2 = "pl-semantic-rerank-v2";
 export const DEMO_PIPELINE_SEMANTIC_V3 = "pl-semantic-rerank-v3";
 export const DEMO_PIPELINE_FAST_V1 = "pl-fast-lexical-v1";
 export const DEMO_PIPELINE_LTR_GMV_V1 = "pl-ltr-gmv-rank-v1";
+export const DEMO_PIPELINE_MULTI_RECALL_V1 = "pl-multi-recall-demo-v1";
+export const DEMO_PIPELINE_MULTI_RECALL_V2 = "pl-multi-recall-demo-v2";
 
 export const DEMO_RANKING_MODEL_GMV_ID = "rkm_demo_main_gmv";
 export const DEMO_RANKING_MODEL_BGE_ID = "rkm_demo_bge_rerank";

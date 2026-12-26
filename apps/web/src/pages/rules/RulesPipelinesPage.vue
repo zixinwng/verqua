@@ -22,6 +22,7 @@ import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
+import { deriveSlugFromName } from "../../utils/pipelineSwimlane";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -61,6 +62,7 @@ const profiles = computed<PipelineProfile[]>(() => profilesState.data.value ?? [
 const createVisible = ref(false);
 const creating = ref(false);
 const createError = ref("");
+const slugTouched = ref(false);
 const form = reactive({
   templateId: "",
   name: "",
@@ -71,11 +73,25 @@ const form = reactive({
 function openCreate(template?: PipelineTemplate) {
   form.templateId = template?.id ?? "";
   form.name = template ? template.name : "";
-  form.slug = template ? `${template.id}-custom` : "";
+  form.slug = template ? deriveSlugFromName(template.name, template.id) : "";
   form.description = template?.description ?? "";
+  slugTouched.value = false;
   createError.value = "";
   createVisible.value = true;
 }
+
+watch(
+  () => form.name,
+  (nextName) => {
+    if (!createVisible.value || slugTouched.value) return;
+    const trimmed = nextName.trim();
+    if (!trimmed && !form.templateId) {
+      form.slug = "";
+      return;
+    }
+    form.slug = deriveSlugFromName(trimmed, form.templateId || undefined);
+  },
+);
 
 async function submitCreate() {
   createError.value = "";
@@ -270,7 +286,14 @@ onMounted(() => {
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("ux.rules.pipelines.fieldSlug") }}</span>
-          <ElInput v-model="form.slug" data-test="pipeline-form-slug" />
+          <ElInput
+            v-model="form.slug"
+            data-test="pipeline-form-slug"
+            @input="slugTouched = true"
+          />
+          <span v-if="form.slug && !slugTouched" class="sl-field__hint">
+            {{ t("ux.rules.swimlane.slugAutoHint") }}
+          </span>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("ux.rules.pipelines.fieldDescription") }}</span>

@@ -2987,6 +2987,7 @@ export default {
         "配置入口：apps/gateway 的 YAML/JSON 中声明 pipeline.profiles 与 pipeline.providers；规则仍通过现有规则集发布，实验 variant 通过 algorithm_params.pipeline 绑定 profile 与 tunables。",
       kinds: {
         recall: "召回",
+        fusion: "融合",
         rank: "排序",
         rerank: "重排",
         ad_mix: "广告混排",
@@ -2994,6 +2995,10 @@ export default {
       },
       providers: {
         adapter: "主搜适配器",
+        adapter_broad: "宽召回适配器",
+        rrf: "RRF 倒数排名融合",
+        weighted: "加权线性融合",
+        max_score: "最高分合并",
         baseline: "基线分数排序",
         rest_json: "HTTP JSON Provider",
       },

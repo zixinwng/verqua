@@ -1,6 +1,7 @@
 import { sha256Hex } from "@verqua/shared";
 import type {
   FailurePolicy,
+  FusionStrategy,
   PipelineBudget,
   PipelineDefinition,
   PipelineStageDefinition,
@@ -14,12 +15,21 @@ export const PIPELINE_VERSION_PATTERN =
 
 export const PIPELINE_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+export const PARALLEL_GROUP_PATTERN = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i;
+
 export const STAGE_KINDS: readonly PipelineStageKind[] = [
   "recall",
+  "fusion",
   "rank",
   "rerank",
   "ad_mix",
   "rule_hook",
+];
+
+export const FUSION_STRATEGIES: readonly FusionStrategy[] = [
+  "rrf",
+  "weighted",
+  "max_score",
 ];
 
 export const RULE_HOOK_NAMES: readonly RuleHookName[] = [
@@ -149,14 +159,43 @@ function validateStage(
     issues.push(`${path}.kind must be one of ${STAGE_KINDS.join(", ")}`);
   }
   const hook = raw.hook;
+  let resolvedProvider: string | undefined;
   if (kind === "rule_hook") {
     if (typeof hook !== "string" || !RULE_HOOK_NAMES.includes(hook as RuleHookName)) {
       issues.push(`${path}.hook must be one of ${RULE_HOOK_NAMES.join(", ")}`);
+    }
+  } else if (kind === "fusion") {
+    if (hook !== undefined) issues.push(`${path}.hook is only valid for rule_hook stages`);
+    if (raw.provider === undefined || raw.provider === "") {
+      resolvedProvider = "rrf";
+    } else if (
+      typeof raw.provider !== "string" ||
+      !FUSION_STRATEGIES.includes(raw.provider as FusionStrategy)
+    ) {
+      issues.push(`${path}.provider must be one of ${FUSION_STRATEGIES.join(", ")}`);
+    } else {
+      resolvedProvider = raw.provider;
     }
   } else {
     if (hook !== undefined) issues.push(`${path}.hook is only valid for rule_hook stages`);
     if (typeof raw.provider !== "string" || raw.provider.trim() === "") {
       issues.push(`${path}.provider must be a non-empty string`);
+    } else {
+      resolvedProvider = raw.provider;
+    }
+  }
+  let parallel_group: string | undefined;
+  if (raw.parallel_group !== undefined) {
+    if (kind !== "recall") {
+      issues.push(`${path}.parallel_group is only valid for recall stages`);
+    } else if (
+      typeof raw.parallel_group !== "string" ||
+      raw.parallel_group.trim() === "" ||
+      !PARALLEL_GROUP_PATTERN.test(raw.parallel_group.trim())
+    ) {
+      issues.push(`${path}.parallel_group must be a non-empty identifier`);
+    } else {
+      parallel_group = raw.parallel_group.trim();
     }
   }
   if (raw.max_candidates !== undefined && !isPositiveInteger(raw.max_candidates)) {
@@ -192,8 +231,9 @@ function validateStage(
   return {
     stage_id: raw.stage_id as string,
     kind: kind as PipelineStageKind,
-    ...(typeof raw.provider === "string" ? { provider: raw.provider } : {}),
+    ...(resolvedProvider !== undefined ? { provider: resolvedProvider } : {}),
     ...(typeof hook === "string" ? { hook: hook as RuleHookName } : {}),
+    ...(parallel_group ? { parallel_group } : {}),
     ...(typeof raw.max_candidates === "number" ? { max_candidates: raw.max_candidates } : {}),
     ...(typeof raw.timeout_ms === "number" ? { timeout_ms: raw.timeout_ms } : {}),
     ...(failure_policy ? { failure_policy } : {}),
@@ -239,12 +279,33 @@ export function validatePipelineDefinition(raw: unknown): PipelineDefinition {
     issues.push("stages must be a non-empty array");
   } else {
     const seen = new Set<string>();
+    const closedGroups = new Set<string>();
+    let activeGroup: string | null = null;
     raw.stages.forEach((entry, index) => {
       const stage = validateStage(entry, index, issues);
-      if (!stage) return;
+      if (!stage) {
+        if (activeGroup !== null) {
+          closedGroups.add(activeGroup);
+          activeGroup = null;
+        }
+        return;
+      }
       if (seen.has(stage.stage_id)) {
         issues.push(`duplicate stage_id: ${stage.stage_id}`);
         return;
+      }
+      if (stage.kind === "recall" && stage.parallel_group) {
+        if (activeGroup !== stage.parallel_group) {
+          if (closedGroups.has(stage.parallel_group)) {
+            issues.push(`non-contiguous parallel_group: ${stage.parallel_group}`);
+            return;
+          }
+          if (activeGroup !== null) closedGroups.add(activeGroup);
+          activeGroup = stage.parallel_group;
+        }
+      } else if (activeGroup !== null) {
+        closedGroups.add(activeGroup);
+        activeGroup = null;
       }
       seen.add(stage.stage_id);
       stages.push(stage);

@@ -143,12 +143,162 @@ export const BASELINE_RANK_PROVIDER: RankProvider = {
   },
 };
 
+const CJK_RUN_PATTERN = /[\u4e00-\u9fff]+/g;
+const MAX_BROAD_SUB_QUERIES = 3;
+
+export const DEFAULT_BROAD_SCORE_SCALE = 0.85;
+
+/**
+ * Pure-TS heuristic sub-query relaxation for built-in secondary recall.
+ * Handles spaced Latin/CJK tokens, alphanumeric merges (e.g. iphone16pro),
+ * and unspaced CJK phrases (e.g. 无线降噪耳机, 防晒冰袖男).
+ */
+export function deriveBroadSubQueries(query: string): string[] {
+  const trimmed = query.trim().replace(/\s+/g, " ");
+  if (!trimmed) return [];
+
+  const lowerOriginal = trimmed.toLowerCase();
+  const candidates: string[] = [];
+  const push = (raw: string) => {
+    const norm = raw.trim().replace(/\s+/g, " ");
+    if (!norm) return;
+    if (norm.toLowerCase() === lowerOriginal) return;
+    if (!candidates.some((entry) => entry.toLowerCase() === norm.toLowerCase())) {
+      candidates.push(norm);
+    }
+  };
+
+  // 1. Alphanumeric boundary splitting (e.g. "iphone16pro" -> "iphone 16 pro", "iphone").
+  const alphaSplit = trimmed
+    .replace(/([a-zA-Z])(\d)/g, "$1 $2")
+    .replace(/(\d)([a-zA-Z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (alphaSplit.toLowerCase() !== lowerOriginal) {
+    push(alphaSplit);
+  }
+
+  // 2. Spaced/punctuated multi-token query relaxation.
+  const tokens = alphaSplit
+    .split(/[\s,，、/|+_-]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0);
+  if (tokens.length >= 2) {
+    push(tokens.slice(0, tokens.length - 1).join(" "));
+    const longTokens = tokens.filter((t) => t.length >= 2);
+    if (longTokens.length >= 2) {
+      push(longTokens[longTokens.length - 1]!);
+      push(longTokens[0]!);
+    } else if (longTokens.length === 1) {
+      push(longTokens[0]!);
+    }
+  }
+
+  // 3. Unspaced CJK run slicing (prefix / suffix / core windows).
+  const cjkRuns = trimmed.match(CJK_RUN_PATTERN) ?? [];
+  for (const run of cjkRuns) {
+    if (run.length >= 5) {
+      push(run.slice(-3));
+      push(run.slice(0, 2));
+      push(run.slice(1, 3));
+    } else if (run.length >= 4) {
+      push(run.slice(-2));
+      push(run.slice(0, 2));
+    } else if (run.length === 3 && tokens.length === 1) {
+      push(run.slice(-2));
+      push(run.slice(0, 2));
+    }
+  }
+
+  if (candidates.length === 0) return [trimmed];
+  return candidates.slice(0, MAX_BROAD_SUB_QUERIES);
+}
+
+export function createBroadAdapterRecallProvider(
+  adapter: SearchAdapter,
+  timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS,
+): RecallProvider {
+  return {
+    async search(input: RecallProviderInput) {
+      const subQueries = deriveBroadSubQueries(input.query);
+      const rawScale = input.stage.config?.score_scale;
+      const scoreScale =
+        typeof rawScale === "number" && Number.isFinite(rawScale) && rawScale > 0
+          ? rawScale
+          : DEFAULT_BROAD_SCORE_SCALE;
+      const effectiveTimeout =
+        typeof input.stage.timeout_ms === "number" &&
+        Number.isFinite(input.stage.timeout_ms) &&
+        input.stage.timeout_ms > 0
+          ? input.stage.timeout_ms
+          : timeoutMs;
+
+      const settled = await Promise.allSettled(
+        subQueries.map((subQuery) =>
+          callAdapter(
+            adapter,
+            input.request,
+            subQuery,
+            input.top_k,
+            [],
+            effectiveTimeout,
+          ),
+        ),
+      );
+
+      let firstError: unknown = null;
+      let anySuccess = false;
+      let tookMs = 0;
+      const byId = new Map<string, { item: SearchAdapterResponse["items"][number]; score: number }>();
+
+      for (const outcome of settled) {
+        if (outcome.status === "rejected") {
+          if (firstError === null) firstError = outcome.reason;
+          continue;
+        }
+        anySuccess = true;
+        if (typeof outcome.value.took_ms === "number" && outcome.value.took_ms > tookMs) {
+          tookMs = outcome.value.took_ms;
+        }
+        for (const raw of outcome.value.items) {
+          if (!raw || typeof raw.item_id !== "string" || raw.item_id === "") continue;
+          const baseScore =
+            typeof raw.score === "number" && Number.isFinite(raw.score) ? raw.score : 0;
+          const existing = byId.get(raw.item_id);
+          if (!existing || baseScore > existing.score) {
+            byId.set(raw.item_id, { item: raw, score: baseScore });
+          }
+        }
+      }
+
+      if (!anySuccess && firstError !== null) {
+        throw firstError;
+      }
+
+      const items = [...byId.values()]
+        .map(({ item, score }) => ({
+          ...item,
+          score: Math.round(score * scoreScale * 1_000_000) / 1_000_000,
+        }))
+        .sort((left, right) => {
+          if (right.score !== left.score) return right.score - left.score;
+          return left.item_id.localeCompare(right.item_id);
+        });
+
+      return { items, total: items.length, took_ms: tookMs };
+    },
+  };
+}
+
 export function createDefaultProviders(
   adapter: SearchAdapter,
   timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS,
 ): ProviderRegistry {
   return {
-    recall: { adapter: createAdapterRecallProvider(adapter, timeoutMs) },
+    recall: {
+      adapter: createAdapterRecallProvider(adapter, timeoutMs),
+      adapter_broad: createBroadAdapterRecallProvider(adapter, timeoutMs),
+    },
     rank: { baseline: BASELINE_RANK_PROVIDER },
     rerank: {},
     ad_mix: {},

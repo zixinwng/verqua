@@ -5,6 +5,7 @@ import {
   finalizeCandidates,
   mergeCandidateBatch,
   normalizeAdapterItem,
+  round6,
   toCandidateView,
 } from "./candidate.js";
 import {
@@ -17,7 +18,9 @@ import { callAdapter, withPromiseTimeout } from "./providers.js";
 import { stageParams } from "./definition.js";
 import type {
   AdMixProvider,
+  Candidate,
   FailurePolicy,
+  FusionStrategy,
   PipelineDefinition,
   PipelineRunInput,
   PipelineRunResult,
@@ -170,12 +173,14 @@ function buildHookState(input: PipelineRunInput, nowMs: number): HookState {
   return state;
 }
 
-async function runRecallStage(
+async function fetchRecallItems(
   stage: PipelineStageDefinition,
-  state: HookState,
+  effectiveQuery: string,
+  expandedQueries: string[],
+  recallTopK: number,
   providers: PipelineRunInput["providers"],
   input: PipelineRunInput,
-): Promise<void> {
+): Promise<SearchItem[]> {
   const provider: RecallProvider | undefined = providers.recall?.[stage.provider ?? ""];
   if (!provider) {
     throw new SearchError(
@@ -183,28 +188,172 @@ async function runRecallStage(
       `recall provider not found: ${stage.provider ?? ""}`,
     );
   }
-  const result = await provider.search({
-    query: state.effective_query,
-    expanded_queries: [...state.expanded_queries],
-    top_k: state.recall_top_k,
+  const operation = provider.search({
+    query: effectiveQuery,
+    expanded_queries: expandedQueries,
+    top_k: recallTopK,
     offset: input.request.offset ?? 0,
     request: input.request,
     stage,
   });
+  const result =
+    stage.timeout_ms !== undefined
+      ? await withPromiseTimeout(
+          operation,
+          stage.timeout_ms,
+          () =>
+            new SearchError(
+              "STAGE_TIMEOUT",
+              `stage ${stage.stage_id} timed out after ${stage.timeout_ms}ms`,
+              { retryable: true },
+            ),
+        )
+      : await operation;
   const validated = validateRecallResult(result);
   const items: SearchItem[] = [];
   validated.items.forEach((raw, index) => {
     if (!raw || typeof raw !== "object") return;
     const itemId = (raw as { item_id?: unknown }).item_id;
     if (typeof itemId !== "string" || itemId === "") return;
-    const item = normalizeAdapterItem(raw as never, index + 1);
-    state.known_items.set(item.item_id, item);
-    items.push(item);
+    items.push(normalizeAdapterItem(raw as never, index + 1));
   });
+  return items;
+}
+
+async function runRecallStage(
+  stage: PipelineStageDefinition,
+  state: HookState,
+  providers: PipelineRunInput["providers"],
+  input: PipelineRunInput,
+): Promise<Candidate[]> {
+  const items = await fetchRecallItems(
+    stage,
+    state.effective_query,
+    [...state.expanded_queries],
+    state.recall_top_k,
+    providers,
+    input,
+  );
+  for (const item of items) {
+    state.known_items.set(item.item_id, item);
+  }
   const incoming = items.map((item) =>
     candidateFromItem(item, stage.provider ?? "recall", state.next_order++, "organic"),
   );
   state.candidates = mergeCandidateBatch(state.candidates, incoming);
+  return incoming;
+}
+
+function runFusionStage(
+  stage: PipelineStageDefinition,
+  state: HookState,
+  pendingBranches: Array<{ stage_id: string; candidates: Candidate[] }>,
+): void {
+  const params = stageConfigFor(stage);
+  const rawStrategy = stage.provider ?? "rrf";
+  const strategy: FusionStrategy =
+    rawStrategy === "weighted" || rawStrategy === "max_score" ? rawStrategy : "rrf";
+  const rrfK =
+    typeof params.rrf_k === "number" && Number.isFinite(params.rrf_k) && params.rrf_k > 0
+      ? params.rrf_k
+      : 60;
+  const rawWeights =
+    params.weights && typeof params.weights === "object" && !Array.isArray(params.weights)
+      ? (params.weights as Record<string, unknown>)
+      : {};
+
+  const sources =
+    pendingBranches.length > 0
+      ? pendingBranches
+      : [{ stage_id: "candidates", candidates: state.candidates }];
+
+  interface AccEntry {
+    candidate: Candidate;
+    score: number;
+    hasScore: boolean;
+    firstOrder: number;
+    subScores: Record<string, number>;
+  }
+  const acc = new Map<string, AccEntry>();
+
+  for (const branch of sources) {
+    const rawW = rawWeights[branch.stage_id];
+    const weight =
+      typeof rawW === "number" && Number.isFinite(rawW) && rawW >= 0 ? rawW : 1;
+    // Order branch deterministically by score DESC, source_order ASC, item_id ASC for rank-based fusion.
+    const ranked = [...branch.candidates].sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.source_order !== b.source_order) return a.source_order - b.source_order;
+      return a.item.item_id.localeCompare(b.item.item_id);
+    });
+    ranked.forEach((candidate, idx) => {
+      const id = candidate.item.item_id;
+      const contrib =
+        strategy === "rrf"
+          ? weight / (rrfK + idx + 1)
+          : strategy === "weighted"
+            ? weight * candidate.score
+            : candidate.score;
+      const existing = acc.get(id);
+      if (!existing) {
+        acc.set(id, {
+          candidate,
+          score: contrib,
+          hasScore: true,
+          firstOrder: candidate.source_order,
+          subScores: { [branch.stage_id]: round6(contrib) },
+        });
+        return;
+      }
+      if (strategy === "max_score") {
+        if (!existing.hasScore || contrib > existing.score) {
+          existing.score = contrib;
+          existing.candidate = {
+            ...candidate,
+            source_order: existing.firstOrder,
+            origin: existing.candidate.origin,
+          };
+        }
+      } else {
+        existing.score += contrib;
+        if (candidate.score > existing.candidate.score) {
+          existing.candidate = {
+            ...candidate,
+            source_order: existing.firstOrder,
+            origin: existing.candidate.origin,
+          };
+        }
+      }
+      existing.subScores[branch.stage_id] = round6(contrib);
+    });
+  }
+
+  const fused = [...acc.values()]
+    .sort((left, right) => {
+      const leftScore = round6(left.score);
+      const rightScore = round6(right.score);
+      if (rightScore !== leftScore) return rightScore - leftScore;
+      if (left.firstOrder !== right.firstOrder) return left.firstOrder - right.firstOrder;
+      return left.candidate.item.item_id.localeCompare(right.candidate.item.item_id);
+    })
+    .map((entry) => {
+      const fusedScore = round6(entry.score);
+      return {
+        ...entry.candidate,
+        source_order: entry.firstOrder,
+        score: fusedScore,
+        stage_scores: {
+          ...(entry.candidate.stage_scores ?? {}),
+          [stage.stage_id]: fusedScore,
+        },
+        sub_scores: {
+          ...(entry.candidate.sub_scores ?? {}),
+          ...entry.subScores,
+        },
+      };
+    });
+
+  state.candidates = fused;
 }
 
 async function runRankStage(
@@ -372,8 +521,163 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
     });
   }
 
-  for (const stage of definition.stages) {
-    const inputCount = state.candidates.length;
+  const flushPendingBranches = (
+    branches: Array<{ stage_id: string; candidates: Candidate[] }>,
+  ) => {
+    if (branches.length === 0) return;
+    for (const branch of branches) {
+      state.candidates = mergeCandidateBatch(state.candidates, branch.candidates);
+    }
+    branches.length = 0;
+  };
+
+  const hasUpcomingFusion = (fromIndex: number): boolean => {
+    let k = fromIndex + 1;
+    while (k < definition.stages.length && definition.stages[k]!.kind === "recall") {
+      k += 1;
+    }
+    return k < definition.stages.length && definition.stages[k]!.kind === "fusion";
+  };
+
+  let pendingRecallBranches: Array<{ stage_id: string; candidates: Candidate[] }> = [];
+  const stages = definition.stages;
+
+  for (let i = 0; i < stages.length; ) {
+    const stage = stages[i]!;
+
+    // Concurrent parallel recall wave.
+    if (stage.kind === "recall" && stage.parallel_group) {
+      const groupName = stage.parallel_group;
+      let j = i;
+      while (
+        j < stages.length &&
+        stages[j]!.kind === "recall" &&
+        stages[j]!.parallel_group === groupName
+      ) {
+        j += 1;
+      }
+      const wave = stages.slice(i, j);
+      const inputCount = state.candidates.length;
+      const effectiveSnapshot = state.effective_query;
+      const expandedSnapshot = [...state.expanded_queries];
+
+      const waveOutcomes = await Promise.all(
+        wave.map(async (branchStage) => {
+          const branchStartedAt = now();
+          try {
+            const items = await fetchRecallItems(
+              branchStage,
+              effectiveSnapshot,
+              expandedSnapshot,
+              state.recall_top_k,
+              input.providers,
+              input,
+            );
+            const cappedItems =
+              branchStage.max_candidates !== undefined &&
+              items.length > branchStage.max_candidates
+                ? items.slice(0, branchStage.max_candidates)
+                : items;
+            return {
+              stage: branchStage,
+              ok: true as const,
+              items: cappedItems,
+              durationMs: Math.max(0, Math.round(now() - branchStartedAt)),
+            };
+          } catch (error) {
+            return {
+              stage: branchStage,
+              ok: false as const,
+              error,
+              durationMs: Math.max(0, Math.round(now() - branchStartedAt)),
+            };
+          }
+        }),
+      );
+
+      for (const outcome of waveOutcomes) {
+        if (!outcome.ok && failurePolicyFor(outcome.stage) === "required") {
+          const err = outcome.error;
+          if (err instanceof SearchError) throw err;
+          throw new SearchError(
+            "STAGE_FAILED",
+            `stage ${outcome.stage.stage_id} failed: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err, retryable: true },
+          );
+        }
+      }
+
+      const waveBranches: Array<{ stage_id: string; candidates: Candidate[] }> = [];
+      for (const outcome of waveOutcomes) {
+        if (!outcome.ok) {
+          const err = outcome.error;
+          input.warnings.push({
+            code: "STAGE_FAILED_OPEN",
+            message: `stage ${outcome.stage.stage_id} failed open: ${err instanceof Error ? err.message : String(err)}`,
+          });
+          input.logger?.warn?.("runtime.stage_failed_open", {
+            stage_id: outcome.stage.stage_id,
+            kind: outcome.stage.kind,
+            parallel_group: groupName,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          traces.push({
+            stage_id: outcome.stage.stage_id,
+            kind: outcome.stage.kind,
+            status: "failed_open",
+            duration_ms: outcome.durationMs,
+            input_count: inputCount,
+            output_count: 0,
+            parallel_group: groupName,
+            warning_code: "STAGE_FAILED_OPEN",
+          });
+          waveBranches.push({ stage_id: outcome.stage.stage_id, candidates: [] });
+          continue;
+        }
+        for (const item of outcome.items) {
+          state.known_items.set(item.item_id, item);
+        }
+        const branchCandidates = outcome.items.map((item) =>
+          candidateFromItem(
+            item,
+            outcome.stage.provider ?? "recall",
+            state.next_order++,
+            "organic",
+          ),
+        );
+        waveBranches.push({
+          stage_id: outcome.stage.stage_id,
+          candidates: branchCandidates,
+        });
+        traces.push({
+          stage_id: outcome.stage.stage_id,
+          kind: outcome.stage.kind,
+          status: "ok",
+          duration_ms: outcome.durationMs,
+          input_count: inputCount,
+          output_count: branchCandidates.length,
+          parallel_group: groupName,
+        });
+      }
+
+      const nextStage = stages[j];
+      if (nextStage && nextStage.kind === "fusion") {
+        pendingRecallBranches.push(...waveBranches);
+      } else {
+        flushPendingBranches(waveBranches);
+      }
+      i = j;
+      continue;
+    }
+
+    if (stage.kind !== "fusion" && stage.kind !== "recall" && pendingRecallBranches.length > 0) {
+      flushPendingBranches(pendingRecallBranches);
+    }
+
+    const inputCount =
+      stage.kind === "fusion" && pendingRecallBranches.length > 0
+        ? pendingRecallBranches.reduce((sum, b) => sum + b.candidates.length, 0)
+        : state.candidates.length;
     const startedAt = now();
     const candidatesSnapshot = state.candidates;
     const effectiveSnapshot = state.effective_query;
@@ -383,6 +687,7 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
     const appliedSnapshot = new Set(state.applied);
     let failedOpenWarning: string | undefined;
     let failed = false;
+    let sequentialIncoming: Candidate[] | null = null;
 
     try {
       const operation = (async () => {
@@ -392,7 +697,12 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
           return;
         }
         if (stage.kind === "recall") {
-          await runRecallStage(stage, state, input.providers, input);
+          sequentialIncoming = await runRecallStage(stage, state, input.providers, input);
+          return;
+        }
+        if (stage.kind === "fusion") {
+          runFusionStage(stage, state, pendingRecallBranches);
+          pendingRecallBranches = [];
           return;
         }
         if (stage.kind === "rank") {
@@ -430,7 +740,7 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
         }
       })();
 
-      if (stage.timeout_ms !== undefined) {
+      if (stage.timeout_ms !== undefined && stage.kind !== "recall") {
         await withPromiseTimeout(
           operation,
           stage.timeout_ms,
@@ -478,6 +788,15 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
       state.candidates = state.candidates.slice(0, stage.max_candidates);
     }
 
+    if (stage.kind === "recall" && sequentialIncoming && !failed) {
+      if (hasUpcomingFusion(i)) {
+        pendingRecallBranches.push({
+          stage_id: stage.stage_id,
+          candidates: sequentialIncoming,
+        });
+      }
+    }
+
     const trace: StageTrace = {
       stage_id: stage.stage_id,
       kind: stage.kind,
@@ -488,7 +807,10 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
     };
     if (failedOpenWarning) trace.warning_code = failedOpenWarning;
     traces.push(trace);
+    i += 1;
   }
+
+  flushPendingBranches(pendingRecallBranches);
 
   const items = finalizeCandidates(state.candidates, state.top_k);
   return {

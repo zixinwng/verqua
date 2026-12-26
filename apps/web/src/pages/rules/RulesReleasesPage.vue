@@ -26,6 +26,7 @@ import {
 import { useAsyncData } from "../../composables/useAsyncData";
 import { useAuthStore } from "../../stores/auth";
 import { useProjectStore } from "../../stores/project";
+import PipelineSwimlane from "../../components/rules/PipelineSwimlane.vue";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
@@ -270,6 +271,18 @@ const activeRulesetDiff = computed(() => {
     if (!targetMap.has(keyOf(r))) removed.push(r);
   }
   return { hasBaseline: true, baselineVersion: baseline.ruleset_version, added, removed, modified };
+});
+
+const activePipelineBaselineStages = computed<PipelineStageDefinition[]>(() => {
+  const target = activePipelineRelease.value;
+  if (!target) return [];
+  const baseline = pipelineReleasesState.data.value.find(
+    (v) =>
+      v.profile_id === target.profile_id &&
+      v.status === "active" &&
+      v.pipeline_version !== target.pipeline_version,
+  );
+  return baseline?.definition?.stages ?? [];
 });
 
 const activePipelineDiff = computed(() => {
@@ -938,6 +951,13 @@ onMounted(async () => {
 
         <section v-if="activePipelineDiff" class="sl-stack release-section">
           <h3 class="sl-card__title">{{ t("rules.ia.diffSectionTitle") }}</h3>
+          <PipelineSwimlane
+            v-if="(activePipelineRelease.definition?.stages?.length ?? 0) > 0"
+            mode="diff"
+            :stages="activePipelineRelease.definition?.stages ?? []"
+            :baseline-stages="activePipelineBaselineStages"
+            compact
+          />
           <p v-if="!activePipelineDiff.hasBaseline" class="sl-field__hint">
             {{ t("rules.ia.diffNoBaseline") }}
           </p>

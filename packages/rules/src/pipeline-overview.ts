@@ -22,6 +22,7 @@ export interface PipelineOverviewStage {
   kind: string;
   provider?: string;
   hook?: string;
+  parallel_group?: string;
   failure_policy?: string;
   timeout_ms?: number;
   max_candidates?: number;
