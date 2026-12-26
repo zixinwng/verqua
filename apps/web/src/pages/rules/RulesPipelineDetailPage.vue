@@ -442,7 +442,6 @@ const upstreamRecallIdsForSelectedFusion = computed<string[]>(() => {
   while (j >= 0 && stages.value[j]!.kind === "recall") {
     if (targetGroup && stages.value[j]!.parallelGroup !== targetGroup) break;
     ids.unshift(stages.value[j]!.stageId);
-    if (!targetGroup) break;
     j -= 1;
   }
   return ids;

@@ -22,7 +22,7 @@ import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
-import { deriveSlugFromName } from "../../utils/pipelineSwimlane";
+import { deriveSlugFromName, groupStagesIntoColumns } from "../../utils/pipelineSwimlane";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -175,11 +175,18 @@ onMounted(() => {
           <p class="sl-field__hint">{{ tpl.description }}</p>
           <div class="pipeline-template-stages">
             <span
-              v-for="stage in tpl.definition.stages"
-              :key="stage.stage_id"
+              v-for="col in groupStagesIntoColumns(tpl.definition.stages)"
+              :key="col.key"
               class="sl-mono pipeline-stage-pill"
+              :class="{ 'pipeline-stage-pill--parallel': Boolean(col.parallelGroup) }"
             >
-              {{ stage.kind === "rule_hook" ? stage.hook : stage.kind }}
+              {{
+                col.parallelGroup && col.stages.length > 1
+                  ? `${col.stages[0]!.stage.kind} ×${col.stages.length} ∥`
+                  : col.stages[0]!.stage.kind === "rule_hook"
+                    ? col.stages[0]!.stage.hook
+                    : col.stages[0]!.stage.kind
+              }}
             </span>
           </div>
           <ElButton
@@ -350,5 +357,10 @@ onMounted(() => {
   border-radius: var(--radius-sm);
   background: var(--surface-canvas);
   color: var(--text-secondary);
+}
+
+.pipeline-stage-pill--parallel {
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
 }
 </style>

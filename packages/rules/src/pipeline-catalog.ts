@@ -45,10 +45,22 @@ export const PIPELINE_TEMPLATES: readonly PipelineTemplate[] = [
       pipeline_version: "pl-ecommerce-standard-v1",
       stages: [
         { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
-        { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
+        {
+          stage_id: "primary_recall",
+          kind: "recall",
+          provider: "adapter",
+          failure_policy: "required",
+          timeout_ms: 800,
+        },
         { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
         { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
-        { stage_id: "baseline_rank", kind: "rank", provider: "baseline" },
+        {
+          stage_id: "baseline_rank",
+          kind: "rank",
+          provider: "baseline",
+          timeout_ms: 80,
+          tunables: { top_n: { type: "number", default: 20, min: 1, max: 100 } },
+        },
         { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
       ],
     },
@@ -56,7 +68,7 @@ export const PIPELINE_TEMPLATES: readonly PipelineTemplate[] = [
   {
     id: "content-retrieval",
     name: "内容检索模板",
-    description: "偏向相关度与语义重排的内容/文档检索管线，无商品强属性预设",
+    description: "偏向相关度与语义重排的内容/文档检索管线：调权与基线排序后接入可降级语义重排",
     readonly: true,
     definition: {
       schema_version: "1.0",
@@ -64,19 +76,33 @@ export const PIPELINE_TEMPLATES: readonly PipelineTemplate[] = [
       pipeline_version: "pl-content-retrieval-v1",
       stages: [
         { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
-        { stage_id: "content_recall", kind: "recall", provider: "adapter" },
+        {
+          stage_id: "content_recall",
+          kind: "recall",
+          provider: "adapter",
+          failure_policy: "required",
+          timeout_ms: 800,
+        },
         { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
+        { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
+        {
+          stage_id: "baseline_rank",
+          kind: "rank",
+          provider: "baseline",
+          timeout_ms: 80,
+        },
         {
           stage_id: "semantic_rerank",
           kind: "rerank",
           provider: "rest_json",
           failure_policy: "fail_open",
           timeout_ms: 350,
+          config: { top_n: 30 },
           tunables: {
+            top_n: { type: "number", default: 30, min: 5, max: 100 },
             blend_weight: { type: "number", default: 0.6, min: 0, max: 1 },
           },
         },
-        { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
         { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
       ],
     },
@@ -119,7 +145,7 @@ export const PIPELINE_TEMPLATES: readonly PipelineTemplate[] = [
         },
         { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
         { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
-        { stage_id: "baseline_rank", kind: "rank", provider: "baseline" },
+        { stage_id: "baseline_rank", kind: "rank", provider: "baseline", timeout_ms: 80 },
         { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
       ],
     },
@@ -127,7 +153,7 @@ export const PIPELINE_TEMPLATES: readonly PipelineTemplate[] = [
   {
     id: "ad-mix-search",
     name: "含广告混排模板",
-    description: "在排序与 finalize Hook 之间插入可 fail-open 降级的广告混排阶段",
+    description: "在排序与 finalize Hook 之间插入可 fail-open 降级的广告混排阶段（默认坑位 2、5）",
     readonly: true,
     definition: {
       schema_version: "1.0",
@@ -135,16 +161,23 @@ export const PIPELINE_TEMPLATES: readonly PipelineTemplate[] = [
       pipeline_version: "pl-ad-mix-search-v1",
       stages: [
         { stage_id: "query_rules", kind: "rule_hook", hook: "pre_recall" },
-        { stage_id: "primary_recall", kind: "recall", provider: "adapter" },
+        {
+          stage_id: "primary_recall",
+          kind: "recall",
+          provider: "adapter",
+          failure_policy: "required",
+          timeout_ms: 800,
+        },
         { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
         { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
-        { stage_id: "baseline_rank", kind: "rank", provider: "baseline" },
+        { stage_id: "baseline_rank", kind: "rank", provider: "baseline", timeout_ms: 80 },
         {
           stage_id: "ad_mix_stage",
           kind: "ad_mix",
           provider: "rest_json",
           failure_policy: "fail_open",
           timeout_ms: 200,
+          config: { slots: [2, 5], max_ads: 2 },
           tunables: {
             max_ads: { type: "number", default: 2, min: 0, max: 6 },
           },

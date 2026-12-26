@@ -326,6 +326,16 @@ export function normalizePipelineDefinition(definition: PipelineDefinition): Pip
   return validatePipelineDefinition(definition);
 }
 
+function cloneConfigValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(cloneConfigValue);
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, cloneConfigValue(entry)]),
+    );
+  }
+  return value;
+}
+
 export function clonePipelineDefinition(definition: PipelineDefinition): PipelineDefinition {
   return {
     schema_version: definition.schema_version,
@@ -343,7 +353,7 @@ export function clonePipelineDefinition(definition: PipelineDefinition): Pipelin
             ),
           }
         : {}),
-      ...(stage.config ? { config: { ...stage.config } } : {}),
+      ...(stage.config ? { config: cloneConfigValue(stage.config) as Record<string, unknown> } : {}),
     })),
     ...(definition.budget ? { budget: { ...definition.budget } } : {}),
   };

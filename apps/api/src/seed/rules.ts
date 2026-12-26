@@ -1488,7 +1488,7 @@ export async function seedRulesData(
     },
     { stage_id: "recall_rules", kind: "rule_hook", hook: "post_recall" },
     { stage_id: "score_rules", kind: "rule_hook", hook: "score_adjust" },
-    { stage_id: "baseline_rank", kind: "rank", provider: "baseline" },
+    { stage_id: "baseline_rank", kind: "rank", provider: "baseline", timeout_ms: 80 },
     { stage_id: "finalize_rules", kind: "rule_hook", hook: "finalize" },
   ];
   const defMultiRecallV1 = {

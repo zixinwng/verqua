@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createRulesRoutes } from "../src/index.js";
+import { validatePipelineDefinition } from "@verqua/runtime";
+import { createRulesRoutes, findPipelineTemplate } from "../src/index.js";
 import { sessionToken, setupRulesDb, TEST_SESSION_SECRET } from "./helpers.js";
 
 describe("rules pipeline catalog", () => {
@@ -55,6 +56,41 @@ describe("rules pipeline catalog", () => {
     expect(multiRecall!.definition.stages.find((s) => s.kind === "fusion")).toMatchObject({
       provider: "rrf",
     });
+
+    // Validate all 4 built-in templates structurally and semantically.
+    for (const tpl of body.templates) {
+      expect(() => validatePipelineDefinition(tpl.definition)).not.toThrow();
+    }
+
+    const ecommerce = body.templates.find((tpl) => tpl.id === "ecommerce-standard")!;
+    expect(ecommerce.definition.stages.find((s) => s.stage_id === "primary_recall")).toMatchObject({
+      failure_policy: "required",
+      timeout_ms: 800,
+    });
+    expect(ecommerce.definition.stages.find((s) => s.stage_id === "baseline_rank")).toMatchObject({
+      timeout_ms: 80,
+    });
+
+    const content = body.templates.find((tpl) => tpl.id === "content-retrieval")!;
+    const contentIds = content.definition.stages.map((s) => s.stage_id);
+    expect(contentIds.indexOf("score_rules")).toBeLessThan(contentIds.indexOf("baseline_rank"));
+    expect(contentIds.indexOf("baseline_rank")).toBeLessThan(contentIds.indexOf("semantic_rerank"));
+    expect(
+      (content.definition.stages.find((s) => s.stage_id === "semantic_rerank") as { config?: Record<string, unknown> }).config,
+    ).toMatchObject({ top_n: 30 });
+
+    const adMix = body.templates.find((tpl) => tpl.id === "ad-mix-search")!;
+    expect(
+      (adMix.definition.stages.find((s) => s.stage_id === "ad_mix_stage") as { config?: Record<string, unknown> }).config,
+    ).toMatchObject({ slots: [2, 5], max_ads: 2 });
+
+    // Cloned templates must deep-clone nested config objects.
+    const cloneA = findPipelineTemplate("multi-recall-fusion")!;
+    const cloneB = findPipelineTemplate("multi-recall-fusion")!;
+    const fusionA = cloneA.definition.stages.find((s) => s.kind === "fusion")!;
+    const fusionB = cloneB.definition.stages.find((s) => s.kind === "fusion")!;
+    (fusionA.config!.weights as Record<string, number>).broad_recall = 0.1;
+    expect((fusionB.config!.weights as Record<string, number>).broad_recall).toBe(0.7);
   });
 
   it("rejects unauthenticated catalog requests", async () => {
