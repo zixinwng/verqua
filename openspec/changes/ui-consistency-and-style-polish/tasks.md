@@ -31,9 +31,9 @@
 
 ## 5. 集成验证与文档同步
 
-- [ ] 5.1 运行需求文档全部静态扫描（`<select`、`sl-grid--[23]`、`sl-segmented|<AppInput|<AppButton` 为 0）与 `pnpm --filter @verqua/web typecheck`、`pnpm --filter @verqua/web build`、`pnpm --filter @verqua/web test` 全量通过
-- [ ] 5.2 启动前后端在浏览器抽查核心页面（管线详情基础信息三列对齐、评测轮次筛选栏、沙箱/规则集详情下拉、顶栏项目切换、zh-CN/en-US 切换 EP 文案）亮暗主题并核对无控制台报错
-- [ ] 5.3 更新 `AGENTS.md` 全局 UX 规范底座（统一 Element Plus 控件栈、FilterBar、双档高度与红线约束）与 `DESIGN.md` 组件实现约定，运行 `openspec validate ui-consistency-and-style-polish --strict` 通过
+- [x] 5.1 运行需求文档全部静态扫描（`<select`、`sl-grid--[23]`、`sl-segmented|<AppInput|<AppButton` 为 0）与 `pnpm --filter @verqua/web typecheck`、`pnpm --filter @verqua/web build`、`pnpm --filter @verqua/web test` 全量通过
+- [x] 5.2 启动前后端在浏览器抽查核心页面（管线详情基础信息三列对齐、评测轮次筛选栏、沙箱/规则集详情下拉、顶栏项目切换、zh-CN/en-US 切换 EP 文案）亮暗主题并核对无控制台报错
+- [x] 5.3 更新 `AGENTS.md` 全局 UX 规范底座（统一 Element Plus 控件栈、FilterBar、双档高度与红线约束）与 `DESIGN.md` 组件实现约定，运行 `openspec validate ui-consistency-and-style-polish --strict` 通过
 
 ## Workflow follow-up
 
