@@ -6,6 +6,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "../api/client";
 import LocaleToggle from "../components/LocaleToggle.vue";
+import BrandMark from "../ui-kit/BrandMark.vue";
 import { resolveLandingPath } from "../router";
 import { useAuthStore } from "../stores/auth";
 import { useTenantStore } from "../stores/tenant";
@@ -98,7 +99,7 @@ function goHome() {
       <section class="login-main">
         <div class="login-main__top">
           <a class="sl-brand login-brand" href="/" @click.prevent="goHome">
-            <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
+            <BrandMark :size="28" />
             <span>{{ t("layout.brand") }}</span>
           </a>
           <div class="login-main__actions">

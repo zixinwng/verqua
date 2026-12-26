@@ -5,6 +5,7 @@ import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import LocaleToggle from "../components/LocaleToggle.vue";
+import BrandMark from "../ui-kit/BrandMark.vue";
 import { resolveLandingPath } from "../router";
 import { useAuthStore } from "../stores/auth";
 import { useTenantStore } from "../stores/tenant";
@@ -82,7 +83,7 @@ function goConsole() {
   <div class="landing" data-test="landing-page">
     <header class="landing__nav">
       <a class="sl-brand landing__brand" href="/" @click.prevent="router.push('/')">
-        <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
+        <BrandMark :size="28" />
         <span>{{ t("layout.brand") }}</span>
       </a>
       <nav class="landing__nav-actions" :aria-label="t('landing.navAria')">
@@ -248,7 +249,7 @@ function goConsole() {
 
     <footer class="landing__footer">
       <span class="sl-brand">
-        <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
+        <BrandMark :size="22" />
         <span>{{ t("layout.brand") }}</span>
       </span>
       <span>{{ t("landing.footerNote") }}</span>
