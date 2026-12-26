@@ -170,14 +170,22 @@ export async function buildCloudflareSeedSql(options) {
 
   const base = await createSqliteDatabase({ filename: ":memory:" });
   const schemaStatements = [];
+  const migrationLedgerStatements = [];
   const seedStatements = [];
   let phase = "schema";
 
   const record = (statement) => {
     const terminated = terminate(statement);
     if (!terminated) return;
-    if (phase === "schema") schemaStatements.push(terminated);
-    else seedStatements.push(terminated);
+    if (phase === "schema") {
+      if (/^INSERT\s+(?:OR\s+IGNORE\s+)?INTO\s+"_verqua_migrations"/iu.test(terminated)) {
+        migrationLedgerStatements.push(terminated);
+      } else {
+        schemaStatements.push(terminated);
+      }
+    } else {
+      seedStatements.push(terminated);
+    }
   };
 
   const db = {
@@ -246,6 +254,7 @@ export async function buildCloudflareSeedSql(options) {
       `-- anchor=${anchor.toISOString()} public_url=${options.publicUrl}`,
       ...schemaStatements,
       ...wipeStatements,
+      ...migrationLedgerStatements,
       ...seedStatements,
     ];
     const sql = `${statements.join("\n")}\n`;
@@ -279,6 +288,7 @@ export async function buildCloudflareSeedSql(options) {
       const bodyStatements = [
         ...schemaStatements,
         ...wipeStatements,
+        ...migrationLedgerStatements,
         ...seedStatements,
       ];
       for (let start = 0, part = 1; start < bodyStatements.length; start += options.chunkSize, part += 1) {
