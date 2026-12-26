@@ -2,7 +2,8 @@
 
 > **文档目的**：沉淀尚未进入开发排期的中长期演进需求，明确优先级、稳定性门禁与拆解粒度，避免需求爆炸与单次 Agent 实施复杂度失控。
 > **基准提交**：`eaaaeb3`（`chore(ranking,assistant): add ranking MCP tool labels, compact projections, and locale guards`）
-> **更新日期**：2026-12-25
+> **更新日期**：2026-12-26
+> **当前状态**：暂无待排期 Backlog；原 P1/P2 需求均已完成并归档至 [`archive/`](./archive/README.md)。
 > **执行方式**：仅在满足对应启动门禁后，按 OpenSpec 流程（`propose → apply → archive`）逐个小变更立项实施；未立项前不修改业务代码。
 
 ---
@@ -21,20 +22,20 @@
 
 | 优先级 | 状态 | 需求主题 | 对现有体系冲击度 | 开放能力形态 | 前置启动条件 | 详细文档 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **P1** | 候选先行（轻量验证） | **开放式搜索补全（Search Autocomplete）接入与治理** | **低**（独立低延迟端点，零侵入主搜 `/v1/search`） | 双轨：内置轻量前缀/拼音/热度词库 **+** 接管外部 HTTP 补全服务 | 现有排序模型与首页助手收尾稳定后，即可作为首个增量试金石立项 | [open-search-autocomplete-requirements.md](./open-search-autocomplete-requirements.md) |
-| **P2** | **Backlog（暂缓实施）** | **开放式搜索顶部 AI 回答（Search AI Answer）全链路治理** | **高**（横跨网关、触发、多源 RAG、Prompt 版本、5 维评估、会话解决率埋点、坏例归因与 A/B 实验） | 双轨 & 开放数据源：不限于 SERP，支持外部知识库/FAQ/工具源 **+** 接管外部 RAG/问答服务；默认 **Opt-in 可选** | 现有核心闭环稳定 **且** 搜索补全验证完成、可观测性底座就绪后，分 4 个 Change 渐进推进 | [backlog/open-search-ai-answer-requirements.md](./backlog/open-search-ai-answer-requirements.md) |
+| **P1** | 已完成并归档 | **开放式搜索补全（Search Autocomplete）接入与治理** | **低**（独立低延迟端点，零侵入主搜 `/v1/search`） | 双轨：内置轻量前缀/拼音/热度词库 **+** 接管外部 HTTP 补全服务 | 现有排序模型与首页助手收尾稳定后，即可作为首个增量试金石立项 | [archive/open-search-autocomplete-requirements.md](./archive/open-search-autocomplete-requirements.md) |
+| **P2** | 已完成并归档 | **开放式搜索顶部 AI 回答（Search AI Answer）全链路治理** | **高**（横跨网关、触发、多源 RAG、Prompt 版本、5 维评估、会话解决率埋点、坏例归因与 A/B 实验） | 双轨 & 开放数据源：不限于 SERP，支持外部知识库/FAQ/工具源 **+** 接管外部 RAG/问答服务；默认 **Opt-in 可选** | 现有核心闭环稳定 **且** 搜索补全验证完成、可观测性底座就绪后，分 4 个 Change 渐进推进 | [archive/open-search-ai-answer-requirements.md](./archive/open-search-ai-answer-requirements.md) |
 
 ---
 
 ## 3. 启动门禁检查清单（进入 OpenSpec `propose` 前核对）
 
 ### P1：搜索补全（Search Autocomplete）启动门禁
-- [ ] 当前核心主链路（排序模型、规则与管线、评估与实验、首页 AI 助手）主干回归通过，无阻塞性稳定性缺陷。
-- [ ] 确认本次仅推进轻量 Change 1（协议 + 控制面配置 + 内置轻量引擎 + 外部接管 + 网关 `/v1/suggest` + 实时试跑页），不与 AI 回答或重型向量联想混做。
-- [ ] 明确验收观测目标：验证独立 `/v1/suggest` 对主搜 `/v1/search` 延迟零影响、对未启用项目零 UI 干扰、对现有测试套件零回归。
+- [x] 当前核心主链路（排序模型、规则与管线、评估与实验、首页 AI 助手）主干回归通过，无阻塞性稳定性缺陷。
+- [x] 确认本次仅推进轻量 Change 1（协议 + 控制面配置 + 内置轻量引擎 + 外部接管 + 网关 `/v1/suggest` + 实时试跑页），不与 AI 回答或重型向量联想混做。
+- [x] 明确验收观测目标：验证独立 `/v1/suggest` 对主搜 `/v1/search` 延迟零影响、对未启用项目零 UI 干扰、对现有测试套件零回归。
 
 ### P2：搜索顶部 AI 回答（Search AI Answer）启动门禁
-- [ ] 现有搜索质量平台核心闭环已进入稳定运行期。
-- [ ] P1 搜索补全已完成上线与影响评估，确认「双轨开放注册 + 网关热同步 + Opt-in 渐进显隐」模式可靠。
-- [ ] `tel_events` 与 `session_id` 行为采集链路稳定，能够支撑「会话重搜率 / 解决率」与「大盘防虹吸护栏」准确计算。
-- [ ] 已确认严格按 4 个独立 OpenSpec Change 顺序分期交付（不可合并为一个大变更）。
+- [x] 现有搜索质量平台核心闭环已进入稳定运行期。
+- [x] P1 搜索补全已完成上线与影响评估，确认「双轨开放注册 + 网关热同步 + Opt-in 渐进显隐」模式可靠。
+- [x] `tel_events` 与 `session_id` 行为采集链路稳定，能够支撑「会话重搜率 / 解决率」与「大盘防虹吸护栏」准确计算。
+- [x] 已确认严格按 4 个独立 OpenSpec Change 顺序分期交付（不可合并为一个大变更）。

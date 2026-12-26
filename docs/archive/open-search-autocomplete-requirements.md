@@ -1,11 +1,11 @@
 # 开放式搜索补全（Search Autocomplete）接入与治理需求明细
 
-> **状态**：**P1 候选先行（轻量验证项）** — 相比搜索顶部 AI 回答，本需求边界清晰、对主搜零阻塞，适合作为现有体系稳定后的首个增量验证项。
+> **状态**：**已完成并归档（2026-12-26）** — P1 轻量先行项，已完成开放式搜索补全核心能力落地。
 > **适用范围**：`packages/shared`、`packages/runtime`、`packages/platform`、`packages/telemetry`、`packages/sdk`、`packages/mcp`、`apps/api`、`apps/gateway`、`apps/web`
 > **基准提交**：`eaaaeb3`（`chore(ranking,assistant): add ranking MCP tool labels, compact projections, and locale guards`）
 > **配套文档**：
-> - [backlog.md](./backlog.md)（演进总览、防需求爆炸原则与启动门禁）
-> - [backlog/open-search-ai-answer-requirements.md](./backlog/open-search-ai-answer-requirements.md)（Backlog 暂缓项：搜索顶部 AI 回答全链路治理）
+> - [backlog.md](../backlog.md)（演进总览、防需求爆炸原则与启动门禁）
+> - [open-search-ai-answer-requirements.md](./open-search-ai-answer-requirements.md)（已归档：搜索顶部 AI 回答全链路治理）
 > - [open-ranking-model-and-auto-ltr-requirements.md](./open-ranking-model-and-auto-ltr-requirements.md)（参考模式：开放式端点注册、协议标准化与网关热同步）
 > **执行方式**：进入排期后通过 OpenSpec 流程（`propose → apply → archive`）拆分为 2 个轻量 Change 分步落地；本文档不直接修改业务代码。
 

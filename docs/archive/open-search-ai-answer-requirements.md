@@ -1,15 +1,15 @@
 # 开放式搜索顶部 AI 回答（Search AI Answer）全链路治理需求明细
 
 > [!IMPORTANT]
-> **状态：`BACKLOG（暂缓实施）`**
-> 本需求横跨网关主搜链路、触发策略、开放多源检索、Prompt 版本资产、多维离线评估、会话解决率埋点、坏例四轨归因与 A/B 防虹吸实验，对现有产品体系影响面较大。**当前仅做架构与全链路需求沉淀，不立即实施。**
-> 待现有核心搜索质量闭环充分稳定，且轻量先行项 [open-search-autocomplete-requirements.md](../open-search-autocomplete-requirements.md) 验证完成后，再按第 4 节拆解为 4 个独立 OpenSpec Change 顺序立项推进。
+> **状态：`已完成并归档（2026-12-26）`**
+> 本需求横跨网关主搜链路、触发策略、开放多源检索、Prompt 版本资产、多维离线评估、会话解决率埋点、坏例四轨归因与 A/B 防虹吸实验，已通过 4 个 OpenSpec Change 分阶段落地并归档（`2026-12-26-search-ai-answer`）。
+> 前置轻量项 [open-search-autocomplete-requirements.md](./open-search-autocomplete-requirements.md) 已同步落地并归档。
 
 > **适用范围（规划）**：`packages/shared`、`packages/runtime`、`packages/platform`、`packages/telemetry`、`packages/eval`、`packages/cases`、`packages/rules`、`packages/experiments`、`packages/sdk`、`packages/mcp`、`apps/api`、`apps/gateway`、`apps/web`
 > **基准提交**：`eaaaeb3`
 > **配套文档**：
 > - [backlog.md](../backlog.md)（演进总览、防需求爆炸原则与启动门禁）
-> - [open-search-autocomplete-requirements.md](../open-search-autocomplete-requirements.md)（P1 轻量先行验证项）
+> - [open-search-autocomplete-requirements.md](./open-search-autocomplete-requirements.md)（P1 轻量先行验证项）
 > **UI 与文案红线**：拟议的所有页面标题、菜单与按钮文案严禁出现「驾驶舱」「工作台」「中心」（英文 `Cockpit` / `Workbench` / `Center`）；表单统一居中 `ElDialog`，严禁新增 `ElDrawer`，严禁嵌套 `.sl-card`，双语文案严格镜像。
 
 ---
@@ -202,7 +202,7 @@ AI 搜索评估最大的陷阱是 **Zero-Click Satisfaction（零点击满意）
 
 ### 启动前置条件（全部满足后方可立项）
 1. 现有核心搜索质量闭环（评估、问题治理、规则与管线、排序模型、实验、首页助手）进入稳定期。
-2. [open-search-autocomplete-requirements.md](../open-search-autocomplete-requirements.md) 已落地并完成对现有产品影响的验证。
+2. [open-search-autocomplete-requirements.md](./open-search-autocomplete-requirements.md) 已落地并完成对现有产品影响的验证。
 3. 遥测链路（含 `session_id` 与延迟采集）稳定可靠，可支撑会话重搜率与成本观测。
 
 ### 4 个独立小 Change（严禁合并实施）
