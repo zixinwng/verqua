@@ -30,7 +30,13 @@ async function setup() {
     encryptionKey: TEST_ENCRYPTION_KEY,
     now: () => new Date(ANCHOR),
   });
-  const seeded = await seedDemoData(api.db, { now: () => new Date(ANCHOR) });
+  // Empty demoSearchUrl makes the seeded demo connector resolve to the
+  // in-process demo engine, keeping this integration test independent of
+  // a separately running demo-search HTTP server.
+  const seeded = await seedDemoData(api.db, {
+    now: () => new Date(ANCHOR),
+    demoSearchUrl: "",
+  });
   const login = await request(api.app, "/api/platform/auth/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
