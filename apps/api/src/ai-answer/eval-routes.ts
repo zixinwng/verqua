@@ -1,7 +1,10 @@
 import type { Hono } from "hono";
 import {
   createAiAnswerEvalRound,
+  getNextAiAnswerArbitrationCase,
+  getNextAiAnswerRatingTask,
   runAiAnswerRegressionGate,
+  submitArbitrationAiAnswerScore,
   submitHumanAiAnswerScore,
   summarizeAiAnswerRound,
   type AiAnswerEvalInputItem,
@@ -360,6 +363,83 @@ export function registerAiAnswerEvalRoutes(
           safety_tone: Number(body.safety_tone ?? 1),
           severe_hallucination: Boolean(body.severe_hallucination),
           rationale: typeof body.rationale === "string" ? body.rationale : null,
+          now: deps.now ? deps.now() : new Date(),
+        });
+        return c.json(saved, 201);
+      },
+    );
+
+    app.get(`${prefix}/ai-answer/projects/:projectId/eval/tasks/next`, auth, async (c) => {
+      const tenantId = c.get("tenant").id;
+      const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+      if (!project) return c.json({ error: "project_not_found" }, 404);
+      const denied = await ensureOptIn(
+        tenantId,
+        project.id,
+        c as unknown as { json: (body: unknown, status: number) => Response },
+      );
+      if (denied) return denied;
+      const actor = c.get("auth");
+      const roundId = c.req.query("round_id")?.trim() || undefined;
+      const result = await getNextAiAnswerRatingTask(deps.db, {
+        tenantId,
+        projectId: project.id,
+        annotatorId: actor.userId ?? actor.id,
+        roundId,
+      });
+      return c.json(result);
+    });
+
+    app.get(`${prefix}/ai-answer/projects/:projectId/eval/arbitration/next`, auth, async (c) => {
+      const tenantId = c.get("tenant").id;
+      const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+      if (!project) return c.json({ error: "project_not_found" }, 404);
+      const denied = await ensureOptIn(
+        tenantId,
+        project.id,
+        c as unknown as { json: (body: unknown, status: number) => Response },
+      );
+      if (denied) return denied;
+      const roundId = c.req.query("round_id")?.trim() || undefined;
+      const result = await getNextAiAnswerArbitrationCase(deps.db, {
+        tenantId,
+        projectId: project.id,
+        roundId,
+      });
+      return c.json(result);
+    });
+
+    app.post(
+      `${prefix}/ai-answer/projects/:projectId/eval/rounds/:roundId/items/:itemId/arbitrate`,
+      auth,
+      async (c) => {
+        const tenantId = c.get("tenant").id;
+        const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+        if (!project) return c.json({ error: "project_not_found" }, 404);
+        const denied = await ensureOptIn(
+          tenantId,
+          project.id,
+          c as unknown as { json: (body: unknown, status: number) => Response },
+        );
+        if (denied) return denied;
+        const body = await readJson(c);
+        const rationale = typeof body.rationale === "string" ? body.rationale.trim() : "";
+        if (!rationale) {
+          return c.json({ error: "rationale_required", message: "Arbitration rationale is required" }, 422);
+        }
+        const actor = c.get("auth");
+        const saved = await submitArbitrationAiAnswerScore(deps.db, {
+          tenantId,
+          roundId: c.req.param("roundId"),
+          answerItemId: c.req.param("itemId"),
+          annotatorId: actor.userId ?? actor.id,
+          faithfulness: Number(body.faithfulness ?? 1),
+          citation_accuracy: Number(body.citation_accuracy ?? 1),
+          relevance_completeness: Number(body.relevance_completeness ?? 1),
+          trigger_appropriateness: Number(body.trigger_appropriateness ?? 1),
+          safety_tone: Number(body.safety_tone ?? 1),
+          severe_hallucination: Boolean(body.severe_hallucination),
+          rationale,
           now: deps.now ? deps.now() : new Date(),
         });
         return c.json(saved, 201);

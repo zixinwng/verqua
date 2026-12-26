@@ -100,6 +100,49 @@ export interface SandboxCompareResultDto {
   }>;
 }
 
+export interface AiAnswerRatingTaskDto {
+  round_id: string;
+  round_name: string;
+  item_id: string;
+  query: string;
+  prompt_version: string | null;
+  triggered: boolean;
+  trigger_reason: string | null;
+  abstained: boolean;
+  answer_text: string;
+  citations: AiAnswerCitationDto[];
+  context_sources: string[];
+  ttft_ms: number;
+  estimated_cost_usd: number;
+}
+
+export interface AiAnswerBallotDto {
+  label: "A" | "B";
+  source: string;
+  annotator_id: string | null;
+  faithfulness: number;
+  citation_accuracy: number;
+  relevance_completeness: number;
+  trigger_appropriateness: number;
+  safety_tone: number;
+  severe_hallucination: boolean;
+  overall_score: number;
+  rationale: string | null;
+}
+
+export interface AiAnswerArbitrationCaseDto {
+  round_id: string;
+  round_name: string;
+  item_id: string;
+  query: string;
+  prompt_version: string | null;
+  abstained: boolean;
+  answer_text: string;
+  citations: AiAnswerCitationDto[];
+  disagreement_type: "human_disagreement" | "llm_human_disagreement";
+  ballots: AiAnswerBallotDto[];
+}
+
 export interface AiAnswerEvalRoundDto {
   round_id: string;
   name: string;
@@ -291,6 +334,38 @@ export const aiAnswerApi = {
   ) =>
     apiRequest<{ id: string; overall_score: number }>(
       `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds/${encodeURIComponent(roundId)}/items/${encodeURIComponent(itemId)}/score`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  getNextRatingTask: (projectId: string, roundId?: string) =>
+    apiRequest<{
+      task: AiAnswerRatingTaskDto | null;
+      pending_count: number;
+    }>(
+      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/tasks/next${roundId ? `?round_id=${encodeURIComponent(roundId)}` : ""}`,
+    ),
+  getNextArbitrationCase: (projectId: string, roundId?: string) =>
+    apiRequest<{
+      case: AiAnswerArbitrationCaseDto | null;
+      pending_count: number;
+    }>(
+      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/arbitration/next${roundId ? `?round_id=${encodeURIComponent(roundId)}` : ""}`,
+    ),
+  submitArbitrationScore: (
+    projectId: string,
+    roundId: string,
+    itemId: string,
+    body: {
+      faithfulness: number;
+      citation_accuracy: number;
+      relevance_completeness: number;
+      trigger_appropriateness: number;
+      safety_tone: number;
+      severe_hallucination?: boolean;
+      rationale: string;
+    },
+  ) =>
+    apiRequest<{ id: string; overall_score: number }>(
+      `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds/${encodeURIComponent(roundId)}/items/${encodeURIComponent(itemId)}/arbitrate`,
       { method: "POST", body: JSON.stringify(body) },
     ),
   listBadcaseClusters: (projectId: string) =>

@@ -7,15 +7,18 @@ import zhCN from "./locales/zh-CN";
 import { buildSidebarSections } from "./navigation";
 import InboxReleasePanel from "./components/inbox/InboxReleasePanel.vue";
 import RoundCreateWizard from "./components/eval/RoundCreateWizard.vue";
+import EvalTasksPage from "./pages/eval/EvalTasksPage.vue";
+import EvalArbitrationPage from "./pages/eval/EvalArbitrationPage.vue";
+import EvalGateDetailPage from "./pages/eval/EvalGateDetailPage.vue";
 import RulesAiAnswersPage from "./pages/rules/RulesAiAnswersPage.vue";
 import { useProjectStore } from "./stores/project";
 import { aiAnswerApi } from "./api/ai-answer";
-import { platformApi, rulesApi } from "./api/client";
+import { evalApi, platformApi, rulesApi } from "./api/client";
 import type { InboxItem } from "./api/ux/inbox";
 
 const routerPushMock = vi.fn();
 vi.mock("vue-router", () => ({
-  useRoute: () => ({ query: {} }),
+  useRoute: () => ({ query: {}, params: { id: "gate_ai_1" } }),
   useRouter: () => ({ push: routerPushMock }),
   RouterLink: { props: ["to"], template: '<a :href="String(to)"><slot /></a>' },
 }));
@@ -301,5 +304,192 @@ describe("Search AI Answer opt-in Web console", () => {
     profSpy.mockRestore();
     verSpy.mockRestore();
     createSpy.mockRestore();
+  });
+
+  it("supports AI Answer blind rating in EvalTasksPage, disagreement arbitration in EvalArbitrationPage, and ai_answer_5dim in EvalGateDetailPage", async () => {
+    const cfgSpy = vi.spyOn(evalApi, "getProjectConfig").mockResolvedValue({} as never);
+    const roundsSpy = vi.spyOn(evalApi, "listProjectRounds").mockResolvedValue([
+      {
+        id: "evr_ai_1",
+        tenant_id: "ten_1",
+        project_id: "proj_1",
+        name: "AI Eval Round",
+        status: "rating",
+        mode: "ai_answer_5dim",
+        eval_target: "ai_answer",
+        config: "{}",
+        created_at: "",
+        completed_at: null,
+      },
+    ]);
+    const taskSpy = vi.spyOn(aiAnswerApi, "getNextRatingTask").mockResolvedValue({
+      task: {
+        round_id: "evr_ai_1",
+        round_name: "AI Eval Round",
+        item_id: "eai_1",
+        query: "降噪耳机怎么选",
+        prompt_version: "ap-main-answer-v1",
+        triggered: true,
+        trigger_reason: "qa_intent",
+        abstained: false,
+        answer_text: "推荐 40dB 以上头戴式降噪耳机 [1]。",
+        citations: [{ index: 1, source_type: "external_kb", source_id: "kb1", title: "指南", snippet: "40dB+" }],
+        context_sources: ["faq-help-kb"],
+        ttft_ms: 320,
+        estimated_cost_usd: 0.0015,
+      },
+      pending_count: 1,
+    });
+    const scoreSpy = vi.spyOn(aiAnswerApi, "submitEvalScore").mockResolvedValue({
+      id: "eas_1",
+      overall_score: 0.9,
+    });
+    const arbNextSpy = vi.spyOn(aiAnswerApi, "getNextArbitrationCase").mockResolvedValue({
+      case: {
+        round_id: "evr_ai_1",
+        round_name: "AI Eval Round",
+        item_id: "eai_2",
+        query: "保修政策",
+        prompt_version: "ap-main-answer-v1",
+        abstained: false,
+        answer_text: "一年联保 [1]。",
+        citations: [{ index: 1, source_type: "tool", source_id: "t1", title: "政策", snippet: "一年联保" }],
+        disagreement_type: "llm_human_disagreement",
+        ballots: [
+          {
+            label: "A",
+            source: "llm",
+            annotator_id: null,
+            faithfulness: 0.95,
+            citation_accuracy: 1,
+            relevance_completeness: 0.9,
+            trigger_appropriateness: 1,
+            safety_tone: 1,
+            severe_hallucination: false,
+            overall_score: 0.96,
+            rationale: "Grounded",
+          },
+          {
+            label: "B",
+            source: "human",
+            annotator_id: "usr_1",
+            faithfulness: 0.4,
+            citation_accuracy: 0.5,
+            relevance_completeness: 0.7,
+            trigger_appropriateness: 1,
+            safety_tone: 1,
+            severe_hallucination: true,
+            overall_score: 0.66,
+            rationale: "Mismatch",
+          },
+        ],
+      },
+      pending_count: 1,
+    });
+    const arbSubmitSpy = vi.spyOn(aiAnswerApi, "submitArbitrationScore").mockResolvedValue({
+      id: "eas_arb",
+      overall_score: 0.85,
+    });
+    const gateSpy = vi.spyOn(evalApi, "getGate").mockResolvedValue({
+      id: "gate_ai_1",
+      gate_run_id: "gate_ai_1",
+      tenant_id: "ten_1",
+      project_id: "proj_1",
+      mode: "ai_answer_5dim",
+      status: "completed",
+      verdict: "passed",
+      source_ref: { kind: "ai_answer", prompt_version: "ap-main-answer-v1" },
+      thresholds: { min_faithfulness: 0.8, max_severe_hallucinations: 0, min_relevance: 0.7, max_ttft_ms: 3500, max_cost_per_query_usd: 0.05 },
+      metrics: { avg_faithfulness: 0.92, severe_hallucination_count: 0, avg_relevance_completeness: 0.88, p95_ttft_ms: 320, avg_cost_usd: 0.0015 },
+      failed_checks: [],
+      regressed_queries: [],
+      created_at: "",
+      updated_at: "",
+    } as never);
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const store = useProjectStore();
+    store.projects = [
+      {
+        id: "proj_1",
+        tenant_id: "ten_1",
+        slug: "main",
+        name: "Main",
+        description: null,
+        primary_connector_id: null,
+        staging_connector_id: null,
+        field_mapping: {},
+        approval_policy: { mode: "dual_review" },
+        ai_capabilities: {
+          enabled: true,
+          autopilot: true,
+          diagnosis: true,
+          eval_assist: true,
+          experiment_assist: true,
+          search_ai_answer: true,
+        },
+        status: "active",
+        is_default: true,
+        created_at: "",
+        updated_at: "",
+      },
+    ];
+    store.activeProjectId = "proj_1";
+    store.loaded = true;
+
+    const i18n = createI18n({
+      legacy: false,
+      locale: "zh-CN",
+      messages: { "zh-CN": zhCN, "en-US": enUS },
+    });
+
+    // 1. EvalTasksPage AI Answer blind mode
+    const tasksW = mount(EvalTasksPage, { global: { plugins: [pinia, i18n] } });
+    await flushPromises();
+    const taskRadio = tasksW
+      .findAllComponents({ name: "ElRadioGroup" })
+      .find((c) => c.attributes("data-test") === "tasks-target-switch");
+    expect(taskRadio).toBeDefined();
+    await taskRadio!.vm.$emit("update:modelValue", "ai_answer");
+    await flushPromises();
+    expect(tasksW.find('[data-test="ai-answer-task-card"]').exists()).toBe(true);
+    await tasksW.find('[data-test="ai-answer-task-submit"]').trigger("click");
+    await flushPromises();
+    expect(scoreSpy).toHaveBeenCalledTimes(1);
+    tasksW.unmount();
+
+    // 2. EvalArbitrationPage AI Answer mode
+    const arbW = mount(EvalArbitrationPage, { global: { plugins: [pinia, i18n] } });
+    await flushPromises();
+    const arbRadio = arbW
+      .findAllComponents({ name: "ElRadioGroup" })
+      .find((c) => c.attributes("data-test") === "arb-target-switch");
+    expect(arbRadio).toBeDefined();
+    await arbRadio!.vm.$emit("update:modelValue", "ai_answer");
+    await flushPromises();
+    expect(arbW.find('[data-test="ai-answer-arb-card"]').exists()).toBe(true);
+    expect(arbW.find('[data-test="ai-arb-ballot-A"]').exists()).toBe(true);
+    expect(arbW.find('[data-test="ai-arb-ballot-B"]').exists()).toBe(true);
+    await arbW.find('[data-test="ai-answer-arb-rationale"]').setValue("Verified against tool policy");
+    await arbW.find('[data-test="ai-answer-arb-submit"]').trigger("click");
+    await flushPromises();
+    expect(arbSubmitSpy).toHaveBeenCalledTimes(1);
+    arbW.unmount();
+
+    // 3. EvalGateDetailPage AI Answer 5-dim mode
+    const gateW = mount(EvalGateDetailPage, { global: { plugins: [pinia, i18n] } });
+    await flushPromises();
+    expect(gateW.find('[data-test="gate-ai-answer-kpis"]').exists()).toBe(true);
+    expect(gateW.find('[data-test="gate-create-ai-experiment-link"]').exists()).toBe(true);
+    gateW.unmount();
+
+    cfgSpy.mockRestore();
+    roundsSpy.mockRestore();
+    taskSpy.mockRestore();
+    scoreSpy.mockRestore();
+    arbNextSpy.mockRestore();
+    arbSubmitSpy.mockRestore();
+    gateSpy.mockRestore();
   });
 });

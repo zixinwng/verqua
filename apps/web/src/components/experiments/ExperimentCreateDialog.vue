@@ -154,6 +154,7 @@ export interface ExperimentCreateContext {
   modelName?: string;
   modelSlug?: string;
   endpointSlug?: string;
+  aiAnswerVersion?: string;
 }
 
 const props = withDefaults(
@@ -209,6 +210,7 @@ const routeModelId = computed(() => (props.initialContext?.modelId ?? "").trim()
 const routeModelName = computed(() => (props.initialContext?.modelName ?? "").trim());
 const routeModelSlug = computed(() => (props.initialContext?.modelSlug ?? "").trim());
 const routeEndpointSlug = computed(() => (props.initialContext?.endpointSlug ?? "").trim());
+const routeAiAnswerVersion = computed(() => (props.initialContext?.aiAnswerVersion ?? "").trim());
 const routeModelDisplayName = computed(() => routeModelName.value || routeModelId.value);
 const projectOverride = ref(routeProjectId.value);
 const effectiveProjectId = computed(
@@ -362,7 +364,7 @@ const variants = ref<VariantDraft[]>([
     is_control: false,
     ruleset_version: routeRulesetVersion.value,
     overlayRulesetVersion: routeOverlayRulesetVersion.value,
-    aiAnswerVersion: "",
+    aiAnswerVersion: routeAiAnswerVersion.value,
     reuseOnlinePipeline: !routePipelineSelection.value,
     algorithmParams: "",
     pipelineProfile: routePipelineSelection.value,
@@ -458,12 +460,22 @@ const eligibleOverlayOptions = computed(() => {
   return options;
 });
 
-const eligibleAiAnswerVersionOptions = computed(() =>
-  (eligibleOptions.value.ai_answer_versions ?? []).map((entry) => ({
+const eligibleAiAnswerVersionOptions = computed(() => {
+  const options = (eligibleOptions.value.ai_answer_versions ?? []).map((entry) => ({
     value: entry.version,
     label: `${entry.profile_slug} / ${entry.version} (${entry.status})`,
-  })),
-);
+  }));
+  if (
+    routeAiAnswerVersion.value &&
+    !options.some((o) => o.value === routeAiAnswerVersion.value)
+  ) {
+    options.push({
+      value: routeAiAnswerVersion.value,
+      label: routeAiAnswerVersion.value,
+    });
+  }
+  return options;
+});
 
 async function loadEligibleOptions() {
   try {
@@ -1097,7 +1109,7 @@ async function bootstrapDialog() {
       is_control: false,
       ruleset_version: routeRulesetVersion.value,
       overlayRulesetVersion: routeOverlayRulesetVersion.value,
-      aiAnswerVersion: "",
+      aiAnswerVersion: routeAiAnswerVersion.value,
       reuseOnlinePipeline: !routePipelineSelection.value,
       algorithmParams: "",
       pipelineProfile: routePipelineSelection.value,

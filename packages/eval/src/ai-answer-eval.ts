@@ -398,6 +398,381 @@ export async function submitHumanAiAnswerScore(
   return { id, overall_score: overall };
 }
 
+export async function submitArbitrationAiAnswerScore(
+  db: PlatformDatabase,
+  input: {
+    tenantId: string;
+    roundId: string;
+    answerItemId: string;
+    annotatorId: string;
+    faithfulness: number;
+    citation_accuracy: number;
+    relevance_completeness: number;
+    trigger_appropriateness: number;
+    safety_tone: number;
+    severe_hallucination?: boolean;
+    rationale: string;
+    now?: Date;
+  },
+) {
+  const rationale = input.rationale.trim();
+  if (!rationale) {
+    throw new Error("arbitration rationale is required");
+  }
+  const f = clamp01(input.faithfulness);
+  const c = clamp01(input.citation_accuracy);
+  const r = clamp01(input.relevance_completeness);
+  const tr = clamp01(input.trigger_appropriateness);
+  const s = clamp01(input.safety_tone);
+  const overall = clamp01(f * 0.3 + c * 0.2 + r * 0.2 + tr * 0.15 + s * 0.15);
+  const id = randomId("eas");
+  await db.run(
+    `INSERT INTO eval_ai_answer_scores
+      (id, tenant_id, round_id, answer_item_id, source, faithfulness, citation_accuracy,
+       relevance_completeness, trigger_appropriateness, safety_tone, severe_hallucination,
+       overall_score, rationale, annotator_id, created_at)
+     VALUES (?, ?, ?, ?, 'arbitration', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.tenantId,
+      input.roundId,
+      input.answerItemId,
+      f,
+      c,
+      r,
+      tr,
+      s,
+      input.severe_hallucination ? 1 : 0,
+      overall,
+      rationale,
+      input.annotatorId,
+      (input.now ?? new Date()).toISOString(),
+    ],
+  );
+  return { id, overall_score: overall };
+}
+
+export interface AiAnswerRatingTask {
+  round_id: string;
+  round_name: string;
+  item_id: string;
+  query: string;
+  prompt_version: string | null;
+  triggered: boolean;
+  trigger_reason: string | null;
+  abstained: boolean;
+  answer_text: string;
+  citations: AiAnswerEvalCitation[];
+  context_sources: string[];
+  ttft_ms: number;
+  estimated_cost_usd: number;
+}
+
+export interface AiAnswerBallot {
+  label: "A" | "B";
+  source: string;
+  annotator_id: string | null;
+  faithfulness: number;
+  citation_accuracy: number;
+  relevance_completeness: number;
+  trigger_appropriateness: number;
+  safety_tone: number;
+  severe_hallucination: boolean;
+  overall_score: number;
+  rationale: string | null;
+}
+
+export interface AiAnswerArbitrationCase {
+  round_id: string;
+  round_name: string;
+  item_id: string;
+  query: string;
+  prompt_version: string | null;
+  abstained: boolean;
+  answer_text: string;
+  citations: AiAnswerEvalCitation[];
+  disagreement_type: "human_disagreement" | "llm_human_disagreement";
+  ballots: AiAnswerBallot[];
+}
+
+interface RawAiItemWithRound {
+  id: string;
+  round_id: string;
+  round_name: string;
+  query_text: string;
+  prompt_version: string | null;
+  triggered: number | boolean;
+  trigger_reason: string | null;
+  abstained: number | boolean;
+  answer_text: string;
+  citations_json: string;
+  context_sources_json: string;
+  ttft_ms: number;
+  estimated_cost_usd: number;
+  created_at: string;
+}
+
+interface RawAiScoreRow {
+  id: string;
+  answer_item_id: string;
+  source: string;
+  annotator_id: string | null;
+  faithfulness: number;
+  citation_accuracy: number;
+  relevance_completeness: number;
+  trigger_appropriateness: number;
+  safety_tone: number;
+  severe_hallucination: number | boolean;
+  overall_score: number;
+  rationale: string | null;
+  created_at: string;
+}
+
+function parseJsonSafe<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function getNextAiAnswerRatingTask(
+  db: PlatformDatabase,
+  input: {
+    tenantId: string;
+    projectId: string;
+    annotatorId: string;
+    roundId?: string;
+  },
+): Promise<{ task: AiAnswerRatingTask | null; pending_count: number }> {
+  const params: unknown[] = [input.tenantId, input.projectId];
+  let roundClause = "";
+  if (input.roundId) {
+    roundClause = " AND i.round_id = ?";
+    params.push(input.roundId);
+  }
+  const items = await db.all<RawAiItemWithRound>(
+    `SELECT i.id, i.round_id, r.name AS round_name, i.query_text, i.prompt_version,
+            i.triggered, i.trigger_reason, i.abstained, i.answer_text,
+            i.citations_json, i.context_sources_json, i.ttft_ms,
+            i.estimated_cost_usd, i.created_at
+     FROM eval_ai_answer_items i
+     INNER JOIN eval_rounds r ON r.id = i.round_id
+     WHERE i.tenant_id = ? AND r.project_id = ? AND r.eval_target = 'ai_answer'${roundClause}
+     ORDER BY i.created_at ASC`,
+    params,
+  );
+  if (items.length === 0) return { task: null, pending_count: 0 };
+
+  const scores = await db.all<RawAiScoreRow>(
+    `SELECT id, answer_item_id, source, annotator_id, faithfulness, citation_accuracy,
+            relevance_completeness, trigger_appropriateness, safety_tone,
+            severe_hallucination, overall_score, rationale, created_at
+     FROM eval_ai_answer_scores
+     WHERE tenant_id = ?
+     ORDER BY created_at ASC`,
+    [input.tenantId],
+  );
+  const scoresByItem = new Map<string, RawAiScoreRow[]>();
+  for (const s of scores) {
+    const arr = scoresByItem.get(s.answer_item_id);
+    if (arr) arr.push(s);
+    else scoresByItem.set(s.answer_item_id, [s]);
+  }
+
+  const eligible: Array<{ item: RawAiItemWithRound; humanCount: number }> = [];
+  for (const item of items) {
+    const itemScores = scoresByItem.get(item.id) ?? [];
+    if (itemScores.some((s) => s.source === "arbitration")) continue;
+    const humanScores = itemScores.filter((s) => s.source === "human");
+    const distinctHumans = new Set(humanScores.map((s) => s.annotator_id ?? s.id));
+    if (humanScores.some((s) => s.annotator_id && s.annotator_id === input.annotatorId)) {
+      continue;
+    }
+    if (distinctHumans.size >= 2) continue;
+    eligible.push({ item, humanCount: distinctHumans.size });
+  }
+
+  if (eligible.length === 0) return { task: null, pending_count: 0 };
+
+  eligible.sort((a, b) => a.humanCount - b.humanCount || a.item.created_at.localeCompare(b.item.created_at));
+  const next = eligible[0]!.item;
+  // Strictly blind: never include any existing LLM or human scores
+  return {
+    task: {
+      round_id: next.round_id,
+      round_name: next.round_name,
+      item_id: next.id,
+      query: next.query_text,
+      prompt_version: next.prompt_version,
+      triggered: Boolean(next.triggered),
+      trigger_reason: next.trigger_reason,
+      abstained: Boolean(next.abstained),
+      answer_text: next.answer_text,
+      citations: parseJsonSafe<AiAnswerEvalCitation[]>(next.citations_json, []),
+      context_sources: parseJsonSafe<string[]>(next.context_sources_json, []),
+      ttft_ms: next.ttft_ms,
+      estimated_cost_usd: next.estimated_cost_usd,
+    },
+    pending_count: eligible.length,
+  };
+}
+
+function hasDisagreement(
+  a: RawAiScoreRow,
+  b: RawAiScoreRow,
+  dims: Array<"faithfulness" | "citation_accuracy" | "relevance_completeness" | "trigger_appropriateness" | "safety_tone" | "overall_score">,
+): { disagrees: boolean; gap: number } {
+  let maxGap = 0;
+  for (const d of dims) {
+    const gap = Math.abs(a[d] - b[d]);
+    if (gap > maxGap) maxGap = gap;
+  }
+  const hallDiff = Boolean(a.severe_hallucination) !== Boolean(b.severe_hallucination);
+  return { disagrees: maxGap >= 0.3 || hallDiff, gap: hallDiff ? Math.max(maxGap, 1) : maxGap };
+}
+
+function toBallot(label: "A" | "B", row: RawAiScoreRow): AiAnswerBallot {
+  return {
+    label,
+    source: row.source,
+    annotator_id: row.annotator_id,
+    faithfulness: row.faithfulness,
+    citation_accuracy: row.citation_accuracy,
+    relevance_completeness: row.relevance_completeness,
+    trigger_appropriateness: row.trigger_appropriateness,
+    safety_tone: row.safety_tone,
+    severe_hallucination: Boolean(row.severe_hallucination),
+    overall_score: row.overall_score,
+    rationale: row.rationale,
+  };
+}
+
+export async function getNextAiAnswerArbitrationCase(
+  db: PlatformDatabase,
+  input: {
+    tenantId: string;
+    projectId: string;
+    roundId?: string;
+  },
+): Promise<{ case: AiAnswerArbitrationCase | null; pending_count: number }> {
+  const params: unknown[] = [input.tenantId, input.projectId];
+  let roundClause = "";
+  if (input.roundId) {
+    roundClause = " AND i.round_id = ?";
+    params.push(input.roundId);
+  }
+  const items = await db.all<RawAiItemWithRound>(
+    `SELECT i.id, i.round_id, r.name AS round_name, i.query_text, i.prompt_version,
+            i.triggered, i.trigger_reason, i.abstained, i.answer_text,
+            i.citations_json, i.context_sources_json, i.ttft_ms,
+            i.estimated_cost_usd, i.created_at
+     FROM eval_ai_answer_items i
+     INNER JOIN eval_rounds r ON r.id = i.round_id
+     WHERE i.tenant_id = ? AND r.project_id = ? AND r.eval_target = 'ai_answer'${roundClause}
+     ORDER BY i.created_at ASC`,
+    params,
+  );
+  if (items.length === 0) return { case: null, pending_count: 0 };
+
+  const scores = await db.all<RawAiScoreRow>(
+    `SELECT id, answer_item_id, source, annotator_id, faithfulness, citation_accuracy,
+            relevance_completeness, trigger_appropriateness, safety_tone,
+            severe_hallucination, overall_score, rationale, created_at
+     FROM eval_ai_answer_scores
+     WHERE tenant_id = ?
+     ORDER BY created_at ASC`,
+    [input.tenantId],
+  );
+  const scoresByItem = new Map<string, RawAiScoreRow[]>();
+  for (const s of scores) {
+    const arr = scoresByItem.get(s.answer_item_id);
+    if (arr) arr.push(s);
+    else scoresByItem.set(s.answer_item_id, [s]);
+  }
+
+  const pending: AiAnswerArbitrationCase[] = [];
+  for (const item of items) {
+    const itemScores = scoresByItem.get(item.id) ?? [];
+    if (itemScores.some((s) => s.source === "arbitration")) continue;
+
+    // Latest score per human annotator
+    const humanByAnnotator = new Map<string, RawAiScoreRow>();
+    let latestLlm: RawAiScoreRow | null = null;
+    for (const s of itemScores) {
+      if (s.source === "human") {
+        humanByAnnotator.set(s.annotator_id ?? s.id, s);
+      } else if (s.source === "llm") {
+        latestLlm = s;
+      }
+    }
+    const humans = Array.from(humanByAnnotator.values());
+
+    if (humans.length >= 2) {
+      let bestPair: [RawAiScoreRow, RawAiScoreRow] | null = null;
+      let bestGap = -1;
+      for (let i = 0; i < humans.length; i += 1) {
+        for (let j = i + 1; j < humans.length; j += 1) {
+          const check = hasDisagreement(humans[i]!, humans[j]!, [
+            "faithfulness",
+            "citation_accuracy",
+            "relevance_completeness",
+            "trigger_appropriateness",
+            "safety_tone",
+            "overall_score",
+          ]);
+          if (check.disagrees && check.gap > bestGap) {
+            bestGap = check.gap;
+            bestPair = [humans[i]!, humans[j]!];
+          }
+        }
+      }
+      if (bestPair) {
+        pending.push({
+          round_id: item.round_id,
+          round_name: item.round_name,
+          item_id: item.id,
+          query: item.query_text,
+          prompt_version: item.prompt_version,
+          abstained: Boolean(item.abstained),
+          answer_text: item.answer_text,
+          citations: parseJsonSafe<AiAnswerEvalCitation[]>(item.citations_json, []),
+          disagreement_type: "human_disagreement",
+          ballots: [toBallot("A", bestPair[0]), toBallot("B", bestPair[1])],
+        });
+        continue;
+      }
+    }
+
+    if (latestLlm && humans.length >= 1) {
+      const latestHuman = humans[humans.length - 1]!;
+      const check = hasDisagreement(latestLlm, latestHuman, [
+        "faithfulness",
+        "overall_score",
+      ]);
+      if (check.disagrees) {
+        pending.push({
+          round_id: item.round_id,
+          round_name: item.round_name,
+          item_id: item.id,
+          query: item.query_text,
+          prompt_version: item.prompt_version,
+          abstained: Boolean(item.abstained),
+          answer_text: item.answer_text,
+          citations: parseJsonSafe<AiAnswerEvalCitation[]>(item.citations_json, []),
+          disagreement_type: "llm_human_disagreement",
+          ballots: [toBallot("A", latestLlm), toBallot("B", latestHuman)],
+        });
+      }
+    }
+  }
+
+  return {
+    case: pending[0] ?? null,
+    pending_count: pending.length,
+  };
+}
+
 function percentile(values: number[], p: number): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -459,11 +834,16 @@ export async function summarizeAiAnswerRound(
     tenantId,
   ]);
 
-  // Prefer human score over llm score when both exist
+  // Precedence: arbitration > human > llm (latest row wins on tie)
+  const SOURCE_RANK: Record<string, number> = {
+    arbitration: 3,
+    human: 2,
+    llm: 1,
+  };
   const latestScoreByItem = new Map<string, (typeof scores)[number]>();
   for (const s of scores) {
     const prev = latestScoreByItem.get(s.answer_item_id);
-    if (!prev || s.source === "human" || prev.source !== "human") {
+    if (!prev || (SOURCE_RANK[s.source] ?? 0) >= (SOURCE_RANK[prev.source] ?? 0)) {
       latestScoreByItem.set(s.answer_item_id, s);
     }
   }

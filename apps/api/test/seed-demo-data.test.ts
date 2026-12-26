@@ -293,7 +293,7 @@ describe("Demo v2 rich idempotent seed", () => {
 
       expect(await count(api.db, "query_sets", tenantId)).toBe(3);
       expect(await count(api.db, "query_set_items", tenantId)).toBe(24);
-      expect(await count(api.db, "eval_rounds", tenantId)).toBe(4);
+      expect(await count(api.db, "eval_rounds", tenantId)).toBe(5);
       expect(await count(api.db, "eval_items", tenantId)).toBe(108);
       expect(await count(api.db, "eval_judgments", tenantId)).toBe(108);
       expect(await count(api.db, "eval_gold_labels", tenantId)).toBe(50);
@@ -355,7 +355,7 @@ describe("Demo v2 rich idempotent seed", () => {
         "SELECT id, verdict, metrics, regressed_queries FROM eval_gate_runs WHERE tenant_id = ? ORDER BY created_at DESC",
         [tenantId],
       );
-      expect(gates).toHaveLength(3);
+      expect(gates).toHaveLength(4);
       expect(gates[0]).toMatchObject({ id: "gate_demo_v2_retry_pass", verdict: "pass" });
       expect(JSON.parse(gates[0]!.metrics)).toMatchObject({ candidate_ndcg: 0.842 });
       const failedGate = gates.find((gate) => gate.verdict === "fail");
@@ -700,17 +700,17 @@ describe("Demo v2 rich idempotent seed", () => {
 
       /* Experiments --------------------------------------------------- */
       expect(await count(api.db, "exp_layers", tenantId)).toBe(4);
-      expect(await count(api.db, "exp_experiments", tenantId)).toBe(6);
+      expect(await count(api.db, "exp_experiments", tenantId)).toBe(7);
       const variantCount = await api.db.get<{ total: number | string }>(
         `SELECT COUNT(*) AS total FROM exp_variants v
          INNER JOIN exp_experiments e ON e.id = v.experiment_id
          WHERE e.tenant_id = ?`,
         [tenantId],
       );
-      expect(Number(variantCount?.total)).toBe(12);
+      expect(Number(variantCount?.total)).toBe(14);
       expect(await count(api.db, "exp_alerts", tenantId)).toBe(1);
       expect(await count(api.db, "exp_conclusions", tenantId)).toBe(1);
-      expect(await count(api.db, "exp_lifecycle_events", tenantId)).toBe(6);
+      expect(await count(api.db, "exp_lifecycle_events", tenantId)).toBe(7);
       expect(await count(api.db, "exp_events", tenantId)).toBeGreaterThan(5000);
       const ltrExperiment = await api.db.get<{ status: string; name: string }>(
         "SELECT status, name FROM exp_experiments WHERE id = 'exp_demo_ltr_gmv_v3'",
@@ -896,7 +896,7 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(((await projectsRes.json()) as { items: unknown[] }).items).toHaveLength(2);
       expect(((await clustersRes.json()) as { items: unknown[] }).items).toHaveLength(9);
       expect(((await rulesetsRes.json()) as { items: unknown[] }).items).toHaveLength(6);
-      expect(((await experimentsRes.json()) as { items: unknown[] }).items).toHaveLength(6);
+      expect(((await experimentsRes.json()) as { items: unknown[] }).items).toHaveLength(7);
 
       const overviewRes = await api.app.request(
         "/api/rules/pipeline/overview?project_id=proj_demo_main",

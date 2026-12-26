@@ -763,9 +763,9 @@ export interface TelemetryQuerySetCreateResult extends QuerySetDetailResponse {
   summary: TelemetryQuerySetPreview;
 }
 
-export type GateMode = "fast_llm" | "hybrid_async";
+export type GateMode = "fast_llm" | "hybrid_async" | "ai_answer_5dim";
 export type GateStatus = "queued" | "running" | "completed" | "failed";
-export type GateVerdict = "pass" | "fail" | "inconclusive";
+export type GateVerdict = "pass" | "passed" | "fail" | "failed" | "inconclusive";
 
 export interface EvalGateMetrics {
   k: 10;

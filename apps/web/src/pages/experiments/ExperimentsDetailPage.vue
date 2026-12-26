@@ -537,9 +537,26 @@ interface VariantConfigRow {
   traffic_label: string;
   ruleset_version: string | null;
   overlay_version: string;
+  ai_answer_version: string;
   pipeline: PipelineConfigView;
   payload_label: string;
 }
+
+function aiAnswerVersionFromParams(params: unknown): string {
+  if (!params || typeof params !== "object" || Array.isArray(params)) return "";
+  const v = (params as Record<string, unknown>).ai_answer_version;
+  return typeof v === "string" ? v.trim() : "";
+}
+
+const boundAiAnswerVersions = computed(() =>
+  Array.from(
+    new Set(
+      (experiment.value?.variants ?? [])
+        .map((v) => aiAnswerVersionFromParams(v.algorithm_params))
+        .filter(Boolean),
+    ),
+  ),
+);
 
 const variantConfigRows = computed<VariantConfigRow[]>(() =>
   (experiment.value?.variants ?? []).map((variant) => {
@@ -551,6 +568,7 @@ const variantConfigRows = computed<VariantConfigRow[]>(() =>
       traffic_label: `${variant.sub_start}-${variant.sub_end} · ${bucketSharePct(variant.sub_start, variant.sub_end)}`,
       ruleset_version: variant.ruleset_version,
       overlay_version: overlayVersionFromParams(variant.algorithm_params),
+      ai_answer_version: aiAnswerVersionFromParams(variant.algorithm_params),
       pipeline: pipelineConfigFromParams(variant.algorithm_params),
       payload_label:
         payload && Object.keys(payload).length > 0 ? JSON.stringify(payload) : "—",
@@ -1788,19 +1806,28 @@ onMounted(loadAll);
             />
             <template v-else-if="report">
               <section
-                v-if="projectStore.isSearchAiAnswerEnabled && (report as any).ai_answer_report"
+                v-if="projectStore.isSearchAiAnswerEnabled && ((report as any).ai_answer_report || boundAiAnswerVersions.length > 0)"
                 class="sl-card sl-stack"
                 data-test="experiment-ai-answer-report"
               >
                 <div class="sl-section-head">
                   <h3 class="sl-card__title">{{ t("aiAnswer.expPanel.title") }}</h3>
                   <ElTag
+                    v-if="(report as any).ai_answer_report"
                     :type="(report as any).ai_answer_report.anti_siphoning.verdict === 'net_positive_zero_click' ? 'success' : (report as any).ai_answer_report.anti_siphoning.verdict === 'siphoning_warning' ? 'danger' : 'info'"
                     size="small"
                   >
                     {{ t(`aiAnswer.expPanel.verdict.${(report as any).ai_answer_report.anti_siphoning.verdict}`) }}
                   </ElTag>
+                  <ElTag v-else size="small" type="info">
+                    {{ t("aiAnswer.expPanel.awaitingData") }}
+                  </ElTag>
                 </div>
+                <div v-if="boundAiAnswerVersions.length > 0" class="sl-inline sl-wrap" style="gap: 8px; font-size: 12px">
+                  <span class="sl-field__hint">{{ t("aiAnswer.expPanel.boundVersions") }}:</span>
+                  <ElTag v-for="ver in boundAiAnswerVersions" :key="ver" size="small" type="success">{{ ver }}</ElTag>
+                </div>
+                <template v-if="(report as any).ai_answer_report">
                 <div class="sl-inline sl-wrap" style="gap: 20px; font-size: 13px">
                   <span>{{ t("aiAnswer.expPanel.serpCtrDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.serp_ctr_delta ?? '—' }}</strong></span>
                   <span>{{ t("aiAnswer.expPanel.cvrDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.overall_cvr_delta ?? '—' }}</strong></span>
@@ -1841,6 +1868,10 @@ onMounted(loadAll);
                   </ElTableColumn>
                   <ElTableColumn prop="gmv" label="GMV" width="90" />
                 </ElTable>
+                </template>
+                <p v-else class="sl-field__hint" data-test="experiment-ai-answer-empty">
+                  {{ t("aiAnswer.expPanel.awaitingDataHint") }}
+                </p>
               </section>
           <div class="sl-form-grid">
             <MetricTile
@@ -2433,6 +2464,15 @@ onMounted(loadAll);
                   <ElTableColumn :label="t('experiments.detail.configColOverlay')" min-width="140">
                     <template #default="{ row }">
                       <span class="mono-text">{{ row.overlay_version || "—" }}</span>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn
+                    v-if="projectStore.isSearchAiAnswerEnabled && boundAiAnswerVersions.length > 0"
+                    :label="t('aiAnswer.expPanel.boundVersions')"
+                    min-width="160"
+                  >
+                    <template #default="{ row }">
+                      <span class="mono-text">{{ row.ai_answer_version || "—" }}</span>
                     </template>
                   </ElTableColumn>
                   <ElTableColumn :label="t('experiments.detail.configColPipeline')" min-width="230">

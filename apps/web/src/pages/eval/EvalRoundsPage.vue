@@ -273,18 +273,29 @@ onMounted(loadAll);
               {{ t("eval.rounds.viewDetail") }}
             </ElButton>
             <ElButton
-              v-if="row.status !== 'done' && (row as EvalRound).eval_target !== 'ai_answer'"
+              v-if="row.status !== 'done'"
               size="small"
               type="primary"
               plain
-              @click="router.push(`/eval/tasks?round_id=${row.id}`)"
+              @click="
+                router.push(
+                  (row as EvalRound).eval_target === 'ai_answer'
+                    ? `/eval/tasks?target=ai_answer&round_id=${row.id}`
+                    : `/eval/tasks?round_id=${row.id}`,
+                )
+              "
             >
               {{ t("eval.roundsExt.goTasks") }}
             </ElButton>
             <ElButton
-              v-if="(row as EvalRound).eval_target !== 'ai_answer'"
               size="small"
-              @click="router.push(`/eval/arbitration?round_id=${row.id}`)"
+              @click="
+                router.push(
+                  (row as EvalRound).eval_target === 'ai_answer'
+                    ? `/eval/arbitration?target=ai_answer&round_id=${row.id}`
+                    : `/eval/arbitration?round_id=${row.id}`,
+                )
+              "
             >
               {{ t("eval.roundsExt.goArbitration") }}
             </ElButton>

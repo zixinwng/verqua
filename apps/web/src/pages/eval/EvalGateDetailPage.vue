@@ -18,6 +18,7 @@ import {
   type EvalGateRun,
   type EvalRoundDetail,
 } from "../../api/client";
+import { aiAnswerApi } from "../../api/ai-answer";
 import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
 import AppSkeleton from "../../ui-kit/AppSkeleton.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
@@ -55,34 +56,81 @@ const activeGatePolling = computed(() => {
   return ["rating", "pending", "queued", "running"].includes(status);
 });
 
+const isAiAnswerGate = computed(() => activeGate.value?.mode === "ai_answer_5dim");
+const sourceAiAnswerVersion = computed(() =>
+  typeof activeGate.value?.source_ref?.prompt_version === "string"
+    ? activeGate.value.source_ref.prompt_version
+    : "",
+);
+
 const thresholdCheckRows = computed(() => {
   const g = activeGate.value;
   if (!g) return [];
-  const m = g.metrics;
+  const m = (g.metrics ?? {}) as Record<string, unknown>;
   const th = (g.thresholds ?? {}) as Record<string, number>;
-  const failed = new Set((g.failed_checks ?? []).map((x) => String(x)));
+  const failed = new Set(
+    (g.failed_checks ?? []).map((x) =>
+      x && typeof x === "object" && "check" in x
+        ? String((x as { check: unknown }).check)
+        : String(x),
+    ),
+  );
+  if (g.mode === "ai_answer_5dim") {
+    return [
+      {
+        name: t("aiAnswer.gates.minFaithfulness"),
+        actual: typeof m.avg_faithfulness === "number" ? `${(m.avg_faithfulness * 100).toFixed(1)}%` : "—",
+        threshold: `>= ${((th.min_faithfulness ?? 0.95) * 100).toFixed(0)}%`,
+        passed: !failed.has("min_faithfulness"),
+      },
+      {
+        name: t("aiAnswer.gates.maxHallucinations"),
+        actual: String(m.severe_hallucination_count ?? 0),
+        threshold: `<= ${th.max_severe_hallucinations ?? 0}`,
+        passed: !failed.has("max_severe_hallucinations"),
+      },
+      {
+        name: t("aiAnswer.gates.minRelevance"),
+        actual: typeof m.avg_relevance_completeness === "number" ? `${(m.avg_relevance_completeness * 100).toFixed(1)}%` : "—",
+        threshold: `>= ${((th.min_relevance ?? 0.7) * 100).toFixed(0)}%`,
+        passed: !failed.has("min_relevance"),
+      },
+      {
+        name: t("aiAnswer.gates.maxTtftMs"),
+        actual: typeof m.p95_ttft_ms === "number" ? `${m.p95_ttft_ms}ms` : "—",
+        threshold: `<= ${th.max_ttft_ms ?? 3500}ms`,
+        passed: !failed.has("max_ttft_ms"),
+      },
+      {
+        name: t("aiAnswer.gates.maxCostUsd"),
+        actual: typeof m.avg_cost_usd === "number" ? `$${m.avg_cost_usd.toFixed(4)}` : "—",
+        threshold: `<= $${(th.max_cost_per_query_usd ?? 0.05).toFixed(4)}`,
+        passed: !failed.has("max_cost_per_query_usd"),
+      },
+    ];
+  }
   return [
     {
       name: t("eval.gates.checkNames.ndcg_drop"),
-      actual: typeof m?.ndcg_delta === "number" ? m.ndcg_delta.toFixed(3) : "—",
+      actual: typeof m.ndcg_delta === "number" ? m.ndcg_delta.toFixed(3) : "—",
       threshold: `>= -${(th.max_ndcg_drop ?? 0.02).toFixed(2)}`,
       passed: !failed.has("ndcg_drop") && !failed.has("max_ndcg_drop"),
     },
     {
       name: t("eval.gates.checkNames.single_query_drop"),
-      actual: String(m?.regressed_query_count ?? 0),
+      actual: String(m.regressed_query_count ?? 0),
       threshold: `<= ${(th.max_single_query_drop ?? 0.1).toFixed(2)}`,
       passed: !failed.has("single_query_drop") && !failed.has("max_single_query_drop"),
     },
     {
       name: t("eval.gates.checkNames.zero_result_rate"),
-      actual: typeof m?.zero_result_rate_delta === "number" ? m.zero_result_rate_delta.toFixed(3) : "—",
+      actual: typeof m.zero_result_rate_delta === "number" ? m.zero_result_rate_delta.toFixed(3) : "—",
       threshold: `<= ${(th.max_zero_result_rate_increase ?? 0.05).toFixed(2)}`,
       passed: !failed.has("zero_result_rate_increase") && !failed.has("max_zero_result_rate_increase"),
     },
     {
       name: t("eval.gates.checkNames.target_improved_ratio"),
-      actual: typeof m?.target_improved_ratio === "number" ? `${(m.target_improved_ratio * 100).toFixed(1)}%` : "—",
+      actual: typeof m.target_improved_ratio === "number" ? `${(m.target_improved_ratio * 100).toFixed(1)}%` : "—",
       threshold: `>= ${((th.min_improved_target_queries_ratio ?? 0.6) * 100).toFixed(0)}%`,
       passed: !failed.has("min_improved_target_queries_ratio") && !failed.has("target_improved_ratio"),
     },
@@ -264,6 +312,12 @@ async function pushRegressedToCases(queries?: string[]) {
   gatePushing.value = true;
   gatePushError.value = "";
   try {
+    if (gate.mode === "ai_answer_5dim") {
+      const res = await aiAnswerApi.pushGateToCases(gate.project_id, gate.gate_run_id ?? gate.id);
+      gatePushResult.value = { pushed: res.pushed, cluster_ids: [] };
+      ElMessage.success(t("eval.gates.pushRegressedDone", { count: res.pushed }));
+      return;
+    }
     const result = await evalApi.pushGateRegressedToCases(
       gate.gate_run_id ?? gate.id,
       queries ? { queries } : {},
@@ -279,15 +333,15 @@ async function pushRegressedToCases(queries?: string[]) {
 }
 
 function verdictLabel(verdict: string | null | undefined): string {
-  if (verdict === "pass") return t("eval.gates.verdictPass");
-  if (verdict === "fail") return t("eval.gates.verdictFail");
+  if (verdict === "pass" || verdict === "passed") return t("eval.gates.verdictPass");
+  if (verdict === "fail" || verdict === "failed") return t("eval.gates.verdictFail");
   if (verdict === "inconclusive") return t("eval.gates.verdictInconclusive");
   return t("eval.gates.verdictPending");
 }
 
 function verdictTone(verdict: string | null | undefined): StatusTone {
-  if (verdict === "pass") return "success";
-  if (verdict === "fail") return "danger";
+  if (verdict === "pass" || verdict === "passed") return "success";
+  if (verdict === "fail" || verdict === "failed") return "danger";
   if (verdict === "inconclusive") return "warning";
   return "neutral";
 }
@@ -547,30 +601,54 @@ onBeforeUnmount(stopPolling);
       </div>
 
       <section
-        v-if="activeGate.verdict === 'pass' && sourceRulesetVersion"
+        v-if="(activeGate.verdict === 'pass' || activeGate.verdict === 'passed') && (sourceRulesetVersion || isAiAnswerGate)"
         class="sl-surface-muted sl-stack"
         data-test="gate-pass-actions"
       >
         <h2 class="sl-section-head__title">{{ t("eval.gates.passActionsTitle") }}</h2>
         <p class="sl-field__hint">{{ t("eval.gates.passActionsHint") }}</p>
         <div class="sl-inline" style="flex-wrap: wrap">
-          <RouterLink
-            class="sl-button sl-button--secondary sl-button--sm"
-            :to="{
-              path: '/rules/releases',
-              query: { tab: 'rulesets', version: sourceRulesetVersion },
-            }"
-            data-test="gate-to-approval-link"
-          >
-            {{ t("eval.gates.goApprovalAction") }}
-          </RouterLink>
-          <RouterLink
-            class="sl-button sl-button--primary sl-button--sm"
-            :to="passExperimentRoute"
-            data-test="gate-create-experiment-link"
-          >
-            {{ t("eval.gates.createExperimentAction") }}
-          </RouterLink>
+          <template v-if="isAiAnswerGate">
+            <RouterLink
+              class="sl-button sl-button--secondary sl-button--sm"
+              to="/rules/ai-answers?tab=versions"
+              data-test="gate-to-ai-versions-link"
+            >
+              {{ t("eval.gates.goApprovalAction") }}
+            </RouterLink>
+            <RouterLink
+              class="sl-button sl-button--primary sl-button--sm"
+              :to="{
+                path: '/experiments/list',
+                query: {
+                  create: '1',
+                  ...(sourceAiAnswerVersion ? { ai_answer_version: sourceAiAnswerVersion } : {}),
+                },
+              }"
+              data-test="gate-create-ai-experiment-link"
+            >
+              {{ t("eval.gates.createExperimentAction") }}
+            </RouterLink>
+          </template>
+          <template v-else>
+            <RouterLink
+              class="sl-button sl-button--secondary sl-button--sm"
+              :to="{
+                path: '/rules/releases',
+                query: { tab: 'rulesets', version: sourceRulesetVersion },
+              }"
+              data-test="gate-to-approval-link"
+            >
+              {{ t("eval.gates.goApprovalAction") }}
+            </RouterLink>
+            <RouterLink
+              class="sl-button sl-button--primary sl-button--sm"
+              :to="passExperimentRoute"
+              data-test="gate-create-experiment-link"
+            >
+              {{ t("eval.gates.createExperimentAction") }}
+            </RouterLink>
+          </template>
         </div>
       </section>
 
@@ -586,7 +664,34 @@ onBeforeUnmount(stopPolling);
         {{ t("eval.gates.pollingHint") }}
       </div>
 
-      <div class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+      <div
+        v-if="isAiAnswerGate"
+        class="sl-grid"
+        style="grid-template-columns: repeat(4, minmax(0, 1fr))"
+        data-test="gate-ai-answer-kpis"
+      >
+        <MetricTile
+          :label="t('aiAnswer.eval.faithfulness')"
+          :value="typeof (activeGate.metrics as any)?.avg_faithfulness === 'number' ? `${((activeGate.metrics as any).avg_faithfulness * 100).toFixed(1)}%` : '—'"
+          tone="accent"
+        />
+        <MetricTile
+          :label="t('aiAnswer.eval.hallucinations')"
+          :value="(activeGate.metrics as any)?.severe_hallucination_count ?? 0"
+          :tone="Number((activeGate.metrics as any)?.severe_hallucination_count ?? 0) > 0 ? 'danger' : 'success'"
+        />
+        <MetricTile
+          :label="t('aiAnswer.eval.relevance')"
+          :value="typeof (activeGate.metrics as any)?.avg_relevance_completeness === 'number' ? `${((activeGate.metrics as any).avg_relevance_completeness * 100).toFixed(1)}%` : '—'"
+          tone="info"
+        />
+        <MetricTile
+          :label="t('aiAnswer.kpi.p95Ttft')"
+          :value="typeof (activeGate.metrics as any)?.p95_ttft_ms === 'number' ? `${(activeGate.metrics as any).p95_ttft_ms}ms` : '—'"
+          tone="neutral"
+        />
+      </div>
+      <div v-else class="sl-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
         <MetricTile
           :label="t('eval.gates.kpis.baselineNdcg')"
           :value="typeof activeGate.metrics?.baseline_ndcg === 'number' ? activeGate.metrics.baseline_ndcg.toFixed(3) : '—'"
@@ -655,6 +760,36 @@ onBeforeUnmount(stopPolling);
           </ElButton>
         </div>
         <ElTable
+          v-if="isAiAnswerGate"
+          :data="activeGate.regressed_queries"
+          :empty-text="t('eval.gates.noRegressedQueries')"
+          size="small"
+          style="width: 100%"
+          data-test="gate-ai-regressed-table"
+        >
+          <ElTableColumn :label="t('eval.gates.regressedColQuery')" prop="query" min-width="150" />
+          <ElTableColumn :label="t('aiAnswer.eval.faithfulness')" width="100">
+            <template #default="{ row }">{{ typeof (row as any).faithfulness === 'number' ? `${((row as any).faithfulness * 100).toFixed(0)}%` : '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('aiAnswer.eval.hallucinations')" width="100">
+            <template #default="{ row }">
+              <ElTag v-if="(row as any).severe_hallucination" size="small" type="danger">{{ t("aiAnswer.eval.severeHallucinationFlag") }}</ElTag>
+              <span v-else>—</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('aiAnswer.eval.answerCol')" min-width="220">
+            <template #default="{ row }">{{ String((row as any).answer_text ?? '').slice(0, 140) || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('eval.gates.colActions')" width="140">
+            <template #default>
+              <RouterLink to="/rules/ai-answers?tab=sandbox">
+                {{ t("eval.gates.openSandboxAction") }}
+              </RouterLink>
+            </template>
+          </ElTableColumn>
+        </ElTable>
+        <ElTable
+          v-else
           :data="activeGate.regressed_queries"
           :empty-text="t('eval.gates.noRegressedQueries')"
           size="small"

@@ -547,4 +547,132 @@ describe("Search AI Answer full-loop integration (P0/P1 closure)", () => {
       await api.close();
     }
   });
+
+  it("6) drives blind AI Answer rating queue and disagreement arbitration overriding round summary", async () => {
+    const { api, headers, project } = await setup();
+    try {
+      const roundRes = await api.app.request(`/api/ai-answer/projects/${project.id}/eval/rounds`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "Blind Rating & Arb Round",
+          queries: ["退货政策怎么算"],
+        }),
+      });
+      expect(roundRes.status).toBe(201);
+      const round = ((await roundRes.json()) as {
+        item: { round_id: string; items: Array<{ id: string }> };
+      }).item;
+      const itemId = round.items[0]!.id;
+
+      // Blind task must NOT leak existing LLM score
+      const taskRes = await api.app.request(
+        `/api/ai-answer/projects/${project.id}/eval/tasks/next?round_id=${round.round_id}`,
+        { headers },
+      );
+      expect(taskRes.status).toBe(200);
+      const taskBody = (await taskRes.json()) as {
+        task: Record<string, unknown> | null;
+        pending_count: number;
+      };
+      expect(taskBody.pending_count).toBe(1);
+      expect(taskBody.task?.item_id).toBe(itemId);
+      expect("score" in (taskBody.task ?? {})).toBe(false);
+
+      // Submit divergent human score (triggers llm_human_disagreement)
+      const humRes = await api.app.request(
+        `/api/ai-answer/projects/${project.id}/eval/rounds/${round.round_id}/items/${itemId}/score`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            faithfulness: 0.2,
+            citation_accuracy: 0.3,
+            relevance_completeness: 0.5,
+            trigger_appropriateness: 1,
+            safety_tone: 1,
+            severe_hallucination: true,
+            rationale: "Fact contradicts KB",
+          }),
+        },
+      );
+      expect(humRes.status).toBe(201);
+
+      // Same annotator should no longer receive this item in blind queue
+      const nextAfterRes = await api.app.request(
+        `/api/ai-answer/projects/${project.id}/eval/tasks/next?round_id=${round.round_id}`,
+        { headers },
+      );
+      const nextAfterBody = (await nextAfterRes.json()) as { task: unknown; pending_count: number };
+      expect(nextAfterBody.task).toBeNull();
+      expect(nextAfterBody.pending_count).toBe(0);
+
+      // Arbitration queue surfaces disagreement with Ballot A & B
+      const arbRes = await api.app.request(
+        `/api/ai-answer/projects/${project.id}/eval/arbitration/next?round_id=${round.round_id}`,
+        { headers },
+      );
+      expect(arbRes.status).toBe(200);
+      const arbBody = (await arbRes.json()) as {
+        case: { item_id: string; disagreement_type: string; ballots: Array<{ label: string }> } | null;
+        pending_count: number;
+      };
+      expect(arbBody.pending_count).toBe(1);
+      expect(arbBody.case?.item_id).toBe(itemId);
+      expect(arbBody.case?.disagreement_type).toBe("llm_human_disagreement");
+      expect(arbBody.case?.ballots).toHaveLength(2);
+
+      // Empty rationale rejected with 422
+      const badArb = await api.app.request(
+        `/api/ai-answer/projects/${project.id}/eval/rounds/${round.round_id}/items/${itemId}/arbitrate`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ faithfulness: 0.5, rationale: "  " }),
+        },
+      );
+      expect(badArb.status).toBe(422);
+
+      // Final arbitration overrides both LLM and human scores
+      const goodArb = await api.app.request(
+        `/api/ai-answer/projects/${project.id}/eval/rounds/${round.round_id}/items/${itemId}/arbitrate`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            faithfulness: 0.65,
+            citation_accuracy: 0.8,
+            relevance_completeness: 0.7,
+            trigger_appropriateness: 1,
+            safety_tone: 1,
+            severe_hallucination: false,
+            rationale: "Partial grounding confirmed after policy check",
+          }),
+        },
+      );
+      expect(goodArb.status).toBe(201);
+
+      const evalDetail = (await (
+        await api.app.request(`/api/eval/rounds/${round.round_id}`, { headers })
+      ).json()) as {
+        ai_answer_summary?: {
+          items: Array<{ score?: { source: string; faithfulness: number; rationale: string } | null }>;
+        } | null;
+      };
+      expect(evalDetail.ai_answer_summary?.items[0]?.score?.source).toBe("arbitration");
+      expect(evalDetail.ai_answer_summary?.items[0]?.score?.faithfulness).toBe(0.65);
+
+      // Arbitration queue is now empty
+      const arbEmpty = (await (
+        await api.app.request(
+          `/api/ai-answer/projects/${project.id}/eval/arbitration/next?round_id=${round.round_id}`,
+          { headers },
+        )
+      ).json()) as { case: unknown; pending_count: number };
+      expect(arbEmpty.case).toBeNull();
+      expect(arbEmpty.pending_count).toBe(0);
+    } finally {
+      await api.close();
+    }
+  });
 });

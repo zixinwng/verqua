@@ -668,6 +668,16 @@ onMounted(() => {
                   <ElButton v-if="row.status === 'published_experiment'" link size="small" @click="versionAction(row as AiAnswerVersionDto, 'rollback')">
                     {{ t("aiAnswer.versions.rollback") }}
                   </ElButton>
+                  <ElButton
+                    v-if="row.status === 'approved' || row.status === 'published_experiment' || row.status === 'active'"
+                    link
+                    size="small"
+                    type="primary"
+                    :data-test="`ai-version-launch-exp-${row.version}`"
+                    @click="router.push({ path: '/experiments/list', query: { create: '1', ai_answer_version: row.version } })"
+                  >
+                    {{ t("aiAnswer.versions.launchExperiment") }}
+                  </ElButton>
                 </template>
               </ElTableColumn>
             </ElTable>
