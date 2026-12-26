@@ -53,28 +53,77 @@ MCP Server 协议版本为 `2024-11-05`，支持 `initialize`、`ping`、`tools/
 }
 ```
 
-## 3. 工具清单
+## 3. 工具清单（共 33 个）
 
 项目作用域工具均接受可选 `project_id`（项目 id 或 slug）；不传时由 API 按租户默认项目解析。
+
+### 平台、总览与审批收件箱
 
 | 工具 | 作用 | API |
 | --- | --- | --- |
 | `list_projects` | 列出项目，可用 `status: active \| archived` 过滤 | `GET /v1/platform/projects` |
+| `get_overview_summary` | 读取项目或全部项目（`scope: project \| all`）的总览指挥中心摘要（`days`: 1–90，默认 7） | `GET /v1/overview` |
+| `list_approval_inbox` | 列出统一审批收件箱（护栏、发布、变更单、Autopilot；支持 `scope`/`category`/`state`/`limit`/`offset`） | `GET /v1/inbox/items` |
+| `list_change_requests` | 只读查看生产变更单队列（可按 `project_id`、`status`、`kind` 过滤） | `GET /v1/platform/change-requests` |
+
+### 离线评测与查询集
+
+| 工具 | 作用 | API |
+| --- | --- | --- |
+| `list_query_sets` | 列出平台查询集（可按 `project_id`、`kind`、`search` 过滤） | `GET /v1/platform/query-sets` |
+| `list_eval_rounds` | 列出项目下可见的离线评测轮次（必填 `project_id`） | `GET /v1/eval/projects/:id/rounds` |
+| `get_eval_round` | 获取评测轮次详情（必填 `round_id`） | `GET /v1/eval/rounds/:id` |
+| `create_eval_round` | 创建离线评测轮次（必填 `project_id`、`name`；支持 `mode`/`source_mode`/`query_set_id`/`queries`/`env`/`top_k`/`reuse_gold_labels`/`config`） | `POST /v1/eval/projects/:id/rounds` |
+| `create_regression_gate` | 创建离线回归门禁 | `POST /v1/eval/projects/:id/gates` |
+| `get_regression_gate` | 查询离线回归门禁结果 | `GET /v1/eval/gates/:id` |
+
+### Badcase 治理与遥测指标
+
+| 工具 | 作用 | API |
+| --- | --- | --- |
 | `list_clusters` | 按项目/状态/关注队列列出问题簇 | `GET /v1/cases/clusters?project_id=&status=&attention=&sort=&limit=&offset=` |
 | `ingest_badcases` | 导入 Badcase 观测（body 可带 `project_id`） | `POST /v1/cases/ingest/badcases` |
 | `auto_diagnose_query` | 仅需 `query`（可带 `project_id`、`env: primary \| staging`）：拉取实时连接器/规则快照与近 7 天遥测指标，LLM/启发式诊断并生成 Badcase | `POST /v1/cases/auto-diagnose` |
 | `handoff_cluster` | 将问题簇交接给规则流程 | `POST /v1/cases/clusters/:id/handoff` |
 | `get_query_metrics` | 查询 PV/CTR/转化/零结果率，返回 `source`/`updated_at` 溯源；必填 `project_id`、`from`、`to`，可选 `granularity`（`hour`/`day`）、`query`、`query_hash`、`env`、`source` | `GET /v1/telemetry/metrics/queries` |
+
+### 规则、沙箱与 Autopilot
+
+| 工具 | 作用 | API |
+| --- | --- | --- |
+| `list_rulesets` | 列出规则集（可按 `project_id`、`status` 过滤） | `GET /v1/rules/rulesets` |
 | `suggest_rules` | 基于查询/问题簇生成 AI 规则建议（可带 `project_id`） | `POST /v1/rules/ai/suggestions` |
 | `get_eligible_options` | 查询已审批可发布的规则集版本与管线 profile/version/tunables | `GET /v1/rules/eligible-options?project_id=` |
 | `preview_sandbox` | 确定性沙箱回放：支持 `rules` / `ruleset_id` / `ruleset_ids`、`project_id`、`pipeline_id`（或 `pipeline_profile_id`）、`pipeline_version`、`pipeline_mode`、`top_k` | `POST /v1/rules/sandbox/preview` |
+| `start_autopilot_run` | 启动 Autopilot 运行（可带 `project_id`、`ruleset_id`、`suggestion_id`、`source_cluster_id`、`query`、`request_gate`、`idempotency_key` 等） | `POST /v1/rules/autopilot/runs` |
+| `get_autopilot_run` | 查看 Autopilot 运行状态与步骤（`run_id`） | `GET /v1/rules/autopilot/runs/:id` |
+
+### 流量实验与指标库
+
+| 工具 | 作用 | API |
+| --- | --- | --- |
+| `list_experiments` | 列出线上实验（可按 `project_id`、`status` 过滤） | `GET /v1/experiments/experiments` |
 | `list_experiment_metrics` | 列出项目可用实验指标库与默认护栏配置（自动按 `search_ai_answer` 过滤 L2 AI 回答指标） | `GET /v1/experiments/metrics?project_id=` |
 | `create_experiment` | 创建线上实验；支持 `experiment_profile`、`primary_metric_id`、`secondary_metric_ids`、结构化 `guardrail_configs`（指标来自 `list_experiment_metrics`）以及 variant 的 `ruleset_version` 与 `algorithm_params.pipeline { profile, version?, tunables? }` | `POST /v1/experiments/experiments` |
 | `conclude_experiment` | 提交实验结论（需人工确认后传 `human_confirmed: true`） | `POST /v1/experiments/experiments/:id/conclusions` |
-| `start_autopilot_run` | 启动 Autopilot 运行（可带 `project_id`、`ruleset_id`、`suggestion_id`、`source_cluster_id`、`query`、`request_gate`、`idempotency_key` 等） | `POST /v1/rules/autopilot/runs` |
-| `get_autopilot_run` | 查看 Autopilot 运行状态与步骤（`run_id`） | `GET /v1/rules/autopilot/runs/:id` |
-| `list_change_requests` | 只读查看生产变更单队列（可按 `project_id`、`status`、`kind` 过滤） | `GET /v1/platform/change-requests` |
-| `create_regression_gate` / `get_regression_gate` | 创建/查询离线回归门禁 | `POST /v1/eval/projects/:id/gates`、`GET /v1/eval/gates/:id` |
+
+### Open LTR 排序模型
+
+| 工具 | 作用 | API |
+| --- | --- | --- |
+| `list_ranking_models` | 列出已注册排序模型及最新离线指标（可选 `project_id`） | `GET /v1/platform/projects/:id/ranking/models` |
+| `list_ranking_endpoints` | 列出已注册排序推理端点、健康状态、延迟与 `fail_open` 策略（可选 `project_id`） | `GET /v1/platform/projects/:id/ranking/endpoints` |
+| `export_ranking_dataset` | 导出并汇总带 IPW 位置去偏的排序训练数据集（Parquet/JSONL；必填 `project_id`） | `POST /v1/platform/projects/:id/ranking/datasets/export` |
+| `start_ranking_training` | 在数据集健康检查后启动 Auto-LTR 训练任务（LightGBM / CatBoost / XGBoost；必填 `project_id`，需用户确认） | `POST /v1/platform/projects/:id/ranking/training-jobs` |
+
+### 搜索 AI 回答（Search AI Answer）
+
+| 工具 | 作用 | API |
+| --- | --- | --- |
+| `get_ai_answer_resolution_metrics` | 查询 AI 回答会话解决率、重搜率、引用 CTR、显式点赞率与 TTFT/成本（必填 `project_id`，可选 `days` 1–90） | `GET /v1/telemetry/metrics/ai-answer` |
+| `list_ai_answer_versions` | 列出 AI 回答 profile 与不可变 Prompt 版本（必填 `project_id`） | `GET /v1/ai-answer/projects/:id/profiles` |
+| `compare_ai_answer_sandbox` | 批量 A/B 沙箱对比两个 AI 回答 Prompt 版本或模型（必填 `project_id`） | `POST /v1/ai-answer/projects/:id/sandbox/compare` |
+| `run_ai_answer_eval_round` | 触发 5 维 AI 回答离线评测轮次（必填 `project_id`，需用户确认） | `POST /v1/ai-answer/projects/:id/eval/rounds` |
 
 ## 4. 标准 SOP：搜索质量优化闭环
 

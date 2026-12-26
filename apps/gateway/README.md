@@ -7,11 +7,24 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `POST` | `/v1/search` | 标准 `SearchRequest`，返回最终 `items[]` 与完整 `meta`（含 `trace_id`、`query_hash`、`ruleset_version`、`blocklist_version`、`policy_blocked`、`applied_rules_count`、`warnings`、`took_ms`） |
+| `POST` | `/v1/suggest` | 低延迟搜索补全（内置词库/拼音/热度或外部 HTTP 接管） |
+| `POST` | `/v1/ai-answer` | 搜索顶部 AI 回答（JSON 响应） |
+| `POST` | `/v1/ai-answer/stream` | 搜索顶部 AI 回答（SSE 流式响应） |
 | `POST` | `/v1/events/click` | 点击事件，服务端注入 TrafficLab Token 后异步转发 |
 | `POST` | `/v1/events/conversion` | 转化事件，同上 |
-| `POST` | `/internal/cache/invalidate` | RulePilot 黑名单主动失效，`Authorization: Bearer <internalToken>`，幂等 |
+| `POST` | `/v1/projects/:projectSlug/*` | 项目级路径别名（支持 `search`、`suggest`、`ai-answer`、`ai-answer/stream`、`events/click`、`events/conversion`） |
+| `POST` | `/internal/cache/invalidate` | RulePilot 黑名单主动失效，`Authorization: Bearer <internalToken>`，幂等（亦支持 `/internal/projects/:projectSlug/{blocklist,cache}/invalidate`） |
 | `GET` | `/healthz` | 进程存活（恒 `200`） |
 | `GET` | `/readyz` | 就绪检查 + `config_version` / `ruleset_version` / `blocklist_version`；适配器不可用时 `503` |
+
+### Search API Key 鉴权
+
+网关支持项目级 Search API Key（前缀 `vq_live_`，SHA-256 哈希，scope 为 `search | suggest | ai_answer | events`）：
+
+- 由控制面 `GET /v1/platform/delivery/search-keys/active` 动态下发（ETag 缓存 + 静态密钥回退）；
+- 在 `server.authMode` 中配置 `none` / `optional` / `required`；
+- 按 `project_slug` 与 scope 校验请求，控制面不可达时保持 Fail-Open。
+- 控制台 `/admin/gateways` 提供完整接入说明、Search API Key 管理、cURL/TS/Python 片段与在线试搜。
 
 搜索请求头 `x-searchlab-trace-id` 可选，缺失时生成 UUID v7，并在响应头与 `meta.trace_id` 回显。上游搜索超时映射 `504`，其他上游失败映射 `502`，均返回结构化错误体；姐妹服务不可达时搜索继续返回 `200`（Fail-Open）。
 

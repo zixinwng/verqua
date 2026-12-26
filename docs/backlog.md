@@ -4,7 +4,7 @@
 > **基准提交**：`eaaaeb3`（`chore(ranking,assistant): add ranking MCP tool labels, compact projections, and locale guards`）
 > **更新日期**：2026-12-26
 > **当前状态**：暂无待排期 Backlog；原 P1/P2 需求均已完成并归档至 [`archive/`](./archive/README.md)。
-> **执行方式**：仅在满足对应启动门禁后，按 OpenSpec 流程（`propose → apply → archive`）逐个小变更立项实施；未立项前不修改业务代码。
+> **执行方式**：仅在满足对应启动门禁后，按本地 OpenSpec 流程（`openspec/` 已加入 `.gitignore`，仅本地保留：`propose → apply → archive`）逐个小变更立项实施；未立项前不修改业务代码。
 
 ---
 

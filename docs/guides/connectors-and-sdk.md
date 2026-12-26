@@ -92,7 +92,7 @@ curl -s "http://127.0.0.1:8790/v1/telemetry/metrics/queries?project_id=proj_demo
 
 Responses always include `source`, `known`, and `updated_at`. Missing windows return `known: false` and are never zero-filled. Activating, modifying, disabling, or syncing external `http_pull` sources requires submitting a request in **Admin → Approvals** (`/admin/approvals`).
 
-## 4. Online Search Gateway (`@verqua/gateway`)
+## 4. Online Search Gateway (`@verqua/gateway`) & Search API Keys
 
 The fail-open gateway runs identically on Node 22 and Cloudflare Workers. See [`apps/gateway/README.md`](../../apps/gateway/README.md) and YAML templates in [`examples/`](../../examples/) (`ruleset-only.yaml`, `trafficlab-only.yaml`, `full-stack.yaml`).
 
@@ -100,12 +100,40 @@ The fail-open gateway runs identically on Node 22 and Cloudflare Workers. See [`
 | :--- | :--- | :--- |
 | `POST` | `/v1/search` | Primary search proxy executing rules, A/B bucketing, stage pipeline, and optional `meta.stage_traces`. Echoes `x-searchlab-trace-id`. |
 | `POST` | `/v1/suggest` | Low-latency autocomplete endpoint (built-in dictionary/pinyin/popularity or external HTTP takeover). |
+| `POST` | `/v1/ai-answer` | Search AI Answer endpoint (JSON response). |
+| `POST` | `/v1/ai-answer/stream` | Search AI Answer endpoint (SSE streaming response). |
 | `POST` | `/v1/events/click` | Async click forwarding with server-side token injection. |
 | `POST` | `/v1/events/conversion` | Async conversion forwarding. |
+| `POST` | `/v1/projects/:projectSlug/*` | Project-scoped aliases for `search`, `suggest`, `ai-answer`, `ai-answer/stream`, `events/click`, and `events/conversion`. |
 | `POST` | `/internal/cache/invalidate` | Idempotent blocklist/cache invalidation (`Authorization: Bearer <internalToken>`). |
 | `GET` | `/healthz` / `/readyz` | Liveness and readiness (reports active config, ruleset, and blocklist versions). |
 
 Upstream timeouts map to `504`, upstream errors to `502`; control-plane outages degrade **fail-open** (`200` with diagnostic warnings).
+
+### Search API Keys (`vq_live_...`) & Serving Integration
+
+Open **Admin → Gateways** (`/admin/gateways`) for the interactive integration panel: endpoint docs, copyable cURL / TypeScript / Python snippets, live test-search (`POST /api/platform/gateways/test-search`), and project Search API Key management (`GET/POST/DELETE /api/platform/projects/:projectId/search-keys`).
+
+- Keys use the `vq_live_` prefix, are stored SHA-256 hashed, and support scopes `search`, `suggest`, `ai_answer`, and `events`.
+- The gateway syncs active hashes from `GET /v1/platform/delivery/search-keys/active` (with ETag caching and static fallback) and enforces them according to `server.authMode` (`none` | `optional` | `required`).
+
+```ts
+import { createVerquaClient } from "@verqua/sdk";
+
+const client = createVerquaClient({
+  baseUrl: "http://127.0.0.1:8787",
+  apiKey: process.env.VERQUA_SEARCH_API_KEY!, // vq_live_...
+  projectSlug: "main",
+});
+
+const serp = await client.search({ query: "noise cancelling headphones", page_size: 10 });
+const suggestions = await client.suggest({ query: "noise" });
+const answer = await client.aiAnswer({ query: "noise cancelling headphones" });
+
+for await (const event of client.streamAiAnswer({ query: "noise cancelling headphones" })) {
+  console.log(event);
+}
+```
 
 ## 5. CLI & MCP Agent Interface
 
