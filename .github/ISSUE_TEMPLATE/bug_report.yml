@@ -1,0 +1,55 @@
+name: Bug Report
+description: Report a reproducible bug or unexpected behavior in Verqua.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description
+      description: Briefly describe what went wrong.
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, runtime (Node version or Docker), database (SQLite / D1 / PostgreSQL), and commit SHA.
+      placeholder: macOS 15 / Node 22.12 / SQLite / main
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps needed to reproduce the issue.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots (Optional)
+      description: Paste relevant logs or attach screenshots. Remember to redact secrets and tokens.
+      render: shell
+    validations:
+      required: false
