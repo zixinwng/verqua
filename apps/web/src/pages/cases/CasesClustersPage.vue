@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElInput, ElMessage, ElPagination, ElTabPane, ElTabs, ElTable, ElTableColumn, ElTooltip, ElSelect, ElOption } from "element-plus";;
+import { ElButton, ElDialog, ElInput, ElMessage, ElPagination, ElTabPane, ElTabs, ElTable, ElTableColumn, ElTooltip, ElSelect, ElOption } from "element-plus";;;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -850,14 +850,15 @@ function resetClusterSecondaryFilters() {
             </ElTableColumn>
             <ElTableColumn :label="t('ux.cases.clusters.colActions')" width="104" fixed="right">
               <template #default="{ row }">
-                <RouterLink
-                  class="sl-button sl-button--secondary sl-button--sm"
+                <ElButton
+                  tag="router-link"
+                  size="small"
                   :to="`/cases/clusters/${row.cluster_id}`"
                   :data-test="`cluster-view-${row.cluster_id}`"
                   @click.stop
                 >
                   {{ t("ux.cases.clusters.viewDetail") }}
-                </RouterLink>
+                </ElButton>
               </template>
             </ElTableColumn>
             <template #empty>

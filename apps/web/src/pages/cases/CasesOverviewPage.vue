@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElTable, ElTableColumn } from "element-plus";
+import { ElButton, ElTable, ElTableColumn } from "element-plus";;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -224,20 +224,23 @@ function stageLink(status: string) {
         <h2 class="sl-card__title">{{ t("cases.overview.emptyTitle") }}</h2>
         <p class="sl-card__description">{{ t("cases.overview.emptyHint") }}</p>
         <div class="sl-inline" style="flex-wrap: wrap">
-          <RouterLink
-            class="sl-button sl-button--primary sl-button--sm"
+          <ElButton
+            tag="router-link"
+            type="primary"
+            size="small"
             to="/cases/items"
             data-test="overview-go-discover"
           >
             {{ t("cases.overview.goDiscover") }}
-          </RouterLink>
-          <RouterLink
-            class="sl-button sl-button--secondary sl-button--sm"
+          </ElButton>
+          <ElButton
+            tag="router-link"
+            size="small"
             to="/cases/items?import=1"
             data-test="overview-go-import"
           >
             {{ t("cases.overview.goImport") }}
-          </RouterLink>
+          </ElButton>
         </div>
       </section>
 
@@ -513,13 +516,14 @@ function stageLink(status: string) {
               </ElTableColumn>
               <ElTableColumn :label="t('ux.cases.overview.colActions')" width="116" fixed="right">
                 <template #default="{ row }">
-                  <RouterLink
-                    class="sl-button sl-button--secondary sl-button--sm"
+                  <ElButton
+                    tag="router-link"
+                    size="small"
                     :to="`/cases/clusters/${row.cluster_id}`"
                     :data-test="`overview-govern-${row.cluster_id}`"
                   >
                     {{ t("cases.overview.goGovern") }}
-                  </RouterLink>
+                  </ElButton>
                 </template>
               </ElTableColumn>
             </ElTable>

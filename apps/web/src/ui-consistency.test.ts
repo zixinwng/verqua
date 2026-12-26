@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
@@ -386,5 +386,56 @@ describe("UI-04 target list pages adopt FilterBar", () => {
   it("shared primitives CSS contains no .sl-segmented rules", () => {
     const primitives = readFileSync(join(SRC_ROOT, "ui-kit/primitives.css"), "utf8");
     expect(primitives).not.toMatch(/\.sl-segmented\b/u);
+  });
+});
+
+describe("UI-05.2 inputs converge to ElInput", () => {
+  it("AppInput.vue is deleted and no business .vue uses AppInput or native sl-input", () => {
+    expect(existsSync(join(SRC_ROOT, "ui-kit/AppInput.vue"))).toBe(false);
+    const offenders: string[] = [];
+    for (const file of vueFiles(SRC_ROOT)) {
+      const rel = relative(SRC_ROOT, file);
+      if (rel.startsWith("ui-kit/")) continue;
+      const source = readFileSync(file, "utf8");
+      if (/<AppInput\b/u.test(source)) offenders.push(`${rel} (AppInput)`);
+      for (const tag of extractTags(source, "input")) {
+        const cls = tag.match(/\bclass="([^"]*)"/u)?.[1] ?? "";
+        if (cls.split(/\s+/u).includes("sl-input")) {
+          offenders.push(`${rel} (sl-input)`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("UI-05.3 buttons converge to ElButton", () => {
+  it("AppButton.vue is deleted and no AppButton, sl-segmented or sl-button markup remains", () => {
+    expect(existsSync(join(SRC_ROOT, "ui-kit/AppButton.vue"))).toBe(false);
+    const indexTs = readFileSync(join(SRC_ROOT, "ui-kit/index.ts"), "utf8");
+    expect(indexTs).not.toMatch(/AppButton|AppInput/u);
+
+    const offenders: string[] = [];
+    for (const file of vueFiles(SRC_ROOT)) {
+      const source = readFileSync(file, "utf8");
+      const rel = relative(SRC_ROOT, file);
+      if (/<AppButton\b/u.test(source)) offenders.push(`${rel} (AppButton)`);
+      if (/\bsl-segmented\b/u.test(source)) offenders.push(`${rel} (sl-segmented)`);
+      for (const tag of extractTags(source, "button")) {
+        const cls = tag.match(/\bclass="([^"]*)"/u)?.[1] ?? "";
+        if (cls.split(/\s+/u).some((c) => c === "sl-button" || c.startsWith("sl-button--"))) {
+          offenders.push(`${rel} (button sl-button)`);
+        }
+      }
+      if (/\bclass="[^"]*\bsl-button\b/u.test(source)) {
+        offenders.push(`${rel} (sl-button class)`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("primitives.css retires legacy .sl-button CSS rules", () => {
+    const primitives = readFileSync(join(SRC_ROOT, "ui-kit/primitives.css"), "utf8");
+    expect(primitives).not.toMatch(/\.sl-button\b/u);
   });
 });

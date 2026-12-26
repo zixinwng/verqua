@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElSelect, ElOption } from "element-plus";;
+import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElSelect, ElOption } from "element-plus";;;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
@@ -713,8 +713,9 @@ function resetReleaseFilters() {
                   >
                     {{ t("rules.ia.activateFullAction") }}
                   </ElButton>
-                  <RouterLink
-                    class="sl-button sl-button--secondary sl-button--sm"
+                  <ElButton
+                    tag="router-link"
+                    size="small"
                     :to="{
                       path: '/experiments/new',
                       query: {
@@ -725,7 +726,7 @@ function resetReleaseFilters() {
                     }"
                   >
                     {{ t("rules.ia.createExperimentAction") }}
-                  </RouterLink>
+                  </ElButton>
                   <ElButton
                     size="small"
                     type="danger"
@@ -878,8 +879,9 @@ function resetReleaseFilters() {
                   >
                     {{ t("rules.releases.actionActivate") }}
                   </ElButton>
-                  <RouterLink
-                    class="sl-button sl-button--secondary sl-button--sm"
+                  <ElButton
+                    tag="router-link"
+                    size="small"
                     :to="{
                       path: '/experiments/new',
                       query: {
@@ -890,7 +892,7 @@ function resetReleaseFilters() {
                     :data-test="`release-create-experiment-${row.ruleset_version}`"
                   >
                     {{ t("rules.releases.actionCreateExperiment") }}
-                  </RouterLink>
+                  </ElButton>
                   <ElButton
                     size="small"
                     type="danger"

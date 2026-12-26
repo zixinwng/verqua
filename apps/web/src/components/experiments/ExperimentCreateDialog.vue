@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElDialog, ElMessage, ElTooltip, ElSelect, ElOption, ElOptionGroup, ElRadioGroup, ElRadioButton } from "element-plus";;;
+import { ElDialog, ElMessage, ElTooltip, ElSelect, ElOption, ElOptionGroup, ElRadioGroup, ElRadioButton, ElInput, ElButton } from "element-plus";;;;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -27,8 +27,6 @@ import AiCapabilityNotice from "../AiCapabilityNotice.vue";
 import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
 import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
-import AppButton from "../../ui-kit/AppButton.vue";
-import AppInput from "../../ui-kit/AppInput.vue";
 import AppSwitch from "../../ui-kit/AppSwitch.vue";
 import FormSection from "../../ui-kit/FormSection.vue";
 import PercentRangeControl from "../../ui-kit/PercentRangeControl.vue";
@@ -1817,12 +1815,10 @@ onMounted(async () => {
                   data-test="experiment-goal"
                 />
               </label>
-              <AppInput
-                v-model="rulesetVersion"
-                :label="t('ux.experiments.ai.versionLabel')"
-                :placeholder="t('ux.experiments.ai.versionPlaceholder')"
-                test-id="experiment-ruleset-version"
-              />
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t('ux.experiments.ai.versionLabel') }}</span>
+                <ElInput v-model="rulesetVersion" :placeholder="t('ux.experiments.ai.versionPlaceholder')" data-test="experiment-ruleset-version" />
+              </div>
               <label v-if="metricsAvailable" class="sl-field">
                 <span class="sl-field__label">{{ t("ux.experiments.ai.primaryMetricLabel") }}</span>
                 <ElSelect
@@ -1843,13 +1839,10 @@ onMounted(async () => {
                   </ElOptionGroup>
                 </ElSelect>
               </label>
-              <AppInput
-                v-else
-                v-model="primaryMetric"
-                :label="t('ux.experiments.ai.primaryMetricLabel')"
-                :placeholder="t('ux.experiments.ai.primaryMetricPlaceholder')"
-                test-id="experiment-primary-metric"
-              />
+              <div class="sl-field" v-else>
+                <span class="sl-field__label">{{ t('ux.experiments.ai.primaryMetricLabel') }}</span>
+                <ElInput v-model="primaryMetric" :placeholder="t('ux.experiments.ai.primaryMetricPlaceholder')" data-test="experiment-primary-metric" />
+              </div>
             </div>
             <div class="sl-inline">
               <ElTooltip
@@ -1858,11 +1851,11 @@ onMounted(async () => {
                 placement="top"
               >
                 <span class="experiment-tooltip-trigger">
-                  <AppButton
-                    variant="primary"
+                  <ElButton
+                    type="primary"
                     :loading="planning"
                     :disabled="!experimentAssistEnabled"
-                    test-id="experiment-plan-button"
+                    data-test="experiment-plan-button"
                     @click="generatePlan"
                   >
                     {{
@@ -1870,7 +1863,7 @@ onMounted(async () => {
                         ? t("ux.experiments.ai.generating")
                         : t("ux.experiments.ai.generateAction")
                     }}
-                  </AppButton>
+                  </ElButton>
                 </span>
               </ElTooltip>
             </div>
@@ -1969,9 +1962,9 @@ onMounted(async () => {
                 </div>
               </div>
               <div class="sl-inline">
-                <AppButton variant="primary" test-id="experiment-apply-plan" @click="applyPlan">
+                <ElButton type="primary" data-test="experiment-apply-plan" @click="applyPlan">
                   {{ t("ux.experiments.ai.applyAction") }}
-                </AppButton>
+                </ElButton>
               </div>
             </div>
           </FormSection>
@@ -2032,12 +2025,10 @@ onMounted(async () => {
               test-id="experiment-section-basic"
             >
               <div class="sl-form-grid sl-form-grid--two">
-                <AppInput
-                  v-model="name"
-                  :label="t('experiments.new.nameLabel')"
-                  :placeholder="t('experiments.new.namePlaceholder')"
-                  test-id="experiment-name"
-                />
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t('experiments.new.nameLabel') }}</span>
+                  <ElInput v-model="name" :placeholder="t('experiments.new.namePlaceholder')" data-test="experiment-name" />
+                </div>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("experiments.new.assignmentUnitLabel") }}</span>
                   <ElSelect
@@ -2174,15 +2165,14 @@ onMounted(async () => {
                       {{ t("ux.experiments.wizard.rangeControlHint") }}
                     </span>
                   </div>
-                  <AppButton
-                    variant="secondary"
-                    size="sm"
-                    test-id="experiment-auto-allocate"
+                  <ElButton
+                    size="small"
+                    data-test="experiment-auto-allocate"
                     :disabled="!occupancy || occupancyLoading"
                     @click="autoAllocateTraffic"
                   >
                     {{ t("ux.experiments.wizard.autoAllocate") }}
-                  </AppButton>
+                  </ElButton>
                 </div>
                 <PercentRangeControl
                   v-model:start-pct="rangeStartPct"
@@ -2205,18 +2195,14 @@ onMounted(async () => {
               >
                 <span class="sl-field__hint">{{ t("experiments.new.rangeAdvancedHint") }}</span>
                 <div class="sl-form-grid">
-                  <AppInput
-                    v-model="rangeStart"
-                    type="number"
-                    :label="t('experiments.new.rangeStartLabel')"
-                    test-id="experiment-range-start"
-                  />
-                  <AppInput
-                    v-model="rangeEnd"
-                    type="number"
-                    :label="t('experiments.new.rangeEndLabel')"
-                    test-id="experiment-range-end"
-                  />
+                  <div class="sl-field">
+                    <span class="sl-field__label">{{ t('experiments.new.rangeStartLabel') }}</span>
+                    <ElInput v-model="rangeStart" type="number" data-test="experiment-range-start" />
+                  </div>
+                  <div class="sl-field">
+                    <span class="sl-field__label">{{ t('experiments.new.rangeEndLabel') }}</span>
+                    <ElInput v-model="rangeEnd" type="number" data-test="experiment-range-end" />
+                  </div>
                 </div>
               </AdvancedJsonDisclosure>
             </FormSection>
@@ -2229,14 +2215,9 @@ onMounted(async () => {
               test-id="experiment-section-variants"
             >
               <template #actions>
-                <AppButton
-                  variant="secondary"
-                  size="sm"
-                  test-id="experiment-add-variant"
-                  @click="addVariant"
-                >
+                <ElButton size="small" data-test="experiment-add-variant" @click="addVariant">
                   {{ t("experiments.new.addVariantAction") }}
-                </AppButton>
+                </ElButton>
               </template>
               <div class="sl-stack">
                 <div
@@ -2249,32 +2230,23 @@ onMounted(async () => {
                     <h3 class="experiment-subsection-title">
                       {{ t("ux.experiments.wizard.variantTitle", { index: index + 1 }) }}
                     </h3>
-                    <AppButton
-                      variant="danger"
-                      size="sm"
-                      :test-id="`experiment-variant-remove-${index}`"
+                    <ElButton
+                      type="danger"
+                      size="small"
+                      :data-test="`experiment-variant-remove-${index}`"
                       @click="removeVariant(index)"
                     >
                       {{ t("ux.experiments.wizard.removeVariant") }}
-                    </AppButton>
+                    </ElButton>
                   </div>
                   <div class="sl-form-grid sl-form-grid--two">
                     <label class="sl-field">
                       <span class="sl-field__label">{{ t("ux.experiments.wizard.variantNameLabel") }}</span>
-                      <input
-                        v-model="variant.name"
-                        class="sl-input"
-                        :data-test="`experiment-variant-name-${index}`"
-                      />
+                      <ElInput v-model="variant.name" :data-test="`experiment-variant-name-${index}`" />
                     </label>
                     <label class="sl-field">
                       <span class="sl-field__label">{{ t("ux.experiments.wizard.variantWeightLabel") }}</span>
-                      <input
-                        v-model="variant.weight"
-                        class="sl-input"
-                        type="number"
-                        :data-test="`experiment-variant-weight-${index}`"
-                      />
+                      <ElInput v-model="variant.weight" type="number" :data-test="`experiment-variant-weight-${index}`" />
                     </label>
                     <label class="sl-field">
                       <span class="sl-field__label">{{ t("ux.experiments.wizard.variantRulesetLabel") }}</span>
@@ -2366,11 +2338,7 @@ onMounted(async () => {
                     <span class="sl-field__hint">{{ t("ux.experiments.wizard.advancedParamsHint") }}</span>
                     <label class="sl-field">
                       <span class="sl-field__label">{{ t("experiments.new.variantKeyLabel") }}</span>
-                      <input
-                        v-model="variant.variant_key"
-                        class="sl-input"
-                        :data-test="`experiment-variant-key-${index}`"
-                      />
+                      <ElInput v-model="variant.variant_key" :data-test="`experiment-variant-key-${index}`" />
                     </label>
                     <label class="sl-field">
                       <span class="sl-field__label">
@@ -2387,14 +2355,9 @@ onMounted(async () => {
                     <div class="sl-stack experiment-variant-pipeline">
                       <div class="sl-inline experiment-section-head-row">
                         <span class="sl-field__label">{{ t("ux.experiments.wizard.tunablesTitle") }}</span>
-                        <AppButton
-                          variant="secondary"
-                          size="sm"
-                          :test-id="`experiment-variant-add-tunable-${index}`"
-                          @click="addTunableRow(variant)"
-                        >
+                        <ElButton size="small" :data-test="`experiment-variant-add-tunable-${index}`" @click="addTunableRow(variant)">
                           {{ t("ux.experiments.wizard.addTunable") }}
-                        </AppButton>
+                        </ElButton>
                       </div>
                       <p v-if="variant.pipelineTunables.length === 0" class="sl-field__hint">
                         {{ t("ux.experiments.wizard.tunablesEmpty") }}
@@ -2407,39 +2370,28 @@ onMounted(async () => {
                       >
                         <label class="sl-field">
                           <span class="sl-field__label">{{ t("experiments.new.tunableStageLabel") }}</span>
-                          <input
+                          <ElInput
                             v-model="row.stageId"
-                            class="sl-input"
                             :placeholder="t('experiments.new.tunableStagePlaceholder')"
                             :data-test="`experiment-variant-tunable-stage-${index}-${rowIndex}`"
                           />
                         </label>
                         <label class="sl-field">
                           <span class="sl-field__label">{{ t("experiments.new.tunableKeyLabel") }}</span>
-                          <input
-                            v-model="row.key"
-                            class="sl-input"
-                            :placeholder="t('experiments.new.tunableKeyPlaceholder')"
-                            :data-test="`experiment-variant-tunable-key-${index}-${rowIndex}`"
-                          />
+                          <ElInput v-model="row.key" :placeholder="t('experiments.new.tunableKeyPlaceholder')" :data-test="`experiment-variant-tunable-key-${index}-${rowIndex}`" />
                         </label>
                         <label class="sl-field">
                           <span class="sl-field__label">{{ t("experiments.new.tunableValueLabel") }}</span>
-                          <input
-                            v-model="row.value"
-                            class="sl-input"
-                            :placeholder="t('experiments.new.tunableValuePlaceholder')"
-                            :data-test="`experiment-variant-tunable-value-${index}-${rowIndex}`"
-                          />
+                          <ElInput v-model="row.value" :placeholder="t('experiments.new.tunableValuePlaceholder')" :data-test="`experiment-variant-tunable-value-${index}-${rowIndex}`" />
                         </label>
-                        <AppButton
-                          variant="danger"
-                          size="sm"
-                          :test-id="`experiment-variant-remove-tunable-${index}-${rowIndex}`"
+                        <ElButton
+                          type="danger"
+                          size="small"
+                          :data-test="`experiment-variant-remove-tunable-${index}-${rowIndex}`"
                           @click="removeTunableRow(variant, rowIndex)"
                         >
                           {{ t("ux.experiments.wizard.removeTunable") }}
-                        </AppButton>
+                        </ElButton>
                       </div>
                     </div>
                   </AdvancedJsonDisclosure>
@@ -2460,14 +2412,9 @@ onMounted(async () => {
                 data-test="experiment-ai-answer-template-hint"
               >
                 <span class="sl-field__hint">{{ t("ux.experiments.wizard.aiTemplateHint") }}</span>
-                <AppButton
-                  variant="secondary"
-                  size="sm"
-                  test-id="experiment-use-pure-search-template"
-                  @click="switchToPureSearchTemplate"
-                >
+                <ElButton size="small" data-test="experiment-use-pure-search-template" @click="switchToPureSearchTemplate">
                   {{ t("ux.experiments.wizard.switchToPureSearch") }}
-                </AppButton>
+                </ElButton>
               </div>
 
               <template v-if="metricsAvailable">
@@ -2595,18 +2542,13 @@ onMounted(async () => {
                         <span class="sl-field__label">
                           {{ t("ux.experiments.wizard.guardrailThresholdLabel") }}
                         </span>
-                        <input
-                          class="sl-input mono-text"
+                        <ElInput
+                          class="mono-text"
                           type="number"
                           step="any"
-                          :value="rule.threshold ?? ''"
+                          :model-value="rule.threshold ?? ''"
                           :data-test="`experiment-guardrail-threshold-${index}`"
-                          @input="
-                            setGuardrailThreshold(
-                              index,
-                              ($event.target as HTMLInputElement).value,
-                            )
-                          "
+                          @update:model-value="setGuardrailThreshold( index, $event, )"
                         />
                       </label>
                       <label class="sl-field">
@@ -2633,30 +2575,25 @@ onMounted(async () => {
                         <span class="sl-field__label">
                           {{ t("ux.experiments.wizard.guardrailMinSampleLabel") }}
                         </span>
-                        <input
-                          class="sl-input mono-text"
+                        <ElInput
+                          class="mono-text"
                           type="number"
                           min="0"
-                          :value="rule.min_sample_per_arm"
+                          :model-value="rule.min_sample_per_arm"
                           :data-test="`experiment-guardrail-min-sample-${index}`"
-                          @input="
-                            setGuardrailMinSample(
-                              index,
-                              ($event.target as HTMLInputElement).value,
-                            )
-                          "
+                          @update:model-value="setGuardrailMinSample( index, $event, )"
                         />
                       </label>
                     </div>
                     <div>
-                      <AppButton
-                        variant="danger"
-                        size="sm"
-                        :test-id="`experiment-guardrail-remove-${index}`"
+                      <ElButton
+                        type="danger"
+                        size="small"
+                        :data-test="`experiment-guardrail-remove-${index}`"
                         @click="removeGuardrailRule(index)"
                       >
                         {{ t("ux.experiments.wizard.removeGuardrail") }}
-                      </AppButton>
+                      </ElButton>
                     </div>
                   </div>
                   <div class="sl-inline experiment-wrap-row experiment-add-guardrail-row">
@@ -2674,15 +2611,14 @@ onMounted(async () => {
                         <ElOption v-for="metric in addableGuardrailMetrics" :key="metric.metric_key" :value="metric.metric_key" :label="joinWithSeparator([metric.name, metric.metric_key])" />
                       </ElSelect>
                     </label>
-                    <AppButton
-                      variant="secondary"
-                      size="sm"
-                      test-id="experiment-add-guardrail"
+                    <ElButton
+                      size="small"
+                      data-test="experiment-add-guardrail"
                       :disabled="!newGuardrailMetricKey"
                       @click="addGuardrailRule"
                     >
                       {{ t("ux.experiments.wizard.addGuardrail") }}
-                    </AppButton>
+                    </ElButton>
                   </div>
                 </div>
               </template>
@@ -2696,63 +2632,79 @@ onMounted(async () => {
                   {{ t("ux.experiments.wizard.legacyGuardrailsHint") }}
                 </span>
                 <div class="sl-form-grid sl-form-grid--two">
-                  <AppInput
-                    v-model="guardrailZeroResultMax"
-                    :label="t('experiments.new.guardrailZeroResultMaxLabel')"
-                    :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
-                    test-id="experiment-guardrail-zero-result-max"
-                  />
-                  <AppInput
-                    v-model="guardrailP95LatencyMaxMs"
-                    type="number"
-                    :label="t('experiments.new.guardrailP95LatencyMaxLabel')"
-                    :placeholder="t('experiments.new.guardrailP95LatencyMaxPlaceholder')"
-                    test-id="experiment-guardrail-p95-latency-max"
-                  />
-                  <AppInput
-                    v-model="guardrailCtrDropPct"
-                    type="number"
-                    :label="t('experiments.new.guardrailCtrDropPctLabel')"
-                    :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
-                    test-id="experiment-guardrail-ctr-drop-pct"
-                  />
-                  <AppInput
-                    v-model="guardrailErrorRatePct"
-                    type="number"
-                    :label="t('experiments.new.guardrailErrorRatePctLabel')"
-                    :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
-                    test-id="experiment-guardrail-error-rate-pct"
-                  />
+                  <div class="sl-field">
+                    <span class="sl-field__label">{{ t('experiments.new.guardrailZeroResultMaxLabel') }}</span>
+                    <ElInput
+                      v-model="guardrailZeroResultMax"
+                      :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
+                      data-test="experiment-guardrail-zero-result-max"
+                    />
+                  </div>
+                  <div class="sl-field">
+                    <span class="sl-field__label">{{ t('experiments.new.guardrailP95LatencyMaxLabel') }}</span>
+                    <ElInput
+                      v-model="guardrailP95LatencyMaxMs"
+                      type="number"
+                      :placeholder="t('experiments.new.guardrailP95LatencyMaxPlaceholder')"
+                      data-test="experiment-guardrail-p95-latency-max"
+                    />
+                  </div>
+                  <div class="sl-field">
+                    <span class="sl-field__label">{{ t('experiments.new.guardrailCtrDropPctLabel') }}</span>
+                    <ElInput
+                      v-model="guardrailCtrDropPct"
+                      type="number"
+                      :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+                      data-test="experiment-guardrail-ctr-drop-pct"
+                    />
+                  </div>
+                  <div class="sl-field">
+                    <span class="sl-field__label">{{ t('experiments.new.guardrailErrorRatePctLabel') }}</span>
+                    <ElInput
+                      v-model="guardrailErrorRatePct"
+                      type="number"
+                      :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+                      data-test="experiment-guardrail-error-rate-pct"
+                    />
+                  </div>
                 </div>
               </AdvancedJsonDisclosure>
               <div v-else class="sl-form-grid sl-form-grid--two">
-                <AppInput
-                  v-model="guardrailZeroResultMax"
-                  :label="t('experiments.new.guardrailZeroResultMaxLabel')"
-                  :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
-                  test-id="experiment-guardrail-zero-result-max"
-                />
-                <AppInput
-                  v-model="guardrailP95LatencyMaxMs"
-                  type="number"
-                  :label="t('experiments.new.guardrailP95LatencyMaxLabel')"
-                  :placeholder="t('experiments.new.guardrailP95LatencyMaxPlaceholder')"
-                  test-id="experiment-guardrail-p95-latency-max"
-                />
-                <AppInput
-                  v-model="guardrailCtrDropPct"
-                  type="number"
-                  :label="t('experiments.new.guardrailCtrDropPctLabel')"
-                  :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
-                  test-id="experiment-guardrail-ctr-drop-pct"
-                />
-                <AppInput
-                  v-model="guardrailErrorRatePct"
-                  type="number"
-                  :label="t('experiments.new.guardrailErrorRatePctLabel')"
-                  :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
-                  test-id="experiment-guardrail-error-rate-pct"
-                />
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t('experiments.new.guardrailZeroResultMaxLabel') }}</span>
+                  <ElInput
+                    v-model="guardrailZeroResultMax"
+                    :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
+                    data-test="experiment-guardrail-zero-result-max"
+                  />
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t('experiments.new.guardrailP95LatencyMaxLabel') }}</span>
+                  <ElInput
+                    v-model="guardrailP95LatencyMaxMs"
+                    type="number"
+                    :placeholder="t('experiments.new.guardrailP95LatencyMaxPlaceholder')"
+                    data-test="experiment-guardrail-p95-latency-max"
+                  />
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t('experiments.new.guardrailCtrDropPctLabel') }}</span>
+                  <ElInput
+                    v-model="guardrailCtrDropPct"
+                    type="number"
+                    :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+                    data-test="experiment-guardrail-ctr-drop-pct"
+                  />
+                </div>
+                <div class="sl-field">
+                  <span class="sl-field__label">{{ t('experiments.new.guardrailErrorRatePctLabel') }}</span>
+                  <ElInput
+                    v-model="guardrailErrorRatePct"
+                    type="number"
+                    :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+                    data-test="experiment-guardrail-error-rate-pct"
+                  />
+                </div>
               </div>
               <div class="sl-inline experiment-switch-row">
                 <AppSwitch
@@ -2848,35 +2800,26 @@ onMounted(async () => {
         </p>
 
         <div v-if="mode === 'manual'" class="sl-inline experiment-wizard-actions">
-          <AppButton
-            variant="secondary"
-            test-id="experiment-dialog-cancel"
-            @click="dialogVisible = false"
-          >
+          <ElButton data-test="experiment-dialog-cancel" @click="dialogVisible = false">
             {{ t("common.cancel") }}
-          </AppButton>
+          </ElButton>
           <span class="experiment-wizard-actions__spacer" aria-hidden="true" />
-          <AppButton
-            v-show="activeStep > 1"
-            variant="secondary"
-            test-id="experiment-wizard-prev"
-            @click="prevStep"
-          >
+          <ElButton v-show="activeStep > 1" data-test="experiment-wizard-prev" @click="prevStep">
             {{ t("ux.experiments.wizard.prevAction") }}
-          </AppButton>
-          <AppButton
+          </ElButton>
+          <ElButton
             v-show="activeStep < 3"
-            variant="primary"
-            test-id="experiment-wizard-next"
+            type="primary"
+            data-test="experiment-wizard-next"
             @click="nextStep"
           >
             {{ t("ux.experiments.wizard.nextAction") }}
-          </AppButton>
-          <AppButton
+          </ElButton>
+          <ElButton
             v-show="activeStep === 3"
-            variant="primary"
+            type="primary"
             :loading="creating"
-            test-id="experiment-create-button"
+            data-test="experiment-create-button"
             @click="createExperiment"
           >
             {{
@@ -2884,16 +2827,12 @@ onMounted(async () => {
                 ? t("ux.experiments.wizard.creating")
                 : t("ux.experiments.wizard.createAction")
             }}
-          </AppButton>
+          </ElButton>
         </div>
         <div v-else class="sl-inline experiment-wizard-actions">
-          <AppButton
-            variant="secondary"
-            test-id="experiment-dialog-cancel"
-            @click="dialogVisible = false"
-          >
+          <ElButton data-test="experiment-dialog-cancel" @click="dialogVisible = false">
             {{ t("common.cancel") }}
-          </AppButton>
+          </ElButton>
         </div>
       </div>
     </ElDialog>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage, ElSelect, ElOption } from "element-plus";;
+import { ElMessage, ElSelect, ElOption, ElInput, ElButton } from "element-plus";;;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -428,13 +428,7 @@ onMounted(() => {
       <div class="workbench-query-row">
         <label class="sl-field workbench-field--query">
           <span class="sl-field__label">{{ t("workbench.queryLabel") }}</span>
-          <input
-            v-model="query"
-            class="sl-input"
-            :placeholder="t('workbench.queryPlaceholder')"
-            data-test="workbench-query"
-            @keyup.enter="runDiagnosis"
-          />
+          <ElInput v-model="query" :placeholder="t('workbench.queryPlaceholder')" data-test="workbench-query" @keyup.enter="runDiagnosis" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("workbench.envLabel") }}</span>
@@ -447,15 +441,15 @@ onMounted(() => {
             <ElOption value="staging" :label="t('workbench.envStaging')" />
           </ElSelect>
         </label>
-        <button
-          type="button"
-          class="sl-button sl-button--primary workbench-run-btn"
+        <ElButton
+          type="primary"
+          class="workbench-run-btn"
           :disabled="running"
           data-test="workbench-run"
           @click="runDiagnosis"
         >
           {{ running ? t("workbench.running") : t("workbench.runAction") }}
-        </button>
+        </ElButton>
       </div>
 
       <div class="workbench-ab-grid">
@@ -585,9 +579,9 @@ onMounted(() => {
               />
             </div>
           </div>
-          <button
-            type="button"
-            class="sl-button sl-button--secondary sl-button--sm workbench-rules-toggle"
+          <ElButton
+            size="small"
+            class="workbench-rules-toggle"
             :aria-expanded="rulesDrawerOpen"
             :title="diagnosis.engine.blocklist_version ? `${t('ux.rules.blocklist.fingerprintLabel')}: ${diagnosis.engine.blocklist_version}` : undefined"
             data-test="workbench-rules-toggle"
@@ -599,7 +593,7 @@ onMounted(() => {
               })
             }}
             <span aria-hidden="true">{{ rulesDrawerOpen ? "▴" : "▾" }}</span>
-          </button>
+          </ElButton>
         </div>
 
         <div
@@ -645,22 +639,17 @@ onMounted(() => {
         />
 
         <div class="sl-inline workbench-actions">
-          <button
-            type="button"
-            class="sl-button sl-button--primary"
+          <ElButton
+            type="primary"
             :disabled="archiving"
             data-test="workbench-archive-badcase"
             @click="archiveAsBadcase"
           >
             {{ archiving ? t("workbench.archiving") : t("workbench.archiveBadcase") }}
-          </button>
-          <RouterLink
-            class="sl-button sl-button--secondary"
-            :to="sandboxLink"
-            data-test="workbench-go-sandbox"
-          >
+          </ElButton>
+          <ElButton tag="router-link" :to="sandboxLink" data-test="workbench-go-sandbox">
             {{ t("workbench.goSandbox") }}
-          </RouterLink>
+          </ElButton>
         </div>
       </section>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTimeline, ElTimelineItem, ElTooltip, ElSelect, ElOption } from "element-plus";;
+import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTimeline, ElTimelineItem, ElTooltip, ElSelect, ElOption } from "element-plus";;;
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -1878,20 +1878,22 @@ onMounted(loadAll);
                   : t("cases.governance.routing.handoffActionMitigation")
             }}
           </ElButton>
-          <RouterLink
-            class="sl-button sl-button--secondary sl-button--sm"
+          <ElButton
+            tag="router-link"
+            size="small"
             :to="{ path: '/rules/sandbox', query: { cluster_id: clusterId } }"
             data-test="cluster-handoff-sandbox-link"
           >
             {{ t("cases.clusterDetail.handoffSandboxLink") }}
-          </RouterLink>
-          <RouterLink
-            class="sl-button sl-button--secondary sl-button--sm"
+          </ElButton>
+          <ElButton
+            tag="router-link"
+            size="small"
             :to="{ path: '/overview/autopilot', query: { cluster_id: clusterId } }"
             data-test="cluster-handoff-autopilot-link"
           >
             {{ t("cases.clusterDetail.handoffAutopilotLink") }}
-          </RouterLink>
+          </ElButton>
         </div>
 
         <p

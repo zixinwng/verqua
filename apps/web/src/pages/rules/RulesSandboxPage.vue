@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs } from "element-plus";;
+import { ElAlert, ElButton, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs, ElInput } from "element-plus";;;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
@@ -1302,24 +1302,11 @@ onMounted(async () => {
               <div class="sl-form-grid">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.queryLabel") }}</span>
-                  <input
-                    v-model="liveQuery"
-                    class="sl-input"
-                    :placeholder="t('rules.sandbox.queryPlaceholder')"
-                    data-test="sandbox-query"
-                    @keyup.enter="runPreview"
-                  />
+                  <ElInput v-model="liveQuery" :placeholder="t('rules.sandbox.queryPlaceholder')" data-test="sandbox-query" @keyup.enter="runPreview" />
                 </label>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.topKLabel") }}</span>
-                  <input
-                    v-model="topK"
-                    class="sl-input"
-                    type="number"
-                    min="1"
-                    max="100"
-                    data-test="sandbox-top-k"
-                  />
+                  <ElInput v-model="topK" type="number" min="1" max="100" data-test="sandbox-top-k" />
                 </label>
               </div>
               <div class="sl-inline">
@@ -1381,25 +1368,11 @@ onMounted(async () => {
               <div class="sl-form-grid">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.batchLimitLabel") }}</span>
-                  <input
-                    v-model="batchLimit"
-                    class="sl-input"
-                    type="number"
-                    min="1"
-                    max="25"
-                    data-test="sandbox-batch-limit"
-                  />
+                  <ElInput v-model="batchLimit" type="number" min="1" max="25" data-test="sandbox-batch-limit" />
                 </label>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.topKLabel") }}</span>
-                  <input
-                    v-model="topK"
-                    class="sl-input"
-                    type="number"
-                    min="1"
-                    max="100"
-                    data-test="sandbox-top-k"
-                  />
+                  <ElInput v-model="topK" type="number" min="1" max="100" data-test="sandbox-top-k" />
                 </label>
               </div>
               <div class="sl-inline">
@@ -1687,8 +1660,9 @@ onMounted(async () => {
                 data-test="sandbox-release-result"
               >
                 <span>{{ handoffSuccessText }}</span>
-                <RouterLink
-                  class="sl-button sl-button--secondary sl-button--sm"
+                <ElButton
+                  tag="router-link"
+                  size="small"
                   :to="{
                     path: '/rules/releases',
                     query: { ruleset_version: handoffResult.release.ruleset_version },
@@ -1696,7 +1670,7 @@ onMounted(async () => {
                   data-test="sandbox-release-link"
                 >
                   {{ t("rules.sandbox.handoff.viewReleases") }}
-                </RouterLink>
+                </ElButton>
               </div>
             </div>
           </section>
@@ -1741,11 +1715,11 @@ onMounted(async () => {
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.sandbox.queryLabel") }}</span>
-              <input v-model="aiQuery" class="sl-input" data-test="sandbox-ai-query" />
+              <ElInput v-model="aiQuery" data-test="sandbox-ai-query" />
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.sandbox.descriptionLabel") }}</span>
-              <input v-model="aiDescription" class="sl-input" data-test="sandbox-ai-description" />
+              <ElInput v-model="aiDescription" data-test="sandbox-ai-description" />
             </label>
           </div>
           <div class="sl-inline">

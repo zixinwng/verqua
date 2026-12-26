@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;;
+import { ElAlert, ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;;;;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -598,13 +598,14 @@ onMounted(async () => {
           }}
         </span>
       </div>
-      <RouterLink
-        class="sl-button sl-button--secondary sl-button--sm"
+      <ElButton
+        tag="router-link"
+        size="small"
         to="/inbox?category=change_request"
         data-test="telemetry-approval-link"
       >
         {{ t("admin.telemetry.sources.approvalLink") }}
-      </RouterLink>
+      </ElButton>
     </section>
 
     <ElTabs v-model="activeTab" data-test="telemetry-tabs">
@@ -1078,21 +1079,11 @@ onMounted(async () => {
         <div class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("admin.telemetry.sources.formName") }}</span>
-            <input
-              v-model="sourceForm.name"
-              class="sl-input"
-              :placeholder="t('admin.telemetry.sources.formNamePlaceholder')"
-              data-test="telemetry-source-name"
-            />
+            <ElInput v-model="sourceForm.name" :placeholder="t('admin.telemetry.sources.formNamePlaceholder')" data-test="telemetry-source-name" />
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("admin.telemetry.sources.formUrl") }}</span>
-            <input
-              v-model="sourceForm.url"
-              class="sl-input"
-              :placeholder="t('admin.telemetry.sources.formUrlPlaceholder')"
-              data-test="telemetry-source-url"
-            />
+            <ElInput v-model="sourceForm.url" :placeholder="t('admin.telemetry.sources.formUrlPlaceholder')" data-test="telemetry-source-url" />
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("admin.telemetry.sources.formMethod") }}</span>
@@ -1107,12 +1098,7 @@ onMounted(async () => {
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("admin.telemetry.sources.formTimeout") }}</span>
-            <input
-              v-model="sourceForm.timeoutMs"
-              class="sl-input"
-              type="number"
-              data-test="telemetry-source-timeout"
-            />
+            <ElInput v-model="sourceForm.timeoutMs" type="number" data-test="telemetry-source-timeout" />
           </label>
         </div>
         <label class="sl-field">
@@ -1214,11 +1200,11 @@ onMounted(async () => {
         <p class="sl-card__description">{{ t("admin.telemetry.sources.syncHint") }}</p>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("admin.telemetry.sources.syncFrom") }}</span>
-          <input v-model="syncForm.from" class="sl-input" data-test="telemetry-sync-from" />
+          <ElInput v-model="syncForm.from" data-test="telemetry-sync-from" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("admin.telemetry.sources.syncTo") }}</span>
-          <input v-model="syncForm.to" class="sl-input" data-test="telemetry-sync-to" />
+          <ElInput v-model="syncForm.to" data-test="telemetry-sync-to" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("admin.telemetry.sources.syncGranularity") }}</span>

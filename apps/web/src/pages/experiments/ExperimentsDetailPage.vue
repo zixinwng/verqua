@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElMessage, ElOption, ElSelect, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTooltip } from "element-plus";;
+import { ElButton, ElDialog, ElMessage, ElOption, ElSelect, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTooltip, ElInput } from "element-plus";;;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -29,7 +29,6 @@ import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
 import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
 import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
-import AppButton from "../../ui-kit/AppButton.vue";
 import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
@@ -1798,70 +1797,57 @@ onMounted(loadAll);
             :tone="statusTone(experiment?.status)"
           />
         </span>
-        <AppButton
+        <ElButton
           v-if="experiment?.status === 'draft'"
-          variant="primary"
-          size="sm"
+          type="primary"
+          size="small"
           :loading="starting"
-          test-id="experiment-start"
+          data-test="experiment-start"
           @click="startExperiment"
         >
           {{ starting ? t("experiments.detail.starting") : t("experiments.detail.startAction") }}
-        </AppButton>
-        <AppButton
+        </ElButton>
+        <ElButton
           v-if="experiment?.status === 'running'"
-          variant="secondary"
-          size="sm"
+          size="small"
           :loading="pausing"
-          test-id="experiment-pause"
+          data-test="experiment-pause"
           @click="openPauseDialog"
         >
           {{ pausing ? t("experiments.detail.pausing") : t("experiments.detail.pauseAction") }}
-        </AppButton>
-        <AppButton
+        </ElButton>
+        <ElButton
           v-if="experiment?.status === 'paused'"
-          variant="primary"
-          size="sm"
+          type="primary"
+          size="small"
           :loading="resuming"
-          test-id="experiment-resume"
+          data-test="experiment-resume"
           @click="openResumeDialog"
         >
           {{ resuming ? t("experiments.detail.resuming") : t("experiments.detail.resumeAction") }}
-        </AppButton>
-        <AppButton
+        </ElButton>
+        <ElButton
           v-if="experiment?.status === 'running' || experiment?.status === 'paused'"
-          variant="secondary"
-          size="sm"
-          test-id="experiment-ramp"
+          size="small"
+          data-test="experiment-ramp"
           @click="openRampDialog"
         >
           {{ t("experiments.detail.rampAction") }}
-        </AppButton>
-        <AppButton
-          variant="secondary"
-          size="sm"
+        </ElButton>
+        <ElButton
+          size="small"
           :loading="loading"
-          test-id="experiment-refresh"
+          data-test="experiment-refresh"
           @click="loadAll"
         >
           {{ t("experiments.detail.refreshAction") }}
-        </AppButton>
-        <AppButton
-          variant="secondary"
-          size="sm"
-          test-id="experiment-conclusion-open"
-          @click="openConclusionDialog()"
-        >
+        </ElButton>
+        <ElButton size="small" data-test="experiment-conclusion-open" @click="openConclusionDialog()">
           {{ t("experiments.detail.conclusionOpenAction") }}
-        </AppButton>
-        <AppButton
-          variant="secondary"
-          size="sm"
-          test-id="experiment-send-eval"
-          @click="sendToEval"
-        >
+        </ElButton>
+        <ElButton size="small" data-test="experiment-send-eval" @click="sendToEval">
           {{ t("experiments.detail.sendEvalAction") }}
-        </AppButton>
+        </ElButton>
       </template>
     </PageHeader>
 
@@ -1922,9 +1908,9 @@ onMounted(loadAll);
             data-test="closure-overlay-rollout-banner"
           >
             <span>{{ t("ux.rules.experiments.overlayRolloutBanner", { version: closureOverlayVersion }) }}</span>
-            <RouterLink class="sl-button sl-button--secondary sl-button--sm" to="/rules/releases">
+            <ElButton tag="router-link" size="small" to="/rules/releases">
               {{ t("ux.rules.experiments.overlayRolloutLink") }}
-            </RouterLink>
+            </ElButton>
           </div>
           <div class="sl-inline sl-wrap" style="gap: 12px">
             <div v-if="closureInfo.ruleset_version" class="sl-inline sl-wrap" style="gap: 6px">
@@ -1934,23 +1920,24 @@ onMounted(loadAll);
                 :label="guardrailHealthLabel(closureRulesetStatus)"
                 :tone="closureRulesetStatus === 'active' ? 'success' : closureRulesetStatus === 'published_experiment' ? 'warning' : 'info'"
               />
-              <AppButton
+              <ElButton
                 v-if="closureRulesetStatus === 'published_experiment'"
-                variant="primary"
-                size="sm"
+                type="primary"
+                size="small"
                 :loading="closureBusy"
-                test-id="closure-activate-ruleset"
+                data-test="closure-activate-ruleset"
                 @click="activateRuleset"
               >
                 {{ t("experiments.detail.closureActivateAction") }}
-              </AppButton>
-              <RouterLink
-                class="sl-button sl-button--secondary sl-button--sm"
+              </ElButton>
+              <ElButton
+                tag="router-link"
+                size="small"
                 to="/rules/releases"
                 data-test="closure-ruleset-link"
               >
                 {{ t("experiments.detail.closureGoReleases") }}
-              </RouterLink>
+              </ElButton>
             </div>
             <div v-if="closureInfo.pipeline_version" class="sl-inline sl-wrap" style="gap: 6px">
               <span class="sl-field__hint">{{ t("experiments.detail.closurePipeline") }}:</span>
@@ -1959,23 +1946,24 @@ onMounted(loadAll);
                 :label="guardrailHealthLabel(closurePipelineStatus)"
                 :tone="closurePipelineStatus === 'active' ? 'success' : closurePipelineStatus === 'published_experiment' ? 'warning' : 'info'"
               />
-              <AppButton
+              <ElButton
                 v-if="closurePipelineStatus === 'published_experiment'"
-                variant="primary"
-                size="sm"
+                type="primary"
+                size="small"
                 :loading="closureBusy"
-                test-id="closure-activate-pipeline"
+                data-test="closure-activate-pipeline"
                 @click="activatePipeline"
               >
                 {{ t("experiments.detail.closureActivateAction") }}
-              </AppButton>
-              <RouterLink
-                class="sl-button sl-button--secondary sl-button--sm"
+              </ElButton>
+              <ElButton
+                tag="router-link"
+                size="small"
                 to="/rules/releases"
                 data-test="closure-pipeline-link"
               >
                 {{ t("experiments.detail.closureGoReleases") }}
-              </RouterLink>
+              </ElButton>
             </div>
             <div v-if="closureInfo.cluster_ids.length > 0" class="sl-inline sl-wrap" style="gap: 6px">
               <span class="sl-field__hint">{{ t("experiments.detail.closureClusters") }}:</span>
@@ -1998,15 +1986,14 @@ onMounted(loadAll);
                 :label="id"
                 tone="info"
               />
-              <AppButton
-                variant="secondary"
-                size="sm"
+              <ElButton
+                size="small"
                 :loading="closureBusy"
-                test-id="closure-advance-clusters"
+                data-test="closure-advance-clusters"
                 @click="advanceClusters"
               >
                 {{ t("experiments.detail.closureAdvanceClustersAction") }}
-              </AppButton>
+              </ElButton>
             </div>
           </div>
           <p v-if="closureMessage" class="sl-field__hint" data-test="closure-message">
@@ -2614,32 +2601,32 @@ onMounted(loadAll);
             <div class="experiment-trend__head">
               <h3 class="sl-card__title">{{ t("experiments.detail.trendTitle") }}</h3>
               <div class="sl-toolbar">
-                <AppButton
+                <ElButton
                   v-for="metric in TREND_METRICS"
                   :key="metric.key"
-                  :variant="trendMetric === metric.key ? 'primary' : 'secondary'"
-                  size="sm"
-                  :test-id="`experiment-trend-metric-${metric.key}`"
+                  :type="trendMetric === metric.key ? 'primary' : ''"
+                  size="small"
+                  :data-test="`experiment-trend-metric-${metric.key}`"
                   @click="trendMetric = metric.key"
                 >
                   {{ t(metric.labelKey) }}
-                </AppButton>
-                <AppButton
-                  :variant="trendGranularity === 'day' ? 'primary' : 'secondary'"
-                  size="sm"
-                  test-id="experiment-trend-granularity-day"
+                </ElButton>
+                <ElButton
+                  :type="trendGranularity === 'day' ? 'primary' : ''"
+                  size="small"
+                  data-test="experiment-trend-granularity-day"
                   @click="trendGranularity = 'day'"
                 >
                   {{ t("experiments.detail.trendGranularityDay") }}
-                </AppButton>
-                <AppButton
-                  :variant="trendGranularity === 'hour' ? 'primary' : 'secondary'"
-                  size="sm"
-                  test-id="experiment-trend-granularity-hour"
+                </ElButton>
+                <ElButton
+                  :type="trendGranularity === 'hour' ? 'primary' : ''"
+                  size="small"
+                  data-test="experiment-trend-granularity-hour"
                   @click="trendGranularity = 'hour'"
                 >
                   {{ t("experiments.detail.trendGranularityHour") }}
-                </AppButton>
+                </ElButton>
               </div>
             </div>
             <p v-if="dailySeries.length === 0" class="sl-field__hint" data-test="experiment-trend-empty">
@@ -2758,16 +2745,16 @@ onMounted(loadAll);
                 data-test="experiment-slice-dimensions"
               >
                 <span class="sl-field__hint">{{ t("experiments.detail.sliceDimLabel") }}</span>
-                <AppButton
+                <ElButton
                   v-for="option in sliceDimensionOptions"
                   :key="option.key"
-                  :variant="sliceDimension === option.key ? 'primary' : 'secondary'"
-                  size="sm"
-                  :test-id="`experiment-slice-dim-${option.key}`"
+                  :type="sliceDimension === option.key ? 'primary' : ''"
+                  size="small"
+                  :data-test="`experiment-slice-dim-${option.key}`"
                   @click="sliceDimension = option.key"
                 >
                   {{ t(option.labelKey) }}
-                </AppButton>
+                </ElButton>
               </div>
             </div>
             <ElTable
@@ -3175,14 +3162,14 @@ onMounted(loadAll);
               </ul>
             </div>
             <div class="sl-inline">
-              <AppButton
-                variant="primary"
-                size="sm"
-                test-id="experiment-adopt-recommendation"
+              <ElButton
+                type="primary"
+                size="small"
+                data-test="experiment-adopt-recommendation"
                 @click="adoptRecommendation"
               >
                 {{ t("experiments.detail.aiAdoptAction") }}
-              </AppButton>
+              </ElButton>
             </div>
           </template>
         </AiInsightCard>
@@ -3193,12 +3180,11 @@ onMounted(loadAll);
             placement="top"
           >
             <span class="experiment-tooltip-trigger">
-              <AppButton
-                variant="secondary"
-                size="sm"
+              <ElButton
+                size="small"
                 :loading="interpreting"
                 :disabled="!experimentAssistEnabled"
-                test-id="experiment-ai-interpret-run"
+                data-test="experiment-ai-interpret-run"
                 @click="runInterpret"
               >
                 {{
@@ -3206,7 +3192,7 @@ onMounted(loadAll);
                     ? t("experiments.detail.aiInterpreting")
                     : t("experiments.detail.aiInterpretAction")
                 }}
-              </AppButton>
+              </ElButton>
             </span>
           </ElTooltip>
           <span class="sl-field__hint">{{ t("experiments.detail.sendEvalHint") }}</span>
@@ -3306,12 +3292,7 @@ onMounted(loadAll);
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("experiments.detail.keyMetricsLabel") }}</span>
-          <input
-            v-model="conclusionKeyMetrics"
-            class="sl-input"
-            :placeholder="t('experiments.detail.keyMetricsPlaceholder')"
-            data-test="conclusion-key-metrics"
-          />
+          <ElInput v-model="conclusionKeyMetrics" :placeholder="t('experiments.detail.keyMetricsPlaceholder')" data-test="conclusion-key-metrics" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("experiments.detail.conclusionNoteLabel") }}</span>
@@ -3450,35 +3431,28 @@ onMounted(loadAll);
           {{ t("experiments.detail.rampHint", { start: experiment?.range_start ?? 0 }) }}
         </p>
         <div class="sl-inline" style="flex-wrap: wrap">
-          <AppButton
+          <ElButton
             v-for="preset in RAMP_PRESETS"
             :key="preset"
-            :variant="rampPreset === preset ? 'primary' : 'secondary'"
-            size="sm"
-            :test-id="`ramp-preset-${preset}`"
+            :type="rampPreset === preset ? 'primary' : ''"
+            size="small"
+            :data-test="`ramp-preset-${preset}`"
             @click="rampPreset = preset"
           >
             {{ preset }}%
-          </AppButton>
-          <AppButton
-            :variant="rampPreset === 'custom' ? 'primary' : 'secondary'"
-            size="sm"
-            test-id="ramp-preset-custom"
+          </ElButton>
+          <ElButton
+            :type="rampPreset === 'custom' ? 'primary' : ''"
+            size="small"
+            data-test="ramp-preset-custom"
             @click="rampPreset = 'custom'"
           >
             {{ t("experiments.detail.rampCustom") }}
-          </AppButton>
+          </ElButton>
         </div>
         <label v-if="rampPreset === 'custom'" class="sl-field">
           <span class="sl-field__label">{{ t("experiments.detail.rampCustomLabel") }}</span>
-          <input
-            v-model="rampCustomPct"
-            class="sl-input"
-            type="number"
-            min="1"
-            max="100"
-            data-test="ramp-custom-pct"
-          />
+          <ElInput v-model="rampCustomPct" type="number" min="1" max="100" data-test="ramp-custom-pct" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("experiments.detail.reasonLabel") }}</span>

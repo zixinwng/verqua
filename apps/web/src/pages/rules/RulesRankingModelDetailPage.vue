@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import {
-  ElAlert,
-  ElButton,
-  ElMessage,
-  ElProgress,
-  ElTabPane,
-  ElTable,
-  ElTableColumn,
-  ElTabs,
-} from "element-plus";
+import { ElAlert, ElButton, ElMessage, ElProgress, ElTabPane, ElTable, ElTableColumn, ElTabs } from "element-plus";;
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -686,9 +677,9 @@ async function copyCommand(command: string) {
           <section class="sl-card sl-stack" data-test="model-bound-pipelines">
             <div class="sl-inline sl-wrap" style="justify-content: space-between; gap: 8px">
               <h3>{{ t("rankingModels.detail.boundPipelinesTitle") }}</h3>
-              <RouterLink class="sl-button sl-button--secondary sl-button--sm" to="/rules/pipelines">
+              <ElButton tag="router-link" size="small" to="/rules/pipelines">
                 {{ t("rankingModels.detail.boundPipelinesGoLink") }}
-              </RouterLink>
+              </ElButton>
             </div>
             <p v-if="boundPipelines.length === 0" class="sl-muted">
               {{ t("rankingModels.detail.boundPipelinesEmpty") }}

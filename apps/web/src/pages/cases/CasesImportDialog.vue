@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElInput, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;
+import { ElButton, ElDialog, ElInput, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;;;
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -325,33 +325,25 @@ async function confirmImport() {
           :aria-label="t('cases.import.sourceLabel')"
           style="flex-wrap: wrap"
         >
-          <button
+          <ElButton
+            :type="activeImportSource === 'eval' ? 'primary' : ''"
             v-if="evalEnabled"
-            type="button"
             role="tab"
-            class="sl-button"
-            :class="
-              activeImportSource === 'eval' ? 'sl-button--primary' : 'sl-button--secondary'
-            "
             :aria-selected="activeImportSource === 'eval'"
             data-test="import-source-eval"
             @click="activeImportSource = 'eval'"
           >
             {{ t("cases.import.sourceEval") }}
-          </button>
-          <button
-            type="button"
+          </ElButton>
+          <ElButton
+            :type="activeImportSource === 'file' ? 'primary' : ''"
             role="tab"
-            class="sl-button"
-            :class="
-              activeImportSource === 'file' ? 'sl-button--primary' : 'sl-button--secondary'
-            "
             :aria-selected="activeImportSource === 'file'"
             data-test="import-source-file"
             @click="activeImportSource = 'file'"
           >
             {{ t("cases.import.sourceFile") }}
-          </button>
+          </ElButton>
         </div>
         <p class="sl-card__description">
           {{
@@ -384,20 +376,11 @@ async function confirmImport() {
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.import.evalMaxScore") }}</span>
-            <input
-              v-model="evalMaxScore"
-              class="sl-input"
-              data-test="import-eval-max-score"
-            />
+            <ElInput v-model="evalMaxScore" data-test="import-eval-max-score" />
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.import.evalSymptomTag") }}</span>
-            <input
-              v-model="evalSymptomTag"
-              class="sl-input"
-              :placeholder="t('cases.import.evalSymptomTagPlaceholder')"
-              data-test="import-eval-symptom-tag"
-            />
+            <ElInput v-model="evalSymptomTag" :placeholder="t('cases.import.evalSymptomTagPlaceholder')" data-test="import-eval-symptom-tag" />
           </label>
         </div>
         <div class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">

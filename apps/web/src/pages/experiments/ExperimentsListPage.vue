@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage, ElSelect, ElOption } from "element-plus";;
+import { ElMessage, ElSelect, ElOption, ElButton } from "element-plus";;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -17,7 +17,6 @@ import ExperimentCreateDialog, {
 import ExperimentsCenterTabs from "../../components/experiments/ExperimentsCenterTabs.vue";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
-import AppButton from "../../ui-kit/AppButton.vue";
 import DataTable from "../../ui-kit/DataTable.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
@@ -424,13 +423,9 @@ onMounted(async () => {
       :subtitle="t('experiments.list.subtitle')"
     >
       <template #actions>
-        <AppButton
-          variant="primary"
-          test-id="experiment-create-open"
-          @click="openCreateDialog(null)"
-        >
+        <ElButton type="primary" data-test="experiment-create-open" @click="openCreateDialog(null)">
           {{ t("ux.experiments.list.createAction") }}
-        </AppButton>
+        </ElButton>
       </template>
     </PageHeader>
 
@@ -539,12 +534,12 @@ onMounted(async () => {
       </template>
       <template #cell-actions="{ row }">
         <div class="sl-inline experiments-actions">
-          <AppButton
+          <ElButton
             v-if="row.status === 'draft'"
-            variant="primary"
-            size="sm"
+            type="primary"
+            size="small"
             :loading="startingId === row.id"
-            :test-id="`experiment-start-${row.id}`"
+            :data-test="`experiment-start-${row.id}`"
             @click="startExperiment(String(row.id ?? ''))"
           >
             {{
@@ -552,14 +547,15 @@ onMounted(async () => {
                 ? t("experiments.list.starting")
                 : t("experiments.list.startAction")
             }}
-          </AppButton>
-          <RouterLink
-            class="sl-button sl-button--secondary sl-button--sm"
+          </ElButton>
+          <ElButton
+            tag="router-link"
+            size="small"
             :to="`/experiments/${row.id}`"
             :data-test="`experiment-view-${row.id}`"
           >
             {{ t("experiments.list.viewDetail") }}
-          </RouterLink>
+          </ElButton>
         </div>
       </template>
     </DataTable>

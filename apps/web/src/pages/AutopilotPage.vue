@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElMessage, ElTooltip, ElSelect, ElOption } from "element-plus";;
+import { ElButton, ElDialog, ElMessage, ElTooltip, ElSelect, ElOption, ElInput } from "element-plus";;;;;
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
@@ -1184,15 +1184,16 @@ onBeforeUnmount(stopPolling);
         <p>{{ feedback.description }}</p>
         <div v-if="feedback.links.length > 0" class="sl-inline sl-wrap">
           <template v-for="link in feedback.links" :key="link.testId">
-            <router-link
+            <ElButton
+              tag="router-link"
+              size="small"
               v-if="link.to"
-              class="sl-button sl-button--secondary sl-button--sm"
               :to="link.to"
               :data-test="link.testId"
               @click="closeFeedback"
             >
               {{ link.label }}
-            </router-link>
+            </ElButton>
             <ElButton
               v-else
               size="small"
@@ -1313,36 +1314,38 @@ onBeforeUnmount(stopPolling);
                       <span>{{ t("ux.autopilot.pending.guideProgressAction") }} →</span>
                     </button>
                     <div class="sl-inline sl-wrap">
-                      <button
+                      <ElButton
+                        size="small"
+                        text
                         v-for="run in gateOrApprovalRuns"
                         :key="run.run_id"
-                        type="button"
-                        class="sl-button sl-button--ghost sl-button--sm"
                         :data-test="`autopilot-guide-progress-item-${run.run_id}`"
                         @click="focusProgressRun(run)"
                       >
                         {{ decisionRunTitle(run) }}
-                      </button>
+                      </ElButton>
                     </div>
                   </div>
                   <p v-else class="sl-field__hint" data-test="autopilot-guide-progress-empty">
                     {{ t("ux.autopilot.pending.guideProgressEmpty") }}
                   </p>
                   <div class="sl-inline sl-wrap">
-                    <router-link
-                      class="sl-button sl-button--secondary sl-button--sm"
+                    <ElButton
+                      tag="router-link"
+                      size="small"
                       to="/experiments/list"
                       data-test="autopilot-guide-experiments"
                     >
                       {{ t("ux.autopilot.pending.guideExperiments") }}
-                    </router-link>
-                    <router-link
-                      class="sl-button sl-button--secondary sl-button--sm"
+                    </ElButton>
+                    <ElButton
+                      tag="router-link"
+                      size="small"
                       to="/cases/items"
                       data-test="autopilot-guide-cases"
                     >
                       {{ t("ux.autopilot.pending.guideCases") }}
-                    </router-link>
+                    </ElButton>
                     <ElTooltip :disabled="autopilotAiEnabled" :content="autopilotDisabledTooltip">
                       <span>
                         <ElButton
@@ -1491,12 +1494,7 @@ onBeforeUnmount(stopPolling);
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.formQuery") }}</span>
-          <input
-            v-model="startForm.query"
-            class="sl-input"
-            :placeholder="t('overview.autopilot.formQueryPlaceholder')"
-            data-test="autopilot-form-query"
-          />
+          <ElInput v-model="startForm.query" :placeholder="t('overview.autopilot.formQueryPlaceholder')" data-test="autopilot-form-query" />
         </label>
         <label class="sl-inline" style="gap: 8px">
           <input
@@ -1805,14 +1803,15 @@ onBeforeUnmount(stopPolling);
                 {{ action }}
               </li>
             </ul>
-            <router-link
+            <ElButton
+              tag="router-link"
+              size="small"
               v-if="activeClusterId"
-              class="sl-button sl-button--secondary sl-button--sm"
               :to="`/cases/clusters/${activeClusterId}`"
               :data-test="`autopilot-detail-brief-cluster-link-${activeRun.run_id}`"
             >
               {{ t("overview.autopilot.triage.openCluster") }}
-            </router-link>
+            </ElButton>
           </div>
         </section>
 

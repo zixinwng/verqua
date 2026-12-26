@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElTooltip } from "element-plus";
+import { ElButton, ElTooltip } from "element-plus";;
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AutopilotRun } from "../../api/client";
@@ -185,31 +185,34 @@ const cancelDisabled = computed(
       </div>
       <p v-if="progress.hint" class="autopilot-progress__hint">{{ progress.hint }}</p>
       <div v-if="progress.kind === 'approval'" class="sl-inline sl-wrap">
-        <router-link
-          class="sl-button sl-button--secondary sl-button--sm"
+        <ElButton
+          tag="router-link"
+          size="small"
           :to="releasesLink"
           :data-test="`autopilot-progress-releases-${run.run_id}`"
         >
           {{ t("ux.autopilot.progress.openReleases") }}
-        </router-link>
+        </ElButton>
       </div>
       <div v-else-if="progress.kind === 'brief'" class="sl-inline sl-wrap">
-        <router-link
-          class="sl-button sl-button--secondary sl-button--sm"
+        <ElButton
+          tag="router-link"
+          size="small"
           :to="casesLink"
           :data-test="`autopilot-cases-brief-link-${run.run_id}`"
         >
           {{ t("ux.autopilot.progress.openCasesBrief") }}
-        </router-link>
+        </ElButton>
       </div>
       <div v-else-if="progress.kind === 'experiment'" class="sl-inline sl-wrap">
-        <router-link
-          class="sl-button sl-button--secondary sl-button--sm"
+        <ElButton
+          tag="router-link"
+          size="small"
           :to="experimentLink"
           :data-test="`autopilot-progress-experiment-${run.run_id}`"
         >
           {{ t("ux.autopilot.progress.openExperiment") }}
-        </router-link>
+        </ElButton>
       </div>
     </section>
 

@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { ArrowLeft } from "@element-plus/icons-vue";
-import { ElIcon } from "element-plus";
+import { ElIcon, ElInput, ElButton } from "element-plus";;;
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "../api/client";
 import LocaleToggle from "../components/LocaleToggle.vue";
 import { resolveLandingPath } from "../router";
-import AppButton from "../ui-kit/AppButton.vue";
-import AppInput from "../ui-kit/AppInput.vue";
 import { useAuthStore } from "../stores/auth";
 import { useTenantStore } from "../stores/tenant";
 
@@ -105,10 +103,10 @@ function goHome() {
           </a>
           <div class="login-main__actions">
             <LocaleToggle />
-            <button type="button" class="sl-button sl-button--ghost sl-button--sm" @click="goHome">
+            <ElButton size="small" text @click="goHome">
               <ElIcon :size="14" aria-hidden="true"><ArrowLeft /></ElIcon>
               {{ t("login.panelBackHome") }}
-            </button>
+            </ElButton>
           </div>
         </div>
 
@@ -119,31 +117,25 @@ function goHome() {
           </div>
 
           <div class="login-form__fields">
-            <AppInput
-              v-model="email"
-              :label="t('login.email')"
-              type="email"
-              name="email"
-              autocomplete="username"
-              :placeholder="t('login.emailPlaceholder')"
-              test-id="login-email"
-            />
-            <AppInput
-              v-model="password"
-              :label="t('login.password')"
-              type="password"
-              name="password"
-              autocomplete="current-password"
-              :placeholder="t('login.passwordPlaceholder')"
-              test-id="login-password"
-            />
-            <AppInput
-              v-model="tenantSlug"
-              :label="t('login.tenantField')"
-              name="tenant_slug"
-              :placeholder="t('login.tenantPlaceholder')"
-              test-id="login-tenant"
-            />
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t('login.email') }}</span>
+              <ElInput v-model="email" type="email" name="email" autocomplete="username" :placeholder="t('login.emailPlaceholder')" data-test="login-email" />
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t('login.password') }}</span>
+              <ElInput
+                v-model="password"
+                type="password"
+                name="password"
+                autocomplete="current-password"
+                :placeholder="t('login.passwordPlaceholder')"
+                data-test="login-password"
+              />
+            </div>
+            <div class="sl-field">
+              <span class="sl-field__label">{{ t('login.tenantField') }}</span>
+              <ElInput v-model="tenantSlug" name="tenant_slug" :placeholder="t('login.tenantPlaceholder')" data-test="login-tenant" />
+            </div>
           </div>
 
           <p
@@ -155,9 +147,14 @@ function goHome() {
             {{ errorText }}
           </p>
 
-          <AppButton variant="primary" size="md" type="submit" :loading="submitting" data-test="login-submit">
+          <ElButton
+            type="primary"
+            native-type="submit"
+            :loading="submitting"
+            data-test="login-submit"
+          >
             {{ submitting ? t("login.submitting") : t("login.submit") }}
-          </AppButton>
+          </ElButton>
         </form>
 
         <div class="login-demo" data-test="login-demo-hint">
@@ -165,15 +162,14 @@ function goHome() {
             <p class="login-demo__title">{{ t("login.demoTitle") }}</p>
             <p class="login-demo__hint">{{ t("login.demoHint") }}</p>
           </div>
-          <AppButton
-            variant="secondary"
-            size="sm"
+          <ElButton
+            size="small"
             :loading="demoSubmitting"
-            test-id="login-demo"
+            data-test="login-demo"
             @click="loginDemo"
           >
             {{ demoSubmitting ? t("login.demoSubmitting") : t("login.demoAction") }}
-          </AppButton>
+          </ElButton>
         </div>
       </section>
 
@@ -280,7 +276,8 @@ function goHome() {
   gap: 13px;
 }
 
-.login-form__fields :deep(.sl-input) {
+.login-form__fields :deep(.el-input__wrapper) {
+  min-height: 40px;
   height: 40px;
 }
 

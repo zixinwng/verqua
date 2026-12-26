@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;
+import { ElButton, ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -313,13 +313,14 @@ onMounted(async () => {
             >
               {{ t("experiments.guardrails.pauseAction") }}
             </ElButton>
-            <RouterLink
-              class="sl-button sl-button--secondary sl-button--sm"
+            <ElButton
+              tag="router-link"
+              size="small"
               :to="`/experiments/${row.experiment_id}`"
               :data-test="`guardrail-view-${row.id}`"
             >
               {{ t("experiments.guardrails.viewDetail") }}
-            </RouterLink>
+            </ElButton>
           </div>
         </template>
       </ElTableColumn>

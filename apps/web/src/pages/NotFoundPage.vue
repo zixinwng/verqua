@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ElButton } from "element-plus";
 import { useI18n } from "vue-i18n";
 import EmptyState from "../ui-kit/EmptyState.vue";
 
@@ -10,9 +11,14 @@ const { t } = useI18n();
     <div class="sl-login__card">
       <EmptyState :title="t('notFound.title')" :description="t('notFound.subtitle')">
         <template #actions>
-          <router-link class="sl-button sl-button--primary sl-button--sm" to="/overview">
+          <ElButton
+            tag="router-link"
+            type="primary"
+            size="small"
+            to="/overview"
+          >
             {{ t("notFound.backOverview") }}
-          </router-link>
+          </ElButton>
         </template>
       </EmptyState>
     </div>

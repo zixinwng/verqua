@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ElButton } from "element-plus";
 import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { platformApi, type LlmProvider } from "../api/client";
@@ -26,14 +27,15 @@ onMounted(state.run);
     data-test="llm-fallback-banner"
   >
     <span>{{ t("llmFallback.banner") }}</span>
-    <router-link
+    <ElButton
+      tag="router-link"
+      size="small"
       v-if="isAdmin"
-      class="sl-button sl-button--secondary sl-button--sm"
       to="/admin/llm"
       data-test="llm-config-link"
     >
       {{ t("llmFallback.configureAction") }}
-    </router-link>
+    </ElButton>
     <span v-else class="sl-field__hint">{{ t("llmFallback.contactAdmin") }}</span>
   </div>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElDialog, ElMessage, ElSwitch, ElTable, ElTableColumn, ElTag, ElTooltip, ElSelect, ElOption } from "element-plus";;
+import { ElAlert, ElButton, ElDialog, ElMessage, ElSwitch, ElTable, ElTableColumn, ElTag, ElTooltip, ElSelect, ElOption, ElInput } from "element-plus";;;
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -354,24 +354,15 @@ onMounted(loadAll);
           <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("admin.projects.formName") }}</span>
-              <input v-model="form.name" class="sl-input" data-test="admin-project-name" />
+              <ElInput v-model="form.name" data-test="admin-project-name" />
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("admin.projects.formSlug") }}</span>
-              <input
-                v-model="form.slug"
-                class="sl-input"
-                :disabled="Boolean(editingId)"
-                data-test="admin-project-slug"
-              />
+              <ElInput v-model="form.slug" :disabled="Boolean(editingId)" data-test="admin-project-slug" />
             </label>
             <label class="sl-field sl-form-field--full">
               <span class="sl-field__label">{{ t("admin.projects.formDescription") }}</span>
-              <input
-                v-model="form.description"
-                class="sl-input"
-                data-test="admin-project-description"
-              />
+              <ElInput v-model="form.description" data-test="admin-project-description" />
             </label>
           </div>
         </FormSection>

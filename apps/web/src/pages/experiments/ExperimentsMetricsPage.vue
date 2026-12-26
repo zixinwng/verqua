@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;
+import { ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption, ElInput, ElButton } from "element-plus";;;;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -20,7 +20,6 @@ import {
 } from "../../api/client";
 import ExperimentsCenterTabs from "../../components/experiments/ExperimentsCenterTabs.vue";
 import { useProjectStore } from "../../stores/project";
-import AppButton from "../../ui-kit/AppButton.vue";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import FormSection from "../../ui-kit/FormSection.vue";
@@ -744,13 +743,9 @@ onMounted(async () => {
       :subtitle="t('ux.experiments.metrics.subtitle')"
     >
       <template #actions>
-        <AppButton
-          variant="primary"
-          test-id="metrics-create-button"
-          @click="openCreateDialog('blank')"
-        >
+        <ElButton type="primary" data-test="metrics-create-button" @click="openCreateDialog('blank')">
           {{ t("ux.experiments.metrics.createAction") }}
-        </AppButton>
+        </ElButton>
       </template>
     </PageHeader>
 
@@ -813,14 +808,13 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn :label="t('ux.experiments.metrics.colActions')" width="170">
             <template #default="{ row }">
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`metric-configure-guardrail-${row.metric_key}`"
+              <ElButton
+                size="small"
+                :data-test="`metric-configure-guardrail-${row.metric_key}`"
                 @click="openGuardrailDialog(row as ExperimentMetric)"
               >
                 {{ t("ux.experiments.metrics.configureGuardrail") }}
-              </AppButton>
+              </ElButton>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -878,14 +872,13 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn :label="t('ux.experiments.metrics.colActions')" width="170">
             <template #default="{ row }">
-              <AppButton
-                variant="secondary"
-                size="sm"
-                :test-id="`metric-configure-guardrail-${row.metric_key}`"
+              <ElButton
+                size="small"
+                :data-test="`metric-configure-guardrail-${row.metric_key}`"
                 @click="openGuardrailDialog(row as ExperimentMetric)"
               >
                 {{ t("ux.experiments.metrics.configureGuardrail") }}
-              </AppButton>
+              </ElButton>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -969,30 +962,24 @@ onMounted(async () => {
             <ElTableColumn :label="t('ux.experiments.metrics.colActions')" width="260">
               <template #default="{ row }">
                 <div class="sl-inline metrics-row-actions">
-                  <AppButton
-                    variant="secondary"
-                    size="sm"
-                    :test-id="`metric-edit-${row.metric_key}`"
-                    @click="openEditDialog(row as ExperimentMetric)"
-                  >
+                  <ElButton size="small" :data-test="`metric-edit-${row.metric_key}`" @click="openEditDialog(row as ExperimentMetric)">
                     {{ t("ux.experiments.metrics.editAction") }}
-                  </AppButton>
-                  <AppButton
-                    variant="secondary"
-                    size="sm"
-                    :test-id="`metric-configure-guardrail-${row.metric_key}`"
+                  </ElButton>
+                  <ElButton
+                    size="small"
+                    :data-test="`metric-configure-guardrail-${row.metric_key}`"
                     @click="openGuardrailDialog(row as ExperimentMetric)"
                   >
                     {{ t("ux.experiments.metrics.configureGuardrail") }}
-                  </AppButton>
-                  <AppButton
-                    variant="danger"
-                    size="sm"
-                    :test-id="`metric-archive-${row.metric_key}`"
+                  </ElButton>
+                  <ElButton
+                    type="danger"
+                    size="small"
+                    :data-test="`metric-archive-${row.metric_key}`"
                     @click="openArchiveDialog(row as ExperimentMetric)"
                   >
                     {{ t("ux.experiments.metrics.archiveAction") }}
-                  </AppButton>
+                  </ElButton>
                 </div>
               </template>
             </ElTableColumn>
@@ -1038,18 +1025,13 @@ onMounted(async () => {
           <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.experiments.metrics.form.name") }}</span>
-              <input
-                v-model="metricForm.name"
-                class="sl-input"
-                :placeholder="t('ux.experiments.metrics.form.namePlaceholder')"
-                data-test="metric-name"
-              />
+              <ElInput v-model="metricForm.name" :placeholder="t('ux.experiments.metrics.form.namePlaceholder')" data-test="metric-name" />
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.experiments.metrics.form.metricKey") }}</span>
-              <input
+              <ElInput
                 v-model="metricForm.metric_key"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.form.metricKeyPlaceholder')"
                 data-test="metric-key"
                 @input="metricKeyTouched = true"
@@ -1150,9 +1132,9 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.numeratorCustomEventName") }}
               </span>
-              <input
+              <ElInput
                 v-model="metricForm.numerator_custom_event_name"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.form.numeratorCustomEventPlaceholder')"
                 data-test="metric-custom-event-name"
               />
@@ -1173,9 +1155,9 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.valueField") }}
               </span>
-              <input
+              <ElInput
                 v-model="metricForm.value_field"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.form.valueFieldPlaceholder')"
                 data-test="metric-value-field"
               />
@@ -1210,14 +1192,7 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.winsorizePercentile") }}
               </span>
-              <input
-                v-model="metricForm.winsorize_percentile"
-                class="sl-input mono-text"
-                type="number"
-                step="0.01"
-                placeholder="0.99"
-                data-test="metric-winsorize"
-              />
+              <ElInput v-model="metricForm.winsorize_percentile" class="mono-text" type="number" step="0.01" placeholder="0.99" data-test="metric-winsorize" />
             </label>
           </div>
 
@@ -1226,14 +1201,9 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.form.filtersTitle") }}
               </span>
-              <AppButton
-                variant="secondary"
-                size="sm"
-                test-id="metric-add-filter"
-                @click="addFilter"
-              >
+              <ElButton size="small" data-test="metric-add-filter" @click="addFilter">
                 {{ t("ux.experiments.metrics.form.addFilter") }}
-              </AppButton>
+              </ElButton>
             </div>
             <p v-if="metricForm.filters.length === 0" class="sl-field__hint">
               {{ t("common.none") }}
@@ -1244,9 +1214,9 @@ onMounted(async () => {
               class="metrics-filter-row"
               :data-test="`metric-filter-row-${index}`"
             >
-              <input
+              <ElInput
                 v-model="filter.field"
-                class="sl-input mono-text"
+                class="mono-text"
                 list="metric-filter-field-options"
                 :placeholder="t('ux.experiments.metrics.form.filterField')"
                 :data-test="`metric-filter-field-${index}`"
@@ -1258,20 +1228,20 @@ onMounted(async () => {
               >
                 <ElOption v-for="op in FILTER_OPS" :key="op" :value="op" :label="op" />
               </ElSelect>
-              <input
+              <ElInput
                 v-model="filter.value"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.form.filterValuePlaceholder')"
                 :data-test="`metric-filter-value-${index}`"
               />
-              <AppButton
-                variant="danger"
-                size="sm"
-                :test-id="`metric-filter-remove-${index}`"
+              <ElButton
+                type="danger"
+                size="small"
+                :data-test="`metric-filter-remove-${index}`"
                 @click="removeFilter(index)"
               >
                 {{ t("ux.experiments.metrics.form.removeFilter") }}
-              </AppButton>
+              </ElButton>
             </div>
             <datalist id="metric-filter-field-options">
               <option value="rank" />
@@ -1329,9 +1299,9 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.guardrailDialog.threshold") }}
               </span>
-              <input
+              <ElInput
                 v-model="metricForm.guardrail_threshold"
-                class="sl-input mono-text"
+                class="mono-text"
                 :placeholder="t('ux.experiments.metrics.guardrailDialog.thresholdPlaceholder')"
                 data-test="metric-guardrail-threshold"
               />
@@ -1352,13 +1322,7 @@ onMounted(async () => {
               <span class="sl-field__label">
                 {{ t("ux.experiments.metrics.guardrailDialog.minSample") }}
               </span>
-              <input
-                v-model="metricForm.guardrail_min_sample"
-                class="sl-input mono-text"
-                type="number"
-                min="0"
-                data-test="metric-guardrail-min-sample"
-              />
+              <ElInput v-model="metricForm.guardrail_min_sample" class="mono-text" type="number" min="0" data-test="metric-guardrail-min-sample" />
             </label>
           </div>
         </FormSection>
@@ -1367,17 +1331,13 @@ onMounted(async () => {
           {{ metricFormError }}
         </p>
         <div class="sl-inline metrics-dialog-actions">
-          <AppButton
-            variant="secondary"
-            test-id="metric-form-cancel"
-            @click="metricDialogVisible = false"
-          >
+          <ElButton data-test="metric-form-cancel" @click="metricDialogVisible = false">
             {{ t("ux.experiments.metrics.createDialog.cancel") }}
-          </AppButton>
-          <AppButton
-            variant="primary"
+          </ElButton>
+          <ElButton
+            type="primary"
             :loading="savingMetric"
-            test-id="metric-form-submit"
+            data-test="metric-form-submit"
             @click="submitMetric"
           >
             {{
@@ -1385,7 +1345,7 @@ onMounted(async () => {
                 ? t("ux.experiments.metrics.createDialog.saving")
                 : t("ux.experiments.metrics.createDialog.saveAction")
             }}
-          </AppButton>
+          </ElButton>
         </div>
       </div>
     </ElDialog>
@@ -1430,9 +1390,9 @@ onMounted(async () => {
             <span class="sl-field__label">
               {{ t("ux.experiments.metrics.guardrailDialog.threshold") }}
             </span>
-            <input
+            <ElInput
               v-model="guardrailForm.threshold"
-              class="sl-input mono-text"
+              class="mono-text"
               :placeholder="t('ux.experiments.metrics.guardrailDialog.thresholdPlaceholder')"
               data-test="guardrail-threshold"
             />
@@ -1453,30 +1413,20 @@ onMounted(async () => {
             <span class="sl-field__label">
               {{ t("ux.experiments.metrics.guardrailDialog.minSample") }}
             </span>
-            <input
-              v-model="guardrailForm.minSample"
-              class="sl-input mono-text"
-              type="number"
-              min="0"
-              data-test="guardrail-min-sample"
-            />
+            <ElInput v-model="guardrailForm.minSample" class="mono-text" type="number" min="0" data-test="guardrail-min-sample" />
           </label>
         </div>
         <p v-if="guardrailError" class="sl-form-error" role="alert" data-test="guardrail-error">
           {{ guardrailError }}
         </p>
         <div class="sl-inline metrics-dialog-actions">
-          <AppButton
-            variant="secondary"
-            test-id="guardrail-cancel"
-            @click="guardrailVisible = false"
-          >
+          <ElButton data-test="guardrail-cancel" @click="guardrailVisible = false">
             {{ t("common.cancel") }}
-          </AppButton>
-          <AppButton
-            variant="primary"
+          </ElButton>
+          <ElButton
+            type="primary"
             :loading="guardrailSaving"
-            test-id="guardrail-save"
+            data-test="guardrail-save"
             @click="saveGuardrailConfig"
           >
             {{
@@ -1484,7 +1434,7 @@ onMounted(async () => {
                 ? t("ux.experiments.metrics.guardrailDialog.saving")
                 : t("ux.experiments.metrics.guardrailDialog.save")
             }}
-          </AppButton>
+          </ElButton>
         </div>
       </div>
     </ElDialog>
@@ -1508,17 +1458,13 @@ onMounted(async () => {
           {{ archiveError }}
         </p>
         <div class="sl-inline metrics-dialog-actions">
-          <AppButton
-            variant="secondary"
-            test-id="metric-archive-cancel"
-            @click="archiveVisible = false"
-          >
+          <ElButton data-test="metric-archive-cancel" @click="archiveVisible = false">
             {{ t("common.cancel") }}
-          </AppButton>
-          <AppButton
-            variant="danger"
+          </ElButton>
+          <ElButton
+            type="danger"
             :loading="archiving"
-            test-id="metric-archive-confirm"
+            data-test="metric-archive-confirm"
             @click="confirmArchive"
           >
             {{
@@ -1526,7 +1472,7 @@ onMounted(async () => {
                 ? t("ux.experiments.metrics.archiveDialog.archiving")
                 : t("ux.experiments.metrics.archiveDialog.confirm")
             }}
-          </AppButton>
+          </ElButton>
         </div>
       </div>
     </ElDialog>

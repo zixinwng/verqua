@@ -1,22 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElForm,
-  ElFormItem,
-  ElInput,
-  ElInputNumber,
-  ElMessage,
-  ElOption,
-  ElSelect,
-  ElSwitch,
-  ElTabPane,
-  ElTable,
-  ElTableColumn,
-  ElTabs,
-  ElTag,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElOption, ElSelect, ElSwitch, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTag, ElTooltip } from "element-plus";;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -903,8 +886,9 @@ watch(projectId, () => {
                 data-test="calibration-failed-actions"
               >
                 <span>{{ t("calibrationPage.failedPromptHint") }}</span>
-                <RouterLink
-                  class="sl-button sl-button--secondary sl-button--sm"
+                <ElButton
+                  tag="router-link"
+                  size="small"
                   data-test="calibration-adjust-prompt"
                   :to="{
                     path: '/eval/settings',
@@ -916,7 +900,7 @@ watch(projectId, () => {
                   }"
                 >
                   {{ t("calibrationPage.adjustPromptAction") }}
-                </RouterLink>
+                </ElButton>
               </div>
 
               <div

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;
+import { ElButton, ElDialog, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElSelect, ElOption, ElInput } from "element-plus";;;
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -296,11 +296,11 @@ onMounted(loadAll);
       <div class="sl-stack" data-test="member-form-dialog">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.formEmail") }}</span>
-          <input v-model="form.email" class="sl-input" data-test="member-form-email" />
+          <ElInput v-model="form.email" data-test="member-form-email" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.formName") }}</span>
-          <input v-model="form.name" class="sl-input" data-test="member-form-name" />
+          <ElInput v-model="form.name" data-test="member-form-name" />
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.formRole") }}</span>
@@ -314,12 +314,7 @@ onMounted(loadAll);
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("adminMembers.formPassword") }}</span>
-          <input
-            v-model="form.password"
-            class="sl-input"
-            type="password"
-            data-test="member-form-password"
-          />
+          <ElInput v-model="form.password" type="password" data-test="member-form-password" />
         </label>
         <p v-if="formError" class="sl-form-error" role="alert">{{ formError }}</p>
         <div class="sl-inline">

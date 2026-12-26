@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElTooltip, ElSelect, ElOption } from "element-plus";;
+import { ElButton, ElDialog, ElTooltip, ElSelect, ElOption, ElInput } from "element-plus";;;
 import { computed, reactive, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useProjectStore } from "../../stores/project";
@@ -220,9 +220,9 @@ function ruleTypeLabel(type: string): string {
           </label>
           <label class="sl-field tune-field">
             <span class="sl-field__label">{{ t("overview.autopilot.tune.priority") }}</span>
-            <input
-              v-model.number="draft.priority"
-              class="sl-input"
+            <ElInput
+              :model-value="draft.priority"
+              @update:model-value="draft.priority = Number($event)"
               type="number"
               :data-test="`autopilot-tune-priority-${draft.index}`"
             />
@@ -239,25 +239,20 @@ function ruleTypeLabel(type: string): string {
           </label>
           <label class="sl-field tune-field tune-field--wide">
             <span class="sl-field__label">{{ t("overview.autopilot.tune.pattern") }}</span>
-            <input
-              v-model="draft.pattern"
-              class="sl-input"
-              :disabled="draft.mode === 'any'"
-              :data-test="`autopilot-tune-pattern-${draft.index}`"
-            />
+            <ElInput v-model="draft.pattern" :disabled="draft.mode === 'any'" :data-test="`autopilot-tune-pattern-${draft.index}`" />
           </label>
         </div>
 
         <div v-if="draft.type === 'rewrite'" class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("autopilotRules.targetQuery") }}</span>
-            <input v-model="draft.targetQuery" class="sl-input" :data-test="`autopilot-tune-target-${draft.index}`" />
+            <ElInput v-model="draft.targetQuery" :data-test="`autopilot-tune-target-${draft.index}`" />
           </label>
         </div>
         <div v-else-if="draft.type === 'synonym'" class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("autopilotRules.terms") }}</span>
-            <input v-model="draft.terms" class="sl-input" :data-test="`autopilot-tune-terms-${draft.index}`" />
+            <ElInput v-model="draft.terms" :data-test="`autopilot-tune-terms-${draft.index}`" />
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("autopilotRules.direction") }}</span>
@@ -273,7 +268,7 @@ function ruleTypeLabel(type: string): string {
         <div v-else-if="draft.type === 'fallback'" class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("autopilotRules.minResults") }}</span>
-            <input v-model="draft.minResults" class="sl-input" type="number" min="0" />
+            <ElInput v-model="draft.minResults" type="number" min="0" />
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("autopilotRules.strategy") }}</span>
@@ -287,11 +282,11 @@ function ruleTypeLabel(type: string): string {
           </label>
           <label v-if="draft.strategy === 'fallback_query'" class="sl-field">
             <span class="sl-field__label">{{ t("autopilotRules.fallbackQuery") }}</span>
-            <input v-model="draft.fallbackQuery" class="sl-input" />
+            <ElInput v-model="draft.fallbackQuery" />
           </label>
           <label v-else class="sl-field">
             <span class="sl-field__label">{{ t("autopilotRules.itemIds") }}</span>
-            <input v-model="draft.itemIds" class="sl-input" />
+            <ElInput v-model="draft.itemIds" />
           </label>
         </div>
         <div v-else-if="draft.type === 'pin'" class="sl-form-grid">
@@ -312,11 +307,11 @@ function ruleTypeLabel(type: string): string {
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("autopilotRules.values") }}</span>
-            <input v-model="draft.values" class="sl-input" :data-test="`autopilot-tune-values-${draft.index}`" />
+            <ElInput v-model="draft.values" :data-test="`autopilot-tune-values-${draft.index}`" />
           </label>
           <label v-if="draft.scope === 'attr'" class="sl-field">
             <span class="sl-field__label">{{ t("autopilotRules.attrKey") }}</span>
-            <input v-model="draft.attrKey" class="sl-input" />
+            <ElInput v-model="draft.attrKey" />
           </label>
           <template v-if="draft.type === 'boost' || draft.type === 'bury'">
             <label class="sl-field">
@@ -332,7 +327,7 @@ function ruleTypeLabel(type: string): string {
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("autopilotRules.weight") }}</span>
-              <input v-model="draft.weight" class="sl-input" type="number" step="0.1" />
+              <ElInput v-model="draft.weight" type="number" step="0.1" />
             </label>
           </template>
         </div>

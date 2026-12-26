@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElTabPane, ElTabs, ElTag, ElTooltip } from "element-plus";;
+import { ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElTabPane, ElTabs, ElTag, ElTooltip } from "element-plus";;;;
 import { aiAnswerApi } from "../../api/ai-answer";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -1982,13 +1982,7 @@ onBeforeUnmount(stopPolling);
               <div class="sl-inline" style="flex-wrap: wrap; align-items: flex-end">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("eval.roundDetail.lowScore.maxScore") }}</span>
-                  <input
-                    v-model="maxScoreInput"
-                    class="sl-input"
-                    type="number"
-                    step="0.1"
-                    data-test="low-score-max-score"
-                  />
+                  <ElInput v-model="maxScoreInput" type="number" step="0.1" data-test="low-score-max-score" />
                 </label>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("eval.roundDetail.lowScore.symptomTag") }}</span>
@@ -2009,13 +2003,7 @@ onBeforeUnmount(stopPolling);
                       :label="tag.label"
                     />
                   </ElSelect>
-                  <input
-                    v-else
-                    v-model="symptomTagInput"
-                    class="sl-input"
-                    :placeholder="t('eval.roundDetail.lowScore.symptomTagPlaceholder')"
-                    data-test="low-score-symptom-tag"
-                  />
+                  <ElInput v-else v-model="symptomTagInput" :placeholder="t('eval.roundDetail.lowScore.symptomTagPlaceholder')" data-test="low-score-symptom-tag" />
                 </label>
                 <ElButton data-test="low-score-apply" @click="refreshLowScore">
                   {{ t("eval.roundDetail.lowScore.apply") }}
@@ -2085,14 +2073,15 @@ onBeforeUnmount(stopPolling);
                 >
                   {{ t("eval.roundDetail.lowScore.saveQuerySet") }}
                 </ElButton>
-                <RouterLink
+                <ElButton
+                  tag="router-link"
+                  size="small"
                   v-if="experimentQuerySetRoute"
-                  class="sl-button sl-button--secondary sl-button--sm"
                   :to="experimentQuerySetRoute"
                   data-test="experiment-query-set-link"
                 >
                   {{ t("eval.roundDetail.lowScore.openExperiment") }}
-                </RouterLink>
+                </ElButton>
               </div>
 
               <p v-if="pushError" class="sl-form-error" role="alert">{{ pushError }}</p>
@@ -2477,12 +2466,12 @@ onBeforeUnmount(stopPolling);
                         </ElSelect>
                       </div>
                       <div class="sl-inline" style="gap: 6px; flex-wrap: nowrap">
-                        <input
+                        <ElInput
                           v-model="qcReasons[row.item_row_id]"
-                          class="sl-input"
-                          style="flex: 1 1 auto; min-width: 140px"
+                          class="qc-reason-input"
                           :placeholder="t('eval.roundDetail.qc.arbitrateReasonPlaceholder')"
                           :data-test="`qc-arbitrate-reason-${row.item_row_id}`"
+                          size="small"
                         />
                         <ElButton
                           type="primary"
@@ -2634,12 +2623,7 @@ onBeforeUnmount(stopPolling);
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("eval.roundDetail.drilldown.manualReason") }}</span>
-                <input
-                  v-model="manualReasons[item.id]"
-                  class="sl-input"
-                  :placeholder="t('eval.roundDetail.drilldown.manualReasonPlaceholder')"
-                  :data-test="`manual-reason-${item.id}`"
-                />
+                <ElInput v-model="manualReasons[item.id]" :placeholder="t('eval.roundDetail.drilldown.manualReasonPlaceholder')" :data-test="`manual-reason-${item.id}`" />
               </label>
             </div>
             <div v-if="availableSymptomTags.length > 0" class="sl-field">
@@ -2874,5 +2858,10 @@ onBeforeUnmount(stopPolling);
 .qc-grade-select {
   width: 72px;
   flex: 0 0 auto;
+}
+
+.qc-reason-input {
+  flex: 1 1 auto;
+  min-width: 140px;
 }
 </style>
