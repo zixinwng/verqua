@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "./i18n";
@@ -11,20 +13,59 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe("LandingPage AI-Native & Human-in-the-Loop redesign", () => {
-  it("renders key value proposition, pillars, 5-stage loop, and GitHub links in zh-CN and en-US", async () => {
+describe("LandingPage plain-language AI-Native layout", () => {
+  it("renders minimal header, accessible plain-language copy, trace card, comparison section, 5-stage loop, and GitHub links", async () => {
     installFetchMock((url) => defaultMockHandler(url));
     const ctx = createTestApp({ authenticated: false });
     const wrapper = await mountAt(ctx, "/");
 
-    expect(wrapper.find("h1").text()).toBe("1–2 个人，撑起整支搜索质量团队。");
-    expect(wrapper.find('[data-test="landing-ai-showcase"]').exists()).toBe(true);
-    for (const pillar of ["gate", "confirm", "approval"]) {
-      expect(wrapper.find(`[data-test="landing-pillar-${pillar}"]`).exists()).toBe(true);
-    }
+    // Minimal header: no center nav links, no OSS chip
+    expect(wrapper.find(".landing__nav-links").exists()).toBe(false);
+    expect(wrapper.find(".landing__oss-chip").exists()).toBe(false);
+
+    // Hero copy: starts with Verqua, plain language, no "会用 AI" or engineer requirement
+    expect(wrapper.find("h1").text()).toBe("Verqua 让 AI 驱动搜索质量优化，诊断、修复、实验一步闭环。");
+    expect(wrapper.find(".landing__eyebrow").text()).toBe("AI 驱动的搜索质量平台");
+    const heroSubtitle = wrapper.find(".landing__subtitle").text();
+    expect(heroSubtitle).toContain("产品或运营 + AI");
+    expect(heroSubtitle).not.toContain("会用 AI");
+    expect(heroSubtitle).not.toContain("工程师");
+    expect(wrapper.findAll(".landing__actions .el-button")).toHaveLength(2);
+    expect(wrapper.find(".landing__demo-note").text()).toContain("在线 Demo");
+
+    // Plain-language diagnostic card using latest iPhone 18 Pro (no technical jargon)
+    const traceCard = wrapper.find('[data-test="landing-trace-card"]');
+    expect(traceCard.exists()).toBe(true);
+    expect(traceCard.text()).toContain("AI 搜索诊断");
+    expect(traceCard.text()).toContain("iphone18pro");
+    expect(traceCard.text()).toContain("iPhone 18 Pro");
+    expect(traceCard.text()).not.toContain("iphone16pro");
+    expect(traceCard.findAll(".landing__result")).toHaveLength(3);
+    expect(traceCard.text()).toContain("AI 诊断");
+    expect(traceCard.text()).toContain("怎么改好");
+    expect(traceCard.text()).not.toContain("write_confirm");
+    expect(traceCard.text()).not.toContain("NDCG@10");
+
+    // Section 2: plain-language 2-column comparison
+    expect(wrapper.find(".landing__compare-card--legacy").exists()).toBe(true);
+    const verquaCard = wrapper.find(".landing__compare-card--verqua");
+    expect(verquaCard.exists()).toBe(true);
+    expect(verquaCard.text()).toContain("产品或运营 + AI，当天就能闭环");
+    expect(verquaCard.text()).not.toContain("会用 AI");
+    expect(wrapper.find("#ai-native .landing__section-title").text()).toBe(
+      "原来一个团队的活，现在 1–2 个人就能干完。",
+    );
+
+    // Footer license appears once; disclaimer stays in footer
+    const footerLicense = wrapper.find(".landing__footer-license").text();
+    expect(footerLicense).toBe("主平台 AGPL-3.0 · SDK Apache-2.0");
+    expect(footerLicense.match(/AGPL-3\.0/g)).toHaveLength(1);
+    expect(wrapper.find(".landing__footer-disclaimer").text()).toContain("请勿录入真实密钥");
+
     for (const key of ["eval", "cases", "rules", "experiments", "gateway"]) {
       expect(wrapper.find(`[data-test="landing-feature-${key}"]`).exists()).toBe(true);
     }
+
     for (const id of ["landing-github-nav", "landing-github-hero", "landing-github-cta"]) {
       const link = wrapper.find(`[data-test="${id}"]`);
       expect(link.exists()).toBe(true);
@@ -35,36 +76,15 @@ describe("LandingPage AI-Native & Human-in-the-Loop redesign", () => {
 
     await wrapper.find('[data-test="locale-toggle"]').trigger("click");
     await flushPromises();
-    expect(wrapper.find("h1").text()).toBe("Run a full search quality team with 1–2 engineers.");
+    expect(wrapper.find("h1").text()).toBe(
+      "Verqua drives search quality with AI—diagnose, fix, and test in one loop.",
+    );
+    expect(wrapper.find("h1").classes()).toContain("landing__title--en");
     expect(wrapper.find('[data-test="landing-demo-login"]').text()).toContain("Launch Live Demo");
-  });
 
-  it("switches AI showcase tabs with real MCP tool names and write_confirm gate", async () => {
-    installFetchMock((url) => defaultMockHandler(url));
-    const ctx = createTestApp({ authenticated: false });
-    const wrapper = await mountAt(ctx, "/");
-
-    const assistantPane = wrapper.find('[data-test="landing-ai-pane-assistant"]');
-    expect(assistantPane.exists()).toBe(true);
-    expect(assistantPane.text()).toContain("get_overview_summary");
-    expect(assistantPane.text()).toContain('auto_diagnose_query("iphone16pro")');
-    expect(assistantPane.text()).toContain("suggest_rules");
-    expect(assistantPane.text()).toContain('preview_sandbox("iphone16pro")');
-    expect(assistantPane.text()).toContain("write_confirm");
-
-    await wrapper.find('[data-test="landing-ai-tab-autopilot"] input').setValue();
-    await flushPromises();
-    const autopilotPane = wrapper.find('[data-test="landing-ai-pane-autopilot"]');
-    expect(autopilotPane.exists()).toBe(true);
-    expect(autopilotPane.text()).toContain("NDCG@10 +0.18");
-    expect(autopilotPane.text()).toContain("iphone16pro");
-
-    await wrapper.find('[data-test="landing-ai-tab-ai_answer"] input').setValue();
-    await flushPromises();
-    const aiAnswerPane = wrapper.find('[data-test="landing-ai-pane-ai_answer"]');
-    expect(aiAnswerPane.exists()).toBe(true);
-    expect(aiAnswerPane.text()).toContain("TTFT 310ms");
-    expect(aiAnswerPane.text()).toContain("防虹吸护栏");
+    // Guard against the scoped CSS bug that clamped <html> width in English mode
+    const landingSource = readFileSync(join(process.cwd(), "src/pages/LandingPage.vue"), "utf8");
+    expect(landingSource).not.toContain(':global(html[lang^="en"])');
   });
 
   it("switches self-host code tabs and copies the active snippet", async () => {
@@ -92,6 +112,8 @@ describe("LandingPage AI-Native & Human-in-the-Loop redesign", () => {
     await flushPromises();
     const sdkCode = wrapper.find('[data-test="landing-selfhost-code"]').text();
     expect(sdkCode).toContain("createVerquaClient");
+    expect(sdkCode).toContain("iphone18pro");
+    expect(sdkCode).not.toContain("iphone16pro");
     expect(sdkCode).toContain("trackGatewayClick");
     expect(sdkCode).toContain("serp.meta.trace_id");
 
