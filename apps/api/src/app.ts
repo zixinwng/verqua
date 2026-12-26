@@ -6,6 +6,7 @@ import { ExperimentError, createExperimentRoutes } from "@verqua/experiments";
 import {
   ChangeRequestService,
   DomainEventBus,
+  buildActiveSearchKeysDelivery,
   buildRankingProvidersFromDelivered,
   createPlatformRoutes,
   createProjectAdapterResolver,
@@ -627,6 +628,13 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       const etag = await computeAiAnswerDeliveryEtag(config);
       return { config, etag };
     },
+    deliverySearchKeys: async (tenantId, projectId) =>
+      buildActiveSearchKeysDelivery(
+        deps.db,
+        tenantId,
+        projectId,
+        deps.now ? deps.now() : new Date(),
+      ),
     listEligibleAiAnswerVersions: async (tenantId, projectId) => {
       if (!projectId) return [];
       const row = await deps.db.get<{ ai_capabilities_json: string | null }>(

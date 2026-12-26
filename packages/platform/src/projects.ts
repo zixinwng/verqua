@@ -13,7 +13,29 @@ import {
 } from "./types.js";
 
 const PROJECT_COLUMNS = `id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-  field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at`;
+  field_mapping_json, approval_policy_json, ai_capabilities_json, gateway_public_url, status, is_default, created_at, updated_at`;
+
+/**
+ * Validates and normalizes an optional `gateway_public_url` input.
+ * - `null` or `""` clears the URL and returns `null`.
+ * - Valid `http:`/`https:` URLs are returned without trailing slashes.
+ * - Anything else returns `undefined` to signal a validation error.
+ */
+export function normalizeGatewayPublicUrl(raw: unknown): string | null | undefined {
+  if (raw === null) return null;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+  if (parsed.username || parsed.password) return undefined;
+  return trimmed.replace(/\/+$/u, "");
+}
 
 const ALLOWED_AI_CAPABILITY_FIELDS = new Set<string>([
   "enabled",
@@ -161,6 +183,7 @@ export function serializeProject(row: ProjectRow): Project {
     field_mapping: safeJsonParse<Record<string, unknown>>(row.field_mapping_json, {}),
     approval_policy: normalizeProjectApprovalPolicy(row.approval_policy_json),
     ai_capabilities: normalizeProjectAiCapabilities(row.ai_capabilities_json ?? "{}"),
+    gateway_public_url: row.gateway_public_url ?? null,
     status: row.status,
     is_default: Boolean(row.is_default),
     created_at: row.created_at,

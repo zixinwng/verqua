@@ -2,6 +2,7 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { PlatformEnv } from "./auth.js";
 import type { PlatformDatabase } from "./db/database.js";
 import { randomId } from "./ids.js";
+import { normalizeGatewayPublicUrl, resolveTenantProject } from "./projects.js";
 import {
   safeJsonParse,
   type GatewayNodeRow,
@@ -252,5 +253,244 @@ export function mountGatewayRoutes(
       node_id: row.node_id,
       result,
     });
+  });
+
+  app.post("/gateways/test-search", auth, async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    if (!isRecord(body) || !isNonEmptyString(body.query)) {
+      return c.json({ error: "invalid_request", field: "query" }, 400);
+    }
+    const queryText = body.query.trim();
+    let topK = 5;
+    if (body.top_k !== undefined) {
+      if (
+        typeof body.top_k !== "number" ||
+        !Number.isInteger(body.top_k) ||
+        body.top_k < 1 ||
+        body.top_k > 100
+      ) {
+        return c.json({ error: "invalid_request", field: "top_k" }, 400);
+      }
+      topK = body.top_k;
+    }
+    const tenant = c.get("tenant");
+    const projectKey =
+      typeof body.project_id === "string" && body.project_id.trim().length > 0
+        ? body.project_id.trim()
+        : typeof body.project_slug === "string" && body.project_slug.trim().length > 0
+          ? body.project_slug.trim()
+          : undefined;
+    const project = await resolveTenantProject(db, tenant.id, projectKey);
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+
+    const nodes = await db.all<GatewayNodeRow>(
+      `SELECT id, tenant_id, node_id, host, admin_url, project_slugs_json, active_versions_json,
+              blocklist_version, fail_open_count, total_requests, last_heartbeat_at, created_at
+       FROM gateway_nodes WHERE tenant_id = ?
+       ORDER BY last_heartbeat_at DESC, id ASC`,
+      [tenant.id],
+    );
+    const current = now();
+    const tenantSettings = safeJsonParse<Record<string, unknown>>(tenant.settings, {});
+    const projectPublicUrl = normalizeGatewayPublicUrl(project.gateway_public_url ?? null) ?? null;
+    const tenantPublicUrl =
+      typeof tenantSettings.gateway_public_url === "string"
+        ? (normalizeGatewayPublicUrl(tenantSettings.gateway_public_url) ?? null)
+        : null;
+
+    const allowedOrigins = new Set<string>();
+    const addAllowed = (candidate: string | null | undefined) => {
+      if (!candidate) return;
+      const normalized = normalizeGatewayPublicUrl(candidate);
+      if (!normalized) return;
+      try {
+        allowedOrigins.add(new URL(normalized).origin);
+      } catch {
+        // ignore invalid candidate
+      }
+    };
+    const normalizeHostUrl = (host: string): string | null => {
+      const trimmed = host.trim();
+      if (!trimmed) return null;
+      if (/^https?:\/\//iu.test(trimmed)) {
+        return normalizeGatewayPublicUrl(trimmed) ?? null;
+      }
+      return normalizeGatewayPublicUrl(`http://${trimmed}`) ?? null;
+    };
+    const normalizeHostUrlWithDefaultPort = (host: string): string | null => {
+      const trimmed = host.trim();
+      if (!trimmed || /^https?:\/\//iu.test(trimmed)) return null;
+      try {
+        const parsed = new URL(`http://${trimmed}`);
+        if (!parsed.port) {
+          return normalizeGatewayPublicUrl(`http://${trimmed}:8787`) ?? null;
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    };
+
+    addAllowed(projectPublicUrl);
+    addAllowed(tenantPublicUrl);
+    const serializedNodes = nodes.map((row) => ({
+      row,
+      online:
+        Number.isFinite(Date.parse(row.last_heartbeat_at)) &&
+        current.getTime() - Date.parse(row.last_heartbeat_at) <= 90_000,
+      slugs: (() => {
+        const parsed = safeJsonParse<unknown>(row.project_slugs_json, []);
+        return Array.isArray(parsed)
+          ? parsed.filter((slug): slug is string => typeof slug === "string")
+          : [];
+      })(),
+    }));
+    for (const entry of serializedNodes) {
+      addAllowed(entry.row.admin_url);
+      addAllowed(normalizeHostUrl(entry.row.host));
+      addAllowed(normalizeHostUrlWithDefaultPort(entry.row.host));
+    }
+
+    let targetBaseUrl: string | null = null;
+    if (body.gateway_url !== undefined && body.gateway_url !== null && String(body.gateway_url).trim() !== "") {
+      const requested = normalizeGatewayPublicUrl(body.gateway_url);
+      if (!requested) {
+        return c.json({ error: "invalid_request", field: "gateway_url" }, 400);
+      }
+      const origin = new URL(requested).origin;
+      if (!allowedOrigins.has(origin)) {
+        return c.json(
+          {
+            error: "ssrf_target_not_allowed",
+            message:
+              "Target gateway URL must match a registered gateway node or saved gateway_public_url",
+          },
+          403,
+        );
+      }
+      targetBaseUrl = requested;
+    } else {
+      const onlineMatching = serializedNodes.find(
+        (entry) =>
+          entry.online && (entry.slugs.length === 0 || entry.slugs.includes(project.slug)),
+      );
+      const anyOnline = serializedNodes.find((entry) => entry.online);
+      const anyNode = serializedNodes[0];
+      const pickNodeUrl = (entry: (typeof serializedNodes)[number] | undefined): string | null => {
+        if (!entry) return null;
+        return (
+          normalizeGatewayPublicUrl(entry.row.admin_url ?? null) ??
+          normalizeHostUrlWithDefaultPort(entry.row.host) ??
+          normalizeHostUrl(entry.row.host)
+        );
+      };
+      targetBaseUrl =
+        projectPublicUrl ??
+        tenantPublicUrl ??
+        pickNodeUrl(onlineMatching) ??
+        pickNodeUrl(anyOnline) ??
+        pickNodeUrl(anyNode);
+    }
+
+    if (!targetBaseUrl) {
+      return c.json({ error: "gateway_not_configured" }, 422);
+    }
+
+    const targetUrl = `${targetBaseUrl.replace(/\/+$/u, "")}/v1/projects/${encodeURIComponent(project.slug)}/search`;
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      accept: "application/json",
+    };
+    if (typeof body.api_key === "string" && body.api_key.trim().length > 0) {
+      const apiKey = body.api_key.trim();
+      headers.authorization = `Bearer ${apiKey}`;
+      headers["x-verqua-api-key"] = apiKey;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    const startedMs = Date.now();
+    const fetchImpl = deps.fetchImpl ?? fetch;
+    try {
+      const response = await fetchImpl(targetUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ query: queryText, top_k: topK }),
+        signal: controller.signal,
+      });
+      const latencyMs = Math.max(0, Date.now() - startedMs);
+      const rawText = await response.text();
+      let parsedBody: unknown = rawText;
+      if (rawText.length > 0) {
+        try {
+          parsedBody = JSON.parse(rawText) as unknown;
+        } catch {
+          parsedBody = rawText;
+        }
+      } else {
+        parsedBody = null;
+      }
+      const traceId = response.headers.get("x-searchlab-trace-id");
+      const meta =
+        isRecord(parsedBody) && isRecord(parsedBody.meta) ? parsedBody.meta : {};
+      const aiAnswer = isRecord(meta.ai_answer) ? meta.ai_answer : null;
+      const items =
+        isRecord(parsedBody) && Array.isArray(parsedBody.items) ? parsedBody.items : [];
+      return c.json({
+        ok: response.ok,
+        status: response.status,
+        target_url: targetUrl,
+        latency_ms: latencyMs,
+        trace_id:
+          traceId ??
+          (typeof meta.trace_id === "string" ? meta.trace_id : null),
+        headers: {
+          "x-searchlab-trace-id": traceId,
+          "content-type": response.headers.get("content-type"),
+        },
+        summary: {
+          took_ms:
+            typeof meta.took_ms === "number"
+              ? meta.took_ms
+              : isRecord(parsedBody) && typeof parsedBody.took_ms === "number"
+                ? parsedBody.took_ms
+                : latencyMs,
+          total:
+            isRecord(parsedBody) && typeof parsedBody.total === "number"
+              ? parsedBody.total
+              : items.length,
+          items_count: items.length,
+          ruleset_version:
+            typeof meta.ruleset_version === "string" ? meta.ruleset_version : null,
+          experiment_id:
+            typeof meta.experiment_id === "string" ? meta.experiment_id : null,
+          variant_key:
+            typeof meta.variant_key === "string" ? meta.variant_key : null,
+          ai_answer_eligible: Boolean(aiAnswer?.eligible),
+          has_ai_answer_ticket: Boolean(
+            typeof aiAnswer?.answer_token === "string" && aiAnswer.answer_token.length > 0,
+          ),
+        },
+        body: parsedBody,
+      });
+    } catch (error) {
+      const latencyMs = Math.max(0, Date.now() - startedMs);
+      return c.json(
+        {
+          error: "gateway_unreachable",
+          message: error instanceof Error ? error.message : String(error),
+          target_url: targetUrl,
+          latency_ms: latencyMs,
+        },
+        502,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
   });
 }

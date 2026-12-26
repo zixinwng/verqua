@@ -403,7 +403,7 @@ describe("two-level navigation (top nav + sidebar)", () => {
           "搜索项目",
           "成员与权限",
           "连接器",
-          "网关节点",
+          "网关与服务接入",
           "LLM 提供方",
           "遥测与埋点",
           "API Token",

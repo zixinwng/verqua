@@ -132,6 +132,7 @@ export const projects = pgTable(
     fieldMappingJson: text("field_mapping_json").notNull().default("{}"),
     approvalPolicyJson: text("approval_policy_json").notNull().default("{}"),
     aiCapabilitiesJson: text("ai_capabilities_json").notNull().default("{}"),
+    gatewayPublicUrl: text("gateway_public_url"),
     status: text("status").notNull().default("active"),
     isDefault: boolean("is_default").notNull().default(false),
     createdAt: text("created_at").notNull(),
@@ -790,5 +791,33 @@ export const aiAnswerUsageDaily = pgTable(
       t.projectId,
       t.dayUtc,
     ),
+  ],
+);
+
+export const searchApiKeys = pgTable(
+  "search_api_keys",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    name: text("name").notNull(),
+    keyPrefix: text("key_prefix").notNull(),
+    keyHash: text("key_hash").notNull(),
+    scopes: text("scopes")
+      .notNull()
+      .default('["search","suggest","ai_answer","events"]'),
+    expiresAt: text("expires_at"),
+    revokedAt: text("revoked_at"),
+    lastUsedAt: text("last_used_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("search_api_keys_key_hash_unique").on(t.keyHash),
+    index("search_api_keys_tenant_project_idx").on(t.tenantId, t.projectId),
   ],
 );

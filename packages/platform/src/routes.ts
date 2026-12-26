@@ -14,7 +14,7 @@ import {
   type PushdownScoreBoost,
 } from "@verqua/shared";
 import { resolveProjectConnectorSchema } from "./adapter-resolver.js";
-import { requireAuth, requireRole, type PlatformEnv } from "./auth.js";
+import { requireAuth, requireRole, requireScope, type PlatformEnv } from "./auth.js";
 import { appendAudit } from "./audit.js";
 import { openAiCompatibleHeaders } from "./ai/providers.js";
 import {
@@ -28,6 +28,7 @@ import { hashPassword, validatePasswordStrength, verifyPassword } from "./passwo
 import { signSessionToken, SESSION_TTL_SECONDS } from "./session.js";
 import { generateApiToken, parseTokenScopes } from "./tokens.js";
 import {
+  normalizeGatewayPublicUrl,
   normalizeProjectAiCapabilities,
   normalizeProjectApprovalPolicy,
   parseProjectAiCapabilitiesInput,
@@ -35,6 +36,7 @@ import {
   resolveTenantProject,
   serializeProject,
 } from "./projects.js";
+import { mountSearchKeyRoutes } from "./search-keys.js";
 import { mountQuerySetRoutes } from "./query-sets.js";
 import { mountRbacRoutes, resolveProjectRole } from "./rbac.js";
 import { mountGatewayRoutes } from "./gateways.js";
@@ -1011,7 +1013,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     }
     const rows = await db.all<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, gateway_public_url, status, is_default, created_at, updated_at
        FROM projects
        WHERE ${where.join(" AND ")}
        ORDER BY is_default DESC, created_at ASC, id ASC`,
@@ -1046,6 +1048,14 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
         return c.json({ error: "invalid_request", field: "ai_capabilities" }, 400);
       }
       createAiCapabilitiesJson = JSON.stringify(parsedAi);
+    }
+    let createGatewayPublicUrl: string | null = null;
+    if (body.gateway_public_url !== undefined) {
+      const parsedUrl = normalizeGatewayPublicUrl(body.gateway_public_url);
+      if (parsedUrl === undefined) {
+        return c.json({ error: "invalid_request", field: "gateway_public_url" }, 400);
+      }
+      createGatewayPublicUrl = parsedUrl;
     }
     const status: ProjectStatus =
       body.status === undefined
@@ -1096,8 +1106,8 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     await db.run(
       `INSERT INTO projects
         (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-         field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         field_mapping_json, approval_policy_json, ai_capabilities_json, gateway_public_url, status, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         tenant.id,
@@ -1109,6 +1119,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
         JSON.stringify(body.field_mapping ?? {}),
         createPolicyJson,
         createAiCapabilitiesJson,
+        createGatewayPublicUrl,
         status,
         isDefault,
         at,
@@ -1117,7 +1128,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     );
     const created = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, gateway_public_url, status, is_default, created_at, updated_at
        FROM projects WHERE id = ?`,
       [id],
     );
@@ -1139,7 +1150,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     const id = c.req.param("id");
     const existing = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, gateway_public_url, status, is_default, created_at, updated_at
        FROM projects WHERE id = ? AND tenant_id = ?`,
       [id, tenant.id],
     );
@@ -1244,6 +1255,14 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       sets.push("ai_capabilities_json = ?");
       params.push(JSON.stringify(parsedAi));
     }
+    if (body.gateway_public_url !== undefined) {
+      const parsedUrl = normalizeGatewayPublicUrl(body.gateway_public_url);
+      if (parsedUrl === undefined) {
+        return c.json({ error: "invalid_request", field: "gateway_public_url" }, 400);
+      }
+      sets.push("gateway_public_url = ?");
+      params.push(parsedUrl);
+    }
     if (body.status !== undefined) {
       if (body.status !== "active" && body.status !== "archived") {
         return c.json({ error: "invalid_request", field: "status" }, 400);
@@ -1278,7 +1297,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     );
     const updated = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, gateway_public_url, status, is_default, created_at, updated_at
        FROM projects WHERE id = ?`,
       [id],
     );
@@ -1328,7 +1347,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     const id = c.req.param("id");
     const existing = await db.get<ProjectRow>(
       `SELECT id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-              field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at
+              field_mapping_json, approval_policy_json, ai_capabilities_json, gateway_public_url, status, is_default, created_at, updated_at
        FROM projects WHERE id = ? AND tenant_id = ?`,
       [id, tenant.id],
     );
@@ -1878,6 +1897,25 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       audit,
     },
     auth,
+  );
+
+  /* ---------------------------------------------------------------- */
+  /* Project Search API keys                                          */
+  /* ---------------------------------------------------------------- */
+
+  mountSearchKeyRoutes(
+    app,
+    {
+      db,
+      now,
+      ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+      ...(deps.gatewayInternalToken
+        ? { gatewayInternalToken: deps.gatewayInternalToken }
+        : {}),
+      audit,
+    },
+    auth,
+    requireScope("delivery:read"),
   );
 
   /* ---------------------------------------------------------------- */

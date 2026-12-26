@@ -153,6 +153,7 @@ export interface ProjectRow {
   field_mapping_json: string;
   approval_policy_json: string;
   ai_capabilities_json?: string | null;
+  gateway_public_url?: string | null;
   status: ProjectStatus;
   is_default: number | boolean;
   created_at: string;
@@ -170,10 +171,56 @@ export interface Project {
   field_mapping: Record<string, unknown>;
   approval_policy: ProjectApprovalPolicy;
   ai_capabilities: ProjectAiCapabilities;
+  gateway_public_url: string | null;
   status: ProjectStatus;
   is_default: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export const SEARCH_API_KEY_SCOPES = [
+  "search",
+  "suggest",
+  "ai_answer",
+  "events",
+] as const;
+export type SearchApiKeyScope = (typeof SEARCH_API_KEY_SCOPES)[number];
+
+export interface SearchApiKeyRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  key_prefix: string;
+  key_hash: string;
+  scopes: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface SearchApiKey {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: SearchApiKeyScope[];
+  status: "active" | "expired" | "revoked";
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface DeliveredSearchKey {
+  key_hash: string;
+  project_slug: string;
+  scopes: SearchApiKeyScope[];
+  expires_at: string | null;
 }
 
 export interface LlmProviderRow {

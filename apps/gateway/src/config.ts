@@ -104,16 +104,21 @@ export interface GatewayHeartbeatConfig {
   intervalMs?: number;
 }
 
+export type GatewayAuthMode = "none" | "optional" | "required";
+
 export interface GatewayServerConfig {
   port: number;
   host: string;
   internalToken: string;
   allowOverrideRulesetVersion: boolean;
   upstreamTimeoutMs?: number;
+  authMode?: GatewayAuthMode;
+  searchKeysPollMs?: number;
 }
 
 export interface GatewayProjectConfig {
   projectId?: string;
+  apiKeys?: string[];
   adapter: GatewayAdapterConfig;
   trafficlab?: TrafficLabConfig;
   rulepilot?: RulePilotConfig;
@@ -123,6 +128,7 @@ export interface GatewayProjectConfig {
 
 export interface GatewayConfig {
   defaultProject?: string;
+  apiKeys?: string[];
   projects?: Record<string, GatewayProjectConfig>;
   adapter: GatewayAdapterConfig;
   trafficlab?: TrafficLabConfig;
@@ -221,12 +227,16 @@ function applyServerEnv(raw: Record<string, unknown>, env: EnvMap, sources: Conf
   const internalToken = env.GATEWAY_INTERNAL_TOKEN ?? env.INTERNAL_TOKEN;
   const allowOverride = readBoolean(env.GATEWAY_ALLOW_OVERRIDE_RULESET_VERSION);
   const upstreamTimeoutMs = readNumber(env.GATEWAY_UPSTREAM_TIMEOUT_MS);
+  const authMode = env.GATEWAY_AUTH_MODE?.trim().toLowerCase();
+  const searchKeysPollMs = readNumber(env.GATEWAY_SEARCH_KEYS_POLL_MS);
   if (
     port === undefined &&
     host === undefined &&
     internalToken === undefined &&
     allowOverride === undefined &&
-    upstreamTimeoutMs === undefined
+    upstreamTimeoutMs === undefined &&
+    !authMode &&
+    searchKeysPollMs === undefined
   ) {
     return;
   }
@@ -237,6 +247,8 @@ function applyServerEnv(raw: Record<string, unknown>, env: EnvMap, sources: Conf
   if (internalToken !== undefined) server.internalToken = internalToken;
   if (allowOverride !== undefined) server.allowOverrideRulesetVersion = allowOverride;
   if (upstreamTimeoutMs !== undefined) server.upstreamTimeoutMs = upstreamTimeoutMs;
+  if (authMode) server.authMode = authMode;
+  if (searchKeysPollMs !== undefined) server.searchKeysPollMs = searchKeysPollMs;
   sources.server = "env";
 }
 
@@ -539,13 +551,32 @@ function normalizeServer(raw: unknown, issues: ConfigIssue[]): GatewayServerConf
     });
   }
   optionalNumber(record, "upstreamTimeoutMs", "server.upstreamTimeoutMs", issues, { min: 1 });
+  const authModeRaw = record.authMode ?? "none";
+  if (
+    authModeRaw !== "none" &&
+    authModeRaw !== "optional" &&
+    authModeRaw !== "required"
+  ) {
+    issues.push({
+      path: "server.authMode",
+      message: 'server.authMode must be "none", "optional" or "required"',
+    });
+  }
+  optionalNumber(record, "searchKeysPollMs", "server.searchKeysPollMs", issues, { min: 0 });
   return {
     port: portValue as number,
     host: hostValue as string,
     internalToken: internalToken ?? "",
     allowOverrideRulesetVersion: allowOverrideRaw === true,
+    authMode:
+      authModeRaw === "optional" || authModeRaw === "required"
+        ? authModeRaw
+        : "none",
     ...(record.upstreamTimeoutMs !== undefined
       ? { upstreamTimeoutMs: record.upstreamTimeoutMs as number }
+      : {}),
+    ...(record.searchKeysPollMs !== undefined
+      ? { searchKeysPollMs: record.searchKeysPollMs as number }
       : {}),
   };
 }
@@ -758,11 +789,26 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
         if (entry.projectId !== undefined && (typeof entry.projectId !== "string" || entry.projectId.trim() === "")) {
           issues.push({ path: `projects.${slug}.projectId`, message: "projectId must be a non-empty string" });
         }
+        let projApiKeys: string[] | undefined;
+        if (entry.apiKeys !== undefined) {
+          if (
+            !Array.isArray(entry.apiKeys) ||
+            !entry.apiKeys.every((item) => typeof item === "string" && item.trim() !== "")
+          ) {
+            issues.push({
+              path: `projects.${slug}.apiKeys`,
+              message: "apiKeys must be an array of non-empty strings",
+            });
+          } else {
+            projApiKeys = entry.apiKeys.map((item) => (item as string).trim());
+          }
+        }
         if (projAdapter) {
           parsedProjects[slug] = {
             ...(typeof entry.projectId === "string" && entry.projectId.trim() !== ""
               ? { projectId: entry.projectId.trim() }
               : {}),
+            ...(projApiKeys ? { apiKeys: projApiKeys } : {}),
             adapter: projAdapter,
             ...(projTraffic ? { trafficlab: projTraffic } : {}),
             ...(projRulepilot ? { rulepilot: projRulepilot } : {}),
@@ -808,6 +854,17 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
     ? normalizePipeline(raw.pipeline, issues)
     : defaultEntry?.pipeline;
   const heartbeat = normalizeHeartbeat(raw.heartbeat, issues);
+  let topLevelApiKeys: string[] | undefined;
+  if (raw.apiKeys !== undefined) {
+    if (
+      !Array.isArray(raw.apiKeys) ||
+      !raw.apiKeys.every((item) => typeof item === "string" && item.trim() !== "")
+    ) {
+      issues.push({ path: "apiKeys", message: "apiKeys must be an array of non-empty strings" });
+    } else {
+      topLevelApiKeys = raw.apiKeys.map((item) => (item as string).trim());
+    }
+  }
 
   if (raw.adapter === undefined && sources.adapter === undefined) sources.adapter = "default";
   if (raw.server === undefined && sources.server === undefined) sources.server = "default";
@@ -817,6 +874,7 @@ export function loadConfigFromObject(input: unknown, env: EnvMap = {}): LoadedCo
   return {
     config: {
       ...(defaultProject ? { defaultProject } : {}),
+      ...(topLevelApiKeys ? { apiKeys: topLevelApiKeys } : {}),
       ...(projects ? { projects } : {}),
       adapter,
       ...(trafficlab ? { trafficlab } : {}),

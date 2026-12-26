@@ -94,6 +94,20 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
     tenantId: string,
     projectId?: string,
   ) => Promise<{ config: DeliveredAiAnswerConfig | null; etag: string }>;
+  /** Optional active project Search API Keys delivery payload for gateway auth sync. */
+  deliverySearchKeys?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<{
+    version: string;
+    etag: string;
+    items: Array<{
+      key_hash: string;
+      project_slug: string;
+      scopes: string[];
+      expires_at: string | null;
+    }>;
+  }>;
   /** Optional approved/published/active AI Answer versions for opt-in experiments. */
   listEligibleAiAnswerVersions?: (
     tenantId: string,
@@ -1413,6 +1427,23 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       return c.body(null, 304);
     }
     return c.json({ config: response.config });
+  });
+
+  app.get("/delivery/search-keys/active", async (c) => {
+    if (!deps.deliverySearchKeys) {
+      return c.json({ version: "sak-empty", etag: '"sak-empty"', items: [] });
+    }
+    const response = await deps.deliverySearchKeys(
+      tenantIdOf(c),
+      c.req.query("project_id") ?? c.req.query("project_slug"),
+    );
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=15");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json(response);
   });
 
   return app;

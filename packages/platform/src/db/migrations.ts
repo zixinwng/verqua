@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS "projects" (
   "field_mapping_json" text NOT NULL DEFAULT '{}',
   "approval_policy_json" text NOT NULL DEFAULT '{}',
   "ai_capabilities_json" text NOT NULL DEFAULT '{}',
+  "gateway_public_url" text,
   "status" text NOT NULL DEFAULT 'active',
   "is_default" integer NOT NULL DEFAULT 0,
   "created_at" text NOT NULL,
@@ -556,6 +557,25 @@ CREATE TABLE IF NOT EXISTS "ai_answer_usage_daily" (
 CREATE UNIQUE INDEX IF NOT EXISTS "ai_answer_usage_daily_identity_unique" ON "ai_answer_usage_daily" ("project_id", "profile_id", "day_utc");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "ai_answer_usage_daily_tenant_project_day_idx" ON "ai_answer_usage_daily" ("tenant_id", "project_id", "day_utc");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "search_api_keys" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "name" text NOT NULL,
+  "key_prefix" text NOT NULL,
+  "key_hash" text NOT NULL,
+  "scopes" text NOT NULL DEFAULT '["search","suggest","ai_answer","events"]',
+  "expires_at" text,
+  "revoked_at" text,
+  "last_used_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "search_api_keys_key_hash_unique" ON "search_api_keys" ("key_hash");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "search_api_keys_tenant_project_idx" ON "search_api_keys" ("tenant_id", "project_id");
 `;
 
 /** PostgreSQL baseline migration. Mirrors `packages/platform/drizzle-pg/0001_init.sql`. */
@@ -649,6 +669,7 @@ CREATE TABLE IF NOT EXISTS "projects" (
   "field_mapping_json" text NOT NULL DEFAULT '{}',
   "approval_policy_json" text NOT NULL DEFAULT '{}',
   "ai_capabilities_json" text NOT NULL DEFAULT '{}',
+  "gateway_public_url" text,
   "status" text NOT NULL DEFAULT 'active',
   "is_default" boolean NOT NULL DEFAULT false,
   "created_at" text NOT NULL,
@@ -1108,6 +1129,25 @@ CREATE TABLE IF NOT EXISTS "ai_answer_usage_daily" (
 CREATE UNIQUE INDEX IF NOT EXISTS "ai_answer_usage_daily_identity_unique" ON "ai_answer_usage_daily" ("project_id", "profile_id", "day_utc");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "ai_answer_usage_daily_tenant_project_day_idx" ON "ai_answer_usage_daily" ("tenant_id", "project_id", "day_utc");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "search_api_keys" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "name" text NOT NULL,
+  "key_prefix" text NOT NULL,
+  "key_hash" text NOT NULL,
+  "scopes" text NOT NULL DEFAULT '["search","suggest","ai_answer","events"]',
+  "expires_at" text,
+  "revoked_at" text,
+  "last_used_at" text,
+  "created_by" text,
+  "created_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "search_api_keys_key_hash_unique" ON "search_api_keys" ("key_hash");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "search_api_keys_tenant_project_idx" ON "search_api_keys" ("tenant_id", "project_id");
 `;
 
 export const BASELINE_SQL: Record<Dialect, string> = {
@@ -1130,17 +1170,24 @@ export async function applyMigrations(db: PlatformDatabase): Promise<void> {
   await db.exec(BASELINE_SQL[db.dialect]);
   if (db.dialect === "sqlite") {
     const columns = await db.all<{ name: string }>('PRAGMA table_info("projects")');
-    if (
-      columns.length > 0 &&
-      !columns.some((col) => col.name === "ai_capabilities_json")
-    ) {
-      await db.run(
-        `ALTER TABLE "projects" ADD COLUMN "ai_capabilities_json" text NOT NULL DEFAULT '{}'`,
-      );
+    if (columns.length > 0) {
+      if (!columns.some((col) => col.name === "ai_capabilities_json")) {
+        await db.run(
+          `ALTER TABLE "projects" ADD COLUMN "ai_capabilities_json" text NOT NULL DEFAULT '{}'`,
+        );
+      }
+      if (!columns.some((col) => col.name === "gateway_public_url")) {
+        await db.run(
+          `ALTER TABLE "projects" ADD COLUMN "gateway_public_url" text`,
+        );
+      }
     }
   } else {
     await db.run(
       `ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "ai_capabilities_json" text NOT NULL DEFAULT '{}'`,
+    );
+    await db.run(
+      `ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "gateway_public_url" text`,
     );
   }
 }
