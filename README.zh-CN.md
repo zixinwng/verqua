@@ -1,4 +1,6 @@
-# Verqua
+<p>
+  <img src="./docs/assets/verqua-logo.svg" alt="Verqua" height="40" />
+</p>
 
 **端到端搜索质量与相关性运营平台** —— 覆盖离线评测、Badcase 治理、规则与 Open LTR、A/B 实验、AI 回答与 Fail-Open 网关。
 

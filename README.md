@@ -1,4 +1,6 @@
-# Verqua
+<p>
+  <img src="./docs/assets/verqua-logo.svg" alt="Verqua" height="40" />
+</p>
 
 **End-to-end Search Quality & Relevance Operations Platform** — Eval, Badcase Governance, Rules & LTR, A/B Experiments, AI Answers & Fail-Open Gateway.
 

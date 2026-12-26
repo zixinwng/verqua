@@ -1,6 +1,13 @@
 # Visual Preview Assets
 
-This directory holds screenshots referenced by the root [`README.md`](../../README.md) and [`README.zh-CN.md`](../../README.zh-CN.md).
+This directory holds brand assets and screenshots referenced by the root [`README.md`](../../README.md) and [`README.zh-CN.md`](../../README.zh-CN.md).
+
+## Brand Assets
+
+| Filename | Description |
+| :--- | :--- |
+| `verqua-logo.svg` | Light/dark adaptive wordmark + icon lockup (`prefers-color-scheme`), used in the bilingual README headers. |
+| `verqua-mark.svg` | Square icon mark (`128×128` viewBox) for avatars, docs, and favicon derivation. |
 
 ## Reserved Screenshot Slots
 
