@@ -111,6 +111,7 @@ onMounted(state.run);
         <label class="sl-field">
           <span class="sl-field__label">{{ t("admin.audit.filterLimit") }}</span>
           <ElSelect
+            :placeholder="t('common.ph.limit')"
             v-model="filters.limit"
             style="width: 100%"
             data-test="audit-filter-limit"

@@ -673,7 +673,7 @@ onMounted(loadAll);
           <div class="sl-form-grid sl-form-grid--two">
             <div class="sl-field">
               <span class="sl-field__label">{{ t("eval.gates.envLabel") }}</span>
-              <ElSelect v-model="form.env" style="width: 100%">
+              <ElSelect :placeholder="t('common.ph.env')" v-model="form.env" style="width: 100%">
                 <ElOption value="primary" :label="t('eval.gates.envPrimary')" />
                 <ElOption value="staging" :label="t('eval.gates.envStaging')" />
               </ElSelect>

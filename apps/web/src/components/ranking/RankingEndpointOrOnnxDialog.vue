@@ -322,14 +322,14 @@ async function submitOnnx() {
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rankingModels.registerDialog.stageKind") }}</span>
-            <ElSelect v-model="epStageKind" data-test="endpoint-stage-select">
+            <ElSelect :placeholder="t('common.ph.stageKind')" v-model="epStageKind" data-test="endpoint-stage-select">
               <ElOption value="rank" label="rank" />
               <ElOption value="rerank" label="rerank" />
             </ElSelect>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rankingModels.registerDialog.providerMode") }}</span>
-            <ElSelect v-model="epProviderMode" data-test="endpoint-mode-select">
+            <ElSelect :placeholder="t('common.ph.providerMode')" v-model="epProviderMode" data-test="endpoint-mode-select">
               <ElOption value="verqua_ranker" :label="t('rankingModels.modes.verqua_ranker')" />
               <ElOption value="external_http" :label="t('rankingModels.modes.external_http')" />
               <ElOption value="triton_v2" :label="t('rankingModels.modes.triton_v2')" />
@@ -342,6 +342,7 @@ async function submitOnnx() {
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rankingModels.registerDialog.boundModelLabel") }}</span>
             <ElSelect
+              :placeholder="t('common.ph.boundModel')"
               :model-value="epBoundModelId"
               clearable
               filterable
@@ -361,6 +362,7 @@ async function submitOnnx() {
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rankingModels.registerDialog.boundVersionLabel") }}</span>
             <ElSelect
+              :placeholder="t('common.ph.boundVersion')"
               v-model="epBoundVersionId"
               :disabled="!epBoundModelId"
               style="width: 100%"
@@ -396,7 +398,7 @@ async function submitOnnx() {
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rankingModels.registerDialog.failurePolicy") }}</span>
-            <ElSelect v-model="epFailurePolicy">
+            <ElSelect :placeholder="t('common.ph.failurePolicy')" v-model="epFailurePolicy">
               <ElOption value="fail_open" :label="t('rankingModels.endpointsTable.failOpen')" />
               <ElOption value="required" :label="t('rankingModels.endpointsTable.required')" />
             </ElSelect>
@@ -440,7 +442,7 @@ async function submitOnnx() {
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rankingModels.registerDialog.modelFramework") }}</span>
-            <ElSelect v-model="modelFramework">
+            <ElSelect :placeholder="t('common.ph.framework')" v-model="modelFramework">
               <ElOption value="onnx" label="ONNX" />
               <ElOption value="pytorch" label="PyTorch (ONNX)" />
               <ElOption value="tensorflow" label="TensorFlow (ONNX)" />
@@ -453,7 +455,7 @@ async function submitOnnx() {
 
         <label class="sl-field form-row">
           <span class="sl-field__label">{{ t("rankingModels.registerDialog.artifactFormat") }}</span>
-          <ElSelect v-model="artifactFormat">
+          <ElSelect :placeholder="t('common.ph.artifactFormat')" v-model="artifactFormat">
             <ElOption value="onnx" label="ONNX (.onnx)" />
             <ElOption value="lightgbm_txt" label="LightGBM (.txt)" />
             <ElOption value="catboost_cbm" label="CatBoost (.cbm)" />

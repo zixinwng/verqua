@@ -715,7 +715,7 @@ onMounted(() => {
                   <ElButton size="small" :loading="feedbackSending" data-test="ai-answer-feedback-up" @click="sendStreamFeedback('up')">
                     {{ t("aiAnswer.sandbox.thumbsUp") }}
                   </ElButton>
-                  <ElSelect v-model="feedbackReason" size="small" style="width: 150px">
+                  <ElSelect :placeholder="t('common.ph.feedbackReason')" v-model="feedbackReason" size="small" style="width: 150px">
                     <ElOption value="factual_error" :label="t('aiAnswer.sandbox.reasonFactual')" />
                     <ElOption value="off_topic" :label="t('aiAnswer.sandbox.reasonOffTopic')" />
                     <ElOption value="outdated" :label="t('aiAnswer.sandbox.reasonOutdated')" />
@@ -731,7 +731,7 @@ onMounted(() => {
             <section class="sl-card sl-stack">
               <h2 class="sl-card__title">{{ t("aiAnswer.sandbox.compareTitle") }}</h2>
               <div class="aa-inline" style="flex-wrap: wrap">
-                <ElSelect v-model="compareSourceMode" style="width: 180px" data-test="sandbox-source-mode">
+                <ElSelect :placeholder="t('common.ph.sourceMode')" v-model="compareSourceMode" style="width: 180px" data-test="sandbox-source-mode">
                   <ElOption value="manual" :label="t('aiAnswer.sandbox.sourceManual')" />
                   <ElOption value="query_set" :label="t('aiAnswer.sandbox.sourceQuerySet')" />
                   <ElOption value="cluster" :label="t('aiAnswer.sandbox.sourceCluster')" />
@@ -932,7 +932,7 @@ onMounted(() => {
       <ElForm label-position="top">
         <FormSection :title="t('aiAnswer.profile.title')">
           <ElFormItem :label="t('aiAnswer.profile.mode')">
-            <ElSelect v-model="profileForm.mode">
+            <ElSelect :placeholder="t('common.ph.answerMode')" v-model="profileForm.mode">
               <ElOption value="builtin_rag" :label="t('aiAnswer.profile.modeBuiltin')" />
               <ElOption value="external_service" :label="t('aiAnswer.profile.modeExternal')" />
             </ElSelect>
@@ -973,7 +973,7 @@ onMounted(() => {
           <ElInput v-model="sourceForm.slug" />
         </ElFormItem>
         <ElFormItem :label="t('aiAnswer.sources.type')">
-          <ElSelect v-model="sourceForm.source_type">
+          <ElSelect :placeholder="t('common.ph.sourceType')" v-model="sourceForm.source_type">
             <ElOption value="serp_top_k" :label="t('aiAnswer.sources.typeSerp')" />
             <ElOption value="external_http_retriever" :label="t('aiAnswer.sources.typeKb')" />
             <ElOption value="structured_tool_source" :label="t('aiAnswer.sources.typeTool')" />
@@ -1002,7 +1002,7 @@ onMounted(() => {
         </FormSection>
         <FormSection :title="t('aiAnswer.versions.sectionContext')">
           <ElFormItem :label="t('aiAnswer.versions.sourceSlugs')">
-            <ElSelect v-model="versionForm.source_slugs" multiple clearable style="width: 100%">
+            <ElSelect :placeholder="t('common.ph.sourceSlugs')" v-model="versionForm.source_slugs" multiple clearable style="width: 100%">
               <ElOption v-for="s in sources" :key="s.slug" :label="`${s.name} (${s.slug})`" :value="s.slug" />
             </ElSelect>
           </ElFormItem>
@@ -1018,7 +1018,7 @@ onMounted(() => {
         <FormSection :title="t('aiAnswer.versions.sectionModel')">
           <div class="sl-form-grid">
             <ElFormItem :label="t('aiAnswer.versions.provider')">
-              <ElSelect v-model="versionForm.provider_id" clearable style="width: 100%">
+              <ElSelect :placeholder="t('common.ph.llmProvider')" v-model="versionForm.provider_id" clearable style="width: 100%">
                 <ElOption v-for="p in llmProviders" :key="p.id" :label="`${p.name} (${p.model})`" :value="p.id" />
               </ElSelect>
             </ElFormItem>

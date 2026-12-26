@@ -763,7 +763,7 @@ async function submit() {
         <div v-if="evalTarget === 'search' && sourceMode === 'connector'" class="rw-two-col" data-test="wizard-connector-options">
           <div class="sl-field">
             <span class="sl-field__label">{{ t("eval.gates.envLabel") }}</span>
-            <ElSelect v-model="env" style="width: 100%" data-test="wizard-connector-env">
+            <ElSelect :placeholder="t('common.ph.env')" v-model="env" style="width: 100%" data-test="wizard-connector-env">
               <ElOption value="primary" :label="t('eval.gates.envPrimary')" />
               <ElOption value="staging" :label="t('eval.gates.envStaging')" />
             </ElSelect>

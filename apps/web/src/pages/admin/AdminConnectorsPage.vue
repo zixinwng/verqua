@@ -714,6 +714,7 @@ onMounted(state.run);
         </ElFormItem>
         <ElFormItem :label="t('admin.connectors.formType')">
           <ElSelect
+            :placeholder="t('common.ph.connectorType')"
             :model-value="form.type"
             style="width: 100%"
             data-test="connector-form-type"
@@ -766,6 +767,7 @@ onMounted(state.run);
             </ElFormItem>
             <ElFormItem :label="t('admin.connectors.formMethod')">
               <ElSelect
+                :placeholder="t('common.ph.httpMethod')"
                 :model-value="structured.method"
                 style="width: 100%"
                 data-test="connector-form-method"
@@ -793,6 +795,7 @@ onMounted(state.run);
             :label="t('admin.connectors.formAuthMode')"
           >
             <ElSelect
+              :placeholder="t('common.ph.authMode')"
               :model-value="structured.authMode"
               style="width: 100%"
               data-test="connector-form-auth-mode"

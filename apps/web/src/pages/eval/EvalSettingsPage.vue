@@ -424,7 +424,7 @@ onMounted(async () => {
 
               <div class="sl-field" style="max-width: 240px">
                 <span class="sl-field__label">{{ t("eval.settingsExt.requireBelowGrade") }}</span>
-                <ElSelect v-model="form.requireBelowGrade" style="width: 100%">
+                <ElSelect :placeholder="t('common.ph.gradeThreshold')" v-model="form.requireBelowGrade" style="width: 100%">
                   <ElOption v-for="item in scalePreview" :key="item.value" :value="item.value" :label="`${item.value} · ${item.label}`" />
                 </ElSelect>
               </div>
@@ -616,7 +616,7 @@ onMounted(async () => {
                 </div>
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("eval.settingsExt.qcBreakerAction") }}</span>
-                  <ElSelect v-model="form.qcConfig.breaker_action" style="width: 100%" data-test="qc-breaker-action">
+                  <ElSelect :placeholder="t('common.ph.breakerAction')" v-model="form.qcConfig.breaker_action" style="width: 100%" data-test="qc-breaker-action">
                     <ElOption value="suspend" :label="t('eval.settingsExt.qcBreakerSuspend')" />
                     <ElOption value="alert" :label="t('eval.settingsExt.qcBreakerAlert')" />
                   </ElSelect>

@@ -214,7 +214,7 @@ async function submitTraining() {
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rankingModels.trainWizard.days") }}</span>
-              <ElSelect v-model="days" data-test="train-days">
+              <ElSelect :placeholder="t('common.ph.days')" v-model="days" data-test="train-days">
                 <ElOption
                   v-for="d in [7, 14, 30, 90]"
                   :key="d"
@@ -225,7 +225,7 @@ async function submitTraining() {
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rankingModels.trainWizard.framework") }}</span>
-              <ElSelect v-model="framework" data-test="train-framework">
+              <ElSelect :placeholder="t('common.ph.framework')" v-model="framework" data-test="train-framework">
                 <ElOption value="lightgbm" label="LightGBM (LambdaMART)" />
                 <ElOption value="catboost" label="CatBoost (YetiRank)" />
                 <ElOption value="xgboost" label="XGBoost (rank:ndcg)" />
@@ -233,7 +233,7 @@ async function submitTraining() {
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rankingModels.trainWizard.objective") }}</span>
-              <ElSelect v-model="objectivePreset" data-test="train-objective">
+              <ElSelect :placeholder="t('common.ph.objective')" v-model="objectivePreset" data-test="train-objective">
                 <ElOption value="ctr" :label="t('rankingModels.objectives.ctr')" />
                 <ElOption value="cvr" :label="t('rankingModels.objectives.cvr')" />
                 <ElOption value="gmv" :label="t('rankingModels.objectives.gmv')" />

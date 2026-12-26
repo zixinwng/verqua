@@ -2687,6 +2687,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
         <label class="sl-field">
           <span class="sl-field__label">{{ t("ux.rules.rulesets.selectDropPlaceholder") }}</span>
           <ElSelect
+            :placeholder="t('common.ph.ruleIds')"
             v-model="splitDropRuleIds"
             multiple
             filterable

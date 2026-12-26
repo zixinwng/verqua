@@ -268,6 +268,7 @@ onMounted(() => {
       <label class="sl-field">
         <span class="sl-field__label">{{ t("admin.approvals.filterStatus") }}</span>
         <ElSelect
+          :placeholder="t('admin.approvals.allStatuses')"
           v-model="statusFilter"
           style="width: 220px"
           data-test="approvals-filter-status"

@@ -1190,6 +1190,7 @@ onMounted(async () => {
             <label class="sl-field">
               <span class="sl-field__label">{{ t("ux.rules.sandbox.pipelineLabel") }}</span>
               <ElSelect
+                :placeholder="t('common.ph.pipeline')"
                 v-model="selectedPipelineKey"
                 style="width: 100%"
                 data-test="sandbox-pipeline-select"
@@ -1211,6 +1212,7 @@ onMounted(async () => {
             >
               <span class="sl-field__label">{{ t("rankingModels.sandbox.modelCompareLabel") }}</span>
               <ElSelect
+                :placeholder="t('rankingModels.sandbox.modelCompareNone')"
                 v-model="selectedRankingEndpointSlug"
                 clearable
                 style="width: 100%"

@@ -564,6 +564,7 @@ a:hover {
 .sl-field__label {
   font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--text-muted);
 }
 
@@ -677,7 +678,32 @@ html.dark .sl-select,
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: var(--space-3);
-  align-items: end;
+  align-items: start;
+}
+
+.sl-form-grid__action {
+  align-self: end;
+}
+
+/* Standard control widths (filter bars, inline forms) */
+.sl-w-xs {
+  width: 120px;
+}
+
+.sl-w-sm {
+  width: 160px;
+}
+
+.sl-w-md {
+  width: 220px;
+}
+
+.sl-w-lg {
+  width: 280px;
+}
+
+.sl-w-full {
+  width: 100%;
 }
 
 .sl-form-grid--compact {

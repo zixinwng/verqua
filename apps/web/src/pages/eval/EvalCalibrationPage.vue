@@ -714,6 +714,7 @@ watch(projectId, () => {
                     data-test="reuse-filter-search"
                   />
                   <ElSelect
+                    :placeholder="t('ux.eval.standardBank.filterAllGrades')"
                     v-model="reuseGradeFilter"
                     style="width: 120px"
                     data-test="reuse-filter-grade"
@@ -727,6 +728,7 @@ watch(projectId, () => {
                     />
                   </ElSelect>
                   <ElSelect
+                    :placeholder="t('ux.eval.standardBank.filterTagsAll')"
                     v-model="reuseTagsFilter"
                     style="width: 170px"
                     data-test="reuse-filter-tags"
@@ -1094,6 +1096,7 @@ watch(projectId, () => {
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.standardBank.candidateSourceLabel") }}</span>
                   <ElSelect
+                    :placeholder="t('common.ph.candidateSource')"
                     v-model="candidateFilters.source"
                     style="width: 100%"
                     data-test="candidate-filter-source"
@@ -1111,6 +1114,7 @@ watch(projectId, () => {
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.standardBank.candidateGradeLabel") }}</span>
                   <ElSelect
+                    :placeholder="t('common.ph.grade')"
                     v-model="candidateFilters.grade"
                     style="width: 100%"
                     data-test="candidate-filter-grade"
@@ -1128,6 +1132,7 @@ watch(projectId, () => {
                 <div class="sl-field">
                   <span class="sl-field__label">{{ t("ux.eval.standardBank.candidateTagsLabel") }}</span>
                   <ElSelect
+                    :placeholder="t('ux.eval.standardBank.candidateTagsAll')"
                     v-model="candidateFilters.hasSymptomTags"
                     style="width: 100%"
                     data-test="candidate-filter-tags"
