@@ -231,15 +231,38 @@ export async function buildRankingDataset(
     }
   }
 
-  // Project field mapping for automatic feature discovery
+  // Project field mapping + primary connector schema for automatic feature discovery
   let mappedFields: string[] = [];
   try {
-    const project = await db.get<{ field_mapping_json: string }>(
-      "SELECT field_mapping_json FROM projects WHERE id = ? AND tenant_id = ?",
+    const project = await db.get<{ field_mapping_json: string; primary_connector_id?: string | null }>(
+      "SELECT field_mapping_json, primary_connector_id FROM projects WHERE id = ? AND tenant_id = ?",
       [options.projectId, options.tenantId],
     );
     const mapping = safeJsonRecord(project?.field_mapping_json);
-    mappedFields = Object.keys(mapping).filter((k) => k.trim() !== "");
+    const fieldSet = new Set<string>(Object.keys(mapping).filter((k) => k.trim() !== ""));
+    if (project?.primary_connector_id) {
+      const connector = await db.get<{ config_json: string }>(
+        "SELECT config_json FROM connectors WHERE id = ? AND tenant_id = ?",
+        [project.primary_connector_id, options.tenantId],
+      );
+      if (connector) {
+        const cfg = safeJsonRecord(connector.config_json);
+        if (Array.isArray(cfg.schema)) {
+          for (const entry of cfg.schema) {
+            if (
+              entry &&
+              typeof entry === "object" &&
+              (entry as { feature_eligible?: boolean }).feature_eligible === true &&
+              typeof (entry as { logical_name?: string }).logical_name === "string"
+            ) {
+              const name = (entry as { logical_name: string }).logical_name.trim();
+              if (name) fieldSet.add(name);
+            }
+          }
+        }
+      }
+    }
+    mappedFields = [...fieldSet];
   } catch {
     mappedFields = [];
   }

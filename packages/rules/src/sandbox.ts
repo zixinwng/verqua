@@ -14,6 +14,7 @@ import {
 import type {
   CompiledGlobalBlocklistEnvelope,
   CompiledRulesetEnvelope,
+  DeliveredQuConfig,
 } from "@verqua/shared";
 import { RulesError } from "./errors.js";
 import { resolveRulesProject, rulesNow, type RulesRuntime } from "./model.js";
@@ -51,6 +52,9 @@ export function toSandboxAdapter(adapter: SearchAdapter): SandboxSearchAdapter {
         filters: request.filters,
         boost_clauses: request.boost_clauses,
         exclude_item_ids: request.exclude_item_ids,
+        ...(request.exclude_filters ? { exclude_filters: request.exclude_filters } : {}),
+        ...(request.score_boosts ? { score_boosts: request.score_boosts } : {}),
+        ...(request.parsed_query ? { parsed_query: request.parsed_query } : {}),
         user_context: request.user_context,
         extra: request.extra,
       });
@@ -58,6 +62,11 @@ export function toSandboxAdapter(adapter: SearchAdapter): SandboxSearchAdapter {
         total: response.total,
         took_ms: response.took_ms,
         items: response.items.map((item, index) => toSandboxItem(item, index)),
+        ...(response.pushed_down_rule_ids
+          ? { pushed_down_rule_ids: response.pushed_down_rule_ids }
+          : {}),
+        ...(response.dsl_preview ? { dsl_preview: response.dsl_preview } : {}),
+        ...(response.warnings ? { warnings: response.warnings } : {}),
       };
     },
     async resolveItemIds(ids) {
@@ -114,6 +123,7 @@ export interface SandboxPreviewInput {
   rule_provenance?: Record<string, RuleProvenance>;
   /** Optional device/category context for conditional rules; sandbox defaults to desktop. */
   user_context?: Record<string, unknown>;
+  qu_config?: DeliveredQuConfig | null;
   now?: Date;
 }
 
@@ -127,6 +137,8 @@ export interface SandboxPreviewResult {
   applied_rulesets: AppliedRulesetInfo[];
   applied_rule_ids: string[];
   applied_rules: AppliedRuleInfo[];
+  parsed_query?: import("@verqua/shared").ParsedQuery | null;
+  es_dsl_preview?: Record<string, unknown> | null;
   connector?: { id: string; name: string; type: string };
 }
 
@@ -225,6 +237,13 @@ export async function previewRuleset(
     beforeItems = [];
   }
 
+  const resolvedQuConfig =
+    input.qu_config !== undefined
+      ? input.qu_config
+      : input.tenant_id && project && runtime.quConfigResolver
+        ? await runtime.quConfigResolver(input.tenant_id, project.id).catch(() => null)
+        : null;
+
   const result = await executeRuleset({
     request: {
       query: input.query,
@@ -237,6 +256,7 @@ export async function previewRuleset(
     now,
     ...(input.pipeline ? { pipeline: input.pipeline } : {}),
     ...(input.providers ? { providers: input.providers } : {}),
+    ...(resolvedQuConfig ? { qu_config: resolvedQuConfig } : {}),
   });
   const appliedRuleIds = [...(result.applied_rule_ids ?? [])].sort();
   const compiledById = new Map(ruleset.rules.map((rule) => [rule.rule_id, rule]));
@@ -279,6 +299,8 @@ export async function previewRuleset(
     applied_rulesets: input.applied_rulesets ?? [],
     applied_rule_ids: appliedRuleIds,
     applied_rules: appliedRules,
+    ...(result.parsed_query ? { parsed_query: result.parsed_query } : {}),
+    ...(result.es_dsl_preview ? { es_dsl_preview: result.es_dsl_preview } : {}),
     ...(connector ? { connector } : {}),
   };
 }

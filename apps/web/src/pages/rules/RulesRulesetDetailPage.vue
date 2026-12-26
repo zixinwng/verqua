@@ -172,8 +172,11 @@ const ruleForm = reactive({
   parentCategory: "",
   subCategories: [] as string[],
   attrKey: "",
+  rangeGte: "",
+  rangeLte: "",
   weight: "1.5",
   mode: "multiply",
+  applyStage: "auto" as "auto" | "recall_pushdown" | "post_rank",
   pinRows: [] as RulePinRow[],
   pinsRaw: "",
 });
@@ -215,10 +218,33 @@ async function loadScopeOptions() {
     scopeOptions.value = {
       shops: Array.isArray(data?.shops) ? data.shops : [],
       categories: Array.isArray(data?.categories) ? data.categories : [],
+      schema_fields: Array.isArray(data?.schema_fields) ? data.schema_fields : [],
     };
   } catch {
     scopeOptions.value = emptyScopeOptions();
   }
+}
+
+const selectedSchemaField = computed(() =>
+  (scopeOptions.value.schema_fields ?? []).find(
+    (field) => field.logical_name === ruleForm.attrKey.trim(),
+  ) ?? null,
+);
+
+const isNumericOrDateSchemaField = computed(
+  () =>
+    selectedSchemaField.value?.es_type === "number" ||
+    selectedSchemaField.value?.es_type === "date",
+);
+
+const isBooleanSchemaField = computed(
+  () => selectedSchemaField.value?.es_type === "boolean",
+);
+
+function onSchemaFieldPick(logicalName: string) {
+  ruleForm.attrKey = logicalName;
+  ruleForm.rangeGte = "";
+  ruleForm.rangeLte = "";
 }
 
 const shopNameById = computed(
@@ -694,6 +720,8 @@ function resetRuleForm(defaultType: RulesetRuleType = "synonym") {
   ruleForm.parentCategory = "";
   ruleForm.subCategories = [];
   ruleForm.attrKey = "";
+  ruleForm.rangeGte = "";
+  ruleForm.rangeLte = "";
   ruleForm.weight = "1.5";
   ruleForm.mode = "multiply";
   ruleForm.pinRows = [];
@@ -862,8 +890,23 @@ function openEditRule(rule: RuleItem) {
     ruleForm.shopValues = splitCsv(ruleForm.values);
   }
   ruleForm.attrKey = typeof p.attr_key === "string" ? p.attr_key : "";
+  const existingFc = Array.isArray(p.field_conditions)
+    ? (p.field_conditions as Array<{ field?: string; op?: string; gte?: unknown; lte?: unknown }>)
+    : [];
+  const rangeCond = existingFc.find((fc) => fc.op === "range");
+  if (rangeCond && typeof rangeCond.field === "string" && !ruleForm.attrKey) {
+    ruleForm.attrKey = rangeCond.field;
+  }
+  ruleForm.rangeGte =
+    rangeCond?.gte !== undefined && rangeCond.gte !== null ? String(rangeCond.gte) : "";
+  ruleForm.rangeLte =
+    rangeCond?.lte !== undefined && rangeCond.lte !== null ? String(rangeCond.lte) : "";
   ruleForm.weight = typeof p.weight === "number" ? String(p.weight) : "1.5";
   ruleForm.mode = typeof p.mode === "string" ? p.mode : "multiply";
+  ruleForm.applyStage =
+    p.apply_stage === "recall_pushdown" || p.apply_stage === "post_rank"
+      ? p.apply_stage
+      : "auto";
   ruleForm.pinRows = deserializePins(p);
   ruleForm.pinsRaw = canonicalPinsText();
   ruleError.value = "";
@@ -905,6 +948,41 @@ function resolveScopeBase(): { base?: Record<string, unknown>; error?: string } 
         scope,
         parent_category: hierarchy.parent_category,
         sub_categories: hierarchy.sub_categories,
+      },
+    };
+  }
+  if (
+    scope === "attr" &&
+    isNumericOrDateSchemaField.value &&
+    (ruleForm.rangeGte.trim() !== "" || ruleForm.rangeLte.trim() !== "")
+  ) {
+    const isNumber = selectedSchemaField.value?.es_type === "number";
+    const gteVal =
+      ruleForm.rangeGte.trim() === ""
+        ? undefined
+        : isNumber
+          ? Number(ruleForm.rangeGte.trim())
+          : ruleForm.rangeGte.trim();
+    const lteVal =
+      ruleForm.rangeLte.trim() === ""
+        ? undefined
+        : isNumber
+          ? Number(ruleForm.rangeLte.trim())
+          : ruleForm.rangeLte.trim();
+    return {
+      base: {
+        field_conditions: [
+          {
+            field: attrKey,
+            op: "range",
+            ...(gteVal !== undefined && (!isNumber || Number.isFinite(gteVal))
+              ? { gte: gteVal }
+              : {}),
+            ...(lteVal !== undefined && (!isNumber || Number.isFinite(lteVal))
+              ? { lte: lteVal }
+              : {}),
+          },
+        ],
       },
     };
   }
@@ -971,14 +1049,18 @@ function buildPayload(type: string): { payload?: Record<string, unknown>; error?
         : ruleForm.mode === "demote_to_bottom"
           ? "demote_to_bottom"
           : "multiply";
+    const stageExtra =
+      ruleForm.applyStage && ruleForm.applyStage !== "auto"
+        ? { apply_stage: ruleForm.applyStage }
+        : {};
     if (mode === "demote_to_bottom") {
-      return { payload: { ...resolved.base, mode } };
+      return { payload: { ...resolved.base, mode, ...stageExtra } };
     }
     const weight = Number(ruleForm.weight);
     if (ruleForm.weight.trim() === "" || !Number.isFinite(weight)) {
       return { error: t("rules.rulesets.weightInvalid") };
     }
-    return { payload: { ...resolved.base, mode, weight } };
+    return { payload: { ...resolved.base, mode, weight, ...stageExtra } };
   }
   const resolved = resolveScopeBase();
   if (resolved.error || !resolved.base) {
@@ -2108,11 +2190,61 @@ function rowClassName({ row }: { row: RuleItem }): string {
 
             <label v-if="ruleForm.scope === 'attr'" class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.fieldAttrKey") }}</span>
+              <ElSelect
+                v-if="(scopeOptions.schema_fields ?? []).length > 0"
+                :model-value="ruleForm.attrKey"
+                filterable
+                allow-create
+                clearable
+                :placeholder="t('rules.rulesets.schemaFieldSelectPlaceholder')"
+                style="width: 100%; margin-bottom: 6px"
+                data-test="rule-payload-schema-field"
+                @update:model-value="onSchemaFieldPick(String($event ?? ''))"
+              >
+                <ElOption
+                  v-for="field in scopeOptions.schema_fields ?? []"
+                  :key="field.logical_name"
+                  :label="`${field.display_name || field.logical_name} (${field.es_type})`"
+                  :value="field.logical_name"
+                />
+              </ElSelect>
               <ElInput
                 v-model="ruleForm.attrKey"
                 :placeholder="t('rules.rulesets.fieldAttrKeyPlaceholder')"
                 data-test="rule-payload-attr-key"
               />
+              <div
+                v-if="isNumericOrDateSchemaField"
+                class="sl-form-grid sl-form-grid--two"
+                style="margin-top: 8px"
+              >
+                <ElInput
+                  v-model="ruleForm.rangeGte"
+                  :placeholder="t('rules.rulesets.rangeGtePlaceholder')"
+                  data-test="rule-payload-range-gte"
+                />
+                <ElInput
+                  v-model="ruleForm.rangeLte"
+                  :placeholder="t('rules.rulesets.rangeLtePlaceholder')"
+                  data-test="rule-payload-range-lte"
+                />
+              </div>
+              <div v-else-if="isBooleanSchemaField" class="sl-inline" style="gap: 8px; margin-top: 8px">
+                <ElButton size="small" @click="ruleForm.values = 'true'">true</ElButton>
+                <ElButton size="small" @click="ruleForm.values = 'false'">false</ElButton>
+              </div>
+              <span
+                v-if="(scopeOptions.schema_fields ?? []).length > 0"
+                class="sl-field__hint"
+              >
+                {{
+                  t("rules.rulesets.schemaFieldsHint", {
+                    fields: (scopeOptions.schema_fields ?? [])
+                      .map((f) => `${f.logical_name}(${f.es_type})`)
+                      .join(", "),
+                  })
+                }}
+              </span>
             </label>
 
             <div
@@ -2135,6 +2267,20 @@ function rowClassName({ row }: { row: RuleItem }): string {
               <label v-if="ruleForm.mode !== 'demote_to_bottom'" class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldWeight") }}</span>
                 <ElInput v-model="ruleForm.weight" data-test="rule-payload-weight" />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.rulesets.fieldApplyStage") }}</span>
+                <select
+                  v-model="ruleForm.applyStage"
+                  class="sl-select"
+                  data-test="rule-form-apply-stage"
+                >
+                  <option value="auto">{{ t("rules.rulesets.applyStageAuto") }}</option>
+                  <option value="recall_pushdown">
+                    {{ t("rules.rulesets.applyStageRecall") }}
+                  </option>
+                  <option value="post_rank">{{ t("rules.rulesets.applyStagePostRank") }}</option>
+                </select>
               </label>
             </div>
           </template>

@@ -12,8 +12,13 @@ import type {
   FallbackPayload,
   MatchMode,
   MutableMatchFields,
+  PaginationMode,
+  ParsedQuery,
   PinPayload,
+  PushdownExcludeFilter,
+  PushdownScoreBoost,
   RewritePayload,
+  RuleApplyStage,
   RuleMatch,
   RulePayload,
   RuleType,
@@ -36,8 +41,13 @@ export type {
   FallbackPayload,
   MatchMode,
   MutableMatchFields,
+  PaginationMode,
+  ParsedQuery,
   PinPayload,
+  PushdownExcludeFilter,
+  PushdownScoreBoost,
   RewritePayload,
+  RuleApplyStage,
   RuleMatch,
   RulePayload,
   RuleType,
@@ -68,6 +78,16 @@ export interface SearchAdapterResponse {
   total: number;
   took_ms: number;
   items: SearchAdapterItem[];
+  /** Rule IDs successfully compiled & pushed down by the adapter (prevents double-boosting). */
+  pushed_down_rule_ids?: string[];
+  /** Sort values of the final hit for cursor-based `search_after` pagination. */
+  es_sort_values?: unknown[];
+  /** Optional Point-In-Time handle returned by ES/OpenSearch. */
+  pit_id?: string;
+  /** Optional compiled DSL preview for diagnostics & sandbox inspection. */
+  dsl_preview?: Record<string, unknown>;
+  /** Non-fatal warnings emitted during adapter query compilation/execution. */
+  warnings?: SearchWarning[];
 }
 
 export interface AdapterHealth {
@@ -81,6 +101,13 @@ export interface SearchAdapter {
   fetchByIds?(ids: string[]): Promise<SearchAdapterItem[]>;
   capabilities?: {
     fetchByIds?: boolean;
+    exclude_item_ids?: boolean;
+    synonym_expansion?: boolean;
+    category_filter?: boolean;
+    pushdown_block_filters?: boolean;
+    pushdown_boost_bury?: boolean;
+    structured_query_terms?: boolean;
+    cursor_pagination?: boolean;
     [capability: string]: unknown;
   };
 }
@@ -108,6 +135,11 @@ export interface SearchMeta {
   pipeline_id: string;
   pipeline_version: string;
   stage_traces: import("./pipeline/types.js").StageTrace[];
+  next_cursor?: string | null;
+  has_more?: boolean;
+  pagination_mode?: PaginationMode;
+  parsed_query?: ParsedQuery | null;
+  es_dsl_preview?: Record<string, unknown> | null;
 }
 
 export interface SearchResponse extends SharedSearchResponse {

@@ -4,10 +4,12 @@ import {
   createElasticsearchAdapter,
   createOpenSearchAdapter,
   createRestJsonAdapter,
+  normalizeConnectorSchema,
   type RestJsonAdapterConfig,
   type SearchEngineAdapterConfig,
   type SearchEngineAuth,
 } from "@verqua/adapters";
+import type { ConnectorFieldMapping } from "@verqua/shared";
 import type { FetchLike, SearchAdapter } from "@verqua/runtime";
 import { decryptSecret, type EncryptionKeyInput } from "./crypto.js";
 import type { PlatformDatabase } from "./db/database.js";
@@ -123,6 +125,9 @@ function buildAdapterFromConnector(
         baseUrl,
         index,
         ...(auth ? { auth } : {}),
+        ...(Array.isArray(config.schema)
+          ? { schema: config.schema as ConnectorFieldMapping[] }
+          : {}),
         ...(Array.isArray(config.search_fields)
           ? {
               search_fields: config.search_fields.filter(
@@ -133,7 +138,26 @@ function buildAdapterFromConnector(
         ...(typeof config.category_field === "string"
           ? { category_field: config.category_field }
           : {}),
-        ...(isRecord(config.fields) ? { fields: config.fields as SearchEngineAdapterConfig["fields"] } : {}),
+        ...(isRecord(config.fields)
+          ? { fields: config.fields as SearchEngineAdapterConfig["fields"] }
+          : {}),
+        ...(typeof config.max_must_not_ids === "number" && Number.isFinite(config.max_must_not_ids)
+          ? { max_must_not_ids: config.max_must_not_ids }
+          : {}),
+        ...(typeof config.max_boost === "number" && Number.isFinite(config.max_boost)
+          ? { max_boost: config.max_boost }
+          : {}),
+        ...(typeof config.tie_breaker_field === "string"
+          ? { tie_breaker_field: config.tie_breaker_field }
+          : {}),
+        ...(typeof config.enable_pit === "boolean" ? { enable_pit: config.enable_pit } : {}),
+        ...(typeof config.pit_keep_alive === "string"
+          ? { pit_keep_alive: config.pit_keep_alive }
+          : {}),
+        ...(typeof config.min_recall_fallback === "number" &&
+        Number.isFinite(config.min_recall_fallback)
+          ? { min_recall_fallback: config.min_recall_fallback }
+          : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(fetchImpl ? { fetch: fetchImpl } : {}),
       };
@@ -262,5 +286,71 @@ export function createProjectAdapterResolver(
         },
       };
     },
+  };
+}
+
+export interface ProjectConnectorSchemaResult {
+  connector_id: string | null;
+  connector_type: ConnectorType | null;
+  schema: ConnectorFieldMapping[];
+  filterable_fields: ConnectorFieldMapping[];
+  feature_eligible_fields: ConnectorFieldMapping[];
+}
+
+export async function resolveProjectConnectorSchema(
+  db: PlatformDatabase,
+  tenantId: string,
+  projectId: string,
+): Promise<ProjectConnectorSchemaResult> {
+  const project = await resolveTenantProject(db, tenantId, projectId);
+  if (!project || !project.primary_connector_id) {
+    const defaults = normalizeConnectorSchema({});
+    return {
+      connector_id: null,
+      connector_type: null,
+      schema: defaults,
+      filterable_fields: defaults.filter((f) => f.filterable),
+      feature_eligible_fields: defaults.filter((f) => f.feature_eligible),
+    };
+  }
+  const connector = await db.get<ConnectorRow>(
+    `SELECT id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at
+     FROM connectors
+     WHERE id = ? AND tenant_id = ?`,
+    [project.primary_connector_id, tenantId],
+  );
+  if (!connector) {
+    const defaults = normalizeConnectorSchema({});
+    return {
+      connector_id: null,
+      connector_type: null,
+      schema: defaults,
+      filterable_fields: defaults.filter((f) => f.filterable),
+      feature_eligible_fields: defaults.filter((f) => f.feature_eligible),
+    };
+  }
+  const config = safeJsonParse<Record<string, unknown>>(connector.config_json, {});
+  const schema = normalizeConnectorSchema({
+    ...(Array.isArray(config.schema) ? { schema: config.schema as ConnectorFieldMapping[] } : {}),
+    ...(isRecord(config.fields)
+      ? { fields: config.fields as SearchEngineAdapterConfig["fields"] }
+      : {}),
+    ...(Array.isArray(config.search_fields)
+      ? {
+          search_fields: config.search_fields.filter(
+            (item): item is string => typeof item === "string",
+          ),
+        }
+      : {}),
+    ...(typeof config.category_field === "string"
+      ? { category_field: config.category_field }
+      : {}),
+  });
+  return {
+    connector_id: connector.id,
+    connector_type: connector.type,
+    schema,
+    filterable_fields: schema.filter((f) => f.filterable),
+    feature_eligible_fields: schema.filter((f) => f.feature_eligible),
   };
 }

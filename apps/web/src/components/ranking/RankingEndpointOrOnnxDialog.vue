@@ -20,6 +20,7 @@ import {
   type RankingProviderMode,
   type RankingStageKind,
 } from "../../api/ranking";
+import { platformApi } from "../../api/client";
 import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
 
 const props = defineProps<{
@@ -100,7 +101,10 @@ watch(
       epBoundModelId.value = props.initialModelId ?? "";
       epBoundVersionId.value = "";
       boundModelVersions.value = [];
-      if (props.projectId) void loadModels(epBoundModelId.value);
+      if (props.projectId) {
+        void loadModels(epBoundModelId.value);
+        void prefillFeaturesFromConnectorSchema(props.projectId);
+      }
       modelName.value = "";
       modelFramework.value = "onnx";
       artifactFormat.value = "onnx";
@@ -112,6 +116,20 @@ watch(
   },
   { immediate: true },
 );
+
+async function prefillFeaturesFromConnectorSchema(projectId: string) {
+  try {
+    const schema = await platformApi.getProjectConnectorSchema(projectId);
+    const eligible = (schema.feature_eligible_fields ?? [])
+      .map((field) => field.logical_name?.trim())
+      .filter((name): name is string => Boolean(name));
+    if (eligible.length > 0 && !props.editingEndpoint) {
+      epFeaturesText.value = [...new Set(eligible)].join(",");
+    }
+  } catch {
+    // Keep default feature list when schema endpoint is unavailable.
+  }
+}
 
 async function loadModels(preferredModelId: string) {
   if (!props.projectId) {

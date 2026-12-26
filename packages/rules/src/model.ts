@@ -8,6 +8,7 @@ import {
 } from "@verqua/platform";
 import { RulesError } from "./errors.js";
 import type {
+  DeliveredQuConfig,
   MatchMode,
   RulePatchOp,
   RuleType,
@@ -69,6 +70,8 @@ export interface RulesRuntime {
   adapter?: SearchAdapter;
   adapterResolver?: ProjectAdapterResolver;
   autopilotPorts?: AutopilotPorts;
+  /** Optional resolver returning active project QU config for sandbox parity. */
+  quConfigResolver?: (tenantId: string, projectId: string) => Promise<DeliveredQuConfig | null>;
 }
 
 export interface RuleSetRow {

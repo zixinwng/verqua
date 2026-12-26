@@ -7,7 +7,15 @@ export interface AdapterCapabilities {
   exclude_item_ids: boolean;
   synonym_expansion: boolean;
   category_filter: boolean;
-  [capability: string]: boolean;
+  /** Supports pushing structured block filters (category/brand/shop/custom/ids) to recall. */
+  pushdown_block_filters?: boolean;
+  /** Supports pushing structured boost/bury conditions (e.g. ES function_score) to recall. */
+  pushdown_boost_bury?: boolean;
+  /** Supports structured QU term lists (must/should + per-term boost). */
+  structured_query_terms?: boolean;
+  /** Supports cursor-based deep pagination (e.g. ES search_after + PIT). */
+  cursor_pagination?: boolean;
+  [capability: string]: boolean | undefined;
 }
 
 export const DEFAULT_ADAPTER_TIMEOUT_MS = 800;

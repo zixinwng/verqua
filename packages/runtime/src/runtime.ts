@@ -1,5 +1,14 @@
+import type { DeliveredQuConfig, PaginationMode, ParsedQuery } from "@verqua/shared";
 import { normalizeQuery, queryHash } from "./query-hash.js";
 import { SearchError } from "./errors.js";
+import { decodeCursor, encodeCursor } from "./pagination/cursor.js";
+import {
+  DEFAULT_MAX_DEEP_PAGE_OFFSET,
+  DEFAULT_SESSION_CACHE_TTL_SEC,
+  createInMemorySessionCache,
+  type SessionCache,
+} from "./pagination/session-cache.js";
+import { createHttpQuProvider, type QuProvider } from "./qu/external.js";
 import {
   composeMainWithOverlays,
   isValidRulesetVersion,
@@ -68,6 +77,12 @@ export interface RuntimeOptions {
   pipeline?: RuntimePipelineConfig;
   /** Optional factory to materialize HTTP providers for control-plane synced ranking endpoints. */
   rankingProviderFactory?: (endpoints: DeliveredRankingEndpoint[]) => ProviderRegistry;
+  /** Optional Tier 1 pagination session cache (defaults to in-memory LRU+TTL). */
+  sessionCache?: SessionCache;
+  /** Optional static QU config overriding delivery fetch. */
+  quConfig?: DeliveredQuConfig | null;
+  /** Optional external QU provider instance. */
+  quProvider?: QuProvider | null;
 }
 
 export interface SearchLabRuntime {
@@ -140,6 +155,7 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
   const upstreamTimeoutMs = options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
 
   const { profiles, defaultProfileId } = buildProfiles(options);
+  const sessionCache = options.sessionCache ?? createInMemorySessionCache({ now });
   const providers: ProviderRegistry = mergeProviderRegistries(
     createDefaultProviders(adapter, upstreamTimeoutMs),
     options.pipeline?.providers,
@@ -431,6 +447,7 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     }
 
     let blocklist: CompiledBlocklist | null = null;
+    let activeQuConfig: DeliveredQuConfig | null = options.quConfig ?? null;
     if (rulepilot) {
       try {
         blocklist = await rulepilot.getBlocklist();
@@ -439,8 +456,29 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
           error: error instanceof Error ? error.message : String(error),
         });
       }
+      if (!activeQuConfig) {
+        try {
+          activeQuConfig = await rulepilot.getActiveQuConfig();
+        } catch (error) {
+          logger?.warn?.("runtime.qu_config_unavailable", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
     }
     const blocklistVersion = blocklist?.blocklist_version ?? null;
+    const effectiveQuProvider: QuProvider | null =
+      options.quProvider ??
+      (activeQuConfig?.enabled &&
+      (activeQuConfig.mode === "external" || activeQuConfig.mode === "hybrid") &&
+      activeQuConfig.external_endpoint_url
+        ? createHttpQuProvider({
+            endpoint_url: activeQuConfig.external_endpoint_url,
+            auth_header: activeQuConfig.auth_header ?? null,
+            timeout_ms: activeQuConfig.timeout_ms,
+            ...(options.rulepilot?.fetch ? { fetch: options.rulepilot.fetch } : {}),
+          })
+        : null);
 
     let policyBlocked = false;
     let ruleset: CompiledRuleset | null = null;
@@ -449,6 +487,19 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     let expandedQueries: string[] = [];
     let items: SearchItem[] = [];
     let stageTraces: StageTrace[] = [];
+    let nextCursor: string | null = null;
+    let hasMore = false;
+    let paginationMode: PaginationMode =
+      !request.cursor && (request.offset ?? 0) > 0 ? "offset_legacy" : "rank_window_cache";
+    let parsedQuery: ParsedQuery | null = null;
+    let esDslPreview: Record<string, unknown> | null = null;
+    const supportsCursor = adapter.capabilities?.cursor_pagination === true;
+    const cacheTtlSec =
+      pipelineResolution.definition.budget?.session_cache_ttl_sec ??
+      DEFAULT_SESSION_CACHE_TTL_SEC;
+    const maxDeepPageOffset =
+      pipelineResolution.definition.budget?.max_deep_page_offset ??
+      DEFAULT_MAX_DEEP_PAGE_OFFSET;
 
     if (blocklist && isBlockedQuery(blocklist, normalizedQuery)) {
       policyBlocked = true;
@@ -457,29 +508,297 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
       ruleset = resolvedRuleset.ruleset;
       mainRulesetVersion = resolvedRuleset.mainVersion;
       overlayRulesetVersions = resolvedRuleset.overlayVersions;
-      const result = await executePipeline({
-        definition: pipelineResolution.definition,
-        request,
-        providers: effectiveProviders,
-        adapter,
-        top_k: topK,
-        normalized_query: normalizedQuery,
-        trace_id: traceId,
-        query_hash: hash,
-        assignment,
-        ruleset,
-        blocklist,
-        warnings,
-        applied,
-        candidate_multiplier: candidateMultiplier,
-        candidate_cap: candidateCap,
-        upstream_timeout_ms: upstreamTimeoutMs,
-        now,
-        logger,
-      });
-      items = result.items;
-      expandedQueries = result.expanded_queries;
-      stageTraces = result.stage_traces;
+
+      const decodedCursor = request.cursor ? decodeCursor(request.cursor) : null;
+      let handledFromCache = false;
+
+      if (decodedCursor?.mode === "cache") {
+        paginationMode = "rank_window_cache";
+        const cached = await sessionCache.get(decodedCursor.session_key);
+        if (cached && decodedCursor.next_offset < cached.items.length) {
+          const sliceStart = decodedCursor.next_offset;
+          const sliceEnd = sliceStart + topK;
+          items = cached.items.slice(sliceStart, sliceEnd).map((item, idx) => ({
+            ...item,
+            rank: sliceStart + idx + 1,
+          }));
+          expandedQueries = [...cached.expanded_queries];
+          parsedQuery = cached.parsed_query ?? null;
+          esDslPreview = cached.es_dsl_preview ?? null;
+          if (sliceEnd < cached.items.length) {
+            hasMore = true;
+            nextCursor = encodeCursor({
+              v: 1,
+              mode: "cache",
+              session_key: decodedCursor.session_key,
+              next_offset: sliceEnd,
+              query_hash: hash,
+              ...(cached.es_sort_values ? { sort_values: cached.es_sort_values } : {}),
+              ...(cached.pit_id ? { pit_id: cached.pit_id } : {}),
+            });
+          } else if (
+            supportsCursor &&
+            cached.es_sort_values &&
+            cached.total > cached.items.length &&
+            sliceEnd < maxDeepPageOffset
+          ) {
+            hasMore = true;
+            nextCursor = encodeCursor({
+              v: 1,
+              mode: "search_after",
+              sort_values: cached.es_sort_values,
+              ...(cached.pit_id ? { pit_id: cached.pit_id } : {}),
+              offset: sliceEnd,
+              query_hash: hash,
+              seen_ids: cached.items.slice(0, 200).map((it) => it.item_id),
+            });
+          } else {
+            hasMore = false;
+            nextCursor = null;
+          }
+          handledFromCache = true;
+        } else if (decodedCursor.sort_values && supportsCursor) {
+          // Graceful cache-miss degradation to search_after cursor
+          paginationMode = "cursor_deep_page";
+          if (decodedCursor.next_offset >= maxDeepPageOffset) {
+            items = [];
+            hasMore = false;
+            nextCursor = null;
+            handledFromCache = true;
+          } else {
+            const deepResult = await executePipeline({
+              definition: pipelineResolution.definition,
+              request,
+              providers: effectiveProviders,
+              adapter,
+              top_k: topK,
+              normalized_query: normalizedQuery,
+              trace_id: traceId,
+              query_hash: hash,
+              assignment,
+              ruleset,
+              blocklist,
+              warnings,
+              applied,
+              candidate_multiplier: candidateMultiplier,
+              candidate_cap: candidateCap,
+              upstream_timeout_ms: upstreamTimeoutMs,
+              qu_config: activeQuConfig,
+              qu_provider: effectiveQuProvider,
+              deep_page: true,
+              search_after: decodedCursor.sort_values,
+              ...(decodedCursor.pit_id ? { pit_id: decodedCursor.pit_id } : {}),
+              cursor_pagination: true,
+              now,
+              logger,
+            });
+            items = deepResult.items.map((item, idx) => ({
+              ...item,
+              rank: decodedCursor.next_offset + idx + 1,
+            }));
+            expandedQueries = deepResult.expanded_queries;
+            stageTraces = deepResult.stage_traces;
+            parsedQuery = deepResult.parsed_query ?? null;
+            esDslPreview = deepResult.es_dsl_preview ?? null;
+            const nextOffset = decodedCursor.next_offset + items.length;
+            if (
+              items.length > 0 &&
+              deepResult.es_sort_values &&
+              nextOffset < maxDeepPageOffset &&
+              nextOffset < deepResult.upstream_total
+            ) {
+              hasMore = true;
+              nextCursor = encodeCursor({
+                v: 1,
+                mode: "search_after",
+                sort_values: deepResult.es_sort_values,
+                ...(deepResult.pit_id ? { pit_id: deepResult.pit_id } : {}),
+                offset: nextOffset,
+                query_hash: hash,
+              });
+            }
+            handledFromCache = true;
+          }
+        }
+      } else if (decodedCursor?.mode === "search_after") {
+        paginationMode = "cursor_deep_page";
+        if (decodedCursor.offset >= maxDeepPageOffset) {
+          items = [];
+          hasMore = false;
+          nextCursor = null;
+          handledFromCache = true;
+        } else {
+          const deepResult = await executePipeline({
+            definition: pipelineResolution.definition,
+            request,
+            providers: effectiveProviders,
+            adapter,
+            top_k: topK,
+            normalized_query: normalizedQuery,
+            trace_id: traceId,
+            query_hash: hash,
+            assignment,
+            ruleset,
+            blocklist,
+            warnings,
+            applied,
+            candidate_multiplier: candidateMultiplier,
+            candidate_cap: candidateCap,
+            upstream_timeout_ms: upstreamTimeoutMs,
+            qu_config: activeQuConfig,
+            qu_provider: effectiveQuProvider,
+            deep_page: true,
+            search_after: decodedCursor.sort_values,
+            ...(decodedCursor.pit_id ? { pit_id: decodedCursor.pit_id } : {}),
+            ...(decodedCursor.seen_ids ? { seen_ids: decodedCursor.seen_ids } : {}),
+            cursor_pagination: true,
+            now,
+            logger,
+          });
+          items = deepResult.items.map((item, idx) => ({
+            ...item,
+            rank: decodedCursor.offset + idx + 1,
+          }));
+          expandedQueries = deepResult.expanded_queries;
+          stageTraces = deepResult.stage_traces;
+          parsedQuery = deepResult.parsed_query ?? null;
+          esDslPreview = deepResult.es_dsl_preview ?? null;
+          const nextOffset = decodedCursor.offset + items.length;
+          if (
+            items.length > 0 &&
+            deepResult.es_sort_values &&
+            nextOffset < maxDeepPageOffset &&
+            nextOffset < deepResult.upstream_total
+          ) {
+            hasMore = true;
+            nextCursor = encodeCursor({
+              v: 1,
+              mode: "search_after",
+              sort_values: deepResult.es_sort_values,
+              ...(deepResult.pit_id ? { pit_id: deepResult.pit_id } : {}),
+              offset: nextOffset,
+              query_hash: hash,
+              ...(decodedCursor.seen_ids ? { seen_ids: decodedCursor.seen_ids } : {}),
+            });
+          }
+          handledFromCache = true;
+        }
+      }
+
+      if (!handledFromCache) {
+        const isLegacyOffset = !request.cursor && (request.offset ?? 0) > 0;
+        const missedCacheOffset =
+          decodedCursor?.mode === "cache" ? decodedCursor.next_offset : 0;
+        const effectiveTopK =
+          missedCacheOffset > 0 ? missedCacheOffset + topK : topK;
+        const result = await executePipeline({
+          definition: pipelineResolution.definition,
+          request:
+            missedCacheOffset > 0
+              ? { ...request, cursor: undefined, offset: 0 }
+              : request,
+          providers: effectiveProviders,
+          adapter,
+          top_k: effectiveTopK,
+          normalized_query: normalizedQuery,
+          trace_id: traceId,
+          query_hash: hash,
+          assignment,
+          ruleset,
+          blocklist,
+          warnings,
+          applied,
+          candidate_multiplier: candidateMultiplier,
+          candidate_cap:
+            missedCacheOffset > 0
+              ? Math.max(candidateCap, effectiveTopK)
+              : candidateCap,
+          upstream_timeout_ms: upstreamTimeoutMs,
+          qu_config: activeQuConfig,
+          qu_provider: effectiveQuProvider,
+          cursor_pagination: !isLegacyOffset && supportsCursor,
+          now,
+          logger,
+        });
+        expandedQueries = result.expanded_queries;
+        stageTraces = result.stage_traces;
+        parsedQuery = result.parsed_query ?? null;
+        esDslPreview = result.es_dsl_preview ?? null;
+
+        if (isLegacyOffset) {
+          items = result.items;
+          paginationMode = "offset_legacy";
+          hasMore = (request.offset ?? 0) + items.length < result.upstream_total;
+          nextCursor = null;
+        } else {
+          paginationMode = "rank_window_cache";
+          const sessionKey =
+            request.session_id && request.session_id.trim().length > 0
+              ? `${request.session_id.trim()}:${hash}:${traceId}`
+              : `${hash}:${traceId}`;
+          if (result.all_candidates.length > 0) {
+            await sessionCache.set(
+              sessionKey,
+              {
+                items: result.all_candidates,
+                total: result.upstream_total,
+                ...(result.es_sort_values ? { es_sort_values: result.es_sort_values } : {}),
+                ...(result.pit_id ? { pit_id: result.pit_id } : {}),
+                effective_query: result.effective_query,
+                expanded_queries: [...result.expanded_queries],
+                ruleset_version: ruleset?.ruleset_version ?? null,
+                blocklist_version: blocklistVersion,
+                pipeline_id: pipelineResolution.profile_id,
+                pipeline_version: pipelineResolution.effective_version,
+                parsed_query: parsedQuery,
+                es_dsl_preview: esDslPreview,
+                created_at_ms: now(),
+              },
+              cacheTtlSec,
+            );
+          }
+          const sliceStart = missedCacheOffset;
+          const sliceEnd = sliceStart + topK;
+          items =
+            sliceStart > 0
+              ? result.all_candidates.slice(sliceStart, sliceEnd).map((item, idx) => ({
+                  ...item,
+                  rank: sliceStart + idx + 1,
+                }))
+              : result.items;
+          if (result.all_candidates.length > sliceEnd) {
+            hasMore = true;
+            nextCursor = encodeCursor({
+              v: 1,
+              mode: "cache",
+              session_key: sessionKey,
+              next_offset: sliceEnd,
+              query_hash: hash,
+              ...(result.es_sort_values ? { sort_values: result.es_sort_values } : {}),
+              ...(result.pit_id ? { pit_id: result.pit_id } : {}),
+            });
+          } else if (
+            supportsCursor &&
+            result.es_sort_values &&
+            result.upstream_total > sliceEnd &&
+            sliceEnd < maxDeepPageOffset
+          ) {
+            hasMore = true;
+            nextCursor = encodeCursor({
+              v: 1,
+              mode: "search_after",
+              sort_values: result.es_sort_values,
+              ...(result.pit_id ? { pit_id: result.pit_id } : {}),
+              offset: sliceEnd,
+              query_hash: hash,
+              seen_ids: result.all_candidates.slice(0, 200).map((it) => it.item_id),
+            });
+          } else {
+            hasMore = false;
+            nextCursor = null;
+          }
+        }
+      }
     }
 
     const tookMs = Math.max(0, now() - startedAt);
@@ -499,6 +818,11 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
       pipeline_id: pipelineResolution.profile_id,
       pipeline_version: pipelineResolution.effective_version,
       stage_traces: stageTraces,
+      next_cursor: nextCursor,
+      has_more: hasMore,
+      pagination_mode: paginationMode,
+      ...(parsedQuery ? { parsed_query: parsedQuery } : {}),
+      ...(esDslPreview ? { es_dsl_preview: esDslPreview } : {}),
     };
 
     if (trafficlab) {

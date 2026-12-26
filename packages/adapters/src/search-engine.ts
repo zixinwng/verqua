@@ -1,23 +1,34 @@
+import type { ConnectorFieldMapping } from "@verqua/shared";
 import type {
   FetchLike,
   SearchAdapter,
   SearchAdapterItem,
   SearchAdapterResponse,
   SearchRequest,
+  SearchWarning,
 } from "@verqua/runtime";
 import { AdapterError } from "./errors.js";
-import { resolvePath } from "./paths.js";
+import {
+  buildSearchEngineDsl,
+  DEFAULT_MAX_BOOST,
+  DEFAULT_MAX_MUST_NOT_IDS,
+  DEFAULT_TIE_BREAKER_FIELD,
+} from "./es-dsl.js";
 import {
   configError,
   isRecord,
   probeHealth,
   requestJson,
   toFiniteNumber,
-  toStringOrNull,
   DEFAULT_ADAPTER_TIMEOUT_MS,
   type AdapterCapabilities,
   type ConfigIssue,
 } from "./protocol.js";
+import {
+  mapSourceWithSchema,
+  normalizeConnectorSchema,
+  validateConnectorSchema,
+} from "./schema.js";
 
 export type SearchEngineFlavor = "elasticsearch" | "opensearch";
 
@@ -41,18 +52,33 @@ export interface SearchEngineAdapterConfig {
   baseUrl: string;
   index: string;
   auth?: SearchEngineAuth;
+  /** Declarative logical field schema with types, query_field, nested_path, and transforms. */
+  schema?: ConnectorFieldMapping[];
   /** `multi_match` field list, e.g. `["title^3", "keywords"]`. */
   search_fields?: string[];
   /** Exact-match category field used for the `terms` filter. */
   category_field?: string;
   fields?: SearchEngineFieldMapping;
+  /** Maximum unique `item_ids` pushed down into `bool.must_not.ids`. Defaults to 500. */
+  max_must_not_ids?: number;
+  /** Maximum `function_score.max_boost` cap. Defaults to 10.0. */
+  max_boost?: number;
+  /** Deterministic tie-breaker field for `search_after` sorting. Defaults to `_id`. */
+  tie_breaker_field?: string;
+  /** Open and thread an ES Point-In-Time handle for deep cursor pagination. Defaults to false. */
+  enable_pit?: boolean;
+  /** PIT `keep_alive` duration string. Defaults to `2m`. */
+  pit_keep_alive?: string;
+  /** Trigger one QU drop-term fallback retry when recall count < this threshold. Defaults to 1. */
+  min_recall_fallback?: number;
   timeoutMs?: number;
   fetch?: FetchLike;
 }
 
 const DEFAULT_SEARCH_FIELDS = ["title^2", "keywords", "category", "brand"];
 const DEFAULT_CATEGORY_FIELD = "category.keyword";
-const DEFAULT_TOP_K = 20;
+const DEFAULT_PIT_KEEP_ALIVE = "2m";
+const DEFAULT_MIN_RECALL_FALLBACK = 1;
 
 function validate(config: SearchEngineAdapterConfig): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
@@ -77,9 +103,13 @@ function validate(config: SearchEngineAdapterConfig): ConfigIssue[] {
   }
   if (
     config?.search_fields !== undefined &&
-    (!Array.isArray(config.search_fields) || config.search_fields.some((field) => typeof field !== "string"))
+    (!Array.isArray(config.search_fields) ||
+      config.search_fields.some((field) => typeof field !== "string"))
   ) {
     issues.push({ path: "search_fields", message: "search_fields must be an array of strings" });
+  }
+  if (config?.schema !== undefined) {
+    issues.push(...validateConnectorSchema(config.schema));
   }
   return issues;
 }
@@ -94,41 +124,6 @@ function joinUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/+$/u, "")}${path}`;
 }
 
-function mapSource(
-  source: Record<string, unknown>,
-  fallbackId: string | undefined,
-  fields: SearchEngineFieldMapping,
-  score: number,
-  rank: number,
-): SearchAdapterItem | null {
-  const rawId = fields.item_id ? resolvePath(source, fields.item_id) : source.item_id;
-  const itemId = typeof rawId === "string" || typeof rawId === "number" ? String(rawId) : fallbackId;
-  if (!itemId) return null;
-
-  const attributes = fields.attributes ? resolvePath(source, fields.attributes) : source.attributes;
-  return {
-    item_id: itemId,
-    title: fields.title
-      ? toStringOrNull(resolvePath(source, fields.title)) ?? undefined
-      : toStringOrNull(source.title) ?? undefined,
-    score,
-    rank,
-    category: fields.category
-      ? toStringOrNull(resolvePath(source, fields.category))
-      : toStringOrNull(source.category),
-    brand: fields.brand ? toStringOrNull(resolvePath(source, fields.brand)) : toStringOrNull(source.brand),
-    shop_id: fields.shop_id
-      ? toStringOrNull(resolvePath(source, fields.shop_id))
-      : toStringOrNull(source.shop_id),
-    price: fields.price ? toFiniteNumber(resolvePath(source, fields.price)) : toFiniteNumber(source.price),
-    image_url: fields.image_url
-      ? toStringOrNull(resolvePath(source, fields.image_url))
-      : toStringOrNull(source.image_url),
-    attributes: isRecord(attributes) ? attributes : {},
-    raw: source,
-  };
-}
-
 function dedupeByBestScore(items: SearchAdapterItem[]): SearchAdapterItem[] {
   const best = new Map<string, SearchAdapterItem>();
   for (const item of items) {
@@ -136,8 +131,74 @@ function dedupeByBestScore(items: SearchAdapterItem[]): SearchAdapterItem[] {
     if (!existing || (item.score ?? 0) > (existing.score ?? 0)) best.set(item.item_id, item);
   }
   return [...best.values()].sort(
-    (left, right) => (right.score ?? 0) - (left.score ?? 0) || left.item_id.localeCompare(right.item_id),
+    (left, right) =>
+      (right.score ?? 0) - (left.score ?? 0) || left.item_id.localeCompare(right.item_id),
   );
+}
+
+function extractHits(
+  payload: unknown,
+  flavor: SearchEngineFlavor,
+  schema: readonly ConnectorFieldMapping[],
+  legacyFields: SearchEngineFieldMapping,
+  hasExplicitSchema: boolean,
+  preserveOrder: boolean,
+): {
+  items: SearchAdapterItem[];
+  total: number;
+  took: number | null;
+  lastSortValues?: unknown[];
+  pitId?: string;
+} {
+  const hits = isRecord(payload) && isRecord(payload.hits) ? payload.hits : undefined;
+  const rows = hits && Array.isArray(hits.hits) ? hits.hits : undefined;
+  if (!rows) {
+    throw new AdapterError("invalid_response", `${flavor} response is missing hits.hits`, {
+      details: { flavor },
+    });
+  }
+
+  const items: SearchAdapterItem[] = [];
+  let lastSortValues: unknown[] | undefined;
+  rows.forEach((row, index) => {
+    if (!isRecord(row)) return;
+    if (Array.isArray(row.sort)) {
+      lastSortValues = row.sort;
+    }
+    const source = isRecord(row._source) ? row._source : {};
+    const score = toFiniteNumber(row._score) ?? 0;
+    const fallbackId = typeof row._id === "string" ? row._id : undefined;
+    const item = mapSourceWithSchema(
+      source,
+      fallbackId,
+      schema,
+      legacyFields,
+      score,
+      index + 1,
+      hasExplicitSchema,
+    );
+    if (item) items.push(item);
+  });
+
+  const totalValue = hits && isRecord(hits.total) ? hits.total.value : hits?.total;
+  const total = toFiniteNumber(totalValue) ?? items.length;
+  const took = toFiniteNumber(isRecord(payload) ? payload.took : undefined);
+  const pitId =
+    isRecord(payload) && typeof payload.pit_id === "string" && payload.pit_id.length > 0
+      ? payload.pit_id
+      : undefined;
+
+  const finalItems = preserveOrder
+    ? items.filter((item, idx, arr) => arr.findIndex((x) => x.item_id === item.item_id) === idx)
+    : dedupeByBestScore(items);
+
+  return {
+    items: finalItems,
+    total,
+    took,
+    ...(lastSortValues ? { lastSortValues } : {}),
+    ...(pitId ? { pitId } : {}),
+  };
 }
 
 function createSearchEngineAdapter(
@@ -150,10 +211,40 @@ function createSearchEngineAdapter(
   const fetchImpl = config.fetch ?? fetch;
   const timeoutMs = config.timeoutMs ?? DEFAULT_ADAPTER_TIMEOUT_MS;
   const authHeader = authenticationHeader(config.auth);
-  const searchFields = config.search_fields ?? DEFAULT_SEARCH_FIELDS;
+  const hasExplicitSchema = Array.isArray(config.schema) && config.schema.length > 0;
+  const schema = normalizeConnectorSchema(config);
+  const searchFields =
+    config.search_fields ??
+    (hasExplicitSchema
+      ? schema
+          .filter((entry) => entry.searchable)
+          .map((entry) => {
+            const name =
+              entry.es_type === "text"
+                ? entry.source_path
+                : (entry.query_field ?? entry.source_path);
+            return entry.search_weight && entry.search_weight !== 1
+              ? `${name}^${entry.search_weight}`
+              : name;
+          })
+      : DEFAULT_SEARCH_FIELDS);
+  const effectiveSearchFields =
+    searchFields.length > 0 ? searchFields : DEFAULT_SEARCH_FIELDS;
   const categoryField = config.category_field ?? DEFAULT_CATEGORY_FIELD;
   const fields = config.fields ?? {};
+  const maxMustNotIds = config.max_must_not_ids ?? DEFAULT_MAX_MUST_NOT_IDS;
+  const maxBoost = config.max_boost ?? DEFAULT_MAX_BOOST;
+  const tieBreakerField = config.tie_breaker_field ?? DEFAULT_TIE_BREAKER_FIELD;
+  const enablePit = config.enable_pit === true;
+  const pitKeepAlive = config.pit_keep_alive ?? DEFAULT_PIT_KEEP_ALIVE;
+  const minRecallFallback = config.min_recall_fallback ?? DEFAULT_MIN_RECALL_FALLBACK;
+
   const searchUrl = joinUrl(config.baseUrl, `/${config.index}/_search`);
+  const globalSearchUrl = joinUrl(config.baseUrl, `/_search`);
+  const pitUrl = joinUrl(
+    config.baseUrl,
+    `/${config.index}/_pit?keep_alive=${encodeURIComponent(pitKeepAlive)}`,
+  );
   const mgetUrl = joinUrl(config.baseUrl, `/${config.index}/_mget`);
 
   const capabilities: AdapterCapabilities = {
@@ -161,6 +252,10 @@ function createSearchEngineAdapter(
     exclude_item_ids: true,
     synonym_expansion: true,
     category_filter: true,
+    pushdown_block_filters: true,
+    pushdown_boost_bury: true,
+    structured_query_terms: true,
+    cursor_pagination: true,
   };
 
   function headers(): Record<string, string> {
@@ -169,37 +264,25 @@ function createSearchEngineAdapter(
     return result;
   }
 
-  function categoryTerms(request: SearchRequest): string[] | null {
-    const category = request.filters?.category;
-    const values = (Array.isArray(category) ? category : category === undefined ? [] : [category])
-      .filter((value): value is string => typeof value === "string" && value.length > 0);
-    return values.length > 0 ? values : null;
-  }
-
-  function buildSearchBody(request: SearchRequest, expandedQueries: string[]): Record<string, unknown> {
-    const bool: Record<string, unknown> = {};
-    const multiMatch = (query: string) => ({
-      multi_match: { query, fields: searchFields, type: "best_fields" },
-    });
-
-    if (expandedQueries.length > 0) {
-      bool.should = [request.query, ...expandedQueries].map(multiMatch);
-      bool.minimum_should_match = 1;
-    } else {
-      bool.must = [multiMatch(request.query)];
+  async function maybeOpenPit(request: SearchRequest): Promise<string | undefined> {
+    if (!enablePit) return undefined;
+    if (typeof request.pit_id === "string" && request.pit_id.trim().length > 0) {
+      return request.pit_id.trim();
     }
-
-    const excluded = request.exclude_item_ids ?? [];
-    if (excluded.length > 0) bool.must_not = [{ ids: { values: [...excluded] } }];
-
-    const categories = categoryTerms(request);
-    if (categories) bool.filter = [{ terms: { [categoryField]: categories } }];
-
-    return {
-      size: request.top_k ?? DEFAULT_TOP_K,
-      from: request.offset ?? 0,
-      query: { bool },
-    };
+    try {
+      const pitPayload = await requestJson(
+        fetchImpl,
+        pitUrl,
+        { method: "POST", headers: headers() },
+        { label: flavor, timeoutMs },
+      );
+      if (isRecord(pitPayload) && typeof pitPayload.id === "string" && pitPayload.id.length > 0) {
+        return pitPayload.id;
+      }
+    } catch {
+      // Fail-open when ES version or permissions don't support PIT.
+    }
+    return undefined;
   }
 
   return {
@@ -213,40 +296,94 @@ function createSearchEngineAdapter(
       const expandedQueries = Array.isArray(rawExpanded)
         ? rawExpanded.filter((query): query is string => typeof query === "string" && query.length > 0)
         : [];
+      const includeDeterministicSort =
+        request.extra?.cursor_pagination === true ||
+        (Array.isArray(request.search_after) && request.search_after.length > 0);
+      const pitId = includeDeterministicSort ? await maybeOpenPit(request) : undefined;
+      const pit = pitId ? { id: pitId, keep_alive: pitKeepAlive } : undefined;
+      const targetUrl = pit ? globalSearchUrl : searchUrl;
 
-      const payload = await requestJson(
-        fetchImpl,
-        searchUrl,
-        { method: "POST", headers: headers(), body: JSON.stringify(buildSearchBody(request, expandedQueries)) },
-        { label: flavor, timeoutMs },
-      );
-
-      const hits = isRecord(payload) && isRecord(payload.hits) ? payload.hits : undefined;
-      const rows = hits && Array.isArray(hits.hits) ? hits.hits : undefined;
-      if (!rows) {
-        throw new AdapterError("invalid_response", `${flavor} response is missing hits.hits`, {
-          details: { flavor },
-        });
-      }
-
-      const items: SearchAdapterItem[] = [];
-      rows.forEach((row, index) => {
-        if (!isRecord(row)) return;
-        const source = isRecord(row._source) ? row._source : {};
-        const score = toFiniteNumber(row._score) ?? 0;
-        const fallbackId = typeof row._id === "string" ? row._id : undefined;
-        const item = mapSource(source, fallbackId, fields, score, index + 1);
-        if (item) items.push(item);
+      let built = buildSearchEngineDsl(request, expandedQueries, {
+        schema,
+        searchFields: effectiveSearchFields,
+        categoryField,
+        maxMustNotIds,
+        maxBoost,
+        tieBreakerField,
+        includeDeterministicSort,
+        ...(pit ? { pit } : {}),
       });
 
-      const totalValue = hits && isRecord(hits.total) ? hits.total.value : hits?.total;
-      const total = toFiniteNumber(totalValue) ?? items.length;
-      const took = toFiniteNumber(isRecord(payload) ? payload.took : undefined);
+      const warnings: SearchWarning[] = [...built.warnings];
+      const hasExplicitSort =
+        Array.isArray(built.body.sort) && built.body.sort.length > 0;
 
+      const executeQuery = async (body: Record<string, unknown>, budgetMs: number) => {
+        const payload = await requestJson(
+          fetchImpl,
+          targetUrl,
+          { method: "POST", headers: headers(), body: JSON.stringify(body) },
+          { label: flavor, timeoutMs: budgetMs },
+        );
+        return extractHits(
+          payload,
+          flavor,
+          schema,
+          fields,
+          hasExplicitSchema,
+          hasExplicitSort,
+        );
+      };
+
+      let result = await executeQuery(built.body, timeoutMs);
+
+      // Single drop-term fallback retry when QU structured query returns too few results
+      const elapsedMs = Date.now() - startedAt;
+      const remainingMs = timeoutMs - elapsedMs;
+      if (
+        result.items.length < minRecallFallback &&
+        built.must_term_weights.length > 1 &&
+        remainingMs > 50
+      ) {
+        const candidateToDemote = [...built.must_term_weights].sort(
+          (a, b) => a.weight - b.weight || b.index - a.index,
+        )[0]!;
+        const fallbackBuilt = buildSearchEngineDsl(request, expandedQueries, {
+          schema,
+          searchFields: effectiveSearchFields,
+          categoryField,
+          maxMustNotIds,
+          maxBoost,
+          tieBreakerField,
+          demotedMustTermIndex: candidateToDemote.index,
+          includeDeterministicSort,
+          ...(pit ? { pit } : {}),
+        });
+        try {
+          const fallbackResult = await executeQuery(fallbackBuilt.body, remainingMs);
+          if (fallbackResult.items.length > result.items.length) {
+            result = fallbackResult;
+            built = fallbackBuilt;
+          }
+          warnings.push({
+            code: "QU_DROP_TERM_FALLBACK",
+            message: `QU drop-term fallback demoted "${candidateToDemote.text}" from must to should`,
+          });
+        } catch {
+          // Keep original result on fallback failure.
+        }
+      }
+
+      const responsePitId = result.pitId ?? pitId;
       return {
-        total,
-        took_ms: took ?? Math.max(0, Date.now() - startedAt),
-        items: dedupeByBestScore(items),
+        total: result.total,
+        took_ms: result.took ?? Math.max(0, Date.now() - startedAt),
+        items: result.items,
+        pushed_down_rule_ids: built.pushed_down_rule_ids,
+        ...(result.lastSortValues ? { es_sort_values: result.lastSortValues } : {}),
+        ...(responsePitId ? { pit_id: responsePitId } : {}),
+        dsl_preview: built.body,
+        ...(warnings.length > 0 ? { warnings } : {}),
       };
     },
     async fetchByIds(ids: string[]): Promise<SearchAdapterItem[]> {
@@ -263,7 +400,15 @@ function createSearchEngineAdapter(
         if (!isRecord(doc) || doc.found === false) return;
         const source = isRecord(doc._source) ? doc._source : {};
         const fallbackId = typeof doc._id === "string" ? doc._id : undefined;
-        const item = mapSource(source, fallbackId, fields, 0, index + 1);
+        const item = mapSourceWithSchema(
+          source,
+          fallbackId,
+          schema,
+          fields,
+          0,
+          index + 1,
+          hasExplicitSchema,
+        );
         if (item) items.push(item);
       });
       return items;

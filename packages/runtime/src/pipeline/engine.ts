@@ -1,5 +1,5 @@
 import { SearchError } from "../errors.js";
-import type { SearchItem } from "../types.js";
+import type { SearchItem, SearchWarning } from "../types.js";
 import {
   candidateFromItem,
   finalizeCandidates,
@@ -10,10 +10,13 @@ import {
 } from "./candidate.js";
 import {
   RULE_HOOK_FOR_TYPE,
+  activeRulesForState,
   applyHook,
   isGloballyBlocked,
   type HookState,
 } from "./hooks.js";
+import { compilePushdownInstructions } from "./pushdown.js";
+import { runBuiltinQu } from "../qu/engine.js";
 import { callAdapter, withPromiseTimeout } from "./providers.js";
 import { stageParams } from "./definition.js";
 import type {
@@ -100,7 +103,17 @@ function buildHookState(input: PipelineRunInput, nowMs: number): HookState {
   const topK = Math.max(1, input.top_k);
   const multiplier = input.candidate_multiplier ?? 2;
   const cap = input.candidate_cap ?? 100;
-  const recallTopK = Math.min(Math.max(topK * multiplier, 1), cap);
+  const isFirstPage = (input.request.offset ?? 0) === 0 && !input.request.cursor && !input.deep_page;
+  const rankWindowSize = input.definition.budget?.rank_window_size;
+  const recallTopK =
+    isFirstPage && typeof rankWindowSize === "number" && rankWindowSize > 0
+      ? Math.min(
+          Math.max(rankWindowSize, topK),
+          input.definition.budget?.max_candidates ?? rankWindowSize,
+        )
+      : input.deep_page
+        ? topK
+        : Math.min(Math.max(topK * multiplier, 1), cap);
   const state: HookState = {
     request: input.request,
     normalized_query: input.normalized_query,
@@ -118,6 +131,12 @@ function buildHookState(input: PipelineRunInput, nowMs: number): HookState {
     known_items: new Map(),
     excluded: new Set(input.request.exclude_item_ids ?? []),
     blocked_item_ids: new Set(),
+    pushed_down_rule_ids: new Set(),
+    qu_config: input.qu_config ?? null,
+    qu_provider: input.qu_provider ?? null,
+    parsed_query: input.request.parsed_query ?? null,
+    ...(input.deep_page ? { deep_page: true } : {}),
+    ...(input.seen_ids && input.seen_ids.length > 0 ? { seen_ids: new Set(input.seen_ids) } : {}),
     async recall_query(query: string): Promise<SearchItem[]> {
       const response = await callAdapter(
         input.adapter,
@@ -173,6 +192,44 @@ function buildHookState(input: PipelineRunInput, nowMs: number): HookState {
   return state;
 }
 
+interface FetchRecallOutput {
+  items: SearchItem[];
+  total?: number;
+  pushed_down_rule_ids?: string[];
+  es_sort_values?: unknown[];
+  pit_id?: string;
+  dsl_preview?: Record<string, unknown>;
+  warnings?: SearchWarning[];
+}
+
+function applyRecallMetadata(state: HookState, meta: FetchRecallOutput): void {
+  if (typeof meta.total === "number" && Number.isFinite(meta.total)) {
+    state.upstream_total = Math.max(state.upstream_total ?? 0, meta.total);
+  }
+  if (Array.isArray(meta.pushed_down_rule_ids)) {
+    for (const ruleId of meta.pushed_down_rule_ids) {
+      state.pushed_down_rule_ids.add(ruleId);
+      if (ruleId !== "__blocklist__") {
+        state.applied.add(ruleId);
+      }
+    }
+  }
+  if (!state.es_sort_values && Array.isArray(meta.es_sort_values)) {
+    state.es_sort_values = meta.es_sort_values;
+  }
+  if (!state.pit_id && typeof meta.pit_id === "string" && meta.pit_id.length > 0) {
+    state.pit_id = meta.pit_id;
+  }
+  if (!state.es_dsl_preview && meta.dsl_preview && typeof meta.dsl_preview === "object") {
+    state.es_dsl_preview = meta.dsl_preview;
+  }
+  if (Array.isArray(meta.warnings)) {
+    for (const warning of meta.warnings) {
+      state.warnings.push(warning);
+    }
+  }
+}
+
 async function fetchRecallItems(
   stage: PipelineStageDefinition,
   effectiveQuery: string,
@@ -180,7 +237,10 @@ async function fetchRecallItems(
   recallTopK: number,
   providers: PipelineRunInput["providers"],
   input: PipelineRunInput,
-): Promise<SearchItem[]> {
+  pushdown: ReturnType<typeof compilePushdownInstructions>,
+  parsedQuery: HookState["parsed_query"],
+  deepPage: boolean | undefined,
+): Promise<FetchRecallOutput> {
   const provider: RecallProvider | undefined = providers.recall?.[stage.provider ?? ""];
   if (!provider) {
     throw new SearchError(
@@ -195,6 +255,14 @@ async function fetchRecallItems(
     offset: input.request.offset ?? 0,
     request: input.request,
     stage,
+    ...(pushdown.exclude_filters.length > 0 ? { exclude_filters: pushdown.exclude_filters } : {}),
+    ...(pushdown.score_boosts.length > 0 && !deepPage
+      ? { score_boosts: pushdown.score_boosts }
+      : {}),
+    ...(parsedQuery ? { parsed_query: parsedQuery } : {}),
+    ...(input.search_after ? { search_after: input.search_after } : {}),
+    ...(input.pit_id ? { pit_id: input.pit_id } : {}),
+    ...(input.cursor_pagination ? { cursor_pagination: true } : {}),
   });
   const result =
     stage.timeout_ms !== undefined
@@ -217,7 +285,23 @@ async function fetchRecallItems(
     if (typeof itemId !== "string" || itemId === "") return;
     items.push(normalizeAdapterItem(raw as never, index + 1));
   });
-  return items;
+  return {
+    items,
+    ...(typeof result.total === "number" && Number.isFinite(result.total)
+      ? { total: result.total }
+      : {}),
+    ...(Array.isArray(result.pushed_down_rule_ids)
+      ? { pushed_down_rule_ids: result.pushed_down_rule_ids }
+      : {}),
+    ...(Array.isArray(result.es_sort_values) ? { es_sort_values: result.es_sort_values } : {}),
+    ...(typeof result.pit_id === "string" && result.pit_id.length > 0
+      ? { pit_id: result.pit_id }
+      : {}),
+    ...(result.dsl_preview && typeof result.dsl_preview === "object"
+      ? { dsl_preview: result.dsl_preview }
+      : {}),
+    ...(Array.isArray(result.warnings) ? { warnings: result.warnings } : {}),
+  };
 }
 
 async function runRecallStage(
@@ -226,18 +310,31 @@ async function runRecallStage(
   providers: PipelineRunInput["providers"],
   input: PipelineRunInput,
 ): Promise<Candidate[]> {
-  const items = await fetchRecallItems(
+  const pushdown = compilePushdownInstructions(
+    state,
+    (types) => activeRulesForState(state, state.effective_query, types),
+    input.adapter,
+    input.definition,
+  );
+  for (const w of pushdown.warnings) {
+    state.warnings.push(w);
+  }
+  const fetched = await fetchRecallItems(
     stage,
     state.effective_query,
     [...state.expanded_queries],
     state.recall_top_k,
     providers,
     input,
+    pushdown,
+    state.parsed_query,
+    state.deep_page,
   );
-  for (const item of items) {
+  applyRecallMetadata(state, fetched);
+  for (const item of fetched.items) {
     state.known_items.set(item.item_id, item);
   }
-  const incoming = items.map((item) =>
+  const incoming = fetched.items.map((item) =>
     candidateFromItem(item, stage.provider ?? "recall", state.next_order++, "organic"),
   );
   state.candidates = mergeCandidateBatch(state.candidates, incoming);
@@ -560,27 +657,40 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
       const inputCount = state.candidates.length;
       const effectiveSnapshot = state.effective_query;
       const expandedSnapshot = [...state.expanded_queries];
+      const wavePushdown = compilePushdownInstructions(
+        state,
+        (types) => activeRulesForState(state, effectiveSnapshot, types),
+        input.adapter,
+        input.definition,
+      );
+      for (const w of wavePushdown.warnings) {
+        state.warnings.push(w);
+      }
 
       const waveOutcomes = await Promise.all(
         wave.map(async (branchStage) => {
           const branchStartedAt = now();
           try {
-            const items = await fetchRecallItems(
+            const fetched = await fetchRecallItems(
               branchStage,
               effectiveSnapshot,
               expandedSnapshot,
               state.recall_top_k,
               input.providers,
               input,
+              wavePushdown,
+              state.parsed_query,
+              state.deep_page,
             );
             const cappedItems =
               branchStage.max_candidates !== undefined &&
-              items.length > branchStage.max_candidates
-                ? items.slice(0, branchStage.max_candidates)
-                : items;
+              fetched.items.length > branchStage.max_candidates
+                ? fetched.items.slice(0, branchStage.max_candidates)
+                : fetched.items;
             return {
               stage: branchStage,
               ok: true as const,
+              fetched,
               items: cappedItems,
               durationMs: Math.max(0, Math.round(now() - branchStartedAt)),
             };
@@ -634,6 +744,7 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
           waveBranches.push({ stage_id: outcome.stage.stage_id, candidates: [] });
           continue;
         }
+        applyRecallMetadata(state, outcome.fetched);
         for (const item of outcome.items) {
           state.known_items.set(item.item_id, item);
         }
@@ -689,8 +800,45 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
     let failed = false;
     let sequentialIncoming: Candidate[] | null = null;
 
+    const shouldSkipForDeepPage =
+      state.deep_page === true &&
+      (stage.kind === "rank" ||
+        stage.kind === "rerank" ||
+        stage.kind === "ad_mix" ||
+        (stage.kind === "rule_hook" &&
+          (stage.hook === "score_adjust" || stage.hook === "finalize")));
+    if (shouldSkipForDeepPage) {
+      traces.push({
+        stage_id: stage.stage_id,
+        kind: stage.kind,
+        status: "skipped",
+        duration_ms: 0,
+        input_count: inputCount,
+        output_count: inputCount,
+      });
+      i += 1;
+      continue;
+    }
+
     try {
       const operation = (async () => {
+        if (stage.kind === "query_understanding") {
+          const provider = input.providers.query_understanding?.[stage.provider ?? ""];
+          if (provider) {
+            state.parsed_query = await provider.parse({
+              query: state.effective_query,
+              raw_query: state.request.query,
+              ...(state.request.user_context ? { user_context: state.request.user_context } : {}),
+            });
+          } else {
+            state.parsed_query = runBuiltinQu(
+              state.request.query,
+              state.effective_query,
+              state.qu_config,
+            );
+          }
+          return;
+        }
         if (stage.kind === "rule_hook") {
           if (!stage.hook) throw new SearchError("PIPELINE_INVALID", "rule hook stage missing hook");
           await applyHook(stage.hook, state);
@@ -812,15 +960,26 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
 
   flushPendingBranches(pendingRecallBranches);
 
-  const items = finalizeCandidates(state.candidates, state.top_k);
+  const allCandidates = finalizeCandidates(
+    state.candidates,
+    Math.max(state.candidates.length, 1),
+  );
+  const items = allCandidates.slice(0, Math.max(1, Math.trunc(state.top_k)));
   return {
     items,
+    all_candidates: state.candidates.length > 0 ? allCandidates : [],
     total_candidates: state.candidates.length,
+    upstream_total: state.upstream_total ?? state.candidates.length,
     effective_query: state.effective_query,
     expanded_queries: [...state.expanded_queries],
     pipeline_id: definition.pipeline_id,
     pipeline_version: definition.pipeline_version,
     stage_traces: traces,
     blocked_item_ids: [...state.blocked_item_ids],
+    pushed_down_rule_ids: [...state.pushed_down_rule_ids],
+    ...(state.es_sort_values ? { es_sort_values: state.es_sort_values } : {}),
+    ...(state.pit_id ? { pit_id: state.pit_id } : {}),
+    ...(state.parsed_query ? { parsed_query: state.parsed_query } : {}),
+    ...(state.es_dsl_preview ? { es_dsl_preview: state.es_dsl_preview } : {}),
   };
 }

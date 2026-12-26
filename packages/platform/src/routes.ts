@@ -1,5 +1,19 @@
 import { Hono, type Context } from "hono";
-import { ENABLED_MODULES, type EnabledModule } from "@verqua/shared";
+import {
+  AdapterError,
+  dryRunSearchEngine,
+  introspectSearchEngine,
+  type SearchEngineAuth,
+  type SearchEngineFlavor,
+} from "@verqua/adapters";
+import {
+  ENABLED_MODULES,
+  type ConnectorFieldMapping,
+  type EnabledModule,
+  type PushdownExcludeFilter,
+  type PushdownScoreBoost,
+} from "@verqua/shared";
+import { resolveProjectConnectorSchema } from "./adapter-resolver.js";
 import { requireAuth, requireRole, type PlatformEnv } from "./auth.js";
 import { appendAudit } from "./audit.js";
 import { openAiCompatibleHeaders } from "./ai/providers.js";
@@ -605,6 +619,260 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     );
     await audit(c, "connector.created", "connector", id, { type: body.type });
     return c.json({ item: serializeConnector(row!) }, 201);
+  });
+
+  app.get("/connectors/project-schema", auth, async (c) => {
+    const tenant = c.get("tenant");
+    const projectId = c.req.query("project_id")?.trim() ?? "";
+    if (!projectId) {
+      return c.json({ error: "invalid_request", field: "project_id" }, 400);
+    }
+    const project = await resolveTenantProject(db, tenant.id, projectId);
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const result = await resolveProjectConnectorSchema(db, tenant.id, project.id);
+    return c.json(result);
+  });
+
+  app.post("/connectors/introspect", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const body = await readJsonObject(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+
+    let flavor: SearchEngineFlavor = "elasticsearch";
+    let baseUrl = "";
+    let index = "";
+    let configObj: Record<string, unknown> = isRecord(body.config) ? { ...body.config } : {};
+    let secretsObj: Record<string, unknown> = isRecord(body.secrets) ? { ...body.secrets } : {};
+
+    if (isNonEmptyString(body.connector_id)) {
+      const row = await db.get<ConnectorRow>(
+        "SELECT id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at FROM connectors WHERE id = ? AND tenant_id = ?",
+        [body.connector_id.trim(), tenant.id],
+      );
+      if (!row) return c.json({ error: "not_found" }, 404);
+      if (row.type !== "elasticsearch" && row.type !== "opensearch") {
+        return c.json(
+          { error: "unsupported_connector_type", message: "only elasticsearch/opensearch connectors support introspection" },
+          400,
+        );
+      }
+      flavor = row.type;
+      configObj = { ...safeJsonParse<Record<string, unknown>>(row.config_json, {}), ...configObj };
+      if (row.encrypted_secrets) {
+        try {
+          const decrypted = await decryptSecret(deps.encryptionKey, row.encrypted_secrets);
+          secretsObj = { ...safeJsonParse<Record<string, unknown>>(decrypted, {}), ...secretsObj };
+        } catch {
+          // proceed with draft secrets if decryption fails
+        }
+      }
+    } else if (body.type === "elasticsearch" || body.type === "opensearch") {
+      flavor = body.type;
+    }
+
+    baseUrl =
+      (isNonEmptyString(body.baseUrl) ? body.baseUrl.trim() : "") ||
+      (isNonEmptyString(body.base_url) ? body.base_url.trim() : "") ||
+      (isNonEmptyString(configObj.baseUrl) ? configObj.baseUrl.trim() : "") ||
+      (isNonEmptyString(configObj.base_url) ? configObj.base_url.trim() : "") ||
+      (isNonEmptyString(configObj.endpoint) ? configObj.endpoint.trim() : "");
+    index =
+      (isNonEmptyString(body.index) ? body.index.trim() : "") ||
+      (isNonEmptyString(configObj.index) ? configObj.index.trim() : "");
+
+    if (!baseUrl || !index) {
+      return c.json(
+        { error: "invalid_connector_config", message: "baseUrl and index are required" },
+        400,
+      );
+    }
+
+    let authHeader: SearchEngineAuth | undefined;
+    if (isRecord(body.auth)) {
+      if (body.auth.type === "api_key" && isNonEmptyString(body.auth.apiKey)) {
+        authHeader = { type: "api_key", apiKey: body.auth.apiKey };
+      } else if (
+        body.auth.type === "basic" &&
+        isNonEmptyString(body.auth.username) &&
+        typeof body.auth.password === "string"
+      ) {
+        authHeader = { type: "basic", username: body.auth.username, password: body.auth.password };
+      }
+    }
+    if (!authHeader) {
+      const apiKey =
+        typeof secretsObj.api_key === "string" && secretsObj.api_key
+          ? secretsObj.api_key
+          : typeof secretsObj.token === "string" && secretsObj.token
+            ? secretsObj.token
+            : undefined;
+      if (apiKey) {
+        authHeader = { type: "api_key", apiKey };
+      } else if (
+        typeof secretsObj.username === "string" &&
+        secretsObj.username &&
+        typeof secretsObj.password === "string"
+      ) {
+        authHeader = { type: "basic", username: secretsObj.username, password: secretsObj.password };
+      }
+    }
+
+    const timeoutMs =
+      typeof body.timeoutMs === "number" && Number.isFinite(body.timeoutMs)
+        ? body.timeoutMs
+        : typeof configObj.timeoutMs === "number" && Number.isFinite(configObj.timeoutMs)
+          ? configObj.timeoutMs
+          : deps.connectorTestTimeoutMs ?? 5000;
+
+    try {
+      const result = await introspectSearchEngine({
+        flavor,
+        baseUrl,
+        index,
+        ...(authHeader ? { auth: authHeader } : {}),
+        timeoutMs,
+        ...(deps.fetchImpl ? { fetch: deps.fetchImpl } : {}),
+      });
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof AdapterError) {
+        return c.json({ error: error.code, message: error.message }, 502);
+      }
+      return c.json(
+        { error: "introspect_failed", message: error instanceof Error ? error.message : String(error) },
+        502,
+      );
+    }
+  });
+
+  app.post("/connectors/dry-run", auth, requireRole("admin"), async (c) => {
+    const tenant = c.get("tenant");
+    const body = await readJsonObject(c);
+    if (!body || !isNonEmptyString(body.query)) {
+      return c.json({ error: "invalid_request", field: "query" }, 400);
+    }
+
+    let flavor: SearchEngineFlavor = "elasticsearch";
+    let configObj: Record<string, unknown> = isRecord(body.config) ? { ...body.config } : {};
+    let secretsObj: Record<string, unknown> = isRecord(body.secrets) ? { ...body.secrets } : {};
+
+    if (isNonEmptyString(body.connector_id)) {
+      const row = await db.get<ConnectorRow>(
+        "SELECT id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at FROM connectors WHERE id = ? AND tenant_id = ?",
+        [body.connector_id.trim(), tenant.id],
+      );
+      if (!row) return c.json({ error: "not_found" }, 404);
+      if (row.type !== "elasticsearch" && row.type !== "opensearch") {
+        return c.json(
+          { error: "unsupported_connector_type", message: "only elasticsearch/opensearch connectors support dry-run" },
+          400,
+        );
+      }
+      flavor = row.type;
+      configObj = { ...safeJsonParse<Record<string, unknown>>(row.config_json, {}), ...configObj };
+      if (row.encrypted_secrets) {
+        try {
+          const decrypted = await decryptSecret(deps.encryptionKey, row.encrypted_secrets);
+          secretsObj = { ...safeJsonParse<Record<string, unknown>>(decrypted, {}), ...secretsObj };
+        } catch {
+          // ignore
+        }
+      }
+    } else if (body.type === "elasticsearch" || body.type === "opensearch") {
+      flavor = body.type;
+    }
+
+    const baseUrl =
+      (isNonEmptyString(body.baseUrl) ? body.baseUrl.trim() : "") ||
+      (isNonEmptyString(configObj.baseUrl) ? configObj.baseUrl.trim() : "") ||
+      (isNonEmptyString(configObj.base_url) ? configObj.base_url.trim() : "") ||
+      (isNonEmptyString(configObj.endpoint) ? configObj.endpoint.trim() : "");
+    const index =
+      (isNonEmptyString(body.index) ? body.index.trim() : "") ||
+      (isNonEmptyString(configObj.index) ? configObj.index.trim() : "");
+    if (!baseUrl || !index) {
+      return c.json(
+        { error: "invalid_connector_config", message: "baseUrl and index are required" },
+        400,
+      );
+    }
+
+    let authHeader: SearchEngineAuth | undefined;
+    const apiKey =
+      typeof secretsObj.api_key === "string" && secretsObj.api_key
+        ? secretsObj.api_key
+        : typeof secretsObj.token === "string" && secretsObj.token
+          ? secretsObj.token
+          : undefined;
+    if (apiKey) {
+      authHeader = { type: "api_key", apiKey };
+    } else if (
+      typeof secretsObj.username === "string" &&
+      secretsObj.username &&
+      typeof secretsObj.password === "string"
+    ) {
+      authHeader = { type: "basic", username: secretsObj.username, password: secretsObj.password };
+    }
+
+    const schema = Array.isArray(body.schema)
+      ? (body.schema as ConnectorFieldMapping[])
+      : Array.isArray(configObj.schema)
+        ? (configObj.schema as ConnectorFieldMapping[])
+        : undefined;
+    const timeoutMs =
+      typeof configObj.timeoutMs === "number" && Number.isFinite(configObj.timeoutMs)
+        ? configObj.timeoutMs
+        : deps.connectorTestTimeoutMs ?? 5000;
+
+    try {
+      const result = await dryRunSearchEngine(
+        flavor,
+        {
+          baseUrl,
+          index,
+          ...(authHeader ? { auth: authHeader } : {}),
+          ...(schema ? { schema } : {}),
+          ...(Array.isArray(configObj.search_fields)
+            ? {
+                search_fields: configObj.search_fields.filter(
+                  (f): f is string => typeof f === "string",
+                ),
+              }
+            : {}),
+          ...(typeof configObj.category_field === "string"
+            ? { category_field: configObj.category_field }
+            : {}),
+          ...(isRecord(configObj.fields)
+            ? { fields: configObj.fields as Record<string, string> }
+            : {}),
+          timeoutMs,
+          ...(deps.fetchImpl ? { fetch: deps.fetchImpl } : {}),
+        },
+        {
+          query: body.query.trim(),
+          top_k:
+            typeof body.top_k === "number" && Number.isInteger(body.top_k) && body.top_k > 0
+              ? Math.min(body.top_k, 50)
+              : 10,
+          ...(isRecord(body.filters) ? { filters: body.filters } : {}),
+          ...(Array.isArray(body.exclude_filters)
+            ? { exclude_filters: body.exclude_filters as PushdownExcludeFilter[] }
+            : {}),
+          ...(Array.isArray(body.score_boosts)
+            ? { score_boosts: body.score_boosts as PushdownScoreBoost[] }
+            : {}),
+        },
+      );
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof AdapterError) {
+        return c.json({ error: error.code, message: error.message }, 502);
+      }
+      return c.json(
+        { error: "dry_run_failed", message: error instanceof Error ? error.message : String(error) },
+        502,
+      );
+    }
   });
 
   app.get("/connectors/:id", auth, async (c) => {

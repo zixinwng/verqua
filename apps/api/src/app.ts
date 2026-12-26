@@ -11,6 +11,7 @@ import {
   createProjectAdapterResolver,
   ensureClusterQuerySet,
   loadQuerySetQueries,
+  resolveProjectConnectorSchema,
   type EncryptionKeyInput,
   type LlmClient,
   type PlatformDatabase,
@@ -45,6 +46,11 @@ import {
   getSuggestConfigRow,
   toDeliveredSuggestConfig,
 } from "./suggest/service.js";
+import { registerQuRoutes } from "./qu/routes.js";
+import {
+  computeQuDeliveryEtag,
+  toDeliveredQuConfig,
+} from "./qu/service.js";
 import { registerWorkbenchRoutes } from "./workbench.js";
 import {
   bootstrapApi,
@@ -215,6 +221,8 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
   if (deps.services?.rules) {
     rulesService.runtime.autopilotPorts = autopilotPorts;
   }
+  rulesService.runtime.quConfigResolver = (tenantId, projectId) =>
+    toDeliveredQuConfig(deps.db, deps.encryptionKey, tenantId, projectId);
 
   const telemetryService =
     deps.services?.telemetry ??
@@ -498,7 +506,21 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
         rulesService,
         ...(deps.now ? { now: deps.now() } : {}),
       }),
-    scopeOptions: () => buildRuleScopeOptions(getDemoCatalog()),
+    scopeOptions: async (tenantId, projectId) => {
+      const base = buildRuleScopeOptions(getDemoCatalog());
+      if (tenantId && projectId) {
+        try {
+          const schemaInfo = await resolveProjectConnectorSchema(deps.db, tenantId, projectId);
+          return {
+            ...base,
+            schema_fields: schemaInfo.filterable_fields,
+          };
+        } catch {
+          return base;
+        }
+      }
+      return base;
+    },
     listRankingEndpoints: async (tenantId, projectId) => {
       const rows = projectId
         ? await deps.db.all<RankingEndpointRow>(
@@ -556,6 +578,23 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       const row = await getSuggestConfigRow(deps.db, tenantId, targetProjectId);
       const config = await toDeliveredSuggestConfig(row, targetProjectId, deps.encryptionKey);
       const etag = await computeSuggestDeliveryEtag(config);
+      return { config, etag };
+    },
+    deliveryQuConfig: async (tenantId, projectId) => {
+      let targetProjectId = projectId;
+      if (!targetProjectId) {
+        const defaultProj = await deps.db.get<{ id: string }>(
+          `SELECT id FROM projects WHERE tenant_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1`,
+          [tenantId],
+        );
+        targetProjectId = defaultProj?.id;
+      }
+      if (!targetProjectId) {
+        const etag = await computeQuDeliveryEtag(null);
+        return { config: null, etag };
+      }
+      const config = await toDeliveredQuConfig(deps.db, deps.encryptionKey, tenantId, targetProjectId);
+      const etag = await computeQuDeliveryEtag(config);
       return { config, etag };
     },
     ...(deps.now ? { now: deps.now } : {}),
@@ -855,6 +894,14 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
           }
         : null;
     },
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+  });
+
+  registerQuRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    encryptionKey: deps.encryptionKey,
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.now ? { now: deps.now } : {}),
   });

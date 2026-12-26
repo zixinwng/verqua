@@ -120,6 +120,12 @@ export function compilePayload(
     case "boost": {
       const boost = payload as BoostPayload;
       const boostHierarchy = hasCategoryHierarchy(boost);
+      const extraBoostFields: Record<string, unknown> = {
+        ...(boost.apply_stage ? { apply_stage: boost.apply_stage } : {}),
+        ...(boost.field_conditions && boost.field_conditions.length > 0
+          ? { field_conditions: boost.field_conditions }
+          : {}),
+      };
       if (
         boost.scope !== undefined &&
         (boost.values !== undefined || boostHierarchy) &&
@@ -139,6 +145,7 @@ export function compilePayload(
             boost.scope === "attr" ? attrMatch(boost.attr_key, boost.values) : {},
           mode: boost.mode,
           ...(boostHierarchy ? hierarchyFields(boost) : {}),
+          ...extraBoostFields,
         };
         if (boost.mode === "multiply") {
           compiled.multiplier = boost.weight ?? boost.multiplier;
@@ -151,6 +158,7 @@ export function compilePayload(
         ...directMutableFields(boost),
         mode: boost.mode,
         ...(boostHierarchy ? hierarchyFields(boost) : {}),
+        ...extraBoostFields,
       };
       if (boost.mode === "multiply") {
         compiled.multiplier = boost.multiplier ?? boost.weight;
@@ -162,6 +170,12 @@ export function compilePayload(
     case "bury": {
       const bury = payload as BuryPayload;
       const buryHierarchy = hasCategoryHierarchy(bury);
+      const extraBuryFields: Record<string, unknown> = {
+        ...(bury.apply_stage ? { apply_stage: bury.apply_stage } : {}),
+        ...(bury.field_conditions && bury.field_conditions.length > 0
+          ? { field_conditions: bury.field_conditions }
+          : {}),
+      };
       if (
         bury.scope !== undefined &&
         (bury.values !== undefined || buryHierarchy) &&
@@ -181,6 +195,7 @@ export function compilePayload(
             bury.scope === "attr" ? attrMatch(bury.attr_key, bury.values) : {},
           mode: bury.mode,
           ...(buryHierarchy ? hierarchyFields(bury) : {}),
+          ...extraBuryFields,
         };
         if (bury.mode === "multiply") {
           compiled.multiplier = bury.weight ?? bury.multiplier;
@@ -191,6 +206,7 @@ export function compilePayload(
         ...directMutableFields(bury),
         mode: bury.mode,
         ...(buryHierarchy ? hierarchyFields(bury) : {}),
+        ...extraBuryFields,
       };
       if (bury.mode === "multiply") {
         compiled.multiplier = bury.multiplier ?? bury.weight;
@@ -208,27 +224,37 @@ export function compilePayload(
     }
     case "block": {
       const block = payload as BlockPayload;
+      const extraBlockFields: Record<string, unknown> = {
+        ...(block.field_conditions && block.field_conditions.length > 0
+          ? { field_conditions: block.field_conditions }
+          : {}),
+      };
       if (
         block.scope !== undefined &&
         block.values !== undefined &&
         block.item_ids === undefined &&
         block.categories === undefined &&
+        block.brands === undefined &&
         block.shops === undefined &&
         block.attr_match === undefined
       ) {
         return {
           item_ids: block.scope === "items" ? unique(block.values) : [],
           categories: block.scope === "categories" ? unique(block.values) : [],
+          ...(block.scope === "brands" ? { brands: unique(block.values) } : {}),
           shops: block.scope === "shops" ? unique(block.values) : [],
           attr_match:
             block.scope === "attr" ? attrMatch(block.attr_key, block.values) : {},
+          ...extraBlockFields,
         };
       }
       return {
         item_ids: unique(block.item_ids),
         categories: unique(block.categories),
+        ...(block.brands !== undefined ? { brands: unique(block.brands) } : {}),
         shops: unique(block.shops),
         attr_match: block.attr_match ?? {},
+        ...extraBlockFields,
       };
     }
   }

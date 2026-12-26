@@ -1,3 +1,4 @@
+import type { DeliveredQuConfig } from "@verqua/shared";
 import { SearchError } from "../errors.js";
 import { validatePipelineDefinition } from "../pipeline/definition.js";
 import type { DeliveredRankingEndpoint, PipelineDefinition } from "../pipeline/types.js";
@@ -54,6 +55,8 @@ export interface RulePilotClient {
   getCachedRankingEndpoints(): DeliveredRankingEndpoint[] | null;
   getActiveSuggestConfig(forceRefresh?: boolean): Promise<DeliveredSuggestConfig | null>;
   getCachedSuggestConfig(): DeliveredSuggestConfig | null;
+  getActiveQuConfig(forceRefresh?: boolean): Promise<DeliveredQuConfig | null>;
+  getCachedQuConfig(): DeliveredQuConfig | null;
   getCachedPipelines(): Record<string, PipelineDefinition> | null;
   getCachedExperimentPipelines(): Record<string, PipelineDefinition> | null;
   getCachedActiveRulesetVersion(): string | null;
@@ -85,6 +88,11 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   let suggestConfigEtag: string | null = null;
   let suggestConfigExpiresAt = 0;
   let suggestConfigInFlight: Promise<DeliveredSuggestConfig | null> | null = null;
+  let quConfig: DeliveredQuConfig | null = null;
+  let quConfigLoaded = false;
+  let quConfigEtag: string | null = null;
+  let quConfigExpiresAt = 0;
+  let quConfigInFlight: Promise<DeliveredQuConfig | null> | null = null;
   const activePointerBySelector = new Map<
     string,
     { version: string; etag: string | null; expiresAt: number }
@@ -590,6 +598,61 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     return suggestConfigInFlight;
   }
 
+  async function fetchActiveQuConfig(): Promise<DeliveredQuConfig | null> {
+    try {
+      const headers: Record<string, string> = {
+        authorization: `Bearer ${deliveryToken}`,
+        accept: "application/json",
+      };
+      if (quConfigEtag) headers["if-none-match"] = quConfigEtag;
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        joinUrl(baseUrl, `${apiBasePath}/qu/active`) + query,
+        { method: "GET", headers },
+        requestTimeoutMs,
+      );
+      if (response.status === 304 && quConfigLoaded) {
+        quConfigExpiresAt = now() + activeTtlMs;
+        return quConfig;
+      }
+      if (!response.ok) {
+        if (response.status === 404) {
+          quConfigLoaded = true;
+          quConfigExpiresAt = now() + activeTtlMs;
+          return quConfig;
+        }
+        throw new SearchError("QU_CONFIG_UNAVAILABLE", `qu config ${response.status}`);
+      }
+      const payload = (await readJson(response, "QU_CONFIG_INVALID")) as {
+        config?: DeliveredQuConfig | null;
+      };
+      quConfig = payload.config ?? null;
+      quConfigLoaded = true;
+      quConfigEtag = response.headers.get("etag");
+      quConfigExpiresAt = now() + activeTtlMs;
+      return quConfig;
+    } catch (error) {
+      logger?.warn?.("rulepilot.qu_config_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return quConfig;
+    }
+  }
+
+  function getActiveQuConfig(
+    forceRefresh = false,
+  ): Promise<DeliveredQuConfig | null> {
+    if (!forceRefresh && quConfigLoaded && now() < quConfigExpiresAt) {
+      return Promise.resolve(quConfig);
+    }
+    if (quConfigInFlight) return quConfigInFlight;
+    quConfigInFlight = fetchActiveQuConfig().finally(() => {
+      quConfigInFlight = null;
+    });
+    return quConfigInFlight;
+  }
+
   function start(): void {
     if (stopped || blocklistPollMs <= 0) return;
     void getBlocklist();
@@ -621,6 +684,8 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     getCachedRankingEndpoints: () => rankingEndpoints,
     getActiveSuggestConfig,
     getCachedSuggestConfig: () => suggestConfig,
+    getActiveQuConfig,
+    getCachedQuConfig: () => quConfig,
     getCachedPipelines: () => pipelineProfiles,
     getCachedExperimentPipelines: () => pipelineExperimentVersions,
     getCachedActiveRulesetVersion: () => activePointer?.version ?? null,

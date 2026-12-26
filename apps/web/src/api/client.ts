@@ -115,6 +115,10 @@ import type {
   RuleSet,
   RuleSuggestion,
   SandboxBatchPreviewResult,
+  ConnectorDryRunResult,
+  ConnectorFieldMapping,
+  ConnectorIntrospectResult,
+  ProjectConnectorSchemaResult,
   SandboxPreviewResult,
   SandboxReleaseBody,
   SandboxReleaseResult,
@@ -419,6 +423,42 @@ export const platformApi = {
   testConnector(id: string) {
     return apiRequest<ConnectorTestResult>(`/api/platform/connectors/${seg(id)}/test`, {
       method: "POST",
+    });
+  },
+  getProjectConnectorSchema(projectId: string) {
+    return apiRequest<ProjectConnectorSchemaResult>(
+      `/api/platform/connectors/project-schema?project_id=${encodeURIComponent(projectId)}`,
+    );
+  },
+  introspectConnector(body: {
+    connector_id?: string;
+    type?: "elasticsearch" | "opensearch";
+    baseUrl?: string;
+    index?: string;
+    config?: Record<string, unknown>;
+    secrets?: Record<string, unknown> | null;
+    timeoutMs?: number;
+  }) {
+    return apiRequest<ConnectorIntrospectResult>("/api/platform/connectors/introspect", {
+      method: "POST",
+      body,
+    });
+  },
+  dryRunConnector(body: {
+    connector_id?: string;
+    type?: "elasticsearch" | "opensearch";
+    baseUrl?: string;
+    index?: string;
+    schema?: ConnectorFieldMapping[];
+    config?: Record<string, unknown>;
+    secrets?: Record<string, unknown> | null;
+    query: string;
+    top_k?: number;
+    filters?: Record<string, unknown>;
+  }) {
+    return apiRequest<ConnectorDryRunResult>("/api/platform/connectors/dry-run", {
+      method: "POST",
+      body,
     });
   },
 

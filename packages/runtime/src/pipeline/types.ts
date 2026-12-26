@@ -1,4 +1,12 @@
 import type {
+  DeliveredQuConfig,
+  FieldCondition,
+  ParsedQuery,
+  PushdownExcludeFilter,
+  PushdownScoreBoost,
+} from "@verqua/shared";
+import type { QuProvider } from "../qu/external.js";
+import type {
   CompiledBlocklist,
   CompiledRuleset,
   LocalAssignment,
@@ -11,7 +19,14 @@ import type {
   UserContext,
 } from "../types.js";
 
-export type PipelineStageKind = "recall" | "fusion" | "rank" | "rerank" | "ad_mix" | "rule_hook";
+export type PipelineStageKind =
+  | "query_understanding"
+  | "recall"
+  | "fusion"
+  | "rank"
+  | "rerank"
+  | "ad_mix"
+  | "rule_hook";
 
 export type FusionStrategy = "rrf" | "weighted" | "max_score";
 
@@ -46,6 +61,12 @@ export interface PipelineStageDefinition {
 export interface PipelineBudget {
   max_candidates?: number;
   timeout_ms?: number;
+  /** Number of top candidates pulled & ranked for Tier 1 session-cache pagination (50..1000). */
+  rank_window_size?: number;
+  /** TTL in seconds for Tier 1 session-cache entries (default 180). */
+  session_cache_ttl_sec?: number;
+  /** Maximum allowed offset for Tier 2 `search_after` deep pagination (default 5000). */
+  max_deep_page_offset?: number;
 }
 
 export interface PipelineDefinition {
@@ -88,12 +109,23 @@ export interface RecallProviderInput {
   offset: number;
   request: RuntimeSearchRequest;
   stage: PipelineStageDefinition;
+  exclude_filters?: PushdownExcludeFilter[];
+  score_boosts?: PushdownScoreBoost[];
+  parsed_query?: ParsedQuery | null;
+  search_after?: unknown[];
+  pit_id?: string;
+  cursor_pagination?: boolean;
 }
 
 export interface RecallProviderResult {
   items: SearchAdapterItem[];
   total?: number;
   took_ms?: number;
+  pushed_down_rule_ids?: string[];
+  es_sort_values?: unknown[];
+  pit_id?: string;
+  dsl_preview?: Record<string, unknown>;
+  warnings?: SearchWarning[];
 }
 
 export interface RecallProvider {
@@ -167,6 +199,7 @@ export interface AdMixProvider {
 }
 
 export interface ProviderRegistry {
+  query_understanding?: Record<string, QuProvider>;
   recall?: Record<string, RecallProvider>;
   rank?: Record<string, RankProvider>;
   rerank?: Record<string, RerankProvider>;
@@ -207,17 +240,34 @@ export interface PipelineRunInput {
   candidate_multiplier?: number;
   candidate_cap?: number;
   upstream_timeout_ms?: number;
+  qu_config?: DeliveredQuConfig | null;
+  qu_provider?: QuProvider | null;
+  deep_page?: boolean;
+  search_after?: unknown[];
+  pit_id?: string;
+  seen_ids?: string[];
+  cursor_pagination?: boolean;
   now?: () => number;
   logger?: RuntimeLogger;
 }
 
 export interface PipelineRunResult {
   items: SearchItem[];
+  /** Full finalized ranked list before slicing to `top_k` (for Tier 1 session cache). */
+  all_candidates: SearchItem[];
   total_candidates: number;
+  upstream_total: number;
   effective_query: string;
   expanded_queries: string[];
   pipeline_id: string;
   pipeline_version: string;
   stage_traces: StageTrace[];
   blocked_item_ids: string[];
+  pushed_down_rule_ids: string[];
+  es_sort_values?: unknown[];
+  pit_id?: string;
+  parsed_query?: ParsedQuery | null;
+  es_dsl_preview?: Record<string, unknown> | null;
 }
+
+export type { FieldCondition };

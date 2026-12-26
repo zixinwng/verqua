@@ -1,5 +1,11 @@
-import type { CompiledGlobalBlocklistEnvelope, CompiledRulesetEnvelope } from "@verqua/shared";
+import type {
+  CompiledGlobalBlocklistEnvelope,
+  CompiledRulesetEnvelope,
+  DeliveredQuConfig,
+  ParsedQuery,
+} from "@verqua/shared";
 import { normalizeQuery, queryHash } from "@verqua/shared";
+import type { QuProvider } from "./qu/external.js";
 import { DEFAULT_PIPELINE, validatePipelineDefinition } from "./pipeline/definition.js";
 import { executePipeline } from "./pipeline/engine.js";
 import { isBlockedQuery } from "./pipeline/hooks.js";
@@ -40,12 +46,17 @@ export interface RuntimeResult {
   pipeline_id: string;
   pipeline_version: string;
   stage_traces: StageTrace[];
+  parsed_query?: ParsedQuery | null;
+  es_dsl_preview?: Record<string, unknown> | null;
+  pushed_down_rule_ids?: string[];
 }
 
 export interface ExecuteRulesetInput {
   request: {
     query: string;
     top_k: number;
+    offset?: number;
+    cursor?: string;
     filters?: Record<string, string[]>;
     user_context?: Record<string, unknown>;
   };
@@ -55,6 +66,8 @@ export interface ExecuteRulesetInput {
   now: Date;
   pipeline?: PipelineDefinition;
   providers?: ProviderRegistry;
+  qu_config?: DeliveredQuConfig | null;
+  qu_provider?: QuProvider | null;
 }
 
 function mapSandboxWarningCode(code: string): string | null {
@@ -133,6 +146,9 @@ export function sandboxAdapterToSearchAdapter(adapter: SandboxSearchAdapter): Se
         filters: (request.filters ?? {}) as Record<string, string[]>,
         boost_clauses: request.boost_clauses ?? [],
         exclude_item_ids: request.exclude_item_ids ?? [],
+        ...(request.exclude_filters ? { exclude_filters: request.exclude_filters } : {}),
+        ...(request.score_boosts ? { score_boosts: request.score_boosts } : {}),
+        ...(request.parsed_query ? { parsed_query: request.parsed_query } : {}),
         user_context: (request.user_context ?? {}) as Record<string, unknown>,
         extra: request.extra ?? {},
       });
@@ -140,6 +156,11 @@ export function sandboxAdapterToSearchAdapter(adapter: SandboxSearchAdapter): Se
         total: response.total,
         took_ms: response.took_ms,
         items: response.items.map((item) => sandboxItemToAdapterItem(item)),
+        ...(response.pushed_down_rule_ids
+          ? { pushed_down_rule_ids: response.pushed_down_rule_ids }
+          : {}),
+        ...(response.dsl_preview ? { dsl_preview: response.dsl_preview } : {}),
+        ...(response.warnings ? { warnings: response.warnings } : {}),
       };
     },
     async fetchByIds(ids) {
@@ -188,6 +209,8 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
     definition,
     request: {
       query: request.query,
+      ...(request.offset !== undefined ? { offset: request.offset } : {}),
+      ...(request.cursor !== undefined ? { cursor: request.cursor } : {}),
       ...(request.filters ? { filters: request.filters } : {}),
       ...(request.user_context ? { user_context: request.user_context as never } : {}),
     },
@@ -205,6 +228,8 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
     candidate_multiplier: 2,
     candidate_cap: 100,
     upstream_timeout_ms: 800,
+    ...(input.qu_config !== undefined ? { qu_config: input.qu_config } : {}),
+    ...(input.qu_provider !== undefined ? { qu_provider: input.qu_provider } : {}),
     now: () => now.getTime(),
   });
 
@@ -240,6 +265,9 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
     pipeline_id: result.pipeline_id,
     pipeline_version: result.pipeline_version,
     stage_traces: result.stage_traces,
+    ...(result.parsed_query ? { parsed_query: result.parsed_query } : {}),
+    ...(result.es_dsl_preview ? { es_dsl_preview: result.es_dsl_preview } : {}),
+    pushed_down_rule_ids: result.pushed_down_rule_ids,
   };
 }
 

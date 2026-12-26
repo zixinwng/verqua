@@ -25,6 +25,35 @@ export {
   type SearchEngineFieldMapping,
   type SearchEngineFlavor,
 } from "./search-engine.js";
+export {
+  applyReadTransform,
+  applyWriteTransform,
+  getFieldMapping,
+  mapSourceWithSchema,
+  normalizeConnectorSchema,
+  resolveQueryField,
+  resolveSearchFields,
+  validateConnectorSchema,
+} from "./schema.js";
+export {
+  buildSearchEngineDsl,
+  compileConditionToEsClause,
+  DEFAULT_MAX_BOOST,
+  DEFAULT_MAX_MUST_NOT_IDS,
+  DEFAULT_TIE_BREAKER_FIELD,
+  type BuildDslOptions,
+  type BuiltEsDsl,
+} from "./es-dsl.js";
+export {
+  dryRunSearchEngine,
+  introspectSearchEngine,
+  type DryRunSearchEngineConfig,
+  type DryRunSearchEngineResult,
+  type IntrospectedRawField,
+  type IntrospectSearchEngineOptions,
+  type IntrospectSearchEngineResult,
+  type RecommendedFieldMapping,
+} from "./introspect.js";
 export { createDemoAdapter, type DemoAdapterConfig } from "./demo.js";
 export {
   createHttpAdMixProvider,

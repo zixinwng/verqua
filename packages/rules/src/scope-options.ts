@@ -1,3 +1,5 @@
+import type { ConnectorFieldMapping } from "@verqua/shared";
+
 export interface RuleScopeShopOption {
   id: string;
   name: string;
@@ -12,6 +14,7 @@ export interface RuleScopeCategoryOption {
 export interface RuleScopeOptionsResponse {
   shops: RuleScopeShopOption[];
   categories: RuleScopeCategoryOption[];
+  schema_fields?: ConnectorFieldMapping[];
 }
 
 export interface RuleScopeCatalogProduct {

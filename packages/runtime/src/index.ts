@@ -155,3 +155,33 @@ export type {
   SandboxSearchResponse,
 } from "./sandbox-types.js";
 export { assertRegexSafe, inspectRegex, type RegexInspection } from "./regex-safety.js";
+export {
+  decodeCursor,
+  encodeCursor,
+  type CacheCursorPayload,
+  type CursorPayload,
+  type SearchAfterCursorPayload,
+} from "./pagination/cursor.js";
+export {
+  DEFAULT_MAX_DEEP_PAGE_OFFSET,
+  DEFAULT_SESSION_CACHE_TTL_SEC,
+  createInMemorySessionCache,
+  type InMemorySessionCacheOptions,
+  type SessionCache,
+  type SessionCacheEntry,
+} from "./pagination/session-cache.js";
+export {
+  DEFAULT_QU_ENTITY_SETTINGS,
+  DEFAULT_QU_TIMEOUT_MS,
+  createHttpQuProvider,
+  runBuiltinQu,
+  type HttpQuProviderConfig,
+  type QuProvider,
+  type QuProviderInput,
+} from "./qu/index.js";
+export {
+  BLOCKLIST_PUSHDOWN_RULE_ID,
+  compilePushdownInstructions,
+  hasExternalRankStage,
+  type CompiledPushdown,
+} from "./pipeline/pushdown.js";

@@ -15,6 +15,7 @@ import {
 } from "../api/ux/workbench";
 import AiCapabilityNotice from "../components/AiCapabilityNotice.vue";
 import SerpDiffPanel from "../components/rules/SerpDiffPanel.vue";
+import QueryUnderstandingTraceBar from "../components/rules/QueryUnderstandingTraceBar.vue";
 import WorkbenchAiSection from "../components/workbench/WorkbenchAiSection.vue";
 import { useProjectStore } from "../stores/project";
 import PageHeader from "../ui-kit/PageHeader.vue";
@@ -630,6 +631,13 @@ onMounted(() => {
           </div>
           <span v-else class="sl-field__hint">{{ t("workbench.noMatchedRules") }}</span>
         </div>
+
+        <QueryUnderstandingTraceBar
+          :raw-query="diagnosis.query"
+          :effective-query="diagnosis.engine.effective_query"
+          :parsed-query="diagnosis.engine.parsed_query"
+          :es-dsl-preview="diagnosis.engine.es_dsl_preview"
+        />
 
         <SerpDiffPanel
           v-model:selected-rule-id="selectedRuleId"

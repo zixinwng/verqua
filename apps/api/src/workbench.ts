@@ -31,7 +31,7 @@ import {
   type SerpQueryDiff,
 } from "@verqua/rules";
 import { DEFAULT_PIPELINE_VERSION, type PipelineDefinition } from "@verqua/runtime";
-import { normalizeQuery, queryHash } from "@verqua/shared";
+import { normalizeQuery, queryHash, type ParsedQuery } from "@verqua/shared";
 
 interface WorkbenchDeps {
   db: PlatformDatabase;
@@ -169,6 +169,8 @@ export interface WorkbenchEnginePayload {
   after_items: WorkbenchEngineItem[];
   effective_query: string;
   expanded_queries: string[];
+  parsed_query?: ParsedQuery | null;
+  es_dsl_preview?: Record<string, unknown> | null;
   warnings: unknown[];
   serp_diff: SerpQueryDiff | null;
   conflicts?: ConflictSummary;
@@ -1080,6 +1082,8 @@ export async function executeWorkbenchEngine(
       })),
       effective_query: result.effective_query,
       expanded_queries: result.expanded_queries,
+      ...(preview.parsed_query ? { parsed_query: preview.parsed_query } : {}),
+      ...(preview.es_dsl_preview ? { es_dsl_preview: preview.es_dsl_preview } : {}),
       warnings: result.warnings,
       serp_diff: preview.serp_diff,
       conflicts: preview.conflicts,
@@ -1308,6 +1312,8 @@ function buildDualComparisonEngine(
     after_items: candidate.engine.after_items,
     effective_query: candidate.engine.effective_query,
     expanded_queries: candidate.engine.expanded_queries,
+    ...(candidate.engine.parsed_query ? { parsed_query: candidate.engine.parsed_query } : {}),
+    ...(candidate.engine.es_dsl_preview ? { es_dsl_preview: candidate.engine.es_dsl_preview } : {}),
     warnings: candidate.engine.warnings,
     serp_diff: serpDiff,
     conflicts: candidate.engine.conflicts,

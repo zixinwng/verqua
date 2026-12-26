@@ -102,6 +102,9 @@ const mainRulesLoading = ref(false);
 
 const editName = ref("");
 const editDescription = ref("");
+const editBudgetRankWindow = ref("");
+const editBudgetCacheTtl = ref("");
+const editBudgetMaxDeepOffset = ref("");
 const stages = ref<StageDraft[]>([]);
 const selectedUid = ref<number | null>(null);
 const newAdSlot = ref<number>(1);
@@ -139,6 +142,9 @@ function stagesSignature(): string {
   return JSON.stringify({
     name: editName.value,
     description: editDescription.value,
+    budgetRankWindow: editBudgetRankWindow.value,
+    budgetCacheTtl: editBudgetCacheTtl.value,
+    budgetMaxDeepOffset: editBudgetMaxDeepOffset.value,
     stages: stages.value.map((s) => ({
       stageId: s.stageId,
       kind: s.kind,
@@ -450,6 +456,17 @@ const upstreamRecallIdsForSelectedFusion = computed<string[]>(() => {
 function hydrateEditor(p: PipelineProfile) {
   editName.value = p.name;
   editDescription.value = p.description ?? "";
+  const rawBudget = (p.draft.budget ?? {}) as Record<string, unknown>;
+  editBudgetRankWindow.value =
+    typeof rawBudget.rank_window_size === "number" ? String(rawBudget.rank_window_size) : "";
+  editBudgetCacheTtl.value =
+    typeof rawBudget.session_cache_ttl_sec === "number"
+      ? String(rawBudget.session_cache_ttl_sec)
+      : "";
+  editBudgetMaxDeepOffset.value =
+    typeof rawBudget.max_deep_page_offset === "number"
+      ? String(rawBudget.max_deep_page_offset)
+      : "";
   stages.value = p.draft.stages.map(toStageDraft);
   selectedUid.value = stages.value[0]?.uid ?? null;
   savedStagesSignature.value = stagesSignature();
@@ -801,12 +818,29 @@ async function saveDraft(): Promise<boolean> {
     actionError.value = built.message;
     return false;
   }
+  const budget: Record<string, number> = {};
+  if (typeof profile.value.draft.budget?.timeout_ms === "number") {
+    budget.timeout_ms = profile.value.draft.budget.timeout_ms;
+  }
+  if (typeof profile.value.draft.budget?.max_candidates === "number") {
+    budget.max_candidates = profile.value.draft.budget.max_candidates;
+  }
+  if (editBudgetRankWindow.value.trim() !== "") {
+    budget.rank_window_size = Number(editBudgetRankWindow.value);
+  }
+  if (editBudgetCacheTtl.value.trim() !== "") {
+    budget.session_cache_ttl_sec = Number(editBudgetCacheTtl.value);
+  }
+  if (editBudgetMaxDeepOffset.value.trim() !== "") {
+    budget.max_deep_page_offset = Number(editBudgetMaxDeepOffset.value);
+  }
   saving.value = true;
   try {
     const saved = await rulesApi.updatePipelineProfile(profile.value.id, {
       name: editName.value.trim() || profile.value.slug,
       description: editDescription.value.trim() || null,
       stages: built.stages,
+      ...(Object.keys(budget).length > 0 ? { budget } : {}),
     });
     profile.value = saved;
     savedStagesSignature.value = stagesSignature();
@@ -1013,6 +1047,35 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                 data-test="pipeline-editor-description"
               />
             </label>
+            <div class="sl-form-grid sl-grid--3">
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.pipeline.budgetRankWindow") }}</span>
+                <ElInput
+                  v-model="editBudgetRankWindow"
+                  type="number"
+                  placeholder="200"
+                  data-test="pipeline-budget-rank-window"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.pipeline.budgetCacheTtl") }}</span>
+                <ElInput
+                  v-model="editBudgetCacheTtl"
+                  type="number"
+                  placeholder="180"
+                  data-test="pipeline-budget-cache-ttl"
+                />
+              </label>
+              <label class="sl-field">
+                <span class="sl-field__label">{{ t("rules.pipeline.budgetMaxDeepOffset") }}</span>
+                <ElInput
+                  v-model="editBudgetMaxDeepOffset"
+                  type="number"
+                  placeholder="5000"
+                  data-test="pipeline-budget-max-deep-offset"
+                />
+              </label>
+            </div>
 
             <div class="sl-inline sl-between">
               <h3 class="sl-card__title">{{ t("rules.pipeline.editorStagesTitle") }}</h3>

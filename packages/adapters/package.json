@@ -15,7 +15,8 @@
   "files": ["dist"],
   "dependencies": {
     "@verqua/demo-search": "workspace:*",
-    "@verqua/runtime": "workspace:*"
+    "@verqua/runtime": "workspace:*",
+    "@verqua/shared": "workspace:*"
   },
   "scripts": {
     "build": "tsc -b",
