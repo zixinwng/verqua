@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElDialog, ElMessage, ElTooltip, ElSelect, ElOption, ElOptionGroup } from "element-plus";;
+import { ElDialog, ElMessage, ElTooltip, ElSelect, ElOption, ElOptionGroup, ElRadioGroup, ElRadioButton } from "element-plus";;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -313,6 +313,12 @@ const dialogVisible = computed({
   get: () => props.modelValue,
   set: (value: boolean) => emit("update:modelValue", value),
 });
+
+function onModeRadioChange(value: string | number | boolean | undefined) {
+  if ((value === "ai" || value === "manual") && value !== mode.value) {
+    setMode(value);
+  }
+}
 
 function setMode(next: CreationMode) {
   mode.value = next;
@@ -1646,34 +1652,32 @@ onMounted(async () => {
     <div class="sl-stack experiment-new-dialog__body" data-test="experiment-new-dialog">
       <p class="sl-field__hint">{{ t("ux.experiments.dialog.subtitle") }}</p>
 
-        <div
-          class="sl-segmented experiment-new-dialog__modes"
-          role="tablist"
+        <ElRadioGroup
+          :model-value="mode"
+          size="small"
+          class="experiment-new-dialog__modes"
           :aria-label="t('ux.experiments.dialog.modeLabel')"
+          @update:model-value="onModeRadioChange"
         >
-          <button
-            type="button"
-            role="tab"
-            class="sl-segmented__item"
+          <ElRadioButton
+            value="ai"
             :class="{ 'is-active': mode === 'ai' }"
-            :aria-selected="mode === 'ai'"
+            :aria-selected="mode === 'ai' ? 'true' : 'false'"
             data-test="experiment-mode-ai"
-            @click="setMode('ai')"
+            @click="onModeRadioChange('ai')"
           >
             {{ t("ux.experiments.dialog.modeAi") }}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="sl-segmented__item"
+          </ElRadioButton>
+          <ElRadioButton
+            value="manual"
             :class="{ 'is-active': mode === 'manual' }"
-            :aria-selected="mode === 'manual'"
+            :aria-selected="mode === 'manual' ? 'true' : 'false'"
             data-test="experiment-mode-manual"
-            @click="setMode('manual')"
+            @click="onModeRadioChange('manual')"
           >
             {{ t("ux.experiments.dialog.modeManual") }}
-          </button>
-        </div>
+          </ElRadioButton>
+        </ElRadioGroup>
 
         <section
           v-if="routeModelId"

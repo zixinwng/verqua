@@ -1,19 +1,5 @@
 <script setup lang="ts">
-import {
-  ElAlert,
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElInputNumber,
-  ElMessage,
-  ElOption,
-  ElRadioButton,
-  ElRadioGroup,
-  ElSelect,
-  ElTable,
-  ElTableColumn,
-  ElTag,
-} from "element-plus";
+import { ElAlert, ElButton, ElDialog, ElInput, ElInputNumber, ElMessage, ElOption, ElRadioButton, ElRadioGroup, ElSelect, ElTable, ElTableColumn, ElTag } from "element-plus";;
 import { aiAnswerApi, type AiAnswerVersionDto } from "../../api/ai-answer";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -37,6 +23,7 @@ import FormSection from "../../ui-kit/FormSection.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
@@ -98,10 +85,16 @@ const aiGateForm = reactive({
   maxCostUsd: 0.05,
 });
 
+const keywordFilter = ref("");
 const visibleGates = computed(() =>
-  gatesState.data.value.filter((g) =>
-    searchAiAnswerEnabled.value ? true : g.mode !== "ai_answer_5dim",
-  ),
+  gatesState.data.value.filter((g) => {
+    if (!(searchAiAnswerEnabled.value ? true : g.mode !== "ai_answer_5dim")) return false;
+    const kw = keywordFilter.value.trim().toLowerCase();
+    if (!kw) return true;
+    const id = String(g.gate_run_id ?? g.id ?? "").toLowerCase();
+    const src = sourceSummary(g.source_ref).toLowerCase();
+    return id.includes(kw) || src.includes(kw);
+  }),
 );
 const dialogVisible = ref(false);
 const saving = ref(false);
@@ -434,6 +427,21 @@ onMounted(loadAll);
         </RouterLink>
       </p>
     </div>
+
+    <FilterBar
+      :applied-count="keywordFilter ? 1 : 0"
+      data-test="gates-filter-bar"
+      @reset="keywordFilter = ''"
+    >
+      <ElInput
+        v-model="keywordFilter"
+        size="small"
+        clearable
+        class="sl-w-md"
+        :placeholder="t('common.search')"
+        data-test="gates-keyword-filter"
+      />
+    </FilterBar>
 
     <ErrorState
       v-if="gatesState.error.value"

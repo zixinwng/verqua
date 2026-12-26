@@ -28,6 +28,7 @@ import GradingWorkbenchCard from "../../components/eval/GradingWorkbenchCard.vue
 import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -226,10 +227,9 @@ onMounted(async () => {
       </template>
     </PageHeader>
 
-    <div class="arb-toolbar">
-      <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+    <FilterBar data-test="arb-filter-bar">
+      <template v-if="searchAiAnswerEnabled" #primary>
         <ElRadioGroup
-          v-if="searchAiAnswerEnabled"
           v-model="evalTarget"
           size="small"
           data-test="arb-target-switch"
@@ -237,29 +237,33 @@ onMounted(async () => {
           <ElRadioButton value="search">{{ t("aiAnswer.evalWizard.targetSearch") }}</ElRadioButton>
           <ElRadioButton value="ai_answer">{{ t("aiAnswer.evalWizard.targetAiAnswer") }}</ElRadioButton>
         </ElRadioGroup>
-        <span class="sl-field__label">{{ t("eval.arbitration.roundFilter") }}</span>
-        <ElSelect
-          v-model="selectedRoundId"
-          clearable
-          :placeholder="t('eval.arbitration.allRounds')"
-          style="width: 240px"
-        >
-          <ElOption v-for="r in filteredRounds" :key="r.id" :label="r.name" :value="r.id" />
-        </ElSelect>
-      </div>
-      <div v-if="evalTarget === 'ai_answer' && currentAiCase" class="sl-inline" style="gap: 6px; flex-wrap: wrap">
-        <ElTag size="small" type="info">{{ currentAiCase.round_name }}</ElTag>
-        <ElTag size="small" type="warning">
-          {{ t(`aiAnswer.review.disagreement.${currentAiCase.disagreement_type}`) }}
-        </ElTag>
-      </div>
-      <div v-else-if="currentCase" class="sl-inline" style="gap: 6px; flex-wrap: wrap">
-        <ElTag size="small" type="info">{{ currentCase.round_name }}</ElTag>
-        <ElTag size="small" type="warning">
-          {{ t(`eval.arbitration.disagreementTypes.${currentCase.disagreement_type}`) }}
-        </ElTag>
-      </div>
-    </div>
+      </template>
+      <span class="sl-field__label">{{ t("eval.arbitration.roundFilter") }}</span>
+      <ElSelect
+        v-model="selectedRoundId"
+        size="small"
+        clearable
+        class="sl-w-md"
+        :placeholder="t('eval.arbitration.allRounds')"
+        data-test="arb-round-select"
+      >
+        <ElOption v-for="r in filteredRounds" :key="r.id" :label="r.name" :value="r.id" />
+      </ElSelect>
+      <template #actions>
+        <div v-if="evalTarget === 'ai_answer' && currentAiCase" class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+          <ElTag size="small" type="info">{{ currentAiCase.round_name }}</ElTag>
+          <ElTag size="small" type="warning">
+            {{ t(`aiAnswer.review.disagreement.${currentAiCase.disagreement_type}`) }}
+          </ElTag>
+        </div>
+        <div v-else-if="currentCase" class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+          <ElTag size="small" type="info">{{ currentCase.round_name }}</ElTag>
+          <ElTag size="small" type="warning">
+            {{ t(`eval.arbitration.disagreementTypes.${currentCase.disagreement_type}`) }}
+          </ElTag>
+        </div>
+      </template>
+    </FilterBar>
 
     <template v-if="evalTarget === 'ai_answer'">
       <section
@@ -434,13 +438,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.arb-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
 .ai-arb-answer {
   background: var(--surface-muted);
   border-radius: var(--radius-sm);

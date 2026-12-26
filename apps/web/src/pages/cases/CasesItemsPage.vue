@@ -25,6 +25,7 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import {
   formatPercent,
   formatPv as formatPvValue,
@@ -574,6 +575,24 @@ onMounted(async () => {
   void state.run();
   void clustersState.run();
 });
+
+const itemsActiveFilterCount = computed(
+  () =>
+    (filters.status ? 1 : 0) +
+    (filters.signal_type ? 1 : 0) +
+    (filters.severity ? 1 : 0) +
+    (filters.cluster_id ? 1 : 0) +
+    (filters.search ? 1 : 0),
+);
+
+function resetItemSecondaryFilters() {
+  filters.status = "";
+  filters.signal_type = "";
+  filters.severity = "";
+  filters.cluster_id = "";
+  filters.search = "";
+  applyFilters();
+}
 </script>
 
 <template>
@@ -625,87 +644,82 @@ onMounted(async () => {
       :master-disabled="masterAiDisabled"
     />
 
-    <section class="sl-card sl-inline sl-wrap-end">
-      <label class="sl-field" style="min-width: 210px">
-        <span class="sl-field__label">{{ t("cases.items.colQuery") }}</span>
-        <ElInput
-          v-model="filters.search"
-          clearable
-          :placeholder="t('cases.items.searchPlaceholder')"
-          data-test="cases-item-search"
-          @keyup.enter="applyFilters"
-          @clear="applyFilters"
-        />
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("cases.items.filterStatus") }}</span>
-        <ElSelect
-          v-model="filters.status"
-          data-test="cases-item-status-filter"
-          @change="applyFilters"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('cases.items.allStatuses')"
+    <FilterBar
+      :applied-count="itemsActiveFilterCount"
+      data-test="cases-items-filter-bar"
+      @reset="resetItemSecondaryFilters"
+    >
+      <ElInput
+        v-model="filters.search"
+        size="small"
+        clearable
+        class="sl-w-lg"
+        :placeholder="t('cases.items.searchPlaceholder')"
+        data-test="cases-item-search"
+        @keyup.enter="applyFilters"
+        @clear="applyFilters"
+      />
+            <ElSelect
+        v-model="filters.status"
+        data-test="cases-item-status-filter"
+        @change="applyFilters"
+        size="small"
+        :empty-values="[undefined, null]"
+        :placeholder="t('cases.items.allStatuses')"
         >
-          <ElOption value="" :label="t('cases.items.allStatuses')" />
-          <ElOption v-for="status in STATUSES" :key="status" :value="status" :label="statusLabel(status)" />
-        </ElSelect>
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("cases.items.filterSignal") }}</span>
-        <ElSelect
-          v-model="filters.signal_type"
-          data-test="cases-item-signal-filter"
-          @change="applyFilters"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('cases.items.allSignals')"
+        <ElOption value="" :label="t('cases.items.allStatuses')" />
+        <ElOption v-for="status in STATUSES" :key="status" :value="status" :label="statusLabel(status)" />
+        class="sl-w-sm"
+      </ElSelect>
+      <ElSelect
+        v-model="filters.signal_type"
+        data-test="cases-item-signal-filter"
+        @change="applyFilters"
+        size="small"
+        :empty-values="[undefined, null]"
+        :placeholder="t('cases.items.allSignals')"
         >
-          <ElOption value="" :label="t('cases.items.allSignals')" />
-          <ElOption v-for="signal in SIGNAL_TYPES" :key="signal" :value="signal" :label="signalLabel(signal)" />
-        </ElSelect>
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("cases.items.filterSeverity") }}</span>
-        <ElSelect
-          v-model="filters.severity"
-          data-test="cases-item-severity-filter"
-          @change="applyFilters"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('cases.items.allSeverities')"
+        <ElOption value="" :label="t('cases.items.allSignals')" />
+        <ElOption v-for="signal in SIGNAL_TYPES" :key="signal" :value="signal" :label="signalLabel(signal)" />
+        class="sl-w-sm"
+      </ElSelect>
+      <ElSelect
+        v-model="filters.severity"
+        data-test="cases-item-severity-filter"
+        @change="applyFilters"
+        size="small"
+        :empty-values="[undefined, null]"
+        :placeholder="t('cases.items.allSeverities')"
         >
-          <ElOption value="" :label="t('cases.items.allSeverities')" />
-          <ElOption v-for="severity in SEVERITIES" :key="severity" :value="severity" :label="severityLabel(severity)" />
-        </ElSelect>
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("cases.items.filterCluster") }}</span>
-        <ElSelect
-          v-model="filters.cluster_id"
-          data-test="cases-item-cluster-filter"
-          @change="applyFilters"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('cases.items.allClusters')"
+        <ElOption value="" :label="t('cases.items.allSeverities')" />
+        <ElOption v-for="severity in SEVERITIES" :key="severity" :value="severity" :label="severityLabel(severity)" />
+        class="sl-w-sm"
+      </ElSelect>
+      <ElSelect
+        v-model="filters.cluster_id"
+        data-test="cases-item-cluster-filter"
+        @change="applyFilters"
+        size="small"
+        :empty-values="[undefined, null]"
+        :placeholder="t('cases.items.allClusters')"
         >
-          <ElOption value="" :label="t('cases.items.allClusters')" />
-          <ElOption v-for="cluster in clustersState.data.value" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title" />
-        </ElSelect>
-      </label>
+        <ElOption value="" :label="t('cases.items.allClusters')" />
+        <ElOption v-for="cluster in clustersState.data.value" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title" />
+        class="sl-w-md"
+      </ElSelect>
       <div class="sl-inline sl-wrap items-window-meta" data-test="cases-items-window-meta">
-        <TimeRangeFilter
-          :model-value="days"
-          :presets="windowPresets"
-          :format-preset="presetLabel"
-          :format-window="windowLabel"
-          :aria-label="t('ux.cases.items.windowAria')"
-          size="sm"
-          test-id="cases-items-window"
-          @update:model-value="setDays"
-        />
+      <TimeRangeFilter
+      :model-value="days"
+      :presets="windowPresets"
+      :format-preset="presetLabel"
+      :format-window="windowLabel"
+      :aria-label="t('ux.cases.items.windowAria')"
+      size="sm"
+      test-id="cases-items-window"
+      @update:model-value="setDays"
+      />
       </div>
-    </section>
+    </FilterBar>
 
     <section
       v-if="selectedIds.length > 0"

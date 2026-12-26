@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;
+import { ElAlert, ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -20,6 +20,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
@@ -805,70 +806,63 @@ onMounted(async () => {
           <section class="sl-card sl-stack">
             <h2 class="sl-card__title">{{ t("admin.telemetry.tabs.metrics") }}</h2>
             <p class="sl-card__description">{{ t("admin.telemetry.metrics.emptyHint") }}</p>
-            <div class="sl-form-grid">
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("admin.telemetry.metrics.queryLabel") }}</span>
-                <input
-                  v-model="metricsQuery"
-                  class="sl-input"
-                  :placeholder="t('admin.telemetry.metrics.queryPlaceholder')"
-                  data-test="telemetry-metrics-query"
-                />
-              </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("admin.telemetry.metrics.queryHashLabel") }}</span>
-                <input
-                  v-model="metricsQueryHash"
-                  class="sl-input"
-                  :placeholder="t('admin.telemetry.metrics.queryHashPlaceholder')"
-                  data-test="telemetry-metrics-query-hash"
-                />
-              </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("admin.telemetry.metrics.fromLabel") }}</span>
-                <input
-                  v-model="metricsFrom"
-                  class="sl-input"
-                  data-test="telemetry-metrics-from"
-                />
-              </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("admin.telemetry.metrics.toLabel") }}</span>
-                <input
-                  v-model="metricsTo"
-                  class="sl-input"
-                  data-test="telemetry-metrics-to"
-                />
-              </label>
-              <label class="sl-field">
-                <span class="sl-field__label">{{ t("admin.telemetry.metrics.granularityLabel") }}</span>
-                <ElSelect
-                  v-model="metricsGranularity"
-                  data-test="telemetry-metrics-granularity"
-                  :placeholder="t('admin.telemetry.metrics.granularityLabel')"
+            <FilterBar data-test="telemetry-metrics-filter-bar">
+              <ElInput
+                v-model="metricsQuery"
+                size="small"
+                class="sl-w-md"
+                :placeholder="t('admin.telemetry.metrics.queryPlaceholder')"
+                data-test="telemetry-metrics-query"
+              />
+              <ElInput
+                v-model="metricsQueryHash"
+                size="small"
+                class="sl-w-lg"
+                :placeholder="t('admin.telemetry.metrics.queryHashPlaceholder')"
+                data-test="telemetry-metrics-query-hash"
+              />
+              <ElInput
+                v-model="metricsFrom"
+                size="small"
+                class="sl-w-lg"
+                data-test="telemetry-metrics-from"
+              />
+              <ElInput
+                v-model="metricsTo"
+                size="small"
+                class="sl-w-lg"
+                data-test="telemetry-metrics-to"
+              />
+              <ElSelect
+                v-model="metricsGranularity"
+                size="small"
+                class="sl-w-xs"
+                data-test="telemetry-metrics-granularity"
+                :placeholder="t('admin.telemetry.metrics.granularityLabel')"
+              >
+                <ElOption value="day" :label="t('admin.telemetry.metrics.granularityDay')" />
+                <ElOption value="hour" :label="t('admin.telemetry.metrics.granularityHour')" />
+              </ElSelect>
+              <template #actions>
+                <ElButton
+                  type="primary"
+                  size="small"
+                  :loading="metricsLoading"
+                  data-test="telemetry-metrics-submit"
+                  @click="submitMetrics"
                 >
-                  <ElOption value="day" :label="t('admin.telemetry.metrics.granularityDay')" />
-                  <ElOption value="hour" :label="t('admin.telemetry.metrics.granularityHour')" />
-                </ElSelect>
-              </label>
-            </div>
+                  {{
+                    metricsLoading
+                      ? t("admin.telemetry.metrics.querying")
+                      : t("admin.telemetry.metrics.submitAction")
+                  }}
+                </ElButton>
+              </template>
+            </FilterBar>
+
             <p v-if="metricsError" class="sl-form-error" role="alert" data-test="telemetry-metrics-error">
               {{ metricsError }}
             </p>
-            <div class="sl-inline">
-              <ElButton
-                type="primary"
-                :loading="metricsLoading"
-                data-test="telemetry-metrics-submit"
-                @click="submitMetrics"
-              >
-                {{
-                  metricsLoading
-                    ? t("admin.telemetry.metrics.querying")
-                    : t("admin.telemetry.metrics.submitAction")
-                }}
-              </ElButton>
-            </div>
           </section>
 
           <section

@@ -1708,6 +1708,7 @@ export default {
     },
     roundsExt: {
       typeAll: "All Rounds",
+      targetAll: "All Targets",
       typeRegular: "Regular Evaluation",
       typeGate: "Gate Round",
       gateBadge: "Gate",

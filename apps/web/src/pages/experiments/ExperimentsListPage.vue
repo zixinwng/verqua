@@ -23,6 +23,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { DataTableColumn, DataTableRow, StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { joinWithSeparator } from "../../utils/separator";
 
 const { t } = useI18n();
@@ -438,20 +439,18 @@ onMounted(async () => {
       :open-alert-count="openAlertsState.data.value.length"
     />
 
-    <section class="sl-card sl-inline experiments-layer-filter">
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("experiments.list.layerFilterLabel") }}</span>
-        <ElSelect
-          v-model="selectedLayer"
-          data-test="experiments-layer-filter"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('experiments.list.layerFilterAll')"
-        >
-          <ElOption value="" :label="t('experiments.list.layerFilterAll')" />
-          <ElOption v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id" :label="layer.name" />
-        </ElSelect>
-      </label>
+    <FilterBar class="experiments-layer-filter">
+      <ElSelect
+        v-model="selectedLayer"
+        size="small"
+        class="sl-w-md"
+        :empty-values="[undefined, null]"
+        :placeholder="t('experiments.list.layerFilterAll')"
+        data-test="experiments-layer-filter"
+      >
+        <ElOption value="" :label="t('experiments.list.layerFilterAll')" />
+        <ElOption v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id" :label="layer.name" />
+      </ElSelect>
       <label class="experiments-guardrail-toggle">
         <input
           v-model="onlyGuardrailAlerts"
@@ -468,7 +467,7 @@ onMounted(async () => {
         />
         <span>{{ t("aiAnswer.expList.onlyAiAnswer") }}</span>
       </label>
-    </section>
+    </FilterBar>
 
     <ErrorState
       v-if="state.error.value"

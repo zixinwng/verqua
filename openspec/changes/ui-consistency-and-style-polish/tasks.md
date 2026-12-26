@@ -17,10 +17,10 @@
 
 ## 3. Phase 3 — 筛选栏与基础控件收敛（UI-04 / UI-05.2 / UI-05.3）
 
-- [ ] 3.1 升级 `ui-kit/FilterBar.vue`（`#primary` / 默认槽 / `#actions`、轻量无卡片工具条样式、`resetLabel` 响应式双语、重置按钮保留 `data-test="filter-reset"`）并补组件测试
-- [ ] 3.2 迁移 `TimeRangeFilter.vue` 与 `ExperimentCreateDialog.vue` 的 `.sl-segmented` 到 `ElRadioGroup` + `ElRadioButton`（保持 `TimeRangeFilter` 全部 `data-test`、`role="radio"`、`aria-checked`、激活项点击不 emit 契约），移除 `primitives.css` 中 `.sl-segmented*`
-- [ ] 3.3 重构 `EvalRoundsPage.vue`：保留 `typeFilter` 为 `#primary` 唯一分段器，`targetFilter` 改为 `ElSelect size="small"` 并使用新增 `eval.roundsExt.targetAll`（`全部评测对象` / `All Targets`）与 `statusFilter` 左对齐排列
-- [ ] 3.4 将清单内 14 个列表页筛选栏迁入 `FilterBar`（`EvalRoundsPage`、`EvalGatesPage`、`EvalTasksPage`、`EvalArbitrationPage`、`EvalSettingsPage`、`ExperimentsListPage`、`ExperimentsGuardrailsPage`、`CasesClustersPage`、`CasesItemsPage`、`CasesClusterDetailPage`、`RulesReleasesPage`、`AdminApprovalsPage`、`AdminTelemetryPage`、`AdminAuditPage`），每行最多 1 组分段控件，保持既有 `data-test`
+- [x] 3.1 升级 `ui-kit/FilterBar.vue`（`#primary` / 默认槽 / `#actions`、轻量无卡片工具条样式、`resetLabel` 响应式双语、重置按钮保留 `data-test="filter-reset"`）并补组件测试
+- [x] 3.2 迁移 `TimeRangeFilter.vue` 与 `ExperimentCreateDialog.vue` 的 `.sl-segmented` 到 `ElRadioGroup` + `ElRadioButton`（保持 `TimeRangeFilter` 全部 `data-test`、`role="radio"`、`aria-checked`、激活项点击不 emit 契约），移除 `primitives.css` 中 `.sl-segmented*`
+- [x] 3.3 重构 `EvalRoundsPage.vue`：保留 `typeFilter` 为 `#primary` 唯一分段器，`targetFilter` 改为 `ElSelect size="small"` 并使用新增 `eval.roundsExt.targetAll`（`全部评测对象` / `All Targets`）与 `statusFilter` 左对齐排列
+- [x] 3.4 将清单内 14 个列表页筛选栏迁入 `FilterBar`（`EvalRoundsPage`、`EvalGatesPage`、`EvalTasksPage`、`EvalArbitrationPage`、`EvalSettingsPage`、`ExperimentsListPage`、`ExperimentsGuardrailsPage`、`CasesClustersPage`、`CasesItemsPage`、`CasesClusterDetailPage`、`RulesReleasesPage`、`AdminApprovalsPage`、`AdminTelemetryPage`、`AdminAuditPage`），每行最多 1 组分段控件，保持既有 `data-test`
 - [ ] 3.5 迁移 `<AppInput>`（`ExperimentCreateDialog`、`LoginPage`）到 `ElInput` 并删除 `ui-kit/AppInput.vue` 及导出；迁移业务 `<input class="sl-input">`（14 个业务文件）到 `ElInput`（数字场景按需 `ElInput` `type="number"` 保持字符串 v-model 语义，尺寸随所在行档位）
 - [ ] 3.6 迁移 `<AppButton>`（7 文件）与业务原生 `<button class="sl-button">` 到 `<ElButton>`（`variant→type/text`、`size="sm"→small`、`testId→data-test`、`type` HTML 属性→`native-type`，`RouterLink` 保留为路由链接或改 `ElButton` 跳转），删除 `ui-kit/AppButton.vue` 及导出与 `.sl-button` 遗留引用；同步更新相关测试辅助并跑通全量 vitest、`typecheck`、`build` 及新增 Phase 3 源码守卫测试
 

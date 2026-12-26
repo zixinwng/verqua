@@ -28,6 +28,7 @@ import GradingWorkbenchCard from "../../components/eval/GradingWorkbenchCard.vue
 import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -244,10 +245,9 @@ onMounted(async () => {
       </template>
     </PageHeader>
 
-    <div class="tasks-toolbar">
-      <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+    <FilterBar data-test="tasks-filter-bar">
+      <template v-if="searchAiAnswerEnabled" #primary>
         <ElRadioGroup
-          v-if="searchAiAnswerEnabled"
           v-model="evalTarget"
           size="small"
           data-test="tasks-target-switch"
@@ -255,23 +255,27 @@ onMounted(async () => {
           <ElRadioButton value="search">{{ t("aiAnswer.evalWizard.targetSearch") }}</ElRadioButton>
           <ElRadioButton value="ai_answer">{{ t("aiAnswer.evalWizard.targetAiAnswer") }}</ElRadioButton>
         </ElRadioGroup>
-        <span class="sl-field__label">{{ t("eval.tasks.roundFilter") }}</span>
-        <ElSelect
-          v-model="selectedRoundId"
-          clearable
-          :placeholder="t('eval.tasks.allRounds')"
-          style="width: 240px"
-        >
-          <ElOption v-for="r in filteredRounds" :key="r.id" :label="r.name" :value="r.id" />
-        </ElSelect>
-      </div>
-      <ElTag v-if="evalTarget === 'ai_answer' && currentAiTask?.round_name" size="small" type="info">
-        {{ currentAiTask.round_name }}
-      </ElTag>
-      <ElTag v-else-if="currentTask?.round_name" size="small" type="info">
-        {{ currentTask.round_name }}
-      </ElTag>
-    </div>
+      </template>
+      <span class="sl-field__label">{{ t("eval.tasks.roundFilter") }}</span>
+      <ElSelect
+        v-model="selectedRoundId"
+        size="small"
+        clearable
+        class="sl-w-md"
+        :placeholder="t('eval.tasks.allRounds')"
+        data-test="tasks-round-select"
+      >
+        <ElOption v-for="r in filteredRounds" :key="r.id" :label="r.name" :value="r.id" />
+      </ElSelect>
+      <template #actions>
+        <ElTag v-if="evalTarget === 'ai_answer' && currentAiTask?.round_name" size="small" type="info">
+          {{ currentAiTask.round_name }}
+        </ElTag>
+        <ElTag v-else-if="currentTask?.round_name" size="small" type="info">
+          {{ currentTask.round_name }}
+        </ElTag>
+      </template>
+    </FilterBar>
 
     <template v-if="evalTarget === 'ai_answer'">
       <section
@@ -414,13 +418,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.tasks-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
 .ai-task-answer {
   background: var(--surface-muted);
   border-radius: var(--radius-sm);

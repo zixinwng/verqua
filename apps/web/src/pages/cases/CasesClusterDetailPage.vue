@@ -32,6 +32,7 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
 import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { useTimeWindow } from "../../composables/useTimeWindow";
 import { downloadTextFile } from "../../utils/evalMetrics";
 import { formatTime, prettyJson } from "../../utils/format";
@@ -1368,10 +1369,7 @@ onMounted(loadAll);
       :master-disabled="masterAiDisabled"
     />
 
-    <section
-      class="sl-card sl-inline sl-wrap detail-window-bar"
-      data-test="cluster-detail-window-bar"
-    >
+    <FilterBar class="detail-window-bar" data-test="cluster-detail-window-bar">
       <span class="sl-field__label">{{ t("ux.cases.detail.windowLabel") }}</span>
       <TimeRangeFilter
         :model-value="days"
@@ -1383,7 +1381,7 @@ onMounted(loadAll);
         test-id="cluster-detail-window"
         @update:model-value="setDays"
       />
-    </section>
+    </FilterBar>
 
     <ErrorState
       v-if="loadError"

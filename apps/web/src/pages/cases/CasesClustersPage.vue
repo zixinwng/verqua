@@ -19,6 +19,7 @@ import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import {
   clusterStatusLabel,
   clusterStatusTone,
@@ -415,6 +416,26 @@ onMounted(() => {
   void state.run();
   if (filters.queue === "merge_suggestion") void suggestionsState.run();
 });
+
+const clustersActiveFilterCount = computed(
+  () =>
+    (filters.status ? 1 : 0) +
+    (filters.signal ? 1 : 0) +
+    (filters.rootCause ? 1 : 0) +
+    (filters.severity ? 1 : 0) +
+    (filters.search ? 1 : 0) +
+    (filters.sort !== "affected_pv_desc" ? 1 : 0),
+);
+
+function resetClusterSecondaryFilters() {
+  filters.status = "";
+  filters.signal = "";
+  filters.rootCause = "";
+  filters.severity = "";
+  filters.search = "";
+  filters.sort = "affected_pv_desc";
+  onFilterChange();
+}
 </script>
 
 <template>
@@ -512,87 +533,79 @@ onMounted(() => {
       </ElTabPane>
     </ElTabs>
 
-    <section class="sl-card sl-inline sl-wrap-end">
-      <label class="sl-field" style="min-width: 220px">
-        <span class="sl-field__label">{{ t("cases.clusters.colTitle") }}</span>
-        <ElInput
-          v-model="filters.search"
-          clearable
-          :placeholder="t('cases.clusters.searchPlaceholder')"
-          data-test="cluster-search"
-          @keyup.enter="applySearch"
-          @clear="applySearch"
-        />
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("cases.clusters.statusFilter") }}</span>
-        <ElSelect
-          v-model="filters.status"
-          data-test="cluster-status-filter"
-          @change="onFilterChange"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('cases.clusters.allStatuses')"
+    <FilterBar
+      :applied-count="clustersActiveFilterCount"
+      @reset="resetClusterSecondaryFilters"
+    >
+      <ElInput
+        v-model="filters.search"
+        size="small"
+        clearable
+        class="sl-w-lg"
+        :placeholder="t('cases.clusters.searchPlaceholder')"
+        data-test="cluster-search"
+        @keyup.enter="applySearch"
+        @clear="applySearch"
+      />
+            <ElSelect
+        v-model="filters.status"
+        data-test="cluster-status-filter"
+        @change="onFilterChange"
+        size="small"
+        :empty-values="[undefined, null]"
+        :placeholder="t('cases.clusters.allStatuses')"
         >
-          <ElOption value="" :label="t('cases.clusters.allStatuses')" />
-          <ElOption v-for="status in STATUSES" :key="status" :value="status" :label="statusLabel(status)" />
-        </ElSelect>
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("cases.clusters.signalFilter") }}</span>
-        <ElSelect
-          v-model="filters.signal"
-          data-test="cluster-signal-filter"
-          @change="onFilterChange"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('cases.clusters.allSignals')"
+        <ElOption value="" :label="t('cases.clusters.allStatuses')" />
+        <ElOption v-for="status in STATUSES" :key="status" :value="status" :label="statusLabel(status)" />
+        class="sl-w-md"
+      </ElSelect>
+      <ElSelect
+        v-model="filters.signal"
+        data-test="cluster-signal-filter"
+        @change="onFilterChange"
+        size="small"
+        :empty-values="[undefined, null]"
+        :placeholder="t('cases.clusters.allSignals')"
         >
-          <ElOption value="" :label="t('cases.clusters.allSignals')" />
-          <ElOption v-for="sig in SIGNALS" :key="sig" :value="sig" :label="signal(sig)" />
-        </ElSelect>
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("cases.clusters.rootCauseFilter") }}</span>
-        <ElSelect
-          v-model="filters.rootCause"
-          data-test="cluster-root-cause-filter"
-          @change="onFilterChange"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('cases.clusters.allRootCauses')"
+        <ElOption value="" :label="t('cases.clusters.allSignals')" />
+        <ElOption v-for="sig in SIGNALS" :key="sig" :value="sig" :label="signal(sig)" />
+        class="sl-w-md"
+      </ElSelect>
+      <ElSelect
+        v-model="filters.rootCause"
+        data-test="cluster-root-cause-filter"
+        @change="onFilterChange"
+        size="small"
+        :empty-values="[undefined, null]"
+        :placeholder="t('cases.clusters.allRootCauses')"
         >
-          <ElOption value="" :label="t('cases.clusters.allRootCauses')" />
-          <ElOption v-for="rc in ROOT_CAUSES" :key="rc" :value="rc" :label="rootCause(rc)" />
-        </ElSelect>
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("cases.governance.filterSeverity") }}</span>
-        <ElSelect
-          v-model="filters.severity"
-          data-test="cluster-severity-filter"
-          @change="onFilterChange"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('cases.governance.allSeverities')"
+        <ElOption value="" :label="t('cases.clusters.allRootCauses')" />
+        <ElOption v-for="rc in ROOT_CAUSES" :key="rc" :value="rc" :label="rootCause(rc)" />
+        class="sl-w-md"
+      </ElSelect>
+      <ElSelect
+        v-model="filters.severity"
+        data-test="cluster-severity-filter"
+        @change="onFilterChange"
+        size="small"
+        :empty-values="[undefined, null]"
+        :placeholder="t('cases.governance.allSeverities')"
         >
-          <ElOption value="" :label="t('cases.governance.allSeverities')" />
-          <ElOption v-for="sev in SEVERITIES" :key="sev" :value="sev" :label="severity(sev)" />
-        </ElSelect>
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("cases.clusters.sortLabel") }}</span>
-        <ElSelect
-          v-model="filters.sort"
-          data-test="cluster-sort"
-          @change="onFilterChange"
-          size="small"
-          :placeholder="t('cases.clusters.sortLabel')"
+        <ElOption value="" :label="t('cases.governance.allSeverities')" />
+        <ElOption v-for="sev in SEVERITIES" :key="sev" :value="sev" :label="severity(sev)" />
+        class="sl-w-sm"
+      </ElSelect>
+      <ElSelect
+        v-model="filters.sort"
+        data-test="cluster-sort"
+        @change="onFilterChange"
+        size="small"
+        :placeholder="t('cases.clusters.sortLabel')"
         >
-          <ElOption v-for="sort in SORTS" :key="sort" :value="sort" :label="t(`cases.clusters.sorts.${sort}`)" />
-        </ElSelect>
-      </label>
-    </section>
+        <ElOption v-for="sort in SORTS" :key="sort" :value="sort" :label="t(`cases.clusters.sorts.${sort}`)" />
+        class="sl-w-sm"
+      </ElSelect>
+    </FilterBar>
 
     <ErrorState
       v-if="state.error.value"

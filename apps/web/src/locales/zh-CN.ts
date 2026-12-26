@@ -1710,6 +1710,7 @@ export default {
     },
     roundsExt: {
       typeAll: "全部轮次",
+      targetAll: "全部评测对象",
       typeRegular: "常规评测",
       typeGate: "门禁轮次",
       gateBadge: "门禁",

@@ -271,3 +271,120 @@ describe("UI-03 native select retirement and control test helpers", () => {
     document.body.innerHTML = "";
   });
 });
+
+import { FilterBar, TimeRangeFilter } from "./ui-kit";
+
+describe("UI-04 FilterBar container and segmented retirement", () => {
+  it("FilterBar renders primary/default/actions slots, reactive reset label and emits reset", async () => {
+    const i18n = createI18n({
+      legacy: false,
+      locale: "zh-CN",
+      fallbackLocale: "zh-CN",
+      messages: { "zh-CN": zhCN, "en-US": enUS },
+    });
+    const wrapper = mount(FilterBar, {
+      props: { appliedCount: 0 },
+      slots: {
+        primary: '<div data-test="fb-primary">seg</div>',
+        default: '<div data-test="fb-fields">fields</div>',
+        actions: '<button data-test="fb-action">go</button>',
+      },
+      global: { plugins: [i18n] },
+    });
+
+    expect(wrapper.classes()).toContain("sl-filter-bar");
+    expect(wrapper.classes()).not.toContain("sl-card");
+    expect(wrapper.find('[data-test="fb-primary"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="fb-fields"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="fb-action"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="filter-reset"]').exists()).toBe(false);
+
+    await wrapper.setProps({ appliedCount: 2 });
+    const reset = wrapper.find('[data-test="filter-reset"]');
+    expect(reset.exists()).toBe(true);
+    expect(reset.text()).toBe("重置");
+
+    i18n.global.locale.value = "en-US";
+    await nextTick();
+    expect(wrapper.find('[data-test="filter-reset"]').text()).toBe("Reset");
+
+    await wrapper.find('[data-test="filter-reset"]').trigger("click");
+    expect(wrapper.emitted("reset")).toHaveLength(1);
+  });
+
+  it("FilterBar CSS is a lightweight toolbar without card border/shadow", () => {
+    const shell = readFileSync(join(SRC_ROOT, "ui-kit/shell.css"), "utf8");
+    const rule = cssRuleBlock(shell, /\.sl-filter-bar\s*\{[^}]*\}/u);
+    expect(rule).not.toMatch(/box-shadow\s*:/u);
+    expect(rule).not.toMatch(/border\s*:/u);
+    expect(rule).toMatch(/margin-bottom:\s*var\(--space-3\)/u);
+  });
+
+  it("TimeRangeFilter renders ElRadioGroup/ElRadioButton and keeps contract without sl-segmented", async () => {
+    const source = readFileSync(join(SRC_ROOT, "ui-kit/TimeRangeFilter.vue"), "utf8");
+    expect(source).not.toContain("sl-segmented");
+    expect(source).toContain("ElRadioGroup");
+    expect(source).toContain("ElRadioButton");
+
+    const wrapper = mount(TimeRangeFilter, {
+      props: { modelValue: 7, presets: [7, 14], size: "sm" },
+    });
+    expect(wrapper.findAllComponents({ name: "ElRadioGroup" }).length).toBe(1);
+    expect(wrapper.findAllComponents({ name: "ElRadioButton" })).toHaveLength(2);
+    expect(wrapper.find('[data-test="time-range-option-7"]').attributes("aria-checked")).toBe("true");
+    await wrapper.find('[data-test="time-range-option-7"]').trigger("click");
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    await wrapper.find('[data-test="time-range-option-14"]').trigger("click");
+    expect(wrapper.emitted("update:modelValue")).toEqual([[14]]);
+    expect(wrapper.emitted("change")).toEqual([[14]]);
+  });
+
+  it("ExperimentCreateDialog mode switch uses ElRadioGroup without sl-segmented", () => {
+    const source = readFileSync(
+      join(SRC_ROOT, "components/experiments/ExperimentCreateDialog.vue"),
+      "utf8",
+    );
+    expect(source).not.toContain("sl-segmented");
+    expect(source).toContain("ElRadioGroup");
+  });
+});
+
+describe("UI-04 target list pages adopt FilterBar", () => {
+  const targetPages = [
+    "pages/eval/EvalRoundsPage.vue",
+    "pages/eval/EvalGatesPage.vue",
+    "pages/eval/EvalTasksPage.vue",
+    "pages/eval/EvalArbitrationPage.vue",
+    "pages/eval/EvalSettingsPage.vue",
+    "pages/experiments/ExperimentsListPage.vue",
+    "pages/experiments/ExperimentsGuardrailsPage.vue",
+    "pages/cases/CasesClustersPage.vue",
+    "pages/cases/CasesItemsPage.vue",
+    "pages/cases/CasesClusterDetailPage.vue",
+    "pages/rules/RulesReleasesPage.vue",
+    "pages/admin/AdminApprovalsPage.vue",
+    "pages/admin/AdminTelemetryPage.vue",
+    "pages/admin/AdminAuditPage.vue",
+  ];
+
+  it("all 14 target list pages render their filter bar through FilterBar", () => {
+    for (const rel of targetPages) {
+      const source = readFileSync(join(SRC_ROOT, rel), "utf8");
+      expect(source, rel).toContain("<FilterBar");
+      expect(source, rel).not.toContain("sl-segmented");
+    }
+  });
+
+  it("EvalRoundsPage keeps only typeFilter segmented and uses distinct targetAll label", () => {
+    const source = readFileSync(join(SRC_ROOT, "pages/eval/EvalRoundsPage.vue"), "utf8");
+    expect((source.match(/<ElRadioGroup\b/gu) ?? []).length).toBe(1);
+    expect(source).toContain("eval.roundsExt.targetAll");
+    expect(zhCN.eval.roundsExt.targetAll).toBe("全部评测对象");
+    expect(enUS.eval.roundsExt.targetAll).toBe("All Targets");
+  });
+
+  it("shared primitives CSS contains no .sl-segmented rules", () => {
+    const primitives = readFileSync(join(SRC_ROOT, "ui-kit/primitives.css"), "utf8");
+    expect(primitives).not.toMatch(/\.sl-segmented\b/u);
+  });
+});

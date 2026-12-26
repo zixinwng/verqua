@@ -16,6 +16,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime } from "../../utils/format";
 import {
   formatAlertTypeLabel,
@@ -186,39 +187,35 @@ onMounted(async () => {
         {{ t("nav.sidebar.evaluation.dualDefenseToGates") }}
       </RouterLink>
     </div>
-    <section class="sl-card sl-inline" style="flex-wrap: wrap; align-items: flex-end">
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("experiments.guardrails.filterStatusLabel") }}</span>
-        <ElSelect
-          v-model="statusFilter"
-          data-test="guardrails-status-filter"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('experiments.guardrails.filterAll')"
-        >
-          <ElOption value="" :label="t('experiments.guardrails.filterAll')" />
-          <ElOption value="open" :label="t('experiments.guardrails.statuses.open')" />
-          <ElOption value="acknowledged" :label="t('experiments.guardrails.statuses.acknowledged')" />
-          <ElOption value="resolved" :label="t('experiments.guardrails.statuses.resolved')" />
-        </ElSelect>
-      </label>
-      <label class="sl-field">
-        <span class="sl-field__label">{{ t("experiments.guardrails.filterSeverityLabel") }}</span>
-        <ElSelect
-          v-model="severityFilter"
-          data-test="guardrails-severity-filter"
-          size="small"
-          :empty-values="[undefined, null]"
-          :placeholder="t('experiments.guardrails.filterAll')"
-        >
-          <ElOption value="" :label="t('experiments.guardrails.filterAll')" />
-          <ElOption value="critical" :label="t('experiments.guardrails.severities.critical')" />
-          <ElOption value="high" :label="t('experiments.guardrails.severities.high')" />
-          <ElOption value="medium" :label="t('experiments.guardrails.severities.medium')" />
-          <ElOption value="low" :label="t('experiments.guardrails.severities.low')" />
-        </ElSelect>
-      </label>
-    </section>
+    <FilterBar>
+      <ElSelect
+        v-model="statusFilter"
+        data-test="guardrails-status-filter"
+        size="small"
+        class="sl-w-md"
+        :empty-values="[undefined, null]"
+        :placeholder="t('experiments.guardrails.filterAll')"
+      >
+        <ElOption value="" :label="t('experiments.guardrails.filterAll')" />
+        <ElOption value="open" :label="t('experiments.guardrails.statuses.open')" />
+        <ElOption value="acknowledged" :label="t('experiments.guardrails.statuses.acknowledged')" />
+        <ElOption value="resolved" :label="t('experiments.guardrails.statuses.resolved')" />
+      </ElSelect>
+      <ElSelect
+        v-model="severityFilter"
+        data-test="guardrails-severity-filter"
+        size="small"
+        class="sl-w-md"
+        :empty-values="[undefined, null]"
+        :placeholder="t('experiments.guardrails.filterAll')"
+      >
+        <ElOption value="" :label="t('experiments.guardrails.filterAll')" />
+        <ElOption value="critical" :label="t('experiments.guardrails.severities.critical')" />
+        <ElOption value="high" :label="t('experiments.guardrails.severities.high')" />
+        <ElOption value="medium" :label="t('experiments.guardrails.severities.medium')" />
+        <ElOption value="low" :label="t('experiments.guardrails.severities.low')" />
+      </ElSelect>
+    </FilterBar>
     <ErrorState
       v-if="state.error.value"
       :title="t('common.loadingFailed')"

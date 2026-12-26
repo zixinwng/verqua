@@ -16,6 +16,7 @@ import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 
 const { t } = useI18n();
@@ -87,54 +88,47 @@ onMounted(state.run);
       :subtitle="t('admin.audit.subtitle')"
     />
 
-    <section class="sl-card sl-stack" data-test="audit-filter-bar">
-      <h2 class="sl-card__title">{{ t("admin.audit.filterTitle") }}</h2>
-      <div class="sl-form-grid">
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.audit.filterAction") }}</span>
-          <ElInput
-            v-model="filters.action"
-            :placeholder="t('admin.audit.filterActionPlaceholder')"
-            clearable
-            data-test="audit-filter-action"
-          />
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.audit.filterResourceType") }}</span>
-          <ElInput
-            v-model="filters.resource_type"
-            :placeholder="t('admin.audit.filterResourceTypePlaceholder')"
-            clearable
-            data-test="audit-filter-resource-type"
-          />
-        </label>
-        <label class="sl-field">
-          <span class="sl-field__label">{{ t("admin.audit.filterLimit") }}</span>
-          <ElSelect
-            :placeholder="t('common.ph.limit')"
-            v-model="filters.limit"
-            style="width: 100%"
-            data-test="audit-filter-limit"
-            @change="(value) => changeLimit(Number(value))"
-          >
-            <ElOption
-              v-for="limit in LIMIT_OPTIONS"
-              :key="limit"
-              :label="String(limit)"
-              :value="limit"
-            />
-          </ElSelect>
-        </label>
-      </div>
-      <div class="sl-inline">
-        <ElButton type="primary" data-test="audit-filter-submit" @click="applyFilters">
+    <FilterBar data-test="audit-filter-bar">
+      <ElInput
+        v-model="filters.action"
+        size="small"
+        clearable
+        class="sl-w-md"
+        :placeholder="t('admin.audit.filterActionPlaceholder')"
+        data-test="audit-filter-action"
+      />
+      <ElInput
+        v-model="filters.resource_type"
+        size="small"
+        clearable
+        class="sl-w-md"
+        :placeholder="t('admin.audit.filterResourceTypePlaceholder')"
+        data-test="audit-filter-resource-type"
+      />
+      <ElSelect
+        v-model="filters.limit"
+        size="small"
+        class="sl-w-xs"
+        data-test="audit-filter-limit"
+        :placeholder="t('common.ph.limit')"
+        @change="(value) => changeLimit(Number(value))"
+      >
+        <ElOption
+          v-for="limit in LIMIT_OPTIONS"
+          :key="limit"
+          :label="String(limit)"
+          :value="limit"
+        />
+      </ElSelect>
+      <template #actions>
+        <ElButton type="primary" size="small" data-test="audit-filter-submit" @click="applyFilters">
           {{ t("admin.audit.filterApply") }}
         </ElButton>
-        <ElButton data-test="audit-filter-reset" @click="resetFilters">
+        <ElButton size="small" data-test="audit-filter-reset" @click="resetFilters">
           {{ t("common.reset") }}
         </ElButton>
-      </div>
-    </section>
+      </template>
+    </FilterBar>
 
     <ErrorState
       v-if="state.error.value"

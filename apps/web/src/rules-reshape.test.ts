@@ -315,7 +315,7 @@ describe("rules & pipeline architecture reshape (RP-01..RP-06)", () => {
     await field(wrapper, "experiment-name").setValue("Overlay 实验");
     await setControlValue(wrapper, "experiment-variant-ruleset-1", "rp-main-v1");
     await setControlValue(wrapper, "experiment-variant-overlay-1", "rp-ov-phone-v1");
-    await field(wrapper, "experiment-mode-manual").trigger("click");
+    await wrapper.find('[data-test="experiment-mode-manual"]').trigger("click");
     await field(wrapper, "experiment-wizard-step-3").trigger("click");
     await field(wrapper, "experiment-create-button").trigger("click");
     await flushPromises();

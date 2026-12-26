@@ -23,6 +23,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
+import FilterBar from "../../ui-kit/FilterBar.vue";
 import { formatTime, prettyJson } from "../../utils/format";
 import { formatRulePayload } from "../../utils/ruleFormat";
 
@@ -551,6 +552,11 @@ onMounted(async () => {
     if (matching) await openRulesetDetail(matching);
   }
 });
+
+function resetReleaseFilters() {
+  statusFilter.value = "";
+  searchKeyword.value = "";
+}
 </script>
 
 <template>
@@ -590,11 +596,16 @@ onMounted(async () => {
           />
         </ElTabs>
 
-        <div class="sl-inline sl-wrap">
+        <FilterBar
+          class="releases-filter-bar"
+          :applied-count="(statusFilter ? 1 : 0) + (searchKeyword ? 1 : 0)"
+          @reset="resetReleaseFilters"
+        >
           <ElSelect
             v-model="statusFilter"
             data-test="releases-status-filter"
             size="small"
+            class="sl-w-md"
             :empty-values="[undefined, null]"
             :placeholder="t('rules.ia.releasesAllStatuses')"
           >
@@ -603,12 +614,13 @@ onMounted(async () => {
           </ElSelect>
           <ElInput
             v-model="searchKeyword"
+            size="small"
             clearable
-            style="width: 220px"
+            class="sl-w-md"
             :placeholder="t('rules.ia.releasesSearchPlaceholder')"
             data-test="releases-search-input"
           />
-        </div>
+        </FilterBar>
       </div>
 
       <!-- Pipelines Table -->
@@ -1258,6 +1270,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.releases-filter-bar {
+  margin-bottom: 0;
+  flex: 1 1 auto;
+}
+
 .release-dialog__body {
   max-height: 68vh;
   overflow: auto;
