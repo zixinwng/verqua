@@ -32,6 +32,26 @@ describe("demo seed experiment metric library", () => {
         "content-type": "application/json",
       };
 
+      // Latest demo seed opts proj_demo_main into search_ai_answer, so L2 metrics are visible.
+      const initialMetricsRes = await api.app.request(
+        `/api/experiments/metrics?project_id=${DEMO_PROJECT_ID}`,
+        { headers },
+      );
+      expect(initialMetricsRes.status).toBe(200);
+      const initialMetrics = (await initialMetricsRes.json()) as {
+        items: Array<{ metric_key: string }>;
+      };
+      expect(initialMetrics.items.map((item) => item.metric_key)).toEqual(
+        expect.arrayContaining(["ctr", "top3_ctr", "session_resolution_rate"]),
+      );
+
+      const disableRes = await api.app.request(`/api/platform/projects/${DEMO_PROJECT_ID}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ ai_capabilities: { search_ai_answer: false } }),
+      });
+      expect(disableRes.status).toBe(200);
+
       const metricsRes = await api.app.request(
         `/api/experiments/metrics?project_id=${DEMO_PROJECT_ID}`,
         { headers },
