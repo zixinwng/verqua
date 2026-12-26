@@ -12,8 +12,7 @@
 </p>
 
 <p align="center">
-  <!-- Once the repo is public on GitHub, restore the live status badge: https://github.com/zixinwng/verqua/actions/workflows/ci.yml/badge.svg -->
-  <a href="./.github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&amp;logoColor=white" alt="CI: GitHub Actions" /></a>
+  <a href="https://github.com/zixinwng/verqua/actions/workflows/ci.yml"><img src="https://github.com/zixinwng/verqua/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0" /></a>
   <a href="./packages/sdk/LICENSE"><img src="https://img.shields.io/badge/sdk%20license-Apache--2.0-green.svg" alt="SDK License: Apache-2.0" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg" alt="Node >= 22.12" /></a>
