@@ -23,3 +23,7 @@
 | 2026-12-26 | [search-adapter-pushdown-pagination-schema-and-qu-requirements.md](./search-adapter-pushdown-pagination-schema-and-qu-requirements.md) | 合并 `3121fef`；已归档 OpenSpec `2026-12-26-search-core-es-pushdown-pagination-qu` |
 | 2026-12-26 | [open-search-autocomplete-requirements.md](./open-search-autocomplete-requirements.md) | 提交 `5ac9057`；OpenSpec `open-search-autocomplete-core`（任务全部完成） |
 | 2026-12-26 | [open-search-ai-answer-requirements.md](./open-search-ai-answer-requirements.md) | 合并 `558f7b4`；已归档 OpenSpec `2026-12-26-search-ai-answer` |
+| 2026-12-26 | [experiment-metrics-management-requirements.md](./experiment-metrics-management-requirements.md) | 合并 `78ad235`（`fd30a9a`，Phase 1–2 完成；Phase 3 P2 CUPED 等留作后续演进） |
+| 2026-12-26 | [ui-consistency-and-style-polish-requirements.md](./ui-consistency-and-style-polish-requirements.md) | 合并 `dab68c8`（Phase 1–4 全部完成，源码守卫 `apps/web/src/ui-consistency.test.ts`） |
+| 2026-12-26 | [search-serving-integration-guide-requirements.md](./search-serving-integration-guide-requirements.md) | 合并 `9912c88`（`bd2967f`，Phase 1–3 全部完成：服务接入中心、SDK 对齐与 Search API Key 鉴权） |
+| 2026-12-26 | [open-source-readiness-requirements.md](./open-source-readiness-requirements.md) | 合并 `6113dd7`（Phase 1–3 全部完成：AGPL-3.0/Apache-2.0 协议、脱敏、双语 README、CI 与仓库瘦身） |
