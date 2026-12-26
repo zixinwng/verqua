@@ -177,10 +177,10 @@ describe("Demo v2 end-to-end acceptance data", () => {
         (item: any) => item.key === "pending_approvals",
       );
       expect(pendingApprovals).toMatchObject({
-        count: 3,
+        count: 4,
         breakdown: {
           ruleset_releases: 1,
-          pipeline_releases: 1,
+          pipeline_releases: 2,
           change_requests: 1,
         },
       });
