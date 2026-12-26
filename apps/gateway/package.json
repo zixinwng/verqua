@@ -4,6 +4,24 @@
   "private": true,
   "type": "module",
   "description": "Online search takeover gateway (Node 22 and Cloudflare Workers).",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/zixinwng/verqua/tree/main/apps/gateway",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zixinwng/verqua.git",
+    "directory": "apps/gateway"
+  },
+  "bugs": {
+    "url": "https://github.com/zixinwng/verqua/issues"
+  },
+  "keywords": [
+    "verqua",
+    "search",
+    "gateway",
+    "proxy",
+    "cloudflare-workers",
+    "fail-open"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

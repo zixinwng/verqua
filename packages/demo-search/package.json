@@ -4,6 +4,23 @@
   "private": true,
   "type": "module",
   "description": "Built-in demo search engine with a seeded 396-item catalog and HTTP server.",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/zixinwng/verqua/tree/main/packages/demo-search",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zixinwng/verqua.git",
+    "directory": "packages/demo-search"
+  },
+  "bugs": {
+    "url": "https://github.com/zixinwng/verqua/issues"
+  },
+  "keywords": [
+    "verqua",
+    "search",
+    "demo",
+    "catalog",
+    "benchmark"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -16,7 +33,9 @@
       "import": "./dist/server.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "dependencies": {
     "@verqua/runtime": "workspace:*"
   },

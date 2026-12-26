@@ -4,6 +4,24 @@
   "private": true,
   "type": "module",
   "description": "Verqua HTTP API host (Hono, SQLite/D1 and PostgreSQL).",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/zixinwng/verqua/tree/main/apps/api",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zixinwng/verqua.git",
+    "directory": "apps/api"
+  },
+  "bugs": {
+    "url": "https://github.com/zixinwng/verqua/issues"
+  },
+  "keywords": [
+    "verqua",
+    "search",
+    "api",
+    "hono",
+    "sqlite",
+    "postgresql"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

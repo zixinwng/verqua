@@ -9,7 +9,7 @@
     {
       "binding": "DB",
       "database_name": "verqua",
-      "database_id": "7911c174-bc00-4ef4-a896-18943a2fe76b"
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
     }
   ],
   "assets": {
