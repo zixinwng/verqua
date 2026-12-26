@@ -548,17 +548,17 @@ function resetClusterSecondaryFilters() {
         @clear="applySearch"
       />
             <ElSelect
-        v-model="filters.status"
-        data-test="cluster-status-filter"
-        @change="onFilterChange"
-        size="small"
-        :empty-values="[undefined, null]"
-        :placeholder="t('cases.clusters.allStatuses')"
-        >
+              v-model="filters.status"
+              data-test="cluster-status-filter"
+              @change="onFilterChange"
+              size="small"
+              :empty-values="[undefined, null]"
+              :placeholder="t('cases.clusters.allStatuses')"
+              class="sl-w-md"
+            >
         <ElOption value="" :label="t('cases.clusters.allStatuses')" />
         <ElOption v-for="status in STATUSES" :key="status" :value="status" :label="statusLabel(status)" />
-        class="sl-w-md"
-      </ElSelect>
+                  </ElSelect>
       <ElSelect
         v-model="filters.signal"
         data-test="cluster-signal-filter"
@@ -566,11 +566,11 @@ function resetClusterSecondaryFilters() {
         size="small"
         :empty-values="[undefined, null]"
         :placeholder="t('cases.clusters.allSignals')"
-        >
+        class="sl-w-md"
+      >
         <ElOption value="" :label="t('cases.clusters.allSignals')" />
         <ElOption v-for="sig in SIGNALS" :key="sig" :value="sig" :label="signal(sig)" />
-        class="sl-w-md"
-      </ElSelect>
+            </ElSelect>
       <ElSelect
         v-model="filters.rootCause"
         data-test="cluster-root-cause-filter"
@@ -578,11 +578,11 @@ function resetClusterSecondaryFilters() {
         size="small"
         :empty-values="[undefined, null]"
         :placeholder="t('cases.clusters.allRootCauses')"
-        >
+        class="sl-w-md"
+      >
         <ElOption value="" :label="t('cases.clusters.allRootCauses')" />
         <ElOption v-for="rc in ROOT_CAUSES" :key="rc" :value="rc" :label="rootCause(rc)" />
-        class="sl-w-md"
-      </ElSelect>
+            </ElSelect>
       <ElSelect
         v-model="filters.severity"
         data-test="cluster-severity-filter"
@@ -590,21 +590,21 @@ function resetClusterSecondaryFilters() {
         size="small"
         :empty-values="[undefined, null]"
         :placeholder="t('cases.governance.allSeverities')"
-        >
+        class="sl-w-sm"
+      >
         <ElOption value="" :label="t('cases.governance.allSeverities')" />
         <ElOption v-for="sev in SEVERITIES" :key="sev" :value="sev" :label="severity(sev)" />
-        class="sl-w-sm"
-      </ElSelect>
+            </ElSelect>
       <ElSelect
         v-model="filters.sort"
         data-test="cluster-sort"
         @change="onFilterChange"
         size="small"
         :placeholder="t('cases.clusters.sortLabel')"
-        >
-        <ElOption v-for="sort in SORTS" :key="sort" :value="sort" :label="t(`cases.clusters.sorts.${sort}`)" />
         class="sl-w-sm"
-      </ElSelect>
+      >
+        <ElOption v-for="sort in SORTS" :key="sort" :value="sort" :label="t(`cases.clusters.sorts.${sort}`)" />
+            </ElSelect>
     </FilterBar>
 
     <ErrorState

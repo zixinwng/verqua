@@ -319,6 +319,7 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
       <template #actions>
         <div class="sl-toolbar">
           <ElSelect
+            class="sl-w-md"
             v-model="blocklistScope"
             data-test="blocklist-scope-toggle"
             size="small"

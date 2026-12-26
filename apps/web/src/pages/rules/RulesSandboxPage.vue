@@ -1166,6 +1166,7 @@ onMounted(async () => {
               </div>
               <div class="sl-toolbar">
                 <ElSelect
+                  class="sl-w-sm"
                   v-model="sandboxEnv"
                   data-test="sandbox-env-select"
                   size="small"
@@ -1548,6 +1549,7 @@ onMounted(async () => {
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.batchFilterLabel") }}</span>
                   <ElSelect
+                    class="sl-w-sm"
                     v-model="batchFilter"
                     data-test="sandbox-batch-filter"
                     size="small"

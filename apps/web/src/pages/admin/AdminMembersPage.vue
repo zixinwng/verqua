@@ -250,6 +250,7 @@ onMounted(loadAll);
         <ElTableColumn :label="t('adminMembers.colRole')" width="170">
           <template #default="{ row }">
             <ElSelect
+              class="sl-w-xs"
               :model-value="row.role"
               :disabled="!canManageOwners && ['owner', 'admin'].includes(row.role)"
               :data-test="`member-role-${row.user_id}`"

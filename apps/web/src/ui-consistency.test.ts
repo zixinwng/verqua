@@ -476,3 +476,91 @@ describe("UI-06 semantic utilities and static inline style reduction", () => {
     }
   });
 });
+
+function stripTagsQuoteAware(fragment: string): string {
+  let out = "";
+  let i = 0;
+  while (i < fragment.length) {
+    if (fragment[i] === "<") {
+      let j = i + 1;
+      let quote: string | null = null;
+      while (j < fragment.length) {
+        const ch = fragment[j]!;
+        if (quote) {
+          if (ch === "\\") {
+            j += 2;
+            continue;
+          }
+          if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === ">") {
+          break;
+        }
+        j += 1;
+      }
+      i = j + 1;
+    } else {
+      out += fragment[i];
+      i += 1;
+    }
+  }
+  return out;
+}
+
+describe("UI-03/05 select width and slot hygiene guards", () => {
+  it("ElSelect default slots contain no stray text nodes and small selects declare width", () => {
+    const strayTextOffenders: string[] = [];
+    const smallWidthOffenders: string[] = [];
+    for (const file of vueFiles(SRC_ROOT)) {
+      const source = readFileSync(file, "utf8");
+      const rel = relative(SRC_ROOT, file);
+      // find exact opening tags with positions via quote-aware scan
+      const pattern = /<ElSelect(?=[\s/>])/gu;
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(source)) !== null) {
+        // find end of opening tag respecting quotes
+        let i = match.index + "<ElSelect".length;
+        let quote: string | null = null;
+        while (i < source.length) {
+          const ch = source[i]!;
+          if (quote) {
+            if (ch === "\\") {
+              i += 2;
+              continue;
+            }
+            if (ch === quote) quote = null;
+          } else if (ch === '"' || ch === "'") {
+            quote = ch;
+          } else if (ch === ">") {
+            break;
+          }
+          i += 1;
+        }
+        const openTag = source.slice(match.index, i + 1);
+        const closeIdx = source.indexOf("</ElSelect>", i + 1);
+        const inner = closeIdx === -1 ? "" : source.slice(i + 1, closeIdx);
+        pattern.lastIndex = i + 1;
+        const textOnly = stripTagsQuoteAware(inner).trim();
+        if (textOnly.length > 0) {
+          strayTextOffenders.push(`${rel}: ${textOnly.slice(0, 60)}`);
+        }
+        if (/size="small"/u.test(openTag)) {
+          const cls = openTag.match(/class="([^"]*)"/u)?.[1] ?? "";
+          const style = openTag.match(/style="([^"]*)"/u)?.[1] ?? "";
+          const hasWidth =
+            /sl-w-/.test(cls) ||
+            /qc-grade-select/.test(cls) ||
+            /sl-project-switcher/.test(cls) ||
+            /\bst-\d+/.test(cls) ||
+            /width\s*:/.test(style);
+          if (!hasWidth) {
+            smallWidthOffenders.push(`${rel}: ${openTag.replace(/\s+/gu, " ").slice(0, 120)}`);
+          }
+        }
+      }
+    }
+    expect(strayTextOffenders).toEqual([]);
+    expect(smallWidthOffenders).toEqual([]);
+  });
+});

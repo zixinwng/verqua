@@ -660,17 +660,17 @@ function resetItemSecondaryFilters() {
         @clear="applyFilters"
       />
             <ElSelect
-        v-model="filters.status"
-        data-test="cases-item-status-filter"
-        @change="applyFilters"
-        size="small"
-        :empty-values="[undefined, null]"
-        :placeholder="t('cases.items.allStatuses')"
-        >
+              v-model="filters.status"
+              data-test="cases-item-status-filter"
+              @change="applyFilters"
+              size="small"
+              :empty-values="[undefined, null]"
+              :placeholder="t('cases.items.allStatuses')"
+              class="sl-w-sm"
+            >
         <ElOption value="" :label="t('cases.items.allStatuses')" />
         <ElOption v-for="status in STATUSES" :key="status" :value="status" :label="statusLabel(status)" />
-        class="sl-w-sm"
-      </ElSelect>
+                  </ElSelect>
       <ElSelect
         v-model="filters.signal_type"
         data-test="cases-item-signal-filter"
@@ -678,11 +678,11 @@ function resetItemSecondaryFilters() {
         size="small"
         :empty-values="[undefined, null]"
         :placeholder="t('cases.items.allSignals')"
-        >
+        class="sl-w-sm"
+      >
         <ElOption value="" :label="t('cases.items.allSignals')" />
         <ElOption v-for="signal in SIGNAL_TYPES" :key="signal" :value="signal" :label="signalLabel(signal)" />
-        class="sl-w-sm"
-      </ElSelect>
+            </ElSelect>
       <ElSelect
         v-model="filters.severity"
         data-test="cases-item-severity-filter"
@@ -690,11 +690,11 @@ function resetItemSecondaryFilters() {
         size="small"
         :empty-values="[undefined, null]"
         :placeholder="t('cases.items.allSeverities')"
-        >
+        class="sl-w-sm"
+      >
         <ElOption value="" :label="t('cases.items.allSeverities')" />
         <ElOption v-for="severity in SEVERITIES" :key="severity" :value="severity" :label="severityLabel(severity)" />
-        class="sl-w-sm"
-      </ElSelect>
+            </ElSelect>
       <ElSelect
         v-model="filters.cluster_id"
         data-test="cases-item-cluster-filter"
@@ -702,11 +702,11 @@ function resetItemSecondaryFilters() {
         size="small"
         :empty-values="[undefined, null]"
         :placeholder="t('cases.items.allClusters')"
-        >
+        class="sl-w-md"
+      >
         <ElOption value="" :label="t('cases.items.allClusters')" />
         <ElOption v-for="cluster in clustersState.data.value" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title" />
-        class="sl-w-md"
-      </ElSelect>
+            </ElSelect>
       <div class="sl-inline sl-wrap items-window-meta" data-test="cases-items-window-meta">
       <TimeRangeFilter
       :model-value="days"

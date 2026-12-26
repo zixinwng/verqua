@@ -2645,6 +2645,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
           >
             <span class="sl-mono">{{ conflict.rule_id }} ({{ conflict.reason }})</span>
             <ElSelect
+              class="sl-w-sm"
               v-model="revertResolutions[conflict.rule_id]"
               :placeholder="t('ux.rules.rulesets.revertConflictTitle')"
             >
