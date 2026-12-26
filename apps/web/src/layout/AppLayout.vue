@@ -16,6 +16,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ApiError, evalApi, experimentsApi } from "../api/client";
 import { uxCasesApi } from "../api/ux/cases";
 import LocaleToggle from "../components/LocaleToggle.vue";
+import { useTheme } from "../composables/useTheme";
 import AppShell from "../ui-kit/AppShell.vue";
 import BrandMark from "../ui-kit/BrandMark.vue";
 import { useAuthStore } from "../stores/auth";
@@ -47,7 +48,7 @@ const auth = useAuthStore();
 const inboxStore = useInboxStore();
 const tenant = useTenantStore();
 const projectStore = useProjectStore();
-const themeDark = ref(false);
+const { themeDark, syncTheme, toggleTheme } = useTheme();
 const accountDialogOpen = ref(false);
 const accountLoading = ref(false);
 const accountLoadError = ref("");
@@ -312,18 +313,6 @@ function handleLogout() {
   void router.push({ name: "login" });
 }
 
-function toggleTheme() {
-  const root = document.documentElement;
-  const nextDark = !root.classList.contains("dark");
-  root.classList.toggle("dark", nextDark);
-  themeDark.value = nextDark;
-  try {
-    window.localStorage.setItem("verqua-theme", nextDark ? "dark" : "light");
-  } catch {
-    // storage unavailable
-  }
-}
-
 function roleLabel(role: string | undefined): string {
   if (!role) return "—";
   const key = `account.roles.${role}`;
@@ -423,7 +412,7 @@ watch(
 );
 
 onMounted(() => {
-  themeDark.value = document.documentElement.classList.contains("dark");
+  syncTheme();
   if (auth.hasToken && !auth.user) {
     void auth.fetchMe();
   }

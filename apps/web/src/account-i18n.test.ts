@@ -406,7 +406,7 @@ describe("locale switching UI", () => {
     await toggle.trigger("click");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Try the Demo Console");
+    expect(wrapper.text()).toContain("Launch Live Demo");
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en-US");
     expect(document.documentElement.lang).toBe("en-US");
   });

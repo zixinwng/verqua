@@ -625,9 +625,10 @@ describe("core pages render", () => {
 
     expect(ctx.router.currentRoute.value.path).toBe("/");
     expect(wrapper.find('[data-test="landing-page"]').exists()).toBe(true);
-    expect(wrapper.find("h1").text()).toContain("Verqua");
+    expect(wrapper.find("h1").text()).toContain("1–2 个人");
+    expect(wrapper.text()).toContain("Verqua");
     expect(wrapper.find('[data-test="landing-demo-login"]').text()).toContain(
-      "一键体验 Demo 控制台",
+      "一键体验在线 Demo",
     );
     expect(wrapper.find('[data-test="landing-login"]').text()).toContain("账号登录");
     for (const key of ["eval", "cases", "rules", "experiments", "gateway"]) {
