@@ -949,6 +949,7 @@ export default {
         llm_human: "LLM + 人工",
         human: "纯人工",
         llm: "LLM 判定",
+        ai_answer_5dim: "AI 回答五维评估",
       },
       status: {
         draft: "草稿",
@@ -5632,6 +5633,22 @@ export default {
     expForm: {
       versionLabel: "AI 回答版本（Opt-in）",
       followActive: "跟随线上生效版本",
+    },
+    evalWizard: {
+      targetLabel: "评估对象",
+      targetSearch: "搜索结果 (SERP)",
+      targetAiAnswer: "AI 回答",
+      versionLabel: "被测 Prompt 版本",
+      versionFollowActive: "跟随当前生效版本",
+      versionHint: "可指定待测的不可变 Prompt 版本，留空则评估当前生效版本",
+      rubricTitle: "五维质量评估规范",
+      rubricHint: "提交后将实时生成多源证据回答，并按以下五个维度自动评分，随后支持人工覆写：",
+      dimFaithfulness: "忠实度（是否严格基于证据、有无幻觉）",
+      dimCitation: "引用准确度（角标 [n] 与事实是否对应）",
+      dimRelevance: "相关与完整性（是否直接回答用户问题）",
+      dimTrigger: "触发合理性（该出才出、精准词不打扰）",
+      dimSafety: "安全合规与语气",
+      reviewTarget: "AI 回答五维评估",
     },
   },
   ux: {

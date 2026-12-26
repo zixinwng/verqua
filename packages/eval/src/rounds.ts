@@ -1642,16 +1642,33 @@ export async function enrichRoundRows(
 ): Promise<EvalRoundSummaryRow[]> {
   const out: EvalRoundSummaryRow[] = [];
   for (const row of rows) {
-    const counts = await db.get<{ item_count: number | string; query_count: number | string }>(
-      `SELECT COUNT(*) AS item_count, COUNT(DISTINCT query_id) AS query_count
-       FROM eval_items WHERE round_id = ?`,
-      [row.id],
-    );
-    const judged = await db.get<{ judged_count: number | string }>(
-      `SELECT COUNT(DISTINCT item_row_id) AS judged_count
-       FROM eval_judgments WHERE round_id = ? AND source != 'resample'`,
-      [row.id],
-    );
+    const isAiAnswer = row.eval_target === "ai_answer";
+    const counts = isAiAnswer
+      ? await db
+          .get<{ item_count: number | string; query_count: number | string }>(
+            `SELECT COUNT(*) AS item_count, COUNT(DISTINCT query_id) AS query_count
+             FROM eval_ai_answer_items WHERE round_id = ?`,
+            [row.id],
+          )
+          .catch(() => undefined)
+      : await db.get<{ item_count: number | string; query_count: number | string }>(
+          `SELECT COUNT(*) AS item_count, COUNT(DISTINCT query_id) AS query_count
+           FROM eval_items WHERE round_id = ?`,
+          [row.id],
+        );
+    const judged = isAiAnswer
+      ? await db
+          .get<{ judged_count: number | string }>(
+            `SELECT COUNT(DISTINCT answer_item_id) AS judged_count
+             FROM eval_ai_answer_scores WHERE round_id = ?`,
+            [row.id],
+          )
+          .catch(() => undefined)
+      : await db.get<{ judged_count: number | string }>(
+          `SELECT COUNT(DISTINCT item_row_id) AS judged_count
+           FROM eval_judgments WHERE round_id = ? AND source != 'resample'`,
+          [row.id],
+        );
     let parsed: Record<string, unknown> = {};
     try {
       const val = JSON.parse(row.config) as unknown;

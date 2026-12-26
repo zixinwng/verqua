@@ -396,22 +396,33 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
   app.get("/rounds", async (c) => {
     const tenant = c.get("tenant");
     const projectKey = c.req.query("project_id");
+    const rawTarget = c.req.query("eval_target")?.trim();
+    const targetFilter =
+      rawTarget === "search" || rawTarget === "ai_answer" ? rawTarget : null;
+    const filterTarget = (rows: EvalRoundRow[]) =>
+      targetFilter
+        ? rows.filter((row) => (row.eval_target ?? "search") === targetFilter)
+        : rows;
     if (projectKey !== undefined && projectKey.trim() !== "") {
       const project = await resolveTenantProject(deps.db, tenant.id, projectKey);
       if (!project) return c.json({ items: [] });
       const rows = await deps.db.all<EvalRoundRow>(
-        `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
+        `SELECT id, tenant_id, project_id, name, status, mode, source_mode, eval_target, connector_id, config, created_at, completed_at
          FROM eval_rounds WHERE tenant_id = ? AND project_id = ? ORDER BY created_at DESC, id DESC`,
         [tenant.id, project.id],
       );
-      return c.json({ items: await enrichRoundRows(deps.db, filterVisibleRounds(rows)) });
+      return c.json({
+        items: await enrichRoundRows(deps.db, filterTarget(filterVisibleRounds(rows))),
+      });
     }
     const rows = await deps.db.all<EvalRoundRow>(
-      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
+      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, eval_target, connector_id, config, created_at, completed_at
        FROM eval_rounds WHERE tenant_id = ? ORDER BY created_at DESC, id DESC`,
       [tenant.id],
     );
-    return c.json({ items: await enrichRoundRows(deps.db, filterVisibleRounds(rows)) });
+    return c.json({
+      items: await enrichRoundRows(deps.db, filterTarget(filterVisibleRounds(rows))),
+    });
   });
 
   app.get("/gates", async (c) => {

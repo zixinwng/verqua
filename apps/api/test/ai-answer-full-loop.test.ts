@@ -466,6 +466,30 @@ describe("Search AI Answer full-loop integration (P0/P1 closure)", () => {
         "Human verified against KB policy",
       );
 
+      // List endpoint must expose eval_target and AI Answer progress counts
+      const listRes = await api.app.request(
+        `/api/eval/rounds?project_id=${project.id}&eval_target=ai_answer`,
+        { headers },
+      );
+      expect(listRes.status).toBe(200);
+      const listBody = (await listRes.json()) as {
+        items: Array<{ id: string; eval_target?: string; item_count?: number; judged_count?: number }>;
+      };
+      const listed = listBody.items.find((r) => r.id === round.round_id);
+      expect(listed).toBeDefined();
+      expect(listed?.eval_target).toBe("ai_answer");
+      expect(listed?.item_count).toBe(1);
+      expect(listed?.judged_count).toBe(1);
+
+      const searchOnlyRes = await api.app.request(
+        `/api/eval/rounds?project_id=${project.id}&eval_target=search`,
+        { headers },
+      );
+      const searchOnlyBody = (await searchOnlyRes.json()) as {
+        items: Array<{ id: string }>;
+      };
+      expect(searchOnlyBody.items.some((r) => r.id === round.round_id)).toBe(false);
+
       const gateRes = await api.app.request(`/api/ai-answer/projects/${project.id}/eval/gates`, {
         method: "POST",
         headers,

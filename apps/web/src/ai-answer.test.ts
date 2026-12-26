@@ -6,14 +6,17 @@ import enUS from "./locales/en-US";
 import zhCN from "./locales/zh-CN";
 import { buildSidebarSections } from "./navigation";
 import InboxReleasePanel from "./components/inbox/InboxReleasePanel.vue";
+import RoundCreateWizard from "./components/eval/RoundCreateWizard.vue";
 import RulesAiAnswersPage from "./pages/rules/RulesAiAnswersPage.vue";
 import { useProjectStore } from "./stores/project";
 import { aiAnswerApi } from "./api/ai-answer";
+import { platformApi, rulesApi } from "./api/client";
 import type { InboxItem } from "./api/ux/inbox";
 
+const routerPushMock = vi.fn();
 vi.mock("vue-router", () => ({
   useRoute: () => ({ query: {} }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: routerPushMock }),
   RouterLink: { props: ["to"], template: '<a :href="String(to)"><slot /></a>' },
 }));
 
@@ -141,5 +144,162 @@ describe("Search AI Answer opt-in Web console", () => {
 
     diffSpy.mockRestore();
     approveSpy.mockRestore();
+  });
+
+  it("exposes AI Answer target in RoundCreateWizard only when opted in and submits to aiAnswerApi.createEvalRound", async () => {
+    const provSpy = vi.spyOn(platformApi, "listLlmProviders").mockResolvedValue([]);
+    const qsSpy = vi.spyOn(platformApi, "listQuerySets").mockResolvedValue([]);
+    const eligSpy = vi
+      .spyOn(rulesApi, "getEligibleOptions")
+      .mockResolvedValue({ pipelines: [], rulesets: [] });
+    const profSpy = vi.spyOn(aiAnswerApi, "listProfiles").mockResolvedValue({
+      items: [
+        {
+          id: "prof_1",
+          slug: "main-answer",
+          name: "Main Answer",
+          description: null,
+          mode: "builtin_rag",
+          external_endpoint_url: null,
+          external_protocol: "verqua_ai_answer_v1_sse",
+          active_version_id: "ver_1",
+          active_version: "ap-main-answer-v1",
+          trigger_policy: {},
+          guardrails: {},
+          enabled: true,
+        },
+      ],
+    });
+    const verSpy = vi.spyOn(aiAnswerApi, "listVersions").mockResolvedValue({
+      items: [
+        {
+          id: "ver_1",
+          profile_id: "prof_1",
+          version: "ap-main-answer-v1",
+          seq: 1,
+          status: "active",
+          system_prompt: "sys",
+          user_template: "usr",
+          context_strategy: {},
+          model_config: {},
+          gate_run_id: null,
+          gate_status: null,
+          submitted_by: null,
+          approved_by: null,
+          review_note: null,
+          created_at: "",
+        },
+      ],
+    });
+    const createSpy = vi.spyOn(aiAnswerApi, "createEvalRound").mockResolvedValue({
+      item: {
+        round_id: "evr_ai_new",
+        name: "AI Eval Test",
+        created_at: "",
+        summary: {
+          item_count: 1,
+          avg_faithfulness: 1,
+          avg_citation_accuracy: 1,
+          avg_relevance_completeness: 1,
+          avg_trigger_appropriateness: 1,
+          avg_safety_tone: 1,
+          avg_overall_score: 1,
+          severe_hallucination_count: 0,
+          p95_ttft_ms: 10,
+          avg_cost_usd: 0,
+        },
+      },
+    });
+    routerPushMock.mockClear();
+
+    const makeProject = (enabled: boolean) => ({
+      id: "proj_1",
+      tenant_id: "ten_1",
+      slug: "main",
+      name: "Main",
+      description: null,
+      primary_connector_id: null,
+      staging_connector_id: null,
+      field_mapping: {},
+      approval_policy: { mode: "dual_review" as const },
+      ai_capabilities: {
+        enabled: true,
+        autopilot: true,
+        diagnosis: true,
+        eval_assist: true,
+        experiment_assist: true,
+        search_ai_answer: enabled,
+      },
+      status: "active" as const,
+      is_default: true,
+      created_at: "",
+      updated_at: "",
+    });
+
+    const i18n = createI18n({
+      legacy: false,
+      locale: "zh-CN",
+      messages: { "zh-CN": zhCN, "en-US": enUS },
+    });
+
+    // Opt-in OFF: target switcher must NOT render
+    const piniaOff = createPinia();
+    setActivePinia(piniaOff);
+    const storeOff = useProjectStore();
+    storeOff.projects = [makeProject(false)];
+    storeOff.activeProjectId = "proj_1";
+    const wrapperOff = mount(RoundCreateWizard, {
+      props: { modelValue: true },
+      global: { plugins: [piniaOff, i18n] },
+    });
+    await flushPromises();
+    expect(wrapperOff.find('[data-test="wizard-eval-target"]').exists()).toBe(false);
+    wrapperOff.unmount();
+
+    // Opt-in ON: switch to ai_answer, pick queries, complete wizard
+    const piniaOn = createPinia();
+    setActivePinia(piniaOn);
+    const storeOn = useProjectStore();
+    storeOn.projects = [makeProject(true)];
+    storeOn.activeProjectId = "proj_1";
+    const wrapperOn = mount(RoundCreateWizard, {
+      props: {
+        modelValue: true,
+        defaultName: "AI Eval Test",
+        prefillQueries: ["降噪耳机怎么选"],
+      },
+      global: { plugins: [piniaOn, i18n] },
+    });
+    await flushPromises();
+
+    const radioGroup = wrapperOn
+      .findAllComponents({ name: "ElRadioGroup" })
+      .find((c) => c.attributes("data-test") === "wizard-eval-target");
+    expect(radioGroup).toBeDefined();
+    await radioGroup!.vm.$emit("update:modelValue", "ai_answer");
+    await flushPromises();
+
+    expect(wrapperOn.find('[data-test="wizard-ai-answer-version-field"]').exists()).toBe(true);
+    await wrapperOn.find('[data-test="wizard-next"]').trigger("click");
+    await flushPromises();
+    expect(wrapperOn.find('[data-test="wizard-ai-answer-rubric"]').exists()).toBe(true);
+    await wrapperOn.find('[data-test="wizard-next"]').trigger("click");
+    await flushPromises();
+    await wrapperOn.find('[data-test="wizard-submit"]').trigger("click");
+    await flushPromises();
+
+    expect(createSpy).toHaveBeenCalledWith("proj_1", {
+      name: "AI Eval Test",
+      queries: ["降噪耳机怎么选"],
+    });
+    expect(routerPushMock).toHaveBeenCalledWith("/eval/rounds/evr_ai_new");
+
+    wrapperOn.unmount();
+    provSpy.mockRestore();
+    qsSpy.mockRestore();
+    eligSpy.mockRestore();
+    profSpy.mockRestore();
+    verSpy.mockRestore();
+    createSpy.mockRestore();
   });
 });

@@ -29,6 +29,7 @@ import {
   type QuerySet,
   type QuerySetDetailResponse,
 } from "../../api/client";
+import { aiAnswerApi, type AiAnswerVersionDto } from "../../api/ai-answer";
 import {
   buildLocalQuerySetProfile,
   evalUxApi,
@@ -67,6 +68,7 @@ const router = useRouter();
 const projectStore = useProjectStore();
 const evalAssistEnabled = computed(() => projectStore.isAiCapabilityEnabled("eval_assist"));
 const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
+const searchAiAnswerEnabled = computed(() => projectStore.isSearchAiAnswerEnabled);
 
 const MODES = ["llm_cascade", "llm_panel", "llm_human", "human"] as const;
 const STEP_KEYS = ["stepBasic", "stepMode", "stepReview"] as const;
@@ -88,6 +90,9 @@ const visible = computed({
 
 const step = ref(0);
 const projectId = computed(() => projectStore.activeProjectId);
+const evalTarget = ref<"search" | "ai_answer">("search");
+const aiAnswerVersions = ref<AiAnswerVersionDto[]>([]);
+const aiAnswerVersionId = ref("");
 const name = ref("");
 const queryInputTab = ref<"query_set" | "manual">("query_set");
 const rawQueries = ref("");
@@ -467,8 +472,30 @@ function selectMode(item: (typeof MODES)[number]) {
   mode.value = item;
 }
 
+async function loadAiAnswerVersions() {
+  if (!projectId.value || !searchAiAnswerEnabled.value) {
+    aiAnswerVersions.value = [];
+    return;
+  }
+  try {
+    const profs = await aiAnswerApi.listProfiles(projectId.value);
+    const activeProfile = profs.items.find((p) => p.enabled) ?? profs.items[0];
+    if (!activeProfile) {
+      aiAnswerVersions.value = [];
+      return;
+    }
+    const vers = await aiAnswerApi.listVersions(projectId.value, activeProfile.id);
+    aiAnswerVersions.value = vers.items;
+  } catch {
+    aiAnswerVersions.value = [];
+  }
+}
+
 function resetForm() {
   step.value = 0;
+  evalTarget.value = "search";
+  aiAnswerVersionId.value = "";
+  aiAnswerVersions.value = [];
   name.value = props.defaultName || "";
   rawQueries.value = "";
   mode.value = evalAssistEnabled.value ? "llm_cascade" : "human";
@@ -519,15 +546,24 @@ watch(
       void loadProviders();
       void loadQuerySets();
       void loadEligibleOptions();
+      void loadAiAnswerVersions();
     }
   },
   { immediate: true },
 );
 
+watch(searchAiAnswerEnabled, (enabled) => {
+  if (!enabled && evalTarget.value === "ai_answer") {
+    evalTarget.value = "search";
+    aiAnswerVersionId.value = "";
+  }
+});
+
 watch(projectId, () => {
   if (props.modelValue) {
     void loadQuerySets();
     void loadEligibleOptions();
+    void loadAiAnswerVersions();
   }
 });
 
@@ -572,6 +608,7 @@ function validateStepOne(): boolean {
     return false;
   }
   if (
+    evalTarget.value === "search" &&
     sourceMode.value === "connector" &&
     evalTargetMode.value === "compare_baseline" &&
     !buildComparisonTarget()
@@ -601,9 +638,24 @@ async function submit() {
   }
   submitting.value = true;
   try {
+    const useQuerySet = queryInputTab.value === "query_set" && Boolean(selectedQuerySetId.value);
+    if (evalTarget.value === "ai_answer") {
+      const res = await aiAnswerApi.createEvalRound(projectId.value, {
+        name: name.value.trim(),
+        ...(aiAnswerVersionId.value ? { version_id: aiAnswerVersionId.value } : {}),
+        ...(llmProviderId.value ? { judge_provider_id: llmProviderId.value } : {}),
+        ...(useQuerySet
+          ? { query_set_id: selectedQuerySetId.value }
+          : { queries: parseResult.value.queries.map((entry) => entry.query) }),
+      });
+      const roundId = res.item.round_id;
+      emit("created", roundId);
+      visible.value = false;
+      await router.push(`/eval/rounds/${roundId}`);
+      return;
+    }
     const config: Record<string, unknown> = {};
     if (llmProviderId.value) config.llm_config_id = llmProviderId.value;
-    const useQuerySet = queryInputTab.value === "query_set" && Boolean(selectedQuerySetId.value);
     const targetOverride = buildComparisonTarget();
     const isCompareMode =
       sourceMode.value === "connector" && evalTargetMode.value === "compare_baseline";
@@ -671,7 +723,34 @@ async function submit() {
       </ElSteps>
 
       <template v-if="step === 0">
-        <div class="rw-source-bar">
+        <div v-if="searchAiAnswerEnabled" class="rw-source-bar">
+          <span class="sl-field__label">{{ t("aiAnswer.evalWizard.targetLabel") }}</span>
+          <ElRadioGroup v-model="evalTarget" data-test="wizard-eval-target">
+            <ElRadioButton value="search">{{ t("aiAnswer.evalWizard.targetSearch") }}</ElRadioButton>
+            <ElRadioButton value="ai_answer">{{ t("aiAnswer.evalWizard.targetAiAnswer") }}</ElRadioButton>
+          </ElRadioGroup>
+        </div>
+
+        <div v-if="evalTarget === 'ai_answer'" class="sl-field" data-test="wizard-ai-answer-version-field">
+          <span class="sl-field__label">{{ t("aiAnswer.evalWizard.versionLabel") }}</span>
+          <ElSelect
+            v-model="aiAnswerVersionId"
+            clearable
+            :placeholder="t('aiAnswer.evalWizard.versionFollowActive')"
+            style="width: 100%"
+            data-test="wizard-ai-answer-version"
+          >
+            <ElOption
+              v-for="ver in aiAnswerVersions"
+              :key="ver.id"
+              :value="ver.id"
+              :label="`${ver.version} (${ver.status})`"
+            />
+          </ElSelect>
+          <span class="sl-field__hint">{{ t("aiAnswer.evalWizard.versionHint") }}</span>
+        </div>
+
+        <div v-if="evalTarget === 'search'" class="rw-source-bar">
           <ElRadioGroup v-model="sourceMode" data-test="wizard-source-mode">
             <ElRadioButton value="connector">{{ t("projectScope.sourceModeConnector") }}</ElRadioButton>
             <ElRadioButton value="manual">{{ t("projectScope.sourceModeManual") }}</ElRadioButton>
@@ -681,7 +760,7 @@ async function submit() {
           </ElTag>
         </div>
 
-        <div v-if="sourceMode === 'connector'" class="rw-two-col" data-test="wizard-connector-options">
+        <div v-if="evalTarget === 'search' && sourceMode === 'connector'" class="rw-two-col" data-test="wizard-connector-options">
           <div class="sl-field">
             <span class="sl-field__label">{{ t("eval.gates.envLabel") }}</span>
             <ElSelect v-model="env" style="width: 100%" data-test="wizard-connector-env">
@@ -696,7 +775,7 @@ async function submit() {
         </div>
 
         <section
-          v-if="sourceMode === 'connector'"
+          v-if="evalTarget === 'search' && sourceMode === 'connector'"
           class="sl-card sl-stack rw-target-card"
           data-test="wizard-comparison-section"
         >
@@ -1043,6 +1122,38 @@ async function submit() {
       </template>
 
       <template v-else-if="step === 1">
+        <template v-if="evalTarget === 'ai_answer'">
+          <div class="rw-preview-card" data-test="wizard-ai-answer-rubric">
+            <strong>{{ t("aiAnswer.evalWizard.rubricTitle") }}</strong>
+            <span class="sl-field__hint">{{ t("aiAnswer.evalWizard.rubricHint") }}</span>
+            <ul style="margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--text-muted)">
+              <li>{{ t("aiAnswer.evalWizard.dimFaithfulness") }}</li>
+              <li>{{ t("aiAnswer.evalWizard.dimCitation") }}</li>
+              <li>{{ t("aiAnswer.evalWizard.dimRelevance") }}</li>
+              <li>{{ t("aiAnswer.evalWizard.dimTrigger") }}</li>
+              <li>{{ t("aiAnswer.evalWizard.dimSafety") }}</li>
+            </ul>
+          </div>
+
+          <div class="sl-field">
+            <span class="sl-field__label">{{ t("eval.roundWizard.llmProvider") }}</span>
+            <ElSelect
+              v-model="llmProviderId"
+              clearable
+              :placeholder="t('eval.roundWizard.llmProviderPlaceholder')"
+              style="width: 100%"
+              data-test="wizard-llm-provider"
+            >
+              <ElOption
+                v-for="provider in providers"
+                :key="provider.id"
+                :label="`${provider.name} · ${provider.model}`"
+                :value="provider.id"
+              />
+            </ElSelect>
+          </div>
+        </template>
+        <template v-else>
         <AiCapabilityNotice
           v-if="!evalAssistEnabled"
           capability="eval_assist"
@@ -1106,6 +1217,7 @@ async function submit() {
           </div>
           <ElSwitch v-model="reuseGoldLabels" data-test="wizard-reuse-gold" />
         </div>
+        </template>
       </template>
 
       <template v-else>
@@ -1115,6 +1227,20 @@ async function submit() {
             <span>{{ t("eval.roundWizard.projectLabel") }}: {{ selectedProject?.name ?? "—" }}</span>
             <span>{{ t("eval.roundWizard.nameLabel") }}: {{ name }}</span>
             <span>{{ t("eval.roundWizard.queryCountLabel") }}: {{ effectiveQueryCount }}</span>
+            <template v-if="evalTarget === 'ai_answer'">
+              <span>{{ t("aiAnswer.evalWizard.targetLabel") }}: {{ t("aiAnswer.evalWizard.reviewTarget") }}</span>
+              <span>
+                {{ t("aiAnswer.evalWizard.versionLabel") }}: {{
+                  aiAnswerVersions.find((v) => v.id === aiAnswerVersionId)?.version || t("aiAnswer.evalWizard.versionFollowActive")
+                }}
+              </span>
+              <span>
+                {{ t("eval.roundWizard.providerLabel") }}: {{
+                  selectedProvider ? `${selectedProvider.name} · ${selectedProvider.model}` : "—"
+                }}
+              </span>
+            </template>
+            <template v-else>
             <span>{{ t("eval.roundWizard.modeLabel") }}: {{ modeLabel(mode) }}</span>
             <span>
               {{ t("eval.roundWizard.providerLabel") }}: {{
@@ -1150,6 +1276,7 @@ async function submit() {
                 {{ t("ux.eval.comparison.reviewLabel") }}: {{ comparisonSummary }}
               </span>
             </template>
+            </template>
           </div>
           <div class="rw-chip-list">
             <ElTag v-for="(q, idx) in effectivePreviewQueries" :key="`${q}-${idx}`" size="small">
@@ -1158,6 +1285,7 @@ async function submit() {
           </div>
         </section>
 
+        <template v-if="evalTarget === 'search'">
         <p class="sl-card__description">{{ t("eval.roundWizard.submitHint") }}</p>
         <div class="rw-switch-row">
           <span>{{ t("eval.roundWizard.preannotate") }}</span>
@@ -1167,6 +1295,7 @@ async function submit() {
             data-test="wizard-preannotate"
           />
         </div>
+        </template>
       </template>
 
       <p v-if="error" class="sl-form-error" role="alert" data-test="wizard-error">

@@ -947,6 +947,7 @@ export default {
         llm_human: "LLM + Human",
         human: "Human Only",
         llm: "LLM Judged",
+        ai_answer_5dim: "AI Answer 5-Dim",
       },
       status: {
         draft: "Draft",
@@ -5628,6 +5629,22 @@ export default {
     expForm: {
       versionLabel: "AI Answer Version (Opt-in)",
       followActive: "Follow active version",
+    },
+    evalWizard: {
+      targetLabel: "Evaluation Target",
+      targetSearch: "Search Results (SERP)",
+      targetAiAnswer: "AI Answer",
+      versionLabel: "Target Prompt Version",
+      versionFollowActive: "Follow active version",
+      versionHint: "Pick an immutable prompt version to evaluate, or leave blank for the active version",
+      rubricTitle: "5-Dim Quality Rubric",
+      rubricHint: "Generates multi-source grounded answers on submit and scores them across 5 dimensions (human override supported):",
+      dimFaithfulness: "Faithfulness (grounded in evidence, no hallucination)",
+      dimCitation: "Citation Accuracy ([n] markers match supporting snippets)",
+      dimRelevance: "Relevance & Completeness (directly addresses the query)",
+      dimTrigger: "Trigger Appropriateness (answers when helpful, skips navigational queries)",
+      dimSafety: "Safety & Tone",
+      reviewTarget: "AI Answer 5-Dim Eval",
     },
   },
   ux: {

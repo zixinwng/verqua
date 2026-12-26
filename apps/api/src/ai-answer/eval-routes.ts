@@ -303,8 +303,12 @@ export function registerAiAnswerEvalRoutes(
         return c.json({ error: "empty_queries", message: "queries or query_set_id required" }, 422);
       }
       const judgePrompt = await loadLockedJudgePrompt(deps.db, tenantId, project.id);
+      const overrideJudgeProviderId =
+        typeof body.judge_provider_id === "string" && body.judge_provider_id.trim()
+          ? body.judge_provider_id.trim()
+          : null;
       const judgeLlm = await resolveAiAnswerLlmFromDb(deps.db, deps.encryptionKey, tenantId, {
-        providerId: judgePrompt.llmConfigId,
+        providerId: overrideJudgeProviderId || judgePrompt.llmConfigId,
         fallbackClient: deps.llmClient,
         fetchImpl: deps.fetchImpl,
       });
@@ -436,8 +440,12 @@ export function registerAiAnswerEvalRoutes(
         return c.json({ error: "empty_queries", message: "queries or query_set_id required" }, 422);
       }
       const judgePrompt = await loadLockedJudgePrompt(deps.db, tenantId, project.id);
+      const overrideJudgeProviderId =
+        typeof body.judge_provider_id === "string" && body.judge_provider_id.trim()
+          ? body.judge_provider_id.trim()
+          : null;
       const judgeLlm = await resolveAiAnswerLlmFromDb(deps.db, deps.encryptionKey, tenantId, {
-        providerId: judgePrompt.llmConfigId,
+        providerId: overrideJudgeProviderId || judgePrompt.llmConfigId,
         fallbackClient: deps.llmClient,
         fetchImpl: deps.fetchImpl,
       });

@@ -381,6 +381,7 @@ export interface EvalRound {
   name: string;
   status: "draft" | "rating" | "arbitrating" | "done" | "collecting";
   mode: string;
+  eval_target?: "search" | "ai_answer" | string;
   config: string;
   query_count?: number;
   item_count?: number;

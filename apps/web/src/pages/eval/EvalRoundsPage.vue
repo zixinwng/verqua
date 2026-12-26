@@ -186,7 +186,7 @@ onMounted(loadAll);
         data-test="rounds-target-filter"
       >
         <ElRadioButton value="all">{{ t("eval.roundsExt.typeAll") }}</ElRadioButton>
-        <ElRadioButton value="search">Search</ElRadioButton>
+        <ElRadioButton value="search">{{ t("aiAnswer.evalWizard.targetSearch") }}</ElRadioButton>
         <ElRadioButton value="ai_answer">{{ t("nav.sidebar.rules.aiAnswers") }}</ElRadioButton>
       </ElRadioGroup>
       <ElSelect
@@ -226,7 +226,15 @@ onMounted(loadAll);
             <ElTag v-if="row.is_gate_round" size="small" type="warning">
               {{ t("eval.roundsExt.gateBadge") }}
             </ElTag>
-            <ElTag size="small" type="info">
+            <ElTag
+              v-if="(row as EvalRound).eval_target === 'ai_answer'"
+              size="small"
+              type="success"
+              data-test="round-target-ai-answer"
+            >
+              {{ t("nav.sidebar.rules.aiAnswers") }}
+            </ElTag>
+            <ElTag v-else size="small" type="info">
               {{ isConnectorRound(row as EvalRound) ? t("eval.roundsExt.sourceConnector") : t("eval.roundsExt.sourceManual") }}
             </ElTag>
           </div>
@@ -265,7 +273,7 @@ onMounted(loadAll);
               {{ t("eval.rounds.viewDetail") }}
             </ElButton>
             <ElButton
-              v-if="row.status !== 'done'"
+              v-if="row.status !== 'done' && (row as EvalRound).eval_target !== 'ai_answer'"
               size="small"
               type="primary"
               plain
@@ -274,6 +282,7 @@ onMounted(loadAll);
               {{ t("eval.roundsExt.goTasks") }}
             </ElButton>
             <ElButton
+              v-if="(row as EvalRound).eval_target !== 'ai_answer'"
               size="small"
               @click="router.push(`/eval/arbitration?round_id=${row.id}`)"
             >
@@ -293,6 +302,7 @@ onMounted(loadAll);
       :prefill-queries="wizardPrefillQueries"
       :default-name="wizardDefaultName"
       :default-query-set-id="wizardDefaultQuerySetId"
+      @created="loadAll"
     />
   </div>
 </template>
