@@ -676,6 +676,10 @@ describe("core pages render", () => {
     );
     expect(ctx.auth.token).toBe("demo-token");
     expect(ctx.tenant.tenantSlug).toBe("demo");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/platform/auth/me",
+      expect.objectContaining({ method: "GET" }),
+    );
     expect(ctx.router.currentRoute.value.path).toBe("/assistant");
   });
 

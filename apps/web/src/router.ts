@@ -6,7 +6,7 @@ import {
   type RouterHistory,
   type RouteRecordRaw,
 } from "vue-router";
-import type { EnabledModule } from "./api/client";
+import type { EnabledModule, ProjectRoleAssignment } from "./api/client";
 import { i18n } from "./i18n";
 import { canAccessAdmin, canAccessArbitration } from "./navigation";
 import { useAuthStore } from "./stores/auth";
@@ -487,6 +487,17 @@ export interface LandingPathOptions {
   role: string;
   evalEnabled: boolean;
   redirect?: string | null;
+  projectRoles?: readonly ProjectRoleAssignment[];
+}
+
+function isAnnotatorLandingRole(options: LandingPathOptions): boolean {
+  if (options.role === "annotator") return true;
+  if (options.role !== "viewer") return false;
+  const projectRoles = options.projectRoles ?? [];
+  if (!projectRoles.some((entry) => entry.role === "annotator")) return false;
+  return !projectRoles.some(
+    (entry) => entry.role === "project_admin" || entry.role === "editor",
+  );
 }
 
 export function resolveLandingPath(options: LandingPathOptions): string {
@@ -494,7 +505,7 @@ export function resolveLandingPath(options: LandingPathOptions): string {
   if (redirect.startsWith("/") && !redirect.startsWith("//")) {
     return redirect;
   }
-  if (options.role === "annotator" && options.evalEnabled) {
+  if (isAnnotatorLandingRole(options) && options.evalEnabled) {
     return "/eval/tasks";
   }
   return "/assistant";

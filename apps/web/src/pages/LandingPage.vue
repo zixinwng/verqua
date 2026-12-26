@@ -57,10 +57,12 @@ async function enterDemo() {
   try {
     const nextTenant = await auth.login(DEMO_EMAIL, DEMO_PASSWORD, DEMO_TENANT);
     tenant.applyTenant(nextTenant);
+    await auth.fetchMe().catch(() => false);
     await router.push(
       resolveLandingPath({
         role: auth.role,
         evalEnabled: nextTenant.enabled_modules.includes("eval"),
+        projectRoles: auth.projectRoles,
       }),
     );
   } catch {

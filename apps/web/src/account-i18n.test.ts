@@ -218,6 +218,12 @@ function loginHandler(options: {
   token?: string;
   email?: string;
   name?: string;
+  projectRoles?: Array<{
+    project_id: string;
+    project_slug: string;
+    project_name: string;
+    role: string;
+  }>;
 }) {
   return (url: string, init: RequestInit) => {
     if (url === "/api/platform/auth/login" && init.method === "POST") {
@@ -277,7 +283,7 @@ function loginHandler(options: {
             name: "演示租户",
             enabled_modules: options.enabledModules,
           },
-          project_roles: [],
+          project_roles: options.projectRoles ?? [],
         },
       };
     }
@@ -305,6 +311,31 @@ describe("role-aware post-login landing", () => {
       "/api/platform/auth/login",
       expect.objectContaining({ method: "POST" }),
     );
+    expect(ctx.router.currentRoute.value.path).toBe("/eval/tasks");
+  });
+
+  it("lands a tenant viewer with project-level annotator role on /eval/tasks when eval is enabled", async () => {
+    installFetchMock(
+      loginHandler({
+        role: "viewer",
+        email: "annotator@verqua.dev",
+        enabledModules: ["eval", "cases"],
+        projectRoles: [
+          {
+            project_id: "proj_demo_main",
+            project_slug: "main-search",
+            project_name: "主搜",
+            role: "annotator",
+          },
+        ],
+      }),
+    );
+    const ctx = createTestApp({ authenticated: false });
+    const wrapper = await mountAt(ctx, "/login");
+    await submitLoginForm(wrapper);
+
+    expect(ctx.auth.role).toBe("viewer");
+    expect(ctx.auth.projectRoles).toHaveLength(1);
     expect(ctx.router.currentRoute.value.path).toBe("/eval/tasks");
   });
 
@@ -407,6 +438,12 @@ describe("resolveLandingPath", () => {
           role: string;
           evalEnabled: boolean;
           redirect?: string | null;
+          projectRoles?: Array<{
+            project_id: string;
+            project_slug: string;
+            project_name: string;
+            role: string;
+          }>;
         }) => string;
       }
     ).resolveLandingPath;
@@ -426,5 +463,62 @@ describe("resolveLandingPath", () => {
       resolve({ role: "annotator", evalEnabled: true, redirect: "https://evil.example" }),
     ).toBe("/eval/tasks");
     expect(resolve({ role: "annotator", evalEnabled: true, redirect: "" })).toBe("/eval/tasks");
+  });
+
+  it("resolves project-level annotator assignments for tenant viewer accounts", async () => {
+    const { resolveLandingPath: resolve } = await import("./router");
+    const annotatorAssignment = [
+      {
+        project_id: "proj_demo_main",
+        project_slug: "main-search",
+        project_name: "主搜",
+        role: "annotator",
+      },
+    ];
+
+    expect(resolve({ role: "viewer", evalEnabled: true, projectRoles: annotatorAssignment })).toBe(
+      "/eval/tasks",
+    );
+    expect(
+      resolve({
+        role: "viewer",
+        evalEnabled: true,
+        redirect: "https://evil.example",
+        projectRoles: annotatorAssignment,
+      }),
+    ).toBe("/eval/tasks");
+    expect(resolve({ role: "viewer", evalEnabled: false, projectRoles: annotatorAssignment })).toBe(
+      "/assistant",
+    );
+    expect(
+      resolve({
+        role: "viewer",
+        evalEnabled: true,
+        redirect: "/cases/items?import=1",
+        projectRoles: annotatorAssignment,
+      }),
+    ).toBe("/cases/items?import=1");
+    expect(
+      resolve({
+        role: "viewer",
+        evalEnabled: true,
+        projectRoles: [
+          ...annotatorAssignment,
+          { project_id: "proj_p2", project_slug: "p2", project_name: "P2", role: "project_admin" },
+        ],
+      }),
+    ).toBe("/assistant");
+    expect(resolve({ role: "editor", evalEnabled: true, projectRoles: annotatorAssignment })).toBe(
+      "/assistant",
+    );
+    expect(
+      resolve({
+        role: "viewer",
+        evalEnabled: true,
+        projectRoles: [
+          { project_id: "proj_demo_main", project_slug: "main-search", project_name: "主搜", role: "viewer" },
+        ],
+      }),
+    ).toBe("/assistant");
   });
 });

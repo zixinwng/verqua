@@ -52,6 +52,7 @@ async function loginWith(emailValue: string, passwordValue: string, tenantValue?
     role: auth.role,
     evalEnabled: nextTenant.enabled_modules.includes("eval"),
     redirect,
+    projectRoles: auth.projectRoles,
   });
   await router.push(target);
 }
