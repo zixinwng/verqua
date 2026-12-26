@@ -107,6 +107,7 @@ const navSections = computed(() =>
     {
       canArbitrate: canArbitrate.value,
       isModuleEnabled: (module) => tenant.isModuleEnabled(module),
+      isAiCapabilityEnabled: (key) => projectStore.isAiCapabilityEnabled(key),
     },
   ),
 );

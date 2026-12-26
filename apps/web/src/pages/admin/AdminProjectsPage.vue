@@ -78,6 +78,8 @@ function aiCapLabel(key: ProjectAiCapabilityKey): string {
       return t("admin.projects.form.aiEvalAssist");
     case "experiment_assist":
       return t("admin.projects.form.aiExperimentAssist");
+    case "search_ai_answer":
+      return t("admin.projects.form.aiSearchAiAnswer");
   }
 }
 
@@ -91,6 +93,8 @@ function aiCapHint(key: ProjectAiCapabilityKey): string {
       return t("admin.projects.form.aiEvalAssistHint");
     case "experiment_assist":
       return t("admin.projects.form.aiExperimentAssistHint");
+    case "search_ai_answer":
+      return t("admin.projects.form.aiSearchAiAnswerHint");
   }
 }
 

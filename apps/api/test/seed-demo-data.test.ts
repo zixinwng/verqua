@@ -212,6 +212,9 @@ describe("Demo v2 rich idempotent seed", () => {
         [tenantId],
       );
       expect(eventNames.map((row) => row.event_name)).toEqual([
+        "ai_answer_citation_click",
+        "ai_answer_feedback",
+        "ai_answer_impression",
         "click",
         "conversion",
         "feedback",

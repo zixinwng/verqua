@@ -42,6 +42,7 @@ import {
   submitVersionForApproval,
 } from "./versions.js";
 import { runSandboxCompare } from "./sandbox.js";
+import { listAiAnswerBadcaseClusters, patrolAiAnswerBadcases } from "./patrol.js";
 
 export interface AiAnswerRoutesDeps {
   db: PlatformDatabase;
@@ -886,6 +887,47 @@ export function registerAiAnswerRoutes(
           now: deps.now ? deps.now() : new Date(),
         });
         return c.json(result);
+      } catch (err) {
+        return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+      }
+    });
+
+    // Badcase Patrol & 4-Track Attribution (AA-06)
+    app.post(`${prefix}/ai-answer/projects/:projectId/patrol-badcases`, auth, async (c) => {
+      try {
+        const tenantId = c.get("tenant").id;
+        const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+        if (!project) return c.json({ error: "project_not_found" }, 404);
+        const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+        if (!isEditorOrAdmin(role)) return c.json({ error: "forbidden" }, 403);
+        const denied = await ensureOptIn(
+          tenantId,
+          project.id,
+          c as unknown as { json: (body: unknown, status: number) => Response },
+        );
+        if (denied) return denied;
+        const body = await readJson(c);
+        const result = await patrolAiAnswerBadcases(deps.db, {
+          tenantId,
+          projectId: project.id,
+          days: typeof body.days === "number" ? body.days : 7,
+          now: deps.now ? deps.now() : new Date(),
+        });
+        return c.json(result);
+      } catch (err) {
+        return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
+      }
+    });
+
+    app.get(`${prefix}/ai-answer/projects/:projectId/badcase-clusters`, auth, async (c) => {
+      try {
+        const tenantId = c.get("tenant").id;
+        const project = await resolveTenantProject(deps.db, tenantId, c.req.param("projectId"));
+        if (!project) return c.json({ error: "project_not_found" }, 404);
+        const role = await resolveActorProjectRole(deps.db, tenantId, project.id, c.get("auth"));
+        if (!role) return c.json({ error: "forbidden" }, 403);
+        const items = await listAiAnswerBadcaseClusters(deps.db, tenantId, project.id);
+        return c.json({ items, total: items.length });
       } catch (err) {
         return handleError(err, c as unknown as { json: (body: unknown, status: number) => Response });
       }

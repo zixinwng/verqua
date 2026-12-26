@@ -50,12 +50,18 @@ const wizardDefaultQuerySetId = ref(
 
 const statusFilter = ref("");
 const typeFilter = ref<"all" | "regular" | "gate">("all");
+const targetFilter = ref<"all" | "search" | "ai_answer">("all");
+const showAiAnswerFilter = computed(() => projectStore.isSearchAiAnswerEnabled);
 
 const filteredRounds = computed(() =>
   roundsState.data.value.filter((round) => {
     if (statusFilter.value && round.status !== statusFilter.value) return false;
     if (typeFilter.value === "gate" && !round.is_gate_round) return false;
     if (typeFilter.value === "regular" && round.is_gate_round) return false;
+    if (showAiAnswerFilter.value && targetFilter.value !== "all") {
+      const target = (round as EvalRound & { eval_target?: string }).eval_target ?? "search";
+      if (target !== targetFilter.value) return false;
+    }
     return true;
   }),
 );
@@ -172,6 +178,16 @@ onMounted(loadAll);
         <ElRadioButton value="all">{{ t("eval.roundsExt.typeAll") }}</ElRadioButton>
         <ElRadioButton value="regular">{{ t("eval.roundsExt.typeRegular") }}</ElRadioButton>
         <ElRadioButton value="gate">{{ t("eval.roundsExt.typeGate") }}</ElRadioButton>
+      </ElRadioGroup>
+      <ElRadioGroup
+        v-if="showAiAnswerFilter"
+        v-model="targetFilter"
+        size="small"
+        data-test="rounds-target-filter"
+      >
+        <ElRadioButton value="all">{{ t("eval.roundsExt.typeAll") }}</ElRadioButton>
+        <ElRadioButton value="search">Search</ElRadioButton>
+        <ElRadioButton value="ai_answer">{{ t("nav.sidebar.rules.aiAnswers") }}</ElRadioButton>
       </ElRadioGroup>
       <ElSelect
         v-model="statusFilter"

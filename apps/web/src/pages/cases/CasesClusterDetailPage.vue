@@ -2021,6 +2021,15 @@ onMounted(loadAll);
               >
                 {{ t("cases.governance.routing.createTicket") }}
               </ElButton>
+              <ElButton
+                v-if="projectStore.isSearchAiAnswerEnabled && (routing as any)?.ai_answer_brief"
+                size="small"
+                type="warning"
+                data-test="cluster-ai-answer-sandbox"
+                @click="router.push((routing as any).ai_answer_brief.sandbox_path)"
+              >
+                {{ t("aiAnswer.badcases.jumpSandbox") }}
+              </ElButton>
             </div>
           </div>
         </template>

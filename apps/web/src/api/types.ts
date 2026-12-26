@@ -133,6 +133,7 @@ export const PROJECT_AI_CAPABILITY_KEYS = [
   "diagnosis",
   "eval_assist",
   "experiment_assist",
+  "search_ai_answer",
 ] as const;
 
 export type ProjectAiCapabilityKey = (typeof PROJECT_AI_CAPABILITY_KEYS)[number];
@@ -143,6 +144,7 @@ export interface ProjectAiCapabilities {
   diagnosis: boolean;
   eval_assist: boolean;
   experiment_assist: boolean;
+  search_ai_answer: boolean;
 }
 
 export const DEFAULT_PROJECT_AI_CAPABILITIES: ProjectAiCapabilities = {
@@ -151,6 +153,7 @@ export const DEFAULT_PROJECT_AI_CAPABILITIES: ProjectAiCapabilities = {
   diagnosis: true,
   eval_assist: true,
   experiment_assist: true,
+  search_ai_answer: false,
 };
 
 export interface SearchProject {

@@ -15,7 +15,14 @@ import {
   type CasesRuntime,
 } from "./model.js";
 
-export type DispositionTrack = "rules" | "model" | "data_engineering" | "pending";
+export type DispositionTrack =
+  | "rules"
+  | "model"
+  | "data_engineering"
+  | "ai_answer_trigger"
+  | "ai_answer_prompt"
+  | "ai_answer_model"
+  | "pending";
 export type ActionTicketKind = "model_optimization" | "data_engineering";
 export type ActionTicketStatus = "open" | "in_progress" | "resolved" | "closed";
 
@@ -170,7 +177,72 @@ export interface ClusterRoutingResult {
     sandbox_path: string;
     autopilot_path: string;
   };
+  ai_answer_brief?: AiAnswerRoutingBrief | null;
   tickets: ActionTicketDto[];
+}
+
+export interface AiAnswerRoutingBrief {
+  track: DispositionTrack;
+  root_cause_category: ClusterRootCauseCategory;
+  evidence_queries: string[];
+  suggested_action: string;
+  prompt_revision_diff?: {
+    before: string;
+    after: string;
+  } | null;
+  sandbox_path: string;
+}
+
+export function buildAiAnswerRoutingBrief(
+  clusterId: string,
+  category: ClusterRootCauseCategory | string | null | undefined,
+  queries: string[],
+): AiAnswerRoutingBrief | null {
+  switch (category) {
+    case "retrieval_context_missing":
+      return {
+        track: "data_engineering",
+        root_cause_category: category,
+        evidence_queries: queries.slice(0, 8),
+        suggested_action:
+          "补充外部知识库 / FAQ 文档或优化底层 SERP 召回，避免因多源证据缺失导致 AI 回答拒答或幻觉。",
+        sandbox_path: `/rules/ai-answers?tab=sources&cluster_id=${encodeURIComponent(clusterId)}`,
+      };
+    case "trigger_mismatch":
+      return {
+        track: "ai_answer_trigger",
+        root_cause_category: category,
+        evidence_queries: queries.slice(0, 8),
+        suggested_action:
+          "调整触发策略（屏蔽词/放行词/意图门控或最小证据阈值），降低误触发与漏触发。",
+        sandbox_path: `/rules/ai-answers?tab=overview&cluster_id=${encodeURIComponent(clusterId)}`,
+      };
+    case "prompt_defect":
+      return {
+        track: "ai_answer_prompt",
+        root_cause_category: category,
+        evidence_queries: queries.slice(0, 8),
+        suggested_action:
+          "在 System Prompt 中强化逐句引文约束与拒答指令，随后带入沙箱做 A/B Diff 验证。",
+        prompt_revision_diff: {
+          before: "请基于提供的证据简洁回答用户问题。",
+          after:
+            "请严格逐句基于提供的多源证据回答，每条关键事实必须标注对应编号引文 [n]；任何未出现在证据中的参数/承诺一律省略，证据不足时返回 [ABSTAIN]。",
+        },
+        sandbox_path: `/rules/ai-answers?tab=sandbox&cluster_id=${encodeURIComponent(clusterId)}`,
+      };
+    case "model_capability_gap":
+      return {
+        track: "ai_answer_model",
+        root_cause_category: category,
+        evidence_queries: queries.slice(0, 8),
+        suggested_action:
+          "当前模型在多对象对比/复杂推理场景下表现受限，建议在沙箱中对比更高阶模型或外部专有 RAG 服务。",
+        sandbox_path: `/rules/ai-answers?tab=sandbox&cluster_id=${encodeURIComponent(clusterId)}`,
+      };
+    default:
+      return null;
+  }
 }
 
 export function trackForRootCause(
@@ -183,7 +255,14 @@ export function trackForRootCause(
     case "ranking":
     case "recall":
       return "model";
+    case "trigger_mismatch":
+      return "ai_answer_trigger";
+    case "prompt_defect":
+      return "ai_answer_prompt";
+    case "model_capability_gap":
+      return "ai_answer_model";
     case "data":
+    case "retrieval_context_missing":
     case "frontend":
     case "other":
       return "data_engineering";
@@ -415,6 +494,13 @@ async function buildRoutingForCluster(
   const sandboxPath = `/rules/sandbox?cluster_id=${encodeURIComponent(cluster.id)}`;
   const autopilotPath = `/overview/autopilot?cluster_id=${encodeURIComponent(cluster.id)}`;
   const tickets = await loadTickets(runtime, tenantId, cluster.id);
+  const modelBrief = track === "model" ? buildModelBrief(cluster, members) : null;
+  const dataBrief = track === "data_engineering" ? buildDataBrief(cluster, members) : null;
+  const aiAnswerBrief = buildAiAnswerRoutingBrief(
+    cluster.id,
+    cluster.root_cause_category,
+    members.map((m) => m.query),
+  );
   return {
     cluster_id: cluster.id,
     project_id: cluster.project_id,
@@ -426,8 +512,9 @@ async function buildRoutingForCluster(
     affected_pv: Number(cluster.affected_pv ?? 0),
     routing: { track, ready: track !== "pending" },
     rules: { handoff_available: true, sandbox_path: sandboxPath, autopilot_path: autopilotPath },
-    model_brief: track === "model" ? buildModelBrief(cluster, members) : null,
-    data_brief: track === "data_engineering" ? buildDataBrief(cluster, members) : null,
+    model_brief: modelBrief,
+    data_brief: dataBrief,
+    ...(aiAnswerBrief ? { ai_answer_brief: aiAnswerBrief } : {}),
     mitigation: {
       available: true,
       handoff_available: true,

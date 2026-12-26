@@ -28,6 +28,9 @@ export const CASE_SIGNAL_TYPES = [
   "low_ctr",
   "feedback",
   "other",
+  "ai_answer_hallucination",
+  "ai_answer_unsolved",
+  "ai_answer_trigger_mismatch",
 ] as const;
 export type CaseSignalType = (typeof CASE_SIGNAL_TYPES)[number];
 
@@ -58,6 +61,10 @@ export const CLUSTER_ROOT_CAUSE_CATEGORIES = [
   "data",
   "frontend",
   "other",
+  "retrieval_context_missing",
+  "trigger_mismatch",
+  "prompt_defect",
+  "model_capability_gap",
 ] as const;
 export type ClusterRootCauseCategory =
   (typeof CLUSTER_ROOT_CAUSE_CATEGORIES)[number];

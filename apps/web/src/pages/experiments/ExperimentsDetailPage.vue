@@ -1787,6 +1787,27 @@ onMounted(loadAll);
               @retry="loadAll"
             />
             <template v-else-if="report">
+              <section
+                v-if="projectStore.isSearchAiAnswerEnabled && (report as any).ai_answer_report"
+                class="sl-card sl-stack"
+                data-test="experiment-ai-answer-report"
+              >
+                <div class="sl-section-head">
+                  <h3 class="sl-card__title">{{ t("aiAnswer.expPanel.title") }}</h3>
+                  <ElTag
+                    :type="(report as any).ai_answer_report.anti_siphoning.verdict === 'net_positive_zero_click' ? 'success' : (report as any).ai_answer_report.anti_siphoning.verdict === 'siphoning_warning' ? 'danger' : 'info'"
+                    size="small"
+                  >
+                    {{ t(`aiAnswer.expPanel.verdict.${(report as any).ai_answer_report.anti_siphoning.verdict}`) }}
+                  </ElTag>
+                </div>
+                <div class="sl-inline sl-wrap" style="gap: 20px; font-size: 13px">
+                  <span>{{ t("aiAnswer.expPanel.serpCtrDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.serp_ctr_delta ?? '—' }}</strong></span>
+                  <span>{{ t("aiAnswer.expPanel.cvrDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.overall_cvr_delta ?? '—' }}</strong></span>
+                  <span>{{ t("aiAnswer.expPanel.gmvDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.gmv_delta ?? '—' }}</strong></span>
+                  <span>{{ t("aiAnswer.expPanel.resolutionDelta") }}: <strong>{{ (report as any).ai_answer_report.anti_siphoning.session_resolution_delta ?? '—' }}</strong></span>
+                </div>
+              </section>
           <div class="sl-form-grid">
             <MetricTile
               data-test="experiment-kpi-impressions"

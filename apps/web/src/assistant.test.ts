@@ -121,6 +121,7 @@ describe("home AI assistant and project AI capability UI", () => {
                   diagnosis: true,
                   eval_assist: true,
                   experiment_assist: true,
+                  search_ai_answer: false,
                 },
                 status: "active",
                 is_default: true,
@@ -222,6 +223,7 @@ describe("home AI assistant and project AI capability UI", () => {
                   diagnosis: true,
                   eval_assist: true,
                   experiment_assist: true,
+                  search_ai_answer: false,
                 },
                 status: "active",
                 is_default: true,
@@ -240,7 +242,7 @@ describe("home AI assistant and project AI capability UI", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/admin/projects");
     await flushPromises();
-    expect(wrapper.find('[data-test="admin-projects-ai-main"]').text()).toContain("部分开启（3/4）");
+    expect(wrapper.find('[data-test="admin-projects-ai-main"]').text()).toContain("部分开启（3/5）");
     await wrapper.find('[data-test="admin-project-edit-main"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-test="admin-project-ai-no-llm"]').exists()).toBe(true);
@@ -268,6 +270,7 @@ describe("home AI assistant and project AI capability UI", () => {
           diagnosis: true,
           eval_assist: true,
           experiment_assist: true,
+          search_ai_answer: false,
         },
         status: "active",
         is_default: true,

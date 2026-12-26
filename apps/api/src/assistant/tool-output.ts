@@ -684,6 +684,20 @@ export function compactToolOutput(
       case "preview_sandbox":
         projected = projectPreviewSandbox(rawOutput);
         break;
+      case "get_ai_answer_resolution_metrics":
+      case "compare_ai_answer_sandbox":
+      case "run_ai_answer_eval_round":
+        projected = rawOutput;
+        break;
+      case "list_ai_answer_versions":
+        projected = projectListItems(rawOutput, [
+          "id",
+          "slug",
+          "name",
+          "active_version",
+          "versions",
+        ]);
+        break;
     }
   }
 

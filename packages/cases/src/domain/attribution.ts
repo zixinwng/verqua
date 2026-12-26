@@ -28,6 +28,10 @@ const CATEGORY_RECOMMENDATIONS: Record<ClusterRootCauseCategory, string> = {
   data: "修复商品数据缺失、下架或属性错误后再回归验证",
   frontend: "排查前端展示、拼装或透传字段问题",
   other: "补充复现快照与人工归因，制定针对性修复方案",
+  retrieval_context_missing: "补充外部知识库/FAQ 文档或优化底层 SERP 召回，避免证据缺失导致幻觉",
+  trigger_mismatch: "调整触发策略（屏蔽词、放行词、意图门控或证据阈值）",
+  prompt_defect: "强化 System Prompt 逐句引文约束与拒答指令，带入沙箱验证",
+  model_capability_gap: "在沙箱对比更高阶模型或外部专有 RAG 服务",
 };
 
 function containsAny(text: string, keywords: readonly string[]): boolean {

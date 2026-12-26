@@ -426,9 +426,9 @@ describe("verqua-mcp server", () => {
     expect(responses[2]).toMatchObject({ error: { code: -32700 } });
   });
 
-  it("assigns riskLevel metadata across all 28 tools (18 read, 9 write_confirm, 1 restricted)", () => {
-    expect(MCP_TOOLS).toHaveLength(28);
-    expect(TOOL_DEFINITIONS).toHaveLength(28);
+  it("assigns riskLevel metadata across all 32 tools (21 read, 10 write_confirm, 1 restricted)", () => {
+    expect(MCP_TOOLS).toHaveLength(32);
+    expect(TOOL_DEFINITIONS).toHaveLength(32);
     expect(TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual([...MCP_TOOLS]);
 
     const expected: Record<McpToolRiskLevel, string[]> = {
@@ -451,6 +451,9 @@ describe("verqua-mcp server", () => {
         "list_ranking_models",
         "list_ranking_endpoints",
         "export_ranking_dataset",
+        "get_ai_answer_resolution_metrics",
+        "list_ai_answer_versions",
+        "compare_ai_answer_sandbox",
       ],
       write_confirm: [
         "create_eval_round",
@@ -462,6 +465,7 @@ describe("verqua-mcp server", () => {
         "start_autopilot_run",
         "create_experiment",
         "start_ranking_training",
+        "run_ai_answer_eval_round",
       ],
       restricted: ["conclude_experiment"],
     };
@@ -476,8 +480,8 @@ describe("verqua-mcp server", () => {
       actual[def.riskLevel].push(def.name);
     }
 
-    expect(actual.read).toHaveLength(18);
-    expect(actual.write_confirm).toHaveLength(9);
+    expect(actual.read).toHaveLength(21);
+    expect(actual.write_confirm).toHaveLength(10);
     expect(actual.restricted).toHaveLength(1);
     expect(actual.read.sort()).toEqual(expected.read.sort());
     expect(actual.write_confirm.sort()).toEqual(expected.write_confirm.sort());
