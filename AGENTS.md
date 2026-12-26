@@ -13,7 +13,7 @@
 
 ## 2. 硬性约束与易踩点
 
-- **双数据库方言（SQLite/D1 + PostgreSQL）**：Schema 修改必须同步所属包的 **5 处**：`src/db/schema.sqlite.ts`、`src/db/schema.pg.ts`、`drizzle/0001_init.sql`、`drizzle-pg/0001_init.sql`、`src/db/migrations.ts` 内联 SQL。当前无历史数据迁移包袱，直接重置 `0001_init`（不新增 `0002`），改完**必跑 `pnpm build:pg`**。迁移顺序固定 `platform → telemetry → eval → cases → rules → experiments`。跨包引用用索引化 `TEXT` id 并在 service/route 边界校验归属。
+- **双数据库方言（SQLite/D1 + PostgreSQL）**：Schema 由 `_verqua_migrations` 台账表与有序增量迁移追踪。**禁止修改已发布的 `0001_init` 及历史迁移**；后续 Schema 变更必须新增同包双库增量迁移 `000N_<desc>.sql`（同步 `src/db/schema.sqlite.ts`、`src/db/schema.pg.ts`、`drizzle/000N_*.sql`、`drizzle-pg/000N_*.sql`、`src/db/migrations.ts` 内联常量与 `*_MIGRATIONS` 数组），改完**必跑 `pnpm build:pg`**（按序重放全部迁移校验双方言累计等价）。迁移顺序固定 `platform → telemetry → eval → cases → rules → experiments`。跨包引用用索引化 `TEXT` id 并在 service/route 边界校验归属。
 - **遥测溯源与不补零**：`MetricsReader` 与指标接口返回 `source`/`known`/`updated_at`；无数据时必须 `known: false`，**严禁补零**。`POST /v1/telemetry/events` 按 `event_id` 幂等，使用项目只写 ingest key（`vtk_...`，`x-verqua-ingest-key`）。
 - **审批、权限与事件边界**：
   - 生产影响变更（外部 `http_pull` 遥测源启停/修改/拉数等）必须走 `change_requests` 单人人审（`owner`/`admin`/`project_admin`）。
@@ -30,7 +30,7 @@
   - 主仓库 `AGPL-3.0-only`（`LICENSE`）；`packages/sdk` 单独 `Apache-2.0`（`packages/sdk/LICENSE`）。CI 见 `.github/workflows/ci.yml`。
   - 品牌资产：`apps/web/src/ui-kit/BrandMark.vue`、`apps/web/public/favicon.svg`、`docs/assets/verqua-{logo,mark}.svg`。
   - `pnpm dev:fullstack` 默认持久化 `.local/verqua-dev.sqlite`（`--reset` 或 `VERQUA_RESET_DB=1` 重置）；Demo 账号统一密码 `verqua123`（`admin@verqua.dev`/`reviewer@verqua.dev`/`annotator@verqua.dev`/`ops@verqua.dev`），默认不预置 LLM Provider。
-  - Cloudflare Workers 使用 `apps/api/wrangler.example.jsonc`（复制为被忽略的 `apps/api/wrangler.jsonc`）；`pnpm deploy:cloudflare` 必填 `VERQUA_PUBLIC_URL`；`VERQUA_DEMO_MODE=true` 仅用于 Workers Free 10ms 预算（PBKDF2 1000 次迭代），**禁止**模块全局作用域调 `crypto.getRandomValues`。
+  - Cloudflare Workers 使用 `apps/api/wrangler.example.jsonc`（复制为被忽略的 `apps/api/wrangler.jsonc`）；`pnpm deploy:cloudflare` 必填 `VERQUA_PUBLIC_URL`，默认走低写入增量 D1 迁移（`--migrate-only` 仅迁移，`--reseed` 显式全量重灌 Demo）；`VERQUA_DEMO_MODE=true` 仅用于 Workers Free 10ms 预算（PBKDF2 1000 次迭代），**禁止**模块全局作用域调 `crypto.getRandomValues`。
   - 修改哈希或分桶逻辑后跑 `node scripts/generate-vectors.mjs` 更新 `contracts/vectors/`。
 
 ## 3. 常用命令

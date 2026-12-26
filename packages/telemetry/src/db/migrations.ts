@@ -1,4 +1,10 @@
-import type { Dialect, PlatformDatabase } from "@verqua/platform";
+import {
+  applyPackageMigrations,
+  splitMigrationStatements,
+  type Dialect,
+  type MigrationStep,
+  type PlatformDatabase,
+} from "@verqua/platform";
 
 export const TEL_MIGRATION_ID = "0001_init";
 
@@ -277,15 +283,16 @@ export const TEL_MIGRATION_SQL: Record<Dialect, string> = {
   pg: TEL_PG_SQL,
 };
 
-export function splitTelemetryStatements(sql: string): string[] {
-  return sql
-    .split("--> statement-breakpoint")
-    .map((statement) => statement.trim())
-    .filter((statement) => statement.length > 0);
-}
+export const TELEMETRY_MIGRATIONS: readonly MigrationStep[] = [
+  {
+    id: TEL_MIGRATION_ID,
+    sql: TEL_MIGRATION_SQL,
+    baselineTable: "tel_metrics_sync_runs",
+  },
+];
+
+export const splitTelemetryStatements = splitMigrationStatements;
 
 export async function applyTelemetryMigrations(db: PlatformDatabase): Promise<void> {
-  for (const statement of splitTelemetryStatements(TEL_MIGRATION_SQL[db.dialect])) {
-    await db.exec(statement);
-  }
+  await applyPackageMigrations(db, "telemetry", TELEMETRY_MIGRATIONS);
 }

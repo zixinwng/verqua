@@ -1,10 +1,12 @@
-import { CasesService } from "@verqua/cases";
-import { applyEvalMigrations, registerEvalEventHandlers } from "@verqua/eval";
+import { CASES_MIGRATIONS, CasesService, applyCasesMigrations } from "@verqua/cases";
+import { EVAL_MIGRATIONS, applyEvalMigrations, registerEvalEventHandlers } from "@verqua/eval";
 import {
+  EXPERIMENT_MIGRATIONS,
   applyExperimentMigrations,
 } from "@verqua/experiments";
 import {
   DomainEventBus,
+  PLATFORM_MIGRATIONS,
   applyMigrations,
   createD1Database,
   createPgDatabase,
@@ -13,14 +15,13 @@ import {
   type D1DatabaseLike,
   type EncryptionKeyInput,
   type LlmClient,
+  type PackageMigrationSpec,
   type PgDatabaseOptions,
   type PlatformDatabase,
   type SqliteDatabaseOptions,
 } from "@verqua/platform";
-import { RulesService } from "@verqua/rules";
-import { applyCasesMigrations } from "@verqua/cases";
-import { applyRulesMigrations } from "@verqua/rules";
-import { TelemetryService, applyTelemetryMigrations } from "@verqua/telemetry";
+import { RULES_MIGRATIONS, RulesService, applyRulesMigrations } from "@verqua/rules";
+import { TELEMETRY_MIGRATIONS, TelemetryService, applyTelemetryMigrations } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
 
 /** Unified Verqua database handle (SQLite / D1 / PostgreSQL). */
@@ -34,6 +35,16 @@ export const MIGRATION_ORDER = [
   "rules",
   "experiments",
 ] as const;
+
+/** Ordered package migration specifications matching `MIGRATION_ORDER`. */
+export const ALL_PACKAGE_MIGRATIONS: readonly PackageMigrationSpec[] = [
+  { pkg: "platform", steps: PLATFORM_MIGRATIONS },
+  { pkg: "telemetry", steps: TELEMETRY_MIGRATIONS },
+  { pkg: "eval", steps: EVAL_MIGRATIONS },
+  { pkg: "cases", steps: CASES_MIGRATIONS },
+  { pkg: "rules", steps: RULES_MIGRATIONS },
+  { pkg: "experiments", steps: EXPERIMENT_MIGRATIONS },
+];
 
 export interface VerquaDatabaseSelection {
   /** Inject an already-created database handle (tests or custom wiring). */

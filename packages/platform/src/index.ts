@@ -1,6 +1,7 @@
 export * as sqliteSchema from "./db/schema.sqlite.js";
 export * as pgSchema from "./db/schema.pg.js";
 export * from "./db/database.js";
+export * from "./db/migration-runner.js";
 export * from "./db/migrations.js";
 export * from "./types.js";
 export * from "./projects.js";

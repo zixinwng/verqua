@@ -122,12 +122,16 @@ Verqua can run its entire demo stack (SPA assets, `/api/*`, `/v1/*`, `/ranking/*
    VERQUA_PUBLIC_URL=https://verqua.<your-subdomain>.workers.dev pnpm deploy:cloudflare
    ```
 
-What `scripts/deploy-cloudflare.mjs` does:
+What `scripts/deploy-cloudflare.mjs` does (low-write **incremental migration** mode by default — safe for Cloudflare D1 Free daily write limits):
 1. Builds `@verqua/api` and the `@verqua/web` SPA bundle.
-2. Runs `apps/api/scripts/export-cloudflare-seed.mjs` to emit migrations + seeded demo data (in-process demo search connector, ranking URLs pointed at `VERQUA_PUBLIC_URL`) and verifies row counts on a fresh SQLite DB.
-3. Uploads SQL chunks via `wrangler d1 execute --remote --file`.
-4. Checks/uploads `VERQUA_SESSION_SECRET` and `VERQUA_ENCRYPTION_KEY`.
-5. Runs `wrangler deploy` and executes smoke tests against `/healthz`, `/`, `/login`, `/ranking/*`, demo login, `/api/platform/auth/me`, and `/api/overview`.
+2. Checks/uploads `VERQUA_SESSION_SECRET` and `VERQUA_ENCRYPTION_KEY`.
+3. Queries remote D1 `_verqua_migrations` (read-only), adopts pre-ledger `0001_init` baselines if present, and applies **only pending `000N_*.sql` statements** (`0` writes when already up to date).
+4. Runs `wrangler deploy` and executes smoke tests against `/healthz`, `/`, `/login`, `/ranking/*`, demo login, `/api/platform/auth/me`, and `/api/overview`.
+
+Useful flags:
+- `--migrate-only`: Build `@verqua/api` and apply pending D1 migrations without deploying the Worker.
+- `--skip-migrate`: Deploy Worker code without touching D1.
+- `--reseed`: Opt-in full wipe and re-import of the 11,871-row demo seed via `apps/api/scripts/export-cloudflare-seed.mjs` (use only for initial database creation or deliberate demo resets; consumes significant D1 write quota).
 
 > **Workers Free CPU budget note**: `apps/api/wrangler.example.jsonc` sets `VERQUA_RUN_MIGRATIONS=false` (avoiding cold-start D1 query spikes) and `VERQUA_DEMO_MODE=true` (so PBKDF2 uses 1,000 iterations instead of 120,000 to stay inside Workers Free's 10ms CPU limit). Keep `VERQUA_DEMO_MODE` unset/false on self-hosted Node/Docker instances to preserve 120,000 iterations.
 

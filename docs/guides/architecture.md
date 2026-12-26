@@ -27,13 +27,14 @@ Verqua supports **SQLite / Cloudflare D1** and **PostgreSQL** from the same code
   - Platform tables: unprefixed (e.g. `tenants`, `projects`, `change_requests`)
   - Telemetry data plane: `tel_*`
   - Business modules: `eval_*`, `case_*`, `rule_*`, `exp_*`
-- Every schema change must update five synchronized locations inside the owning package:
+- **Never edit published migrations** (`0001_init` or earlier `000N_*.sql`). Applied migrations are tracked per package in `_verqua_migrations` (`<pkg>:<step_id>`). Pre-ledger databases that already contain a package's sentinel `baselineTable` adopt `0001_init` automatically and run only `0002+`.
+- For every schema change, add a new numbered migration in the owning package across five synchronized locations:
   1. `src/db/schema.sqlite.ts`
   2. `src/db/schema.pg.ts`
-  3. `drizzle/0001_init.sql`
-  4. `drizzle-pg/0001_init.sql`
-  5. Inline SQL constants in `src/db/migrations.ts`
-- Run `pnpm build:pg` after any schema edit to verify cross-dialect equivalence, inline SQL parity, and globally unique table names.
+  3. `drizzle/000N_<desc>.sql` (plus `drizzle/meta/_journal.json`)
+  4. `drizzle-pg/000N_<desc>.sql` (plus `drizzle-pg/meta/_journal.json`)
+  5. Inline SQL constant and `*_MIGRATIONS` array entry in `src/db/migrations.ts`
+- Run `pnpm build:pg` after any schema edit to replay every migration sequence (`0001..000N`) and verify cross-dialect equivalence, inline SQL parity, and globally unique table names.
 
 ## 3. Closed-Loop Data Flow
 
