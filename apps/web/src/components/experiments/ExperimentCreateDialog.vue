@@ -11,8 +11,13 @@ import {
   type CaseCluster,
   type EligibleOptionsResponse,
   type ExperimentAnalysisParams,
+  type ExperimentGuardrailOperator,
+  type ExperimentGuardrailRule,
+  type ExperimentGuardrailSeverity,
   type ExperimentLayer,
   type ExperimentLayerOccupancy,
+  type ExperimentMetric,
+  type ExperimentMetricTemplate,
   type ExperimentPlanResult,
   type QuerySet,
   type QuerySetDetailResponse,
@@ -188,6 +193,14 @@ const experimentAssistDisabledTip = computed(() =>
 );
 
 const ASSIGNMENT_UNITS = ["user", "session", "query", "request"] as const;
+const GUARDRAIL_OPERATORS: ExperimentGuardrailOperator[] = [
+  "max",
+  "min",
+  "relative_drop_max",
+  "relative_rise_max",
+  "anti_siphoning",
+];
+const GUARDRAIL_SEVERITIES: ExperimentGuardrailSeverity[] = ["critical", "warning"];
 
 const routeProjectId = computed(() => props.initialContext?.projectId ?? "");
 const routeRulesetVersion = computed(
@@ -248,6 +261,50 @@ const primaryMetric = ref("");
 const planResult = ref<ExperimentPlanResult | null>(null);
 const planning = ref(false);
 const planError = ref("");
+
+/* Metric library & scenario templates */
+const metricsCatalog = ref<ExperimentMetric[]>([]);
+const metricTemplates = ref<ExperimentMetricTemplate[]>([]);
+const metricsAvailable = computed(() => metricsCatalog.value.length > 0);
+const experimentProfile = ref<"pure_search" | "ai_answer" | "hybrid">("pure_search");
+const primaryMetricId = ref("");
+const secondaryMetricIds = ref<string[]>([]);
+const guardrailConfigs = ref<ExperimentGuardrailRule[]>([]);
+const newGuardrailMetricKey = ref("");
+const aiTemplateHintVisible = ref(false);
+const templateManualOverride = ref(false);
+
+const metricOptions = computed(() => {
+  const order = { core_search: 0, ai_answer: 1, custom: 2 } as const;
+  return [...metricsCatalog.value].sort((left, right) => {
+    if (left.source_kind !== right.source_kind) {
+      return left.source_kind === "builtin" ? -1 : 1;
+    }
+    if (left.capability_scope !== right.capability_scope) {
+      return order[left.capability_scope] - order[right.capability_scope];
+    }
+    return left.metric_key.localeCompare(right.metric_key);
+  });
+});
+
+const aiCoreMetricOptions = computed(() =>
+  metricOptions.value.filter((metric) => metric.capability_scope !== "ai_answer"),
+);
+const aiAnswerMetricOptions = computed(() =>
+  metricOptions.value.filter((metric) => metric.capability_scope === "ai_answer"),
+);
+const customMetricOptionsForForm = computed(() =>
+  metricOptions.value.filter((metric) => metric.capability_scope === "custom"),
+);
+
+const secondaryMetricOptions = computed(() =>
+  metricOptions.value.filter((metric) => metric.metric_key !== primaryMetricId.value),
+);
+
+const addableGuardrailMetrics = computed(() => {
+  const existing = new Set(guardrailConfigs.value.map((rule) => rule.metric_key));
+  return metricOptions.value.filter((metric) => !existing.has(metric.metric_key));
+});
 
 const mode = ref<CreationMode>("ai");
 const activeStep = ref<WizardStep>(1);
@@ -377,6 +434,326 @@ const querySets = ref<QuerySet[]>([]);
 const selectedQuerySetId = ref(routeQuerySetId.value);
 const querySetImporting = ref(false);
 const eligibleOptions = ref<EligibleOptionsResponse>({ pipelines: [], rulesets: [] });
+
+const hasAiAnswerVariant = computed(() =>
+  variants.value.some((variant) => variant.aiAnswerVersion.trim() !== ""),
+);
+
+let syncingLegacyGuardrails = false;
+
+function metricDisplayName(metricKey: string): string {
+  const metric = metricsCatalog.value.find((entry) => entry.metric_key === metricKey);
+  return metric ? `${metric.name} (${metric.metric_key})` : metricKey;
+}
+
+function cloneRule(rule: ExperimentGuardrailRule): ExperimentGuardrailRule {
+  return {
+    metric_key: rule.metric_key,
+    operator: rule.operator,
+    threshold: rule.threshold,
+    severity: rule.severity,
+    min_sample_per_arm: rule.min_sample_per_arm,
+  };
+}
+
+function syncLegacyFromGuardrails() {
+  if (syncingLegacyGuardrails) return;
+  syncingLegacyGuardrails = true;
+  try {
+    const findRule = (metricKey: string, operator?: ExperimentGuardrailOperator) =>
+      guardrailConfigs.value.find(
+        (rule) =>
+          rule.metric_key === metricKey &&
+          (operator === undefined || rule.operator === operator),
+      );
+    const zeroRule = findRule("zero_result_rate", "max");
+    guardrailZeroResultMax.value =
+      zeroRule && zeroRule.threshold !== null ? String(zeroRule.threshold) : "";
+    const p95Rule = findRule("p95_latency_ms", "max");
+    guardrailP95LatencyMaxMs.value =
+      p95Rule && p95Rule.threshold !== null ? String(p95Rule.threshold) : "";
+    const ctrRule = findRule("ctr", "relative_drop_max");
+    guardrailCtrDropPct.value =
+      ctrRule && ctrRule.threshold !== null
+        ? String(Number((ctrRule.threshold * 100).toFixed(4)))
+        : "";
+    const errorRule = findRule("error_rate", "max");
+    guardrailErrorRatePct.value =
+      errorRule && errorRule.threshold !== null
+        ? String(Number((errorRule.threshold * 100).toFixed(4)))
+        : "";
+  } finally {
+    syncingLegacyGuardrails = false;
+  }
+}
+
+watch(
+  guardrailConfigs,
+  () => {
+    if (syncingLegacyGuardrails) return;
+    syncLegacyFromGuardrails();
+  },
+  { deep: true, flush: "sync" },
+);
+
+function applyTemplate(
+  profile: "pure_search" | "ai_answer",
+  options: { showHint?: boolean } = {},
+) {
+  if (!metricsAvailable.value) return;
+  const template = metricTemplates.value.find((entry) => entry.profile === profile);
+  experimentProfile.value = profile;
+  const visibleKeys = new Set(metricsCatalog.value.map((metric) => metric.metric_key));
+  if (template) {
+    primaryMetricId.value = visibleKeys.has(template.primary_metric_id)
+      ? template.primary_metric_id
+      : (metricOptions.value[0]?.metric_key ?? "");
+    secondaryMetricIds.value = template.secondary_metric_ids.filter(
+      (key) => visibleKeys.has(key) && key !== primaryMetricId.value,
+    );
+    guardrailConfigs.value = template.guardrail_configs
+      .filter((rule) => visibleKeys.has(rule.metric_key))
+      .map(cloneRule);
+  } else if (profile === "ai_answer") {
+    primaryMetricId.value = visibleKeys.has("session_resolution_rate")
+      ? "session_resolution_rate"
+      : (metricOptions.value[0]?.metric_key ?? "");
+    secondaryMetricIds.value = metricOptions.value
+      .filter(
+        (metric) =>
+          metric.capability_scope === "ai_answer" &&
+          metric.metric_key !== primaryMetricId.value,
+      )
+      .slice(0, 4)
+      .map((metric) => metric.metric_key);
+    guardrailConfigs.value = metricOptions.value
+      .filter(
+        (metric) =>
+          metric.is_default_guardrail &&
+          metric.default_guardrail_config &&
+          metric.capability_scope !== "core_search" ||
+          (metric.is_default_guardrail &&
+            metric.default_guardrail_config &&
+            metric.metric_key !== "ctr" &&
+            metric.capability_scope === "core_search"),
+      )
+      .map((metric) => cloneRule(metric.default_guardrail_config!));
+  } else {
+    primaryMetricId.value = visibleKeys.has("ctr")
+      ? "ctr"
+      : (metricOptions.value[0]?.metric_key ?? "");
+    secondaryMetricIds.value = metricOptions.value
+      .filter(
+        (metric) =>
+          metric.metric_key !== primaryMetricId.value &&
+          !metric.is_default_guardrail,
+      )
+      .slice(0, 4)
+      .map((metric) => metric.metric_key);
+    guardrailConfigs.value = metricOptions.value
+      .filter(
+        (metric) =>
+          metric.capability_scope !== "ai_answer" &&
+          metric.is_default_guardrail &&
+          metric.default_guardrail_config !== null,
+      )
+      .map((metric) => cloneRule(metric.default_guardrail_config!));
+  }
+  syncLegacyFromGuardrails();
+  if (options.showHint !== undefined) aiTemplateHintVisible.value = options.showHint;
+}
+
+function switchToPureSearchTemplate() {
+  templateManualOverride.value = true;
+  applyTemplate("pure_search", { showHint: false });
+}
+
+watch(hasAiAnswerVariant, (isAi) => {
+  if (!metricsAvailable.value) return;
+  if (isAi && experimentProfile.value !== "ai_answer") {
+    templateManualOverride.value = false;
+    applyTemplate("ai_answer", { showHint: true });
+  } else if (
+    !isAi &&
+    experimentProfile.value === "ai_answer" &&
+    !templateManualOverride.value
+  ) {
+    applyTemplate("pure_search", { showHint: false });
+  }
+});
+
+function toggleSecondaryMetric(metricKey: string) {
+  if (secondaryMetricIds.value.includes(metricKey)) {
+    secondaryMetricIds.value = secondaryMetricIds.value.filter((key) => key !== metricKey);
+  } else {
+    secondaryMetricIds.value = [...secondaryMetricIds.value, metricKey];
+  }
+}
+
+function addGuardrailRule() {
+  const key = newGuardrailMetricKey.value;
+  if (!key || guardrailConfigs.value.some((rule) => rule.metric_key === key)) return;
+  const metric = metricsCatalog.value.find((entry) => entry.metric_key === key);
+  const defaultConfig = metric?.default_guardrail_config ?? null;
+  if (defaultConfig) {
+    guardrailConfigs.value = [...guardrailConfigs.value, cloneRule(defaultConfig)];
+  } else {
+    guardrailConfigs.value = [
+      ...guardrailConfigs.value,
+      {
+        metric_key: key,
+        operator: metric?.stat_type === "proportion" ? "max" : "max",
+        threshold: metric?.stat_type === "proportion" ? 0.05 : 10,
+        severity: "warning",
+        min_sample_per_arm: 50,
+      },
+    ];
+  }
+  newGuardrailMetricKey.value = "";
+}
+
+function removeGuardrailRule(index: number) {
+  guardrailConfigs.value = guardrailConfigs.value.filter((_, current) => current !== index);
+}
+
+function setGuardrailOperator(index: number, raw: string) {
+  const rule = guardrailConfigs.value[index];
+  if (!rule) return;
+  const operator = raw as ExperimentGuardrailOperator;
+  guardrailConfigs.value = guardrailConfigs.value.map((entry, current) =>
+    current === index
+      ? {
+          ...entry,
+          operator,
+          threshold: operator === "anti_siphoning" ? null : entry.threshold,
+        }
+      : entry,
+  );
+}
+
+function setGuardrailThreshold(index: number, raw: string) {
+  const rule = guardrailConfigs.value[index];
+  if (!rule) return;
+  const parsed = raw.trim() === "" ? null : Number(raw);
+  guardrailConfigs.value = guardrailConfigs.value.map((entry, current) =>
+    current === index ? { ...entry, threshold: parsed } : entry,
+  );
+}
+
+function setGuardrailSeverity(index: number, raw: string) {
+  guardrailConfigs.value = guardrailConfigs.value.map((entry, current) =>
+    current === index
+      ? { ...entry, severity: raw as ExperimentGuardrailSeverity }
+      : entry,
+  );
+}
+
+function setGuardrailMinSample(index: number, raw: string) {
+  const parsed = raw.trim() === "" ? Number.NaN : Number(raw);
+  guardrailConfigs.value = guardrailConfigs.value.map((entry, current) =>
+    current === index ? { ...entry, min_sample_per_arm: parsed } : entry,
+  );
+}
+
+function effectiveGuardrailConfigs(): ExperimentGuardrailRule[] {
+  const rules = guardrailConfigs.value.map(cloneRule);
+  const upsert = (
+    metricKey: string,
+    operator: ExperimentGuardrailOperator,
+    threshold: number | null,
+    defaultMinSample = 50,
+  ) => {
+    const index = rules.findIndex((rule) => rule.metric_key === metricKey);
+    if (index >= 0) {
+      rules[index] = { ...rules[index]!, operator, threshold };
+    } else {
+      rules.push({
+        metric_key: metricKey,
+        operator,
+        threshold,
+        severity: "critical",
+        min_sample_per_arm: defaultMinSample,
+      });
+    }
+  };
+  const remove = (metricKey: string) => {
+    const index = rules.findIndex((rule) => rule.metric_key === metricKey);
+    if (index >= 0) rules.splice(index, 1);
+  };
+  const applyLegacy = (
+    metricKey: string,
+    operator: ExperimentGuardrailOperator,
+    raw: string,
+    percent: boolean,
+    defaultMinSample = 50,
+  ) => {
+    if (raw.trim() === "") {
+      remove(metricKey);
+      return;
+    }
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric)) {
+      upsert(metricKey, operator, Number.NaN, defaultMinSample);
+      return;
+    }
+    upsert(metricKey, operator, percent ? numeric / 100 : numeric, defaultMinSample);
+  };
+  applyLegacy("zero_result_rate", "max", guardrailZeroResultMax.value, false, 50);
+  applyLegacy("p95_latency_ms", "max", guardrailP95LatencyMaxMs.value, false, 50);
+  applyLegacy("ctr", "relative_drop_max", guardrailCtrDropPct.value, true, 100);
+  applyLegacy("error_rate", "max", guardrailErrorRatePct.value, true, 50);
+  return rules;
+}
+
+function resolvePlanGuardrails(plan: ExperimentPlanResult["plan"]): ExperimentGuardrailRule[] {
+  if (Array.isArray(plan.guardrail_configs) && plan.guardrail_configs.length > 0) {
+    return plan.guardrail_configs.map(cloneRule);
+  }
+  const rules: ExperimentGuardrailRule[] = [];
+  for (const metricKey of plan.guardrail_metric_ids ?? []) {
+    const metric = metricsCatalog.value.find((entry) => entry.metric_key === metricKey);
+    if (metric?.default_guardrail_config) {
+      rules.push({ ...cloneRule(metric.default_guardrail_config), metric_key: metricKey });
+    }
+  }
+  if (
+    plan.guardrail_zero_result_max !== null &&
+    plan.guardrail_zero_result_max !== undefined
+  ) {
+    const index = rules.findIndex((rule) => rule.metric_key === "zero_result_rate");
+    if (index >= 0) {
+      rules[index] = { ...rules[index]!, threshold: plan.guardrail_zero_result_max };
+    } else {
+      rules.push({
+        metric_key: "zero_result_rate",
+        operator: "max",
+        threshold: plan.guardrail_zero_result_max,
+        severity: "critical",
+        min_sample_per_arm: 50,
+      });
+    }
+  }
+  return rules;
+}
+
+async function loadMetricsCatalog() {
+  const query = effectiveProjectId.value ? { project_id: effectiveProjectId.value } : {};
+  try {
+    const [metrics, templates] = await Promise.all([
+      experimentsApi.listMetrics(query),
+      experimentsApi.getMetricTemplates(query).catch(() => []),
+    ]);
+    metricsCatalog.value = metrics;
+    metricTemplates.value = templates;
+  } catch {
+    metricsCatalog.value = [];
+    metricTemplates.value = [];
+  }
+  if (metricsAvailable.value) {
+    const profile = hasAiAnswerVariant.value ? "ai_answer" : "pure_search";
+    applyTemplate(profile, { showHint: hasAiAnswerVariant.value });
+  }
+}
 
 const querySetOptions = computed<QuerySet[]>(() => {
   if (!loadedQuerySet.value) return querySets.value;
@@ -621,6 +998,43 @@ function applyPlan() {
     ...draft.analysis,
     primary_metric_id: draft.primary_metric_id ?? (primaryMetric.value.trim() || null),
   };
+  if (metricsAvailable.value) {
+    const isAiPlan =
+      hasAiAnswerVariant.value || draft.primary_metric_id === "session_resolution_rate";
+    experimentProfile.value = isAiPlan ? "ai_answer" : "pure_search";
+    const adoptedPrimary =
+      draft.primary_metric_id ?? (primaryMetric.value.trim() || null) ?? "ctr";
+    primaryMetricId.value = adoptedPrimary;
+    primaryMetric.value = adoptedPrimary;
+    if (Array.isArray(draft.secondary_metric_ids) && draft.secondary_metric_ids.length > 0) {
+      secondaryMetricIds.value = draft.secondary_metric_ids.filter(
+        (key) => key !== adoptedPrimary,
+      );
+    } else {
+      const template = metricTemplates.value.find(
+        (entry) => entry.profile === experimentProfile.value,
+      );
+      secondaryMetricIds.value =
+        template?.secondary_metric_ids.filter((key) => key !== adoptedPrimary) ?? [];
+    }
+    const resolvedRules = resolvePlanGuardrails(draft);
+    if (resolvedRules.length > 0) {
+      guardrailConfigs.value = resolvedRules;
+    } else {
+      const template = metricTemplates.value.find(
+        (entry) => entry.profile === experimentProfile.value,
+      );
+      guardrailConfigs.value = template?.guardrail_configs.map(cloneRule) ?? [];
+    }
+    syncLegacyFromGuardrails();
+    if (
+      draft.guardrail_zero_result_max !== null &&
+      draft.guardrail_zero_result_max !== undefined
+    ) {
+      guardrailZeroResultMax.value = String(draft.guardrail_zero_result_max);
+    }
+    aiTemplateHintVisible.value = isAiPlan && hasAiAnswerVariant.value;
+  }
   if (!layerId.value && layersState.data.value.length > 0) {
     layerId.value = layersState.data.value[0]!.id;
   }
@@ -716,6 +1130,31 @@ function validateForm(): { ok: true } | { ok: false; message: string } {
       }
     }
   }
+  if (metricsAvailable.value) {
+    if (!primaryMetricId.value.trim()) {
+      return { ok: false, message: t("ux.experiments.wizard.primaryMetricRequired") };
+    }
+    const rules = effectiveGuardrailConfigs();
+    for (const rule of rules) {
+      if (rule.operator === "anti_siphoning") continue;
+      if (rule.threshold === null || !Number.isFinite(rule.threshold)) {
+        return { ok: false, message: t("ux.experiments.wizard.guardrailRuleInvalid") };
+      }
+      if (
+        (rule.operator === "relative_drop_max" || rule.operator === "relative_rise_max") &&
+        !(rule.threshold > 0 && rule.threshold < 1)
+      ) {
+        return { ok: false, message: t("ux.experiments.wizard.guardrailRuleInvalid") };
+      }
+      if (
+        !Number.isInteger(rule.min_sample_per_arm) ||
+        rule.min_sample_per_arm < 0 ||
+        (rule.severity !== "critical" && rule.severity !== "warning")
+      ) {
+        return { ok: false, message: t("ux.experiments.wizard.guardrailRuleInvalid") };
+      }
+    }
+  }
   if (!parsedQuerySet.value.ok) {
     return { ok: false, message: t("experiments.new.querySetInvalid") };
   }
@@ -787,6 +1226,16 @@ async function createExperiment() {
       ...(routeClusterId.value ? { cluster_ids: [routeClusterId.value] } : {}),
       ...(analysisParams.value ? { analysis_params: analysisParams.value } : {}),
       ...(parsedQuerySet.value.value !== null ? { query_set: parsedQuerySet.value.value } : {}),
+      ...(metricsAvailable.value
+        ? {
+            experiment_profile: experimentProfile.value,
+            primary_metric_id: primaryMetricId.value.trim() || null,
+            secondary_metric_ids: secondaryMetricIds.value.filter(
+              (key) => key !== primaryMetricId.value.trim(),
+            ),
+            guardrail_configs: effectiveGuardrailConfigs(),
+          }
+        : {}),
       variants: variants.value.map((variant) => {
         const built = buildVariantAlgorithmParams(variant);
         return {
@@ -1041,10 +1490,17 @@ watch(
     loadedQuerySetCount.value = null;
     clusterContext.value = null;
     clusterTitle.value = "";
+    primaryMetric.value = "";
+    primaryMetricId.value = "";
+    secondaryMetricIds.value = [];
+    guardrailConfigs.value = [];
+    experimentProfile.value = "pure_search";
+    aiTemplateHintVisible.value = false;
+    templateManualOverride.value = false;
     void (async () => {
       await layersState.run();
       autoSelectSoleLayer();
-      await Promise.all([loadQuerySets(), loadEligibleOptions()]);
+      await Promise.all([loadQuerySets(), loadEligibleOptions(), loadMetricsCatalog()]);
     })();
   },
 );
@@ -1069,6 +1525,14 @@ async function bootstrapDialog() {
     });
   }
   primaryMetric.value = "";
+  primaryMetricId.value = "";
+  secondaryMetricIds.value = [];
+  guardrailConfigs.value = [];
+  metricsCatalog.value = [];
+  metricTemplates.value = [];
+  experimentProfile.value = "pure_search";
+  aiTemplateHintVisible.value = false;
+  templateManualOverride.value = false;
   analysisParams.value = null;
   guardrailZeroResultMax.value = "";
   guardrailP95LatencyMaxMs.value = "";
@@ -1150,6 +1614,7 @@ async function bootstrapDialog() {
     loadEligibleOptions(),
     loadRouteQuerySet(),
     loadClusterContext(),
+    loadMetricsCatalog(),
   ]);
   autoSelectSoleLayer();
   if (layerId.value) await loadOccupancy();
@@ -1354,7 +1819,54 @@ onMounted(async () => {
                 :placeholder="t('ux.experiments.ai.versionPlaceholder')"
                 test-id="experiment-ruleset-version"
               />
+              <label v-if="metricsAvailable" class="sl-field">
+                <span class="sl-field__label">{{ t("ux.experiments.ai.primaryMetricLabel") }}</span>
+                <select
+                  v-model="primaryMetric"
+                  class="sl-select"
+                  data-test="experiment-primary-metric"
+                >
+                  <option value="">{{ t("ux.experiments.ai.primaryMetricAuto") }}</option>
+                  <optgroup
+                    v-if="aiCoreMetricOptions.length > 0"
+                    :label="t('ux.experiments.wizard.scenarioPureSearch')"
+                  >
+                    <option
+                      v-for="metric in aiCoreMetricOptions"
+                      :key="metric.metric_key"
+                      :value="metric.metric_key"
+                    >
+                      {{ joinWithSeparator([metric.name, metric.metric_key]) }}
+                    </option>
+                  </optgroup>
+                  <optgroup
+                    v-if="projectStore.isSearchAiAnswerEnabled && aiAnswerMetricOptions.length > 0"
+                    :label="t('ux.experiments.wizard.scenarioAiAnswer')"
+                  >
+                    <option
+                      v-for="metric in aiAnswerMetricOptions"
+                      :key="metric.metric_key"
+                      :value="metric.metric_key"
+                    >
+                      {{ joinWithSeparator([metric.name, metric.metric_key]) }}
+                    </option>
+                  </optgroup>
+                  <optgroup
+                    v-if="customMetricOptionsForForm.length > 0"
+                    :label="t('ux.experiments.metrics.customTitle')"
+                  >
+                    <option
+                      v-for="metric in customMetricOptionsForForm"
+                      :key="metric.metric_key"
+                      :value="metric.metric_key"
+                    >
+                      {{ joinWithSeparator([metric.name, metric.metric_key]) }}
+                    </option>
+                  </optgroup>
+                </select>
+              </label>
               <AppInput
+                v-else
                 v-model="primaryMetric"
                 :label="t('ux.experiments.ai.primaryMetricLabel')"
                 :placeholder="t('ux.experiments.ai.primaryMetricPlaceholder')"
@@ -1987,7 +2499,319 @@ onMounted(async () => {
               :description="t('ux.experiments.wizard.guardrailsDesc')"
               test-id="experiment-section-guardrails"
             >
-              <div class="sl-form-grid sl-form-grid--two">
+              <div
+                v-if="metricsAvailable && aiTemplateHintVisible"
+                class="sl-surface-muted sl-inline experiment-template-hint"
+                data-test="experiment-ai-answer-template-hint"
+              >
+                <span class="sl-field__hint">{{ t("ux.experiments.wizard.aiTemplateHint") }}</span>
+                <AppButton
+                  variant="secondary"
+                  size="sm"
+                  test-id="experiment-use-pure-search-template"
+                  @click="switchToPureSearchTemplate"
+                >
+                  {{ t("ux.experiments.wizard.switchToPureSearch") }}
+                </AppButton>
+              </div>
+
+              <template v-if="metricsAvailable">
+                <div class="sl-form-grid sl-form-grid--two" data-test="experiment-metric-group">
+                  <label class="sl-field">
+                    <span class="sl-field__label">
+                      {{ t("ux.experiments.wizard.primaryMetricLabel") }}
+                    </span>
+                    <select
+                      v-model="primaryMetricId"
+                      class="sl-select"
+                      data-test="experiment-primary-metric-select"
+                    >
+                      <option value="">
+                        {{ t("ux.experiments.wizard.primaryMetricPlaceholder") }}
+                      </option>
+                      <optgroup
+                        v-if="aiCoreMetricOptions.length > 0"
+                        :label="t('ux.experiments.wizard.scenarioPureSearch')"
+                      >
+                        <option
+                          v-for="metric in aiCoreMetricOptions"
+                          :key="metric.metric_key"
+                          :value="metric.metric_key"
+                        >
+                          {{ joinWithSeparator([metric.name, metric.metric_key]) }}
+                        </option>
+                      </optgroup>
+                      <optgroup
+                        v-if="projectStore.isSearchAiAnswerEnabled && aiAnswerMetricOptions.length > 0"
+                        :label="t('ux.experiments.wizard.scenarioAiAnswer')"
+                      >
+                        <option
+                          v-for="metric in aiAnswerMetricOptions"
+                          :key="metric.metric_key"
+                          :value="metric.metric_key"
+                        >
+                          {{ joinWithSeparator([metric.name, metric.metric_key]) }}
+                        </option>
+                      </optgroup>
+                      <optgroup
+                        v-if="customMetricOptionsForForm.length > 0"
+                        :label="t('ux.experiments.metrics.customTitle')"
+                      >
+                        <option
+                          v-for="metric in customMetricOptionsForForm"
+                          :key="metric.metric_key"
+                          :value="metric.metric_key"
+                        >
+                          {{ joinWithSeparator([metric.name, metric.metric_key]) }}
+                        </option>
+                      </optgroup>
+                    </select>
+                  </label>
+                  <details class="sl-advanced-json" data-test="experiment-sample-params">
+                    <summary>{{ t("ux.experiments.wizard.sampleParamsTitle") }}</summary>
+                    <div class="sl-stack">
+                      <span class="sl-field__hint">
+                        {{ t("ux.experiments.wizard.sampleParamsHint") }}
+                      </span>
+                      <span class="sl-field__hint">
+                        {{
+                          joinWithSeparator([
+                            `α=${analysisParams?.alpha ?? 0.05}`,
+                            `Power=${analysisParams?.power ?? 0.8}`,
+                            `MDE=${analysisParams?.mde_rel ?? 0.05}`,
+                          ])
+                        }}
+                      </span>
+                    </div>
+                  </details>
+                </div>
+
+                <div class="sl-stack" data-test="experiment-secondary-metrics">
+                  <div class="sl-stack experiment-occupancy-heading">
+                    <h3 class="experiment-subsection-title">
+                      {{ t("ux.experiments.wizard.secondaryMetricsLabel") }}
+                    </h3>
+                    <span class="sl-field__hint">
+                      {{ t("ux.experiments.wizard.secondaryMetricsHint") }}
+                    </span>
+                  </div>
+                  <div class="sl-inline experiment-wrap-row experiment-secondary-options">
+                    <label
+                      v-for="metric in secondaryMetricOptions"
+                      :key="metric.metric_key"
+                      class="experiment-secondary-option"
+                      :class="{ 'is-selected': secondaryMetricIds.includes(metric.metric_key) }"
+                      :data-test="`experiment-secondary-metric-option-${metric.metric_key}`"
+                    >
+                      <input
+                        type="checkbox"
+                        :checked="secondaryMetricIds.includes(metric.metric_key)"
+                        :data-test="`experiment-secondary-metric-${metric.metric_key}`"
+                        @change="toggleSecondaryMetric(metric.metric_key)"
+                      />
+                      <span>{{ joinWithSeparator([metric.name, metric.metric_key]) }}</span>
+                    </label>
+                    <span
+                      v-if="secondaryMetricOptions.length === 0"
+                      class="sl-field__hint"
+                    >
+                      {{ t("ux.experiments.wizard.secondaryMetricsEmpty") }}
+                    </span>
+                  </div>
+                </div>
+
+                <div class="sl-stack" data-test="experiment-structured-guardrails">
+                  <div class="sl-stack experiment-occupancy-heading">
+                    <h3 class="experiment-subsection-title">
+                      {{ t("ux.experiments.wizard.structuredGuardrailsTitle") }}
+                    </h3>
+                    <span class="sl-field__hint">
+                      {{ t("ux.experiments.wizard.structuredGuardrailsHint") }}
+                    </span>
+                  </div>
+                  <p
+                    v-if="guardrailConfigs.length === 0"
+                    class="sl-field__hint"
+                    data-test="experiment-structured-guardrails-empty"
+                  >
+                    {{ t("ux.experiments.wizard.guardrailsEmpty") }}
+                  </p>
+                  <div
+                    v-for="(rule, index) in guardrailConfigs"
+                    :key="`${rule.metric_key}-${index}`"
+                    class="sl-surface-muted sl-stack experiment-guardrail-rule"
+                    :data-test="`experiment-guardrail-rule-${index}`"
+                  >
+                    <strong class="experiment-guardrail-rule__metric">
+                      {{ metricDisplayName(rule.metric_key) }}
+                    </strong>
+                    <div class="sl-form-grid sl-form-grid--two">
+                      <label class="sl-field">
+                        <span class="sl-field__label">
+                          {{ t("ux.experiments.wizard.guardrailOperatorLabel") }}
+                        </span>
+                        <select
+                          class="sl-select"
+                          :value="rule.operator"
+                          :data-test="`experiment-guardrail-operator-${index}`"
+                          @change="
+                            setGuardrailOperator(
+                              index,
+                              ($event.target as HTMLSelectElement).value,
+                            )
+                          "
+                        >
+                          <option v-for="operator in GUARDRAIL_OPERATORS" :key="operator" :value="operator">
+                            {{ t(`ux.experiments.metrics.operators.${operator}`) }}
+                          </option>
+                        </select>
+                      </label>
+                      <label v-if="rule.operator !== 'anti_siphoning'" class="sl-field">
+                        <span class="sl-field__label">
+                          {{ t("ux.experiments.wizard.guardrailThresholdLabel") }}
+                        </span>
+                        <input
+                          class="sl-input mono-text"
+                          type="number"
+                          step="any"
+                          :value="rule.threshold ?? ''"
+                          :data-test="`experiment-guardrail-threshold-${index}`"
+                          @input="
+                            setGuardrailThreshold(
+                              index,
+                              ($event.target as HTMLInputElement).value,
+                            )
+                          "
+                        />
+                      </label>
+                      <label class="sl-field">
+                        <span class="sl-field__label">
+                          {{ t("ux.experiments.wizard.guardrailSeverityLabel") }}
+                        </span>
+                        <select
+                          class="sl-select"
+                          :value="rule.severity"
+                          :data-test="`experiment-guardrail-severity-${index}`"
+                          @change="
+                            setGuardrailSeverity(
+                              index,
+                              ($event.target as HTMLSelectElement).value,
+                            )
+                          "
+                        >
+                          <option v-for="severity in GUARDRAIL_SEVERITIES" :key="severity" :value="severity">
+                            {{
+                              severity === "critical"
+                                ? t("ux.experiments.wizard.hardGuardrail")
+                                : t("ux.experiments.wizard.softGuardrail")
+                            }}
+                          </option>
+                        </select>
+                      </label>
+                      <label class="sl-field">
+                        <span class="sl-field__label">
+                          {{ t("ux.experiments.wizard.guardrailMinSampleLabel") }}
+                        </span>
+                        <input
+                          class="sl-input mono-text"
+                          type="number"
+                          min="0"
+                          :value="rule.min_sample_per_arm"
+                          :data-test="`experiment-guardrail-min-sample-${index}`"
+                          @input="
+                            setGuardrailMinSample(
+                              index,
+                              ($event.target as HTMLInputElement).value,
+                            )
+                          "
+                        />
+                      </label>
+                    </div>
+                    <div>
+                      <AppButton
+                        variant="danger"
+                        size="sm"
+                        :test-id="`experiment-guardrail-remove-${index}`"
+                        @click="removeGuardrailRule(index)"
+                      >
+                        {{ t("ux.experiments.wizard.removeGuardrail") }}
+                      </AppButton>
+                    </div>
+                  </div>
+                  <div class="sl-inline experiment-wrap-row experiment-add-guardrail-row">
+                    <label class="sl-field">
+                      <span class="sl-field__label">
+                        {{ t("ux.experiments.wizard.addGuardrailMetricLabel") }}
+                      </span>
+                      <select
+                        v-model="newGuardrailMetricKey"
+                        class="sl-select"
+                        data-test="experiment-add-guardrail-metric"
+                      >
+                        <option value="">
+                          {{ t("ux.experiments.wizard.addGuardrailPlaceholder") }}
+                        </option>
+                        <option
+                          v-for="metric in addableGuardrailMetrics"
+                          :key="metric.metric_key"
+                          :value="metric.metric_key"
+                        >
+                          {{ joinWithSeparator([metric.name, metric.metric_key]) }}
+                        </option>
+                      </select>
+                    </label>
+                    <AppButton
+                      variant="secondary"
+                      size="sm"
+                      test-id="experiment-add-guardrail"
+                      :disabled="!newGuardrailMetricKey"
+                      @click="addGuardrailRule"
+                    >
+                      {{ t("ux.experiments.wizard.addGuardrail") }}
+                    </AppButton>
+                  </div>
+                </div>
+              </template>
+
+              <AdvancedJsonDisclosure
+                v-if="metricsAvailable"
+                test-id="experiment-legacy-guardrails"
+                :title="t('ux.experiments.wizard.legacyGuardrailsTitle')"
+              >
+                <span class="sl-field__hint">
+                  {{ t("ux.experiments.wizard.legacyGuardrailsHint") }}
+                </span>
+                <div class="sl-form-grid sl-form-grid--two">
+                  <AppInput
+                    v-model="guardrailZeroResultMax"
+                    :label="t('experiments.new.guardrailZeroResultMaxLabel')"
+                    :placeholder="t('experiments.new.guardrailZeroResultMaxPlaceholder')"
+                    test-id="experiment-guardrail-zero-result-max"
+                  />
+                  <AppInput
+                    v-model="guardrailP95LatencyMaxMs"
+                    type="number"
+                    :label="t('experiments.new.guardrailP95LatencyMaxLabel')"
+                    :placeholder="t('experiments.new.guardrailP95LatencyMaxPlaceholder')"
+                    test-id="experiment-guardrail-p95-latency-max"
+                  />
+                  <AppInput
+                    v-model="guardrailCtrDropPct"
+                    type="number"
+                    :label="t('experiments.new.guardrailCtrDropPctLabel')"
+                    :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+                    test-id="experiment-guardrail-ctr-drop-pct"
+                  />
+                  <AppInput
+                    v-model="guardrailErrorRatePct"
+                    type="number"
+                    :label="t('experiments.new.guardrailErrorRatePctLabel')"
+                    :placeholder="t('experiments.new.guardrailPercentPlaceholder')"
+                    test-id="experiment-guardrail-error-rate-pct"
+                  />
+                </div>
+              </AdvancedJsonDisclosure>
+              <div v-else class="sl-form-grid sl-form-grid--two">
                 <AppInput
                   v-model="guardrailZeroResultMax"
                   :label="t('experiments.new.guardrailZeroResultMaxLabel')"

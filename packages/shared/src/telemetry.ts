@@ -16,8 +16,22 @@ export const TELEMETRY_EVENT_NAMES = [
   "ai_answer_citation_click",
   "ai_answer_feedback",
   "ai_answer_followup",
+  "error",
+  "custom",
 ] as const;
 export type TelemetryEventName = (typeof TELEMETRY_EVENT_NAMES)[number];
+
+/** Optional diagnostic properties shared across experiment metrics consumers. */
+export interface TelemetryEventDiagnosticProps {
+  query_bucket?: "head" | "torso" | "tail";
+  first_click_rank?: number;
+  rewritten?: boolean;
+  qu_filtered?: boolean;
+  policy_blocked?: boolean;
+  category?: string;
+  /** Required on `custom` events: the business-defined event name (<=64 chars). */
+  custom_event_name?: string;
+}
 
 export const TELEMETRY_LIMITS = {
   maxBatchEvents: 100,
@@ -231,6 +245,20 @@ export function validateTelemetryEventShape(
   optionalNumber(value, "sample_weight", { min: 0 }, issues);
   optionalObject(value, "props", TELEMETRY_LIMITS.maxPropsBytes, issues);
   optionalObject(value, "context", TELEMETRY_LIMITS.maxContextBytes, issues);
+  if (value.event_name === "custom") {
+    const props = isRecord(value.props) ? value.props : null;
+    const customName = props?.custom_event_name;
+    if (
+      typeof customName !== "string" ||
+      customName.trim().length === 0 ||
+      customName.length > 64
+    ) {
+      issues.push({
+        field: "props.custom_event_name",
+        message: "custom events require a non-empty custom_event_name (<=64 chars)",
+      });
+    }
+  }
   return issues;
 }
 

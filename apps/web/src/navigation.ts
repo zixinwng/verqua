@@ -174,7 +174,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
             to: "/experiments/list",
             labelKey: "ux.experiments.nav.center",
             icon: "TrendCharts",
-            aliases: ["/experiments/guardrails", "/experiments/layers", "/experiments/new"],
+            aliases: [
+              "/experiments/metrics",
+              "/experiments/guardrails",
+              "/experiments/layers",
+              "/experiments/new",
+            ],
             badgeKey: "expGuardrails",
           },
         ],

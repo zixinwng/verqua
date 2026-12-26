@@ -9,7 +9,7 @@ import {
 export type GuardrailHealth = "not_configured" | "healthy" | "warning" | "critical";
 
 export interface ExperimentLiftPreview {
-  metric: "ctr" | "conversion_rate";
+  metric: string;
   variant_key: string;
   control_variant_key: string;
   relative_lift: number | null;
@@ -36,7 +36,7 @@ export interface ExperimentSummary {
     ruleset_versions: string[];
     pipeline_versions: string[];
   };
-  primary_metric: "ctr" | "conversion_rate";
+  primary_metric: string;
   lift_preview: ExperimentLiftPreview | null;
   guardrail_health: GuardrailHealth;
   guardrail_breaches: string[];
@@ -118,35 +118,73 @@ export async function computeExperimentSummary(
     if (fallback) pipelineVersions.push(fallback);
   }
 
-  const primaryMetric = report?.sample_size.primary_metric ?? "ctr";
+  const primaryMetric =
+    report?.primary_metric_id ?? report?.sample_size.primary_metric ?? "ctr";
   let liftPreview: ExperimentLiftPreview | null = null;
   if (report) {
-    const metricReport =
-      primaryMetric === "conversion_rate" ? report.conversion_rate : report.ctr;
-    const control = metricReport.variants.find((entry) => entry.is_control);
-    const treatments = metricReport.variants
-      .filter((entry) => !entry.is_control && entry.exposures > 0)
-      .sort((left, right) => {
-        if (right.rate !== left.rate) return right.rate - left.rate;
-        return left.variant_key.localeCompare(right.variant_key);
-      });
-    const best = treatments[0];
-    if (control && best) {
-      liftPreview = {
-        metric: primaryMetric,
-        variant_key: best.variant_key,
-        control_variant_key: control.variant_key,
-        relative_lift: best.relative_lift,
-        absolute_lift: best.absolute_lift,
-        absolute_lift_ci_low: best.absolute_lift_ci_low,
-        absolute_lift_ci_high: best.absolute_lift_ci_high,
-        relative_lift_ci_low: best.relative_lift_ci_low,
-        relative_lift_ci_high: best.relative_lift_ci_high,
-        p_value: best.p_value,
-        significance: best.significance,
-        direction: best.direction,
-        exposures: best.exposures,
-      };
+    const metricResult = report.metrics?.find(
+      (entry) => entry.metric_key === primaryMetric,
+    );
+    if (metricResult) {
+      const control = metricResult.variants.find((entry) => entry.is_control);
+      const treatments = metricResult.variants
+        .filter((entry) => !entry.is_control && entry.exposures > 0)
+        .sort((left, right) => {
+          const lv = left.value ?? Number.NEGATIVE_INFINITY;
+          const rv = right.value ?? Number.NEGATIVE_INFINITY;
+          if (metricResult.direction === "lower_is_better") {
+            if (lv !== rv) return lv - rv;
+          } else if (lv !== rv) {
+            return rv - lv;
+          }
+          return left.variant_key.localeCompare(right.variant_key);
+        });
+      const best = treatments[0];
+      if (control && best) {
+        liftPreview = {
+          metric: primaryMetric,
+          variant_key: best.variant_key,
+          control_variant_key: control.variant_key,
+          relative_lift: best.relative_lift,
+          absolute_lift: best.lift,
+          absolute_lift_ci_low: best.ci_low,
+          absolute_lift_ci_high: best.ci_high,
+          relative_lift_ci_low: best.relative_lift_ci_low,
+          relative_lift_ci_high: best.relative_lift_ci_high,
+          p_value: best.p_value,
+          significance: best.significance as MetricSignificance,
+          direction: best.direction,
+          exposures: best.exposures,
+        };
+      }
+    } else {
+      const metricReport =
+        primaryMetric === "conversion_rate" ? report.conversion_rate : report.ctr;
+      const control = metricReport.variants.find((entry) => entry.is_control);
+      const treatments = metricReport.variants
+        .filter((entry) => !entry.is_control && entry.exposures > 0)
+        .sort((left, right) => {
+          if (right.rate !== left.rate) return right.rate - left.rate;
+          return left.variant_key.localeCompare(right.variant_key);
+        });
+      const best = treatments[0];
+      if (control && best) {
+        liftPreview = {
+          metric: primaryMetric,
+          variant_key: best.variant_key,
+          control_variant_key: control.variant_key,
+          relative_lift: best.relative_lift,
+          absolute_lift: best.absolute_lift,
+          absolute_lift_ci_low: best.absolute_lift_ci_low,
+          absolute_lift_ci_high: best.absolute_lift_ci_high,
+          relative_lift_ci_low: best.relative_lift_ci_low,
+          relative_lift_ci_high: best.relative_lift_ci_high,
+          p_value: best.p_value,
+          significance: best.significance,
+          direction: best.direction,
+          exposures: best.exposures,
+        };
+      }
     }
   }
 
@@ -161,6 +199,7 @@ export async function computeExperimentSummary(
     }
   }
   const thresholdsConfigured =
+    experiment.guardrail_configs.length > 0 ||
     experiment.guardrail_zero_result_max !== null ||
     experiment.guardrail_p95_latency_max_ms !== null ||
     experiment.guardrail_ctr_drop_max_rel !== null ||
@@ -168,13 +207,21 @@ export async function computeExperimentSummary(
   const hasCriticalAlert = openAlerts.some(
     (alert) => alert.severity === "critical" || alert.severity === "high",
   );
+  const guardrailResults = report?.guardrail_results ?? [];
+  const hasCriticalStructured = guardrailResults.some(
+    (result) => result.breached && result.severity === "critical",
+  );
+  const hasWarningStructured = guardrailResults.some(
+    (result) => result.breached && result.severity === "warning",
+  );
   let guardrailHealth: GuardrailHealth;
   if (
     (report?.guardrails.breached ?? false) ||
-    hasCriticalAlert
+    hasCriticalAlert ||
+    hasCriticalStructured
   ) {
     guardrailHealth = "critical";
-  } else if (openAlerts.length > 0) {
+  } else if (openAlerts.length > 0 || hasWarningStructured) {
     guardrailHealth = "warning";
   } else if (thresholdsConfigured) {
     guardrailHealth = "healthy";
@@ -197,7 +244,14 @@ export async function computeExperimentSummary(
     primary_metric: primaryMetric,
     lift_preview: liftPreview,
     guardrail_health: guardrailHealth,
-    guardrail_breaches: report?.guardrails.breached_types ?? [],
+    guardrail_breaches: Array.from(
+      new Set([
+        ...(report?.guardrails.breached_types ?? []),
+        ...guardrailResults
+          .filter((result) => result.breached && result.severity === "critical")
+          .map((result) => result.metric_key),
+      ]),
+    ),
     open_alert_count: openAlerts.length,
     highest_open_alert_severity: highestSeverity,
     thresholds: {

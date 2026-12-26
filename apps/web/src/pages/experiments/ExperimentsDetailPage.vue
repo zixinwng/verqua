@@ -25,10 +25,13 @@ import {
   type ExperimentConclusion,
   type ExperimentConclusionClosure,
   type ExperimentConclusionDecision,
+  type ExperimentGuardrailResult,
   type ExperimentInterpretation,
   type ExperimentLayer,
   type ExperimentLifecycleEvent,
+  type ExperimentMetricResult,
   type ExperimentMetricVariantStat,
+  type ExperimentMetricVariantResult,
   type ExperimentReport,
   type ExperimentSignificance,
   type PipelineProfile,
@@ -118,6 +121,7 @@ const interpretation = ref<ExperimentInterpretation | null>(null);
 const trendMetric = ref<TrendMetric>("ctr");
 const trendGranularity = ref<"day" | "hour">("day");
 const trendLoading = ref(false);
+const sliceDimension = ref<"query_bucket" | "ai_answer_state" | "qu_state">("query_bucket");
 
 const pauseDialogVisible = ref(false);
 const pauseReason = ref("");
@@ -325,7 +329,7 @@ function liftClass(value: number | null): string {
     : "experiment-lift-cell__value--down";
 }
 
-function formatPValue(value: number | null): string {
+function formatPValue(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   if (value < 0.0001) return "< 0.0001";
   return value.toFixed(4);
@@ -779,6 +783,253 @@ const overallP95Latency = computed<number | null>(() => {
 });
 const segmentRows = computed(() => report.value?.segment_breakdown ?? report.value?.segments ?? []);
 const srmBreached = computed(() => Boolean(report.value?.srm?.breached));
+
+function metricStatTypeLabel(value: unknown): string {
+  if (typeof value !== "string" || !value) return "—";
+  const key = `ux.experiments.metrics.statTypes.${value}`;
+  const translated = t(key);
+  return translated === key ? value : translated;
+}
+
+function metricDirectionLabel(value: unknown): string {
+  if (typeof value !== "string" || !value) return "—";
+  const key = `ux.experiments.metrics.directions.${value}`;
+  const translated = t(key);
+  return translated === key ? value : translated;
+}
+
+function metricRoleLabel(role: string): string {
+  if (role === "primary") return t("experiments.detail.metricRolePrimary");
+  if (role === "secondary") return t("experiments.detail.metricRoleSecondary");
+  return t("experiments.detail.metricRoleGuardrail");
+}
+
+function formatMetricValue(
+  metric: { stat_type?: string; value_format?: string },
+  value: number | null | undefined,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  switch (metric.value_format) {
+    case "percent":
+      return formatPercent(value);
+    case "currency_usd":
+      return `$${value.toFixed(Math.abs(value) < 1 ? 4 : 2)}`;
+    case "currency_cny":
+      return `¥${value.toFixed(Math.abs(value) < 1 ? 4 : 2)}`;
+    case "ms":
+      return `${Number(value.toFixed(1))} ms`;
+    case "score":
+      return value.toFixed(3);
+    default:
+      return Number.isInteger(value) ? String(value) : value.toFixed(2);
+  }
+}
+
+function formatMetricCi(variant: ExperimentMetricVariantResult): string {
+  if (variant.ci_low === null || variant.ci_low === undefined || variant.ci_high === null || variant.ci_high === undefined) return "—";
+  return `[${variant.ci_low.toFixed(4)}, ${variant.ci_high.toFixed(4)}]`;
+}
+
+const primaryMetricResult = computed<ExperimentMetricResult | null>(() => {
+  const metrics = report.value?.metrics ?? [];
+  const primaryKey =
+    report.value?.primary_metric_id ?? report.value?.sample_size?.primary_metric ?? null;
+  return (
+    metrics.find((metric) => metric.role === "primary") ??
+    (primaryKey ? metrics.find((metric) => metric.metric_key === primaryKey) : undefined) ??
+    null
+  );
+});
+
+interface PrimaryMetricCard {
+  metric: ExperimentMetricResult;
+  control: ExperimentMetricVariantResult | null;
+  treatment: ExperimentMetricVariantResult | null;
+}
+
+const primaryMetricCard = computed<PrimaryMetricCard | null>(() => {
+  const metric = primaryMetricResult.value;
+  if (!metric) return null;
+  const control = metric.variants.find((entry) => entry.is_control) ?? null;
+  const treatments = metric.variants.filter(
+    (entry) => !entry.is_control && entry.variant_key !== control?.variant_key,
+  );
+  const treatment = treatments.find((entry) => entry.value !== null) ?? treatments[0] ?? null;
+  return { metric, control, treatment };
+});
+
+interface MetricComparisonRow {
+  key: string;
+  role: string;
+  metric: ExperimentMetricResult;
+  variant: ExperimentMetricVariantResult;
+  control: ExperimentMetricVariantResult | null;
+}
+
+const metricComparisonRows = computed<MetricComparisonRow[]>(() => {
+  const items = report.value?.metrics ?? [];
+  const order: Record<string, number> = { primary: 0, secondary: 1, guardrail: 2 };
+  const sorted = [...items].sort(
+    (left, right) => (order[left.role] ?? 9) - (order[right.role] ?? 9),
+  );
+  return sorted.flatMap((metric) => {
+    const control = metric.variants.find((entry) => entry.is_control) ?? null;
+    const treatments = metric.variants.filter((entry) => !entry.is_control);
+    const targets = treatments.length > 0 ? treatments : control ? [control] : [];
+    return targets.map((variant) => ({
+      key: `${metric.metric_key}-${variant.variant_key}`,
+      role: metric.role,
+      metric,
+      variant,
+      control,
+    }));
+  });
+});
+
+const guardrailResultsList = computed(() => report.value?.guardrail_results ?? []);
+
+function formatGuardrailThreshold(rule: ExperimentGuardrailResult): string {
+  if (rule.threshold === null) return "—";
+  if (rule.operator === "relative_drop_max" || rule.operator === "relative_rise_max") {
+    return `${Number((rule.threshold * 100).toFixed(2))}%`;
+  }
+  return String(rule.threshold);
+}
+
+function guardrailOperatorLabel(operator: unknown): string {
+  if (typeof operator !== "string" || !operator) return "—";
+  const key = `ux.experiments.metrics.operators.${operator}`;
+  const translated = t(key);
+  return translated === key ? operator : translated;
+}
+
+function guardrailSeverityLabel(severity: string): string {
+  return severity === "critical"
+    ? t("experiments.detail.guardrailSeverityCritical")
+    : t("experiments.detail.guardrailSeverityWarning");
+}
+
+function guardrailStatusLabel(variant: {
+  breached: boolean;
+  insufficient_sample: boolean;
+}): string {
+  if (variant.insufficient_sample) return t("experiments.detail.guardrailStatusInsufficient");
+  if (variant.breached) return t("experiments.detail.guardrailStatusBreached");
+  return t("experiments.detail.guardrailStatusHealthy");
+}
+
+function guardrailStatusTone(variant: {
+  breached: boolean;
+  insufficient_sample: boolean;
+}): "danger" | "warning" | "success" {
+  if (variant.breached) return "danger";
+  if (variant.insufficient_sample) return "warning";
+  return "success";
+}
+
+function formatGuardrailValue(metricKey: string, value: number | null): string {
+  const metric = report.value?.metrics?.find((entry) => entry.metric_key === metricKey);
+  return metric ? formatMetricValue(metric, value) : value === null ? "—" : String(value);
+}
+
+function sliceLabel(dimension: string, slice: string): string {
+  if (dimension === "query_bucket") return segmentLabel(slice);
+  const key = `experiments.detail.sliceLabel.${dimension}.${slice}`;
+  const translated = t(key);
+  return translated === key ? slice : translated;
+}
+
+const sliceDimensionOptions = computed(() => {
+  const slices = report.value?.diagnostic_slices;
+  if (!slices) return [] as Array<{ key: "query_bucket" | "ai_answer_state" | "qu_state"; labelKey: string }>;
+  const options: Array<{ key: "query_bucket" | "ai_answer_state" | "qu_state"; labelKey: string }> = [
+    { key: "query_bucket", labelKey: "experiments.detail.sliceDimQueryBucket" },
+  ];
+  if (slices.qu_state) {
+    options.push({ key: "qu_state", labelKey: "experiments.detail.sliceDimQuState" });
+  }
+  if (projectStore.isSearchAiAnswerEnabled && slices.ai_answer_state) {
+    options.push({
+      key: "ai_answer_state",
+      labelKey: "experiments.detail.sliceDimAiAnswerState",
+    });
+  }
+  return options;
+});
+
+watch(sliceDimensionOptions, (options) => {
+  if (options.length === 0) {
+    sliceDimension.value = "query_bucket";
+  } else if (!options.some((option) => option.key === sliceDimension.value)) {
+    sliceDimension.value = options[0]!.key;
+  }
+});
+
+interface SliceDisplayRow {
+  key: string;
+  variant_key: string;
+  is_control: boolean;
+  slice_label: string;
+  exposures: number;
+  clicks: number;
+  ctr: number;
+  ctr_lift: string;
+  first_click_mrr: number;
+  rewrite_rate: number;
+  p95_latency_ms: number | null;
+  core_metric_value: string;
+}
+
+const displaySliceRows = computed<SliceDisplayRow[]>(() => {
+  const slices = report.value?.diagnostic_slices;
+  if (slices) {
+    const rows = slices[sliceDimension.value] ?? [];
+    if (rows.length > 0) {
+      const primary = primaryMetricResult.value;
+      return rows.map((row) => {
+        const base = rows.find(
+          (candidate) => candidate.slice === row.slice && candidate.is_control,
+        );
+        const lift =
+          !row.is_control && base && base.ctr > 0
+            ? `${row.ctr - base.ctr >= 0 ? "+" : ""}${(((row.ctr - base.ctr) / base.ctr) * 100).toFixed(2)}%`
+            : "—";
+        return {
+          key: `${row.dimension}-${row.slice}-${row.variant_key}`,
+          variant_key: row.variant_key,
+          is_control: row.is_control,
+          slice_label: sliceLabel(row.dimension, row.slice),
+          exposures: row.exposures,
+          clicks: row.clicks,
+          ctr: row.ctr,
+          ctr_lift: lift,
+          first_click_mrr: row.first_click_mrr,
+          rewrite_rate: row.rewrite_rate,
+          p95_latency_ms: row.p95_latency_ms,
+          core_metric_value: primary
+            ? formatMetricValue(primary, row.core_metric_value)
+            : "—",
+        };
+      });
+    }
+  }
+  return segmentRows.value.map((row) => ({
+    key: `${row.query_bucket}-${row.variant_key}`,
+    variant_key: row.variant_key,
+    is_control: Boolean(
+      report.value?.variants.find((entry) => entry.variant_key === row.variant_key)?.is_control,
+    ),
+    slice_label: segmentLabel(row.query_bucket),
+    exposures: row.exposures,
+    clicks: row.clicks,
+    ctr: row.ctr,
+    ctr_lift: segmentCtrLift(row as unknown as Record<string, unknown>),
+    first_click_mrr: row.first_click_mrr,
+    rewrite_rate: row.rewrite_rate,
+    p95_latency_ms: row.p95_latency_ms,
+    core_metric_value: "—",
+  }));
+});
 
 function segmentCtrLift(row: Record<string, unknown>): string {
   const bucket = row.query_bucket;
@@ -1806,6 +2057,258 @@ onMounted(loadAll);
             />
             <template v-else-if="report">
               <section
+                v-if="primaryMetricCard"
+                class="sl-card sl-stack"
+                data-test="experiment-primary-metric-card"
+              >
+                <div class="sl-section-head">
+                  <div class="sl-stack" style="gap: 2px">
+                    <h3 class="sl-card__title">
+                      {{ t("experiments.detail.primaryMetricCardTitle") }}
+                    </h3>
+                    <div class="sl-inline" style="gap: 8px; flex-wrap: wrap">
+                      <strong>{{ primaryMetricCard.metric.name }}</strong>
+                      <span class="mono-text sl-field__hint">
+                        {{ primaryMetricCard.metric.metric_key }}
+                      </span>
+                      <StatusBadge
+                        :label="metricStatTypeLabel(primaryMetricCard.metric.stat_type)"
+                        tone="info"
+                      />
+                      <StatusBadge
+                        :label="metricDirectionLabel(primaryMetricCard.metric.direction)"
+                        tone="neutral"
+                      />
+                    </div>
+                  </div>
+                  <div class="sl-inline" style="gap: 8px; flex-wrap: wrap; align-items: center">
+                    <StatusBadge
+                      :label="decisionLabel(report.suggested_conclusion.type)"
+                      :tone="decisionTone(report.suggested_conclusion.type)"
+                    />
+                    <span class="sl-field__hint">{{ report.suggested_conclusion.reason }}</span>
+                  </div>
+                </div>
+                <div class="sl-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr))">
+                  <div class="sl-field" data-test="experiment-primary-metric-control">
+                    <span class="sl-field__label">
+                      {{ t("experiments.detail.primaryMetricControlLabel") }}
+                    </span>
+                    <strong>
+                      {{
+                        formatMetricValue(
+                          primaryMetricCard.metric,
+                          primaryMetricCard.control?.value,
+                        )
+                      }}
+                    </strong>
+                  </div>
+                  <div class="sl-field" data-test="experiment-primary-metric-treatment">
+                    <span class="sl-field__label">
+                      {{ t("experiments.detail.primaryMetricTreatmentLabel") }}
+                    </span>
+                    <strong v-if="primaryMetricCard.treatment">
+                      {{
+                        formatMetricValue(
+                          primaryMetricCard.metric,
+                          primaryMetricCard.treatment.value,
+                        )
+                      }}
+                    </strong>
+                    <span v-else class="sl-field__hint">
+                      {{ t("experiments.detail.primaryMetricNoData") }}
+                    </span>
+                  </div>
+                  <div class="sl-field" data-test="experiment-primary-metric-lift">
+                    <span class="sl-field__label">
+                      {{ t("experiments.detail.primaryMetricLiftLabel") }}
+                    </span>
+                    <div class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+                      <strong v-if="primaryMetricCard.treatment">
+                        {{
+                          formatLift(
+                            primaryMetricCard.treatment.relative_lift,
+                            primaryMetricCard.treatment.is_control,
+                          )
+                        }}
+                      </strong>
+                      <span v-else>—</span>
+                      <StatusBadge
+                        v-if="primaryMetricCard.treatment"
+                        :label="significanceLabel(primaryMetricCard.treatment.significance)"
+                        :tone="significanceTone(primaryMetricCard.treatment.significance)"
+                      />
+                    </div>
+                  </div>
+                  <div class="sl-field" data-test="experiment-primary-metric-pvalue">
+                    <span class="sl-field__label">
+                      {{ t("experiments.detail.primaryMetricPValueLabel") }}
+                    </span>
+                    <strong>
+                      {{ formatPValue(primaryMetricCard.treatment?.p_value) }}
+                    </strong>
+                  </div>
+                  <div class="sl-field" data-test="experiment-primary-metric-ci">
+                    <span class="sl-field__label">
+                      {{ t("experiments.detail.primaryMetricCiLabel") }}
+                    </span>
+                    <strong>
+                      {{
+                        primaryMetricCard.treatment
+                          ? formatMetricCi(primaryMetricCard.treatment)
+                          : "—"
+                      }}
+                    </strong>
+                  </div>
+                </div>
+                <span class="sl-field__hint" data-test="experiment-primary-metric-sample">
+                  {{
+                    t("experiments.detail.primaryMetricSample", {
+                      metric: primaryMetricCard.metric.name,
+                      current: sampleSize?.current_total ?? "—",
+                      required: sampleSize?.required_total ?? "—",
+                    })
+                  }}
+                </span>
+              </section>
+
+              <section
+                v-if="metricComparisonRows.length > 0"
+                class="sl-card sl-stack"
+                data-test="experiment-metrics-table-section"
+              >
+                <h3 class="sl-card__title">{{ t("experiments.detail.metricsTableTitle") }}</h3>
+                <ElTable
+                  :data="metricComparisonRows"
+                  :empty-text="t('common.empty')"
+                  data-test="experiment-metrics-table"
+                  style="width: 100%"
+                >
+                  <ElTableColumn :label="t('experiments.detail.metricColRole')" width="110">
+                    <template #default="{ row }">
+                      <StatusBadge
+                        :label="metricRoleLabel(row.role)"
+                        :tone="
+                          row.role === 'primary'
+                            ? 'accent'
+                            : row.role === 'guardrail'
+                              ? 'warning'
+                              : 'info'
+                        "
+                      />
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.metricColMetric')" min-width="180">
+                    <template #default="{ row }">
+                      <div class="sl-stack" style="gap: 2px">
+                        <strong>{{ row.metric.name }}</strong>
+                        <span class="mono-text sl-field__hint">{{ row.metric.metric_key }}</span>
+                      </div>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.metricColStat')" min-width="160">
+                    <template #default="{ row }">
+                      <span>
+                        {{ metricStatTypeLabel(row.metric.stat_type) }} ·
+                        {{ metricDirectionLabel(row.metric.direction) }}
+                      </span>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.metricColControl')" width="110">
+                    <template #default="{ row }">
+                      {{ formatMetricValue(row.metric, row.control?.value) }}
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.metricColTreatment')" min-width="160">
+                    <template #default="{ row }">
+                      <div class="sl-stack" style="gap: 2px">
+                        <span class="sl-field__hint">{{ row.variant.variant_key }}</span>
+                        <strong>{{ formatMetricValue(row.metric, row.variant.value) }}</strong>
+                      </div>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.metricColLift')" min-width="190">
+                    <template #default="{ row }">
+                      <div class="experiment-lift-cell">
+                        <span class="experiment-lift-cell__value" :class="liftClass(row.variant.relative_lift)">
+                          {{ formatLift(row.variant.relative_lift, row.variant.is_control) }}
+                        </span>
+                        <StatusBadge
+                          :label="significanceLabel(row.variant.significance)"
+                          :tone="significanceTone(row.variant.significance)"
+                        />
+                        <span class="sl-field__hint">
+                          {{ t("experiments.detail.pValueLabel", { value: formatPValue(row.variant.p_value) }) }}
+                        </span>
+                      </div>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.metricColCi')" width="130">
+                    <template #default="{ row }">{{ formatMetricCi(row.variant) }}</template>
+                  </ElTableColumn>
+                </ElTable>
+              </section>
+
+              <section
+                v-if="guardrailResultsList.length > 0"
+                class="sl-card sl-stack"
+                data-test="experiment-guardrail-results-section"
+              >
+                <h3 class="sl-card__title">
+                  {{ t("experiments.detail.guardrailResultsTitle") }}
+                </h3>
+                <ElTable
+                  :data="guardrailResultsList"
+                  data-test="experiment-guardrail-results-table"
+                  style="width: 100%"
+                >
+                  <ElTableColumn :label="t('experiments.detail.guardrailColMetric')" min-width="180">
+                    <template #default="{ row }">
+                      <div class="sl-stack" style="gap: 2px">
+                        <strong>{{ row.name }}</strong>
+                        <span class="mono-text sl-field__hint">{{ row.metric_key }}</span>
+                      </div>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.guardrailColRule')" min-width="170">
+                    <template #default="{ row }">
+                      <span>
+                        {{ guardrailOperatorLabel((row as ExperimentGuardrailResult).operator) }}
+                        {{ formatGuardrailThreshold(row as ExperimentGuardrailResult) }} ·
+                        {{ t("experiments.detail.guardrailMinSample", { count: (row as ExperimentGuardrailResult).min_sample_per_arm }) }}
+                      </span>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.guardrailColSeverity')" width="120">
+                    <template #default="{ row }">
+                      <StatusBadge
+                        :label="guardrailSeverityLabel((row as ExperimentGuardrailResult).severity)"
+                        :tone="(row as ExperimentGuardrailResult).severity === 'critical' ? 'danger' : 'warning'"
+                      />
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('experiments.detail.guardrailColVariant')" min-width="260">
+                    <template #default="{ row }">
+                      <div class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+                        <StatusBadge
+                          v-for="variant in row.variants"
+                          :key="variant.variant_key"
+                          :label="
+                            joinWithSeparator([
+                              variant.variant_key,
+                              formatGuardrailValue(row.metric_key, variant.value),
+                              guardrailStatusLabel(variant),
+                            ])
+                          "
+                          :tone="guardrailStatusTone(variant)"
+                        />
+                      </div>
+                    </template>
+                  </ElTableColumn>
+                </ElTable>
+              </section>
+
+              <section
                 v-if="projectStore.isSearchAiAnswerEnabled && ((report as any).ai_answer_report || boundAiAnswerVersions.length > 0)"
                 class="sl-card sl-stack"
                 data-test="experiment-ai-answer-report"
@@ -2258,9 +2761,28 @@ onMounted(loadAll);
           </section>
 
           <section class="sl-card sl-stack" data-test="experiment-segment-section">
-            <h3 class="sl-card__title">{{ t("p2.experimentDetail.segmentTitle") }}</h3>
+            <div class="sl-section-head">
+              <h3 class="sl-card__title">{{ t("p2.experimentDetail.segmentTitle") }}</h3>
+              <div
+                v-if="sliceDimensionOptions.length > 0"
+                class="sl-inline sl-toolbar"
+                data-test="experiment-slice-dimensions"
+              >
+                <span class="sl-field__hint">{{ t("experiments.detail.sliceDimLabel") }}</span>
+                <AppButton
+                  v-for="option in sliceDimensionOptions"
+                  :key="option.key"
+                  :variant="sliceDimension === option.key ? 'primary' : 'secondary'"
+                  size="sm"
+                  :test-id="`experiment-slice-dim-${option.key}`"
+                  @click="sliceDimension = option.key"
+                >
+                  {{ t(option.labelKey) }}
+                </AppButton>
+              </div>
+            </div>
             <ElTable
-              :data="segmentRows"
+              :data="displaySliceRows"
               :empty-text="t('common.empty')"
               data-test="experiment-segment-table"
               style="width: 100%"
@@ -2268,8 +2790,8 @@ onMounted(loadAll);
               <ElTableColumn :label="t('experiments.detail.colVariant')" min-width="120">
                 <template #default="{ row }">{{ row.variant_key }}</template>
               </ElTableColumn>
-              <ElTableColumn :label="t('p2.experimentDetail.colSegment')" width="140">
-                <template #default="{ row }">{{ segmentLabel(row.query_bucket) }}</template>
+              <ElTableColumn :label="t('p2.experimentDetail.colSegment')" width="170">
+                <template #default="{ row }">{{ row.slice_label }}</template>
               </ElTableColumn>
               <ElTableColumn :label="t('p2.experimentDetail.colExposures')" width="90">
                 <template #default="{ row }">{{ formatCount(row.exposures) }}</template>
@@ -2281,7 +2803,14 @@ onMounted(loadAll);
                 <template #default="{ row }">{{ formatPercent(row.ctr) }}</template>
               </ElTableColumn>
               <ElTableColumn :label="t('experiments.detail.colSegmentCtrLift')" width="130">
-                <template #default="{ row }">{{ segmentCtrLift(row) }}</template>
+                <template #default="{ row }">{{ row.ctr_lift }}</template>
+              </ElTableColumn>
+              <ElTableColumn
+                v-if="primaryMetricResult"
+                :label="primaryMetricResult.name"
+                width="130"
+              >
+                <template #default="{ row }">{{ row.core_metric_value }}</template>
               </ElTableColumn>
               <ElTableColumn :label="t('p2.experimentDetail.colMrr')" width="100">
                 <template #default="{ row }">{{ Number(row.first_click_mrr).toFixed(3) }}</template>

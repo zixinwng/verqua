@@ -276,12 +276,48 @@ export async function seedAiAnswerData(
        range_start, range_end, unallocated, assignment_unit, targeting, trigger,
        config_version, guardrail_zero_result_max, guardrail_p95_latency_max_ms,
        guardrail_ctr_drop_max_rel, guardrail_error_rate_max, guardrail_auto_pause,
-       analysis_params_json, created_by, started_at, created_at, updated_at)
+       analysis_params_json, experiment_profile, primary_metric_id,
+       secondary_metric_ids_json, guardrail_configs_json,
+       created_by, started_at, created_at, updated_at)
      VALUES (?, ?, ?, 'exp_layer_demo_promo', '主搜顶部 AI 回答 v2 效果与防虹吸实验',
              '对比 v1 与 v2（要点化对比 + 严格角标）在会话解决率、自然 SERP CTR 与整体 CVR/GMV 上的影响',
              'running', 3000, 8000, 'control', 'user', '{}', '{}',
-             1, 0.15, 3500, 0.25, 0.05, 0, '{}', ?, ?, ?, ?)`,
-    [expId, tenantId, projectId, DEMO_USER_IDS.admin, at, at, at],
+             1, NULL, NULL, NULL, NULL, 0, '{}',
+             'ai_answer', 'session_resolution_rate', ?, ?,
+             ?, ?, ?, ?)`,
+    [
+      expId,
+      tenantId,
+      projectId,
+      JSON.stringify(["ai_trigger_rate", "ai_explicit_positive_rate", "ai_p95_ttft_ms", "ai_avg_cost_usd"]),
+      JSON.stringify([
+        {
+          metric_key: "anti_siphoning_health",
+          operator: "anti_siphoning",
+          threshold: null,
+          severity: "critical",
+          min_sample_per_arm: 100,
+        },
+        {
+          metric_key: "ai_p95_ttft_ms",
+          operator: "max",
+          threshold: 1500,
+          severity: "critical",
+          min_sample_per_arm: 50,
+        },
+        {
+          metric_key: "ai_avg_cost_usd",
+          operator: "max",
+          threshold: 0.02,
+          severity: "warning",
+          min_sample_per_arm: 50,
+        },
+      ]),
+      DEMO_USER_IDS.admin,
+      at,
+      at,
+      at,
+    ],
   );
   await db.run(
     `INSERT INTO exp_variants

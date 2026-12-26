@@ -617,26 +617,13 @@ async function buildRawEventRows(ctx: DemoSeedContext): Promise<Array<Array<unkn
       const device = rng() < 0.68 ? "mobile" : "desktop";
       const context = { env: "production", device };
 
-      let experimentId: string | null = null;
-      let variantKey: string | null = null;
-      let rulesetVersion: string | null = null;
-      if (!isShop && dayOffset <= 9) {
-        const roll = rng();
-        if (dayOffset <= 4 && roll < 0.22) {
-          experimentId = "exp_demo_rerank_guardrail";
-          variantKey = roll < 0.11 ? "control" : "rerank_v2";
-          rulesetVersion = "rp-main-search-main-v1";
-        } else if (dayOffset <= 6 && dayOffset >= 3 && roll > 0.96) {
-          experimentId = "exp_demo_mobile_boost";
-          variantKey = roll > 0.98 ? "promo_v1" : "control";
-          rulesetVersion = "rp-main-search-main-v1";
-        } else {
-          experimentId = "exp_demo_search_rank";
-          variantKey = roll < 0.45 ? "control" : "v2";
-          rulesetVersion =
-            variantKey === "control" ? "rp-main-search-main-v1" : "rp-main-search-main-v2";
-        }
-      }
+      // Demo telemetry rows feed the project/query metrics spine. Experiment
+      // outcome rollups for the search demo are seeded exclusively in
+      // `exp_events` (see seed/experiments.ts); only the AI Answer demo
+      // experiment writes experiment-scoped rows into `tel_events`.
+      const experimentId: string | null = null;
+      const variantKey: string | null = null;
+      const rulesetVersion: string | null = null;
 
       pushEvent({
         projectId,

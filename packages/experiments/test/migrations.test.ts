@@ -19,6 +19,7 @@ const EXPECTED_TABLES = [
   "exp_alerts",
   "exp_lifecycle_events",
   "exp_conclusions",
+  "exp_metrics",
 ];
 
 function parseSql(sql: string) {

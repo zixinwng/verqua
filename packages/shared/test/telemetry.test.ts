@@ -35,10 +35,27 @@ describe("telemetry contracts", () => {
       "ai_answer_citation_click",
       "ai_answer_feedback",
       "ai_answer_followup",
+      "error",
+      "custom",
     ]);
     expect(isTelemetryEventName("click")).toBe(true);
     expect(isTelemetryEventName("ai_answer_impression")).toBe(true);
+    expect(isTelemetryEventName("error")).toBe(true);
+    expect(isTelemetryEventName("custom")).toBe(true);
     expect(isTelemetryEventName("purchase")).toBe(false);
+  });
+
+  it("requires custom_event_name for custom events", () => {
+    expect(
+      validateTelemetryEventShape(
+        validEvent({ event_name: "custom", props: { custom_event_name: "add_to_cart" } }),
+      ),
+    ).toEqual([]);
+    expect(
+      validateTelemetryEventShape(validEvent({ event_name: "custom", props: {} })).map(
+        (issue) => issue.field,
+      ),
+    ).toContain("props.custom_event_name");
   });
 
   it("accepts a valid event with raw query text and optional bounded props", () => {

@@ -80,6 +80,8 @@ import type {
   ExperimentLayer,
   ExperimentLayerOccupancy,
   ExperimentLifecycleEvent,
+  ExperimentMetric,
+  ExperimentMetricTemplate,
   ExperimentPlanResult,
   ExperimentReport,
   ExperimentSummary,
@@ -2287,6 +2289,53 @@ export const experimentsApi = {
   },
   createLayer(body: { project_id?: string; name: string; description?: string; salt?: string }) {
     return apiRequest<ExperimentLayer>("/api/experiments/layers", { method: "POST", body });
+  },
+  async listMetrics(
+    query: { project_id?: string; include_archived?: boolean } = {},
+  ): Promise<ExperimentMetric[]> {
+    const response = await apiRequest<{ items?: ExperimentMetric[] }>(
+      "/api/experiments/metrics",
+      {
+        query: {
+          ...(query.project_id ? { project_id: query.project_id } : {}),
+          ...(query.include_archived !== undefined
+            ? { include_archived: query.include_archived ? "true" : "false" }
+            : {}),
+        },
+      },
+    );
+    return Array.isArray(response?.items) ? response.items : [];
+  },
+  async getMetricTemplates(
+    query: { project_id?: string } = {},
+  ): Promise<ExperimentMetricTemplate[]> {
+    const response = await apiRequest<{
+      items?: ExperimentMetricTemplate[];
+      templates?: ExperimentMetricTemplate[];
+    }>("/api/experiments/metrics/templates", { query });
+    const items = Array.isArray(response?.items)
+      ? response.items
+      : Array.isArray(response?.templates)
+        ? response.templates
+        : [];
+    return items;
+  },
+  createMetric(body: Record<string, unknown>) {
+    return apiRequest<ExperimentMetric>("/api/experiments/metrics", {
+      method: "POST",
+      body,
+    });
+  },
+  updateMetric(id: string, body: Record<string, unknown>) {
+    return apiRequest<ExperimentMetric>(`/api/experiments/metrics/${seg(id)}`, {
+      method: "PATCH",
+      body,
+    });
+  },
+  deleteMetric(id: string) {
+    return apiRequest<ExperimentMetric>(`/api/experiments/metrics/${seg(id)}`, {
+      method: "DELETE",
+    });
   },
   async listExperiments(query: { project_id?: string; layer_id?: string } = {}) {
     return unwrapItems<Experiment>(await apiRequest("/api/experiments/experiments", { query }));

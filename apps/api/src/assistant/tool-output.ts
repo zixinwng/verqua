@@ -609,6 +609,23 @@ export function compactToolOutput(
           "updated_at",
         ]);
         break;
+      case "list_experiment_metrics":
+        projected = projectListItems(rawOutput, [
+          "id",
+          "metric_key",
+          "name",
+          "source_kind",
+          "capability_scope",
+          "category",
+          "stat_type",
+          "unit_scope",
+          "direction",
+          "value_format",
+          "is_default_guardrail",
+          "default_guardrail_config",
+          "is_archived",
+        ]);
+        break;
       case "list_experiments":
         projected = projectListItems(rawOutput, [
           "id",

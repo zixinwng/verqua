@@ -3,6 +3,13 @@ import { bucketFor, resolveUnitId } from "@verqua/runtime";
 import { queryHash, type AssignmentUnit, type UserContext } from "@verqua/shared";
 import { ExperimentError } from "./errors.js";
 import {
+  defaultPrimaryMetricForProfile,
+  normalizeGuardrailConfigs,
+  validateExperimentMetricBindings,
+  type ExperimentGuardrailRule,
+  type ExperimentProfile,
+} from "./metrics.js";
+import {
   matchesTargeting,
   validateTargetingInput,
   type TargetingContext,
@@ -59,6 +66,10 @@ export interface ExperimentRow {
   guardrail_error_rate_max: number | null;
   guardrail_auto_pause: number | boolean;
   analysis_params_json: string | null;
+  experiment_profile: ExperimentProfile;
+  primary_metric_id: string | null;
+  secondary_metric_ids_json: string;
+  guardrail_configs_json: string;
   query_set_id: string | null;
   linked_cluster_ids_json: string;
   decision: string | null;
@@ -91,6 +102,8 @@ export interface ExperimentDetail
     | "query_set"
     | "guardrail_auto_pause"
     | "analysis_params_json"
+    | "secondary_metric_ids_json"
+    | "guardrail_configs_json"
     | "linked_cluster_ids_json"
   > {
   targeting: unknown;
@@ -98,12 +111,14 @@ export interface ExperimentDetail
   query_set: unknown;
   guardrail_auto_pause: boolean;
   analysis_params: unknown;
+  secondary_metric_ids: string[];
+  guardrail_configs: ExperimentGuardrailRule[];
   linked_cluster_ids: string[];
   variants: ExperimentVariant[];
 }
 
 export const EXPERIMENT_COLUMNS =
-  "id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, guardrail_p95_latency_max_ms, guardrail_ctr_drop_max_rel, guardrail_error_rate_max, guardrail_auto_pause, analysis_params_json, query_set_id, linked_cluster_ids_json, decision, created_by, started_at, concluded_at, created_at, updated_at";
+  "id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, guardrail_p95_latency_max_ms, guardrail_ctr_drop_max_rel, guardrail_error_rate_max, guardrail_auto_pause, analysis_params_json, experiment_profile, primary_metric_id, secondary_metric_ids_json, guardrail_configs_json, query_set_id, linked_cluster_ids_json, decision, created_by, started_at, concluded_at, created_at, updated_at";
 
 interface RawVariantRow extends Omit<ExperimentVariantRow, "is_control"> {
   is_control: number | boolean;
@@ -239,6 +254,21 @@ function parseStringList(raw: string | null | undefined): string[] {
   }
 }
 
+function parseGuardrailRules(raw: string | null | undefined): ExperimentGuardrailRule[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    try {
+      return normalizeGuardrailConfigs(parsed);
+    } catch {
+      return [];
+    }
+  } catch {
+    return [];
+  }
+}
+
 function serializeExperiment(
   row: ExperimentRow,
   variants: ExperimentVariant[],
@@ -249,13 +279,19 @@ function serializeExperiment(
     query_set,
     guardrail_auto_pause,
     analysis_params_json,
+    secondary_metric_ids_json,
+    guardrail_configs_json,
     linked_cluster_ids_json,
     ...rest
   } = row;
   return {
     ...rest,
+    experiment_profile: (row.experiment_profile ?? "pure_search") as ExperimentProfile,
+    primary_metric_id: row.primary_metric_id ?? null,
     guardrail_auto_pause: Boolean(guardrail_auto_pause),
     analysis_params: analysis_params_json === null ? null : safeParse(analysis_params_json, null),
+    secondary_metric_ids: parseStringList(secondary_metric_ids_json),
+    guardrail_configs: parseGuardrailRules(guardrail_configs_json),
     linked_cluster_ids: parseStringList(linked_cluster_ids_json),
     targeting: safeParse(targeting, {}),
     trigger: safeParse(trigger, { type: "always" }),
@@ -357,6 +393,10 @@ export interface CreateExperimentInput {
   guardrailErrorRateMax?: number | null;
   guardrailAutoPause?: boolean;
   analysisParams?: ExperimentAnalysisParams | null;
+  experimentProfile?: ExperimentProfile;
+  primaryMetricId?: string | null;
+  secondaryMetricIds?: string[];
+  guardrailConfigs?: ExperimentGuardrailRule[];
   createdBy?: string | null;
   variants: ExperimentVariantInput[];
   now?: Date;
@@ -812,6 +852,115 @@ export async function createExperiment(
     }
   });
 
+  if (input.experimentProfile !== undefined && !["pure_search", "ai_answer", "hybrid"].includes(input.experimentProfile)) {
+    throw new ExperimentError(400, "invalid_request", "experiment_profile is invalid");
+  }
+  const inferredAiAnswer = normalizedVariants.some((variant) => {
+    const params = variant.algorithmParams;
+    return (
+      params !== null &&
+      typeof params === "object" &&
+      !Array.isArray(params) &&
+      typeof (params as Record<string, unknown>).ai_answer_version === "string" &&
+      String((params as Record<string, unknown>).ai_answer_version).trim() !== ""
+    );
+  });
+  const experimentProfile = (input.experimentProfile ??
+    (inferredAiAnswer ? "ai_answer" : "pure_search")) as ExperimentProfile;
+
+  let structuredGuardrails: ExperimentGuardrailRule[];
+  let legacyZeroResultMax = input.guardrailZeroResultMax ?? null;
+  let legacyP95LatencyMaxMs = input.guardrailP95LatencyMaxMs ?? null;
+  let legacyCtrDropMaxRel = input.guardrailCtrDropMaxRel ?? null;
+  let legacyErrorRateMax = input.guardrailErrorRateMax ?? null;
+  if (input.guardrailConfigs !== undefined) {
+    structuredGuardrails = normalizeGuardrailConfigs(input.guardrailConfigs);
+    const findRule = (metricKey: string, operator: ExperimentGuardrailRule["operator"]) =>
+      structuredGuardrails.find(
+        (rule) => rule.metric_key === metricKey && rule.operator === operator,
+      ) ?? null;
+    legacyZeroResultMax = findRule("zero_result_rate", "max")?.threshold ?? null;
+    legacyP95LatencyMaxMs = findRule("p95_latency_ms", "max")?.threshold ?? null;
+    legacyCtrDropMaxRel = findRule("ctr", "relative_drop_max")?.threshold ?? null;
+    legacyErrorRateMax = findRule("error_rate", "max")?.threshold ?? null;
+  } else {
+    const converted: ExperimentGuardrailRule[] = [];
+    if (legacyZeroResultMax !== null) {
+      converted.push({
+        metric_key: "zero_result_rate",
+        operator: "max",
+        threshold: legacyZeroResultMax,
+        severity: "critical",
+        min_sample_per_arm: 0,
+      });
+    }
+    if (legacyP95LatencyMaxMs !== null) {
+      converted.push({
+        metric_key: "p95_latency_ms",
+        operator: "max",
+        threshold: legacyP95LatencyMaxMs,
+        severity: "critical",
+        min_sample_per_arm: 0,
+      });
+    }
+    if (legacyCtrDropMaxRel !== null) {
+      converted.push({
+        metric_key: "ctr",
+        operator: "relative_drop_max",
+        threshold: legacyCtrDropMaxRel,
+        severity: "critical",
+        min_sample_per_arm: 0,
+      });
+    }
+    if (legacyErrorRateMax !== null) {
+      converted.push({
+        metric_key: "error_rate",
+        operator: "max",
+        threshold: legacyErrorRateMax,
+        severity: "critical",
+        min_sample_per_arm: 0,
+      });
+    }
+    structuredGuardrails = converted;
+  }
+
+  const explicitPrimary =
+    typeof input.primaryMetricId === "string" && input.primaryMetricId.trim() !== ""
+      ? input.primaryMetricId.trim()
+      : typeof analysisParams?.primary_metric_id === "string" &&
+          analysisParams.primary_metric_id.trim() !== ""
+        ? analysisParams.primary_metric_id.trim()
+        : "";
+  const primaryMetricId =
+    explicitPrimary || defaultPrimaryMetricForProfile(experimentProfile);
+  const secondaryMetricIds = Array.from(
+    new Set(
+      (input.secondaryMetricIds ?? [])
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    ),
+  ).filter((key) => key !== primaryMetricId);
+
+  if (
+    explicitPrimary &&
+    analysisParams &&
+    (analysisParams.primary_metric_id === undefined ||
+      analysisParams.primary_metric_id === null)
+  ) {
+    analysisParams.primary_metric_id = explicitPrimary;
+  }
+
+  await validateExperimentMetricBindings(db, {
+    tenantId: input.tenantId,
+    projectId: targetProjectId,
+    profile: experimentProfile,
+    primaryMetricId,
+    secondaryMetricIds,
+    guardrailConfigs: structuredGuardrails,
+    ...(input.now ? { now: input.now } : {}),
+  });
+
   for (const variant of normalizedVariants) {
     if (variant.rulesetVersion) {
       try {
@@ -857,12 +1006,16 @@ export async function createExperiment(
         ? null
         : JSON.stringify(input.querySet),
     config_version: 1,
-    guardrail_zero_result_max: input.guardrailZeroResultMax ?? null,
-    guardrail_p95_latency_max_ms: input.guardrailP95LatencyMaxMs ?? null,
-    guardrail_ctr_drop_max_rel: input.guardrailCtrDropMaxRel ?? null,
-    guardrail_error_rate_max: input.guardrailErrorRateMax ?? null,
+    guardrail_zero_result_max: legacyZeroResultMax,
+    guardrail_p95_latency_max_ms: legacyP95LatencyMaxMs,
+    guardrail_ctr_drop_max_rel: legacyCtrDropMaxRel,
+    guardrail_error_rate_max: legacyErrorRateMax,
     guardrail_auto_pause: input.guardrailAutoPause === true,
     analysis_params_json: analysisParams ? JSON.stringify(analysisParams) : null,
+    experiment_profile: experimentProfile,
+    primary_metric_id: primaryMetricId,
+    secondary_metric_ids_json: JSON.stringify(secondaryMetricIds),
+    guardrail_configs_json: JSON.stringify(structuredGuardrails),
     query_set_id: querySetId,
     linked_cluster_ids_json: JSON.stringify(linkedClusterIds),
     decision: null,
@@ -874,8 +1027,8 @@ export async function createExperiment(
   };
   await db.run(
     `INSERT INTO exp_experiments
-      (id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, guardrail_p95_latency_max_ms, guardrail_ctr_drop_max_rel, guardrail_error_rate_max, guardrail_auto_pause, analysis_params_json, query_set_id, linked_cluster_ids_json, decision, created_by, started_at, concluded_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, project_id, layer_id, name, description, status, range_start, range_end, unallocated, assignment_unit, targeting, trigger, query_set, config_version, guardrail_zero_result_max, guardrail_p95_latency_max_ms, guardrail_ctr_drop_max_rel, guardrail_error_rate_max, guardrail_auto_pause, analysis_params_json, experiment_profile, primary_metric_id, secondary_metric_ids_json, guardrail_configs_json, query_set_id, linked_cluster_ids_json, decision, created_by, started_at, concluded_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.tenant_id,
@@ -898,6 +1051,10 @@ export async function createExperiment(
       row.guardrail_error_rate_max,
       row.guardrail_auto_pause ? 1 : 0,
       row.analysis_params_json,
+      row.experiment_profile,
+      row.primary_metric_id,
+      row.secondary_metric_ids_json,
+      row.guardrail_configs_json,
       row.query_set_id,
       row.linked_cluster_ids_json,
       row.decision,

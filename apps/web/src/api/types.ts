@@ -2621,6 +2621,10 @@ export interface Experiment {
   guardrail_error_rate_max?: number | null;
   guardrail_auto_pause?: boolean;
   analysis_params?: ExperimentAnalysisParams | null;
+  experiment_profile?: ExperimentProfile;
+  primary_metric_id?: string | null;
+  secondary_metric_ids?: string[];
+  guardrail_configs?: ExperimentGuardrailRule[];
   query_set_id?: string | null;
   linked_cluster_ids?: string[];
   decision: string | null;
@@ -2630,6 +2634,181 @@ export interface Experiment {
   created_at: string;
   updated_at: string;
   variants: ExperimentVariant[];
+}
+
+export type ExperimentProfile = "pure_search" | "ai_answer" | "hybrid";
+export type ExperimentGuardrailOperator =
+  | "max"
+  | "min"
+  | "relative_drop_max"
+  | "relative_rise_max"
+  | "anti_siphoning";
+export type ExperimentGuardrailSeverity = "critical" | "warning";
+
+export interface ExperimentGuardrailRule {
+  metric_key: string;
+  operator: ExperimentGuardrailOperator;
+  threshold: number | null;
+  severity: ExperimentGuardrailSeverity;
+  min_sample_per_arm: number;
+}
+
+export type ExperimentMetricSourceKind = "builtin" | "custom";
+export type ExperimentMetricCapabilityScope = "core_search" | "ai_answer" | "custom";
+export type ExperimentMetricCategory =
+  | "north_star"
+  | "quality"
+  | "performance"
+  | "cost"
+  | "business";
+export type ExperimentMetricStatType = "proportion" | "mean" | "percentile" | "composite";
+export type ExperimentMetricUnitScope = "exposure" | "session" | "unit";
+export type ExperimentMetricDirection =
+  | "higher_is_better"
+  | "lower_is_better"
+  | "neutral";
+export type ExperimentMetricValueFormat =
+  | "percent"
+  | "number"
+  | "currency_usd"
+  | "currency_cny"
+  | "ms"
+  | "score";
+
+export interface CustomMetricFilter {
+  field: string;
+  op: "eq" | "neq" | "gt" | "gte" | "lt" | "lte" | "in" | "exists";
+  value?: string | number | boolean | Array<string | number>;
+}
+
+export interface CustomMetricDefinition {
+  numerator_event: string;
+  numerator_custom_event_name?: string;
+  numerator_filters?: CustomMetricFilter[];
+  aggregation: "count" | "distinct_unit" | "distinct_session" | "sum" | "avg" | "p95" | "p99";
+  value_field?: string;
+  denominator_mode: "exposures" | "sessions" | "units" | "event_count";
+  denominator_event?: string;
+  denominator_filters?: CustomMetricFilter[];
+  winsorize_percentile?: number | null;
+}
+
+export interface ExperimentMetric {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  metric_key: string;
+  name: string;
+  description: string | null;
+  source_kind: ExperimentMetricSourceKind;
+  capability_scope: ExperimentMetricCapabilityScope;
+  category: ExperimentMetricCategory;
+  stat_type: ExperimentMetricStatType;
+  unit_scope: ExperimentMetricUnitScope;
+  direction: ExperimentMetricDirection;
+  value_format: ExperimentMetricValueFormat;
+  definition: Record<string, unknown>;
+  is_default_guardrail: boolean;
+  default_guardrail_config: ExperimentGuardrailRule | null;
+  is_archived: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExperimentMetricTemplate {
+  profile: "pure_search" | "ai_answer";
+  name: string;
+  description: string;
+  primary_metric_id: string;
+  secondary_metric_ids: string[];
+  guardrail_configs: ExperimentGuardrailRule[];
+}
+
+export interface ExperimentMetricVariantResult {
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  count: number | null;
+  value: number | null;
+  control_value: number | null;
+  lift: number | null;
+  relative_lift: number | null;
+  std?: number | null;
+  ci_low: number | null;
+  ci_high: number | null;
+  relative_lift_ci_low: number | null;
+  relative_lift_ci_high: number | null;
+  z: number | null;
+  t: number | null;
+  df: number | null;
+  p_value: number | null;
+  significant: boolean;
+  direction: "up" | "down" | "flat" | "control";
+  significance: ExperimentSignificance;
+}
+
+export interface ExperimentMetricResult {
+  metric_key: string;
+  name: string;
+  source_kind: ExperimentMetricSourceKind;
+  capability_scope: ExperimentMetricCapabilityScope;
+  category: ExperimentMetricCategory;
+  stat_type: ExperimentMetricStatType;
+  unit_scope: ExperimentMetricUnitScope;
+  direction: ExperimentMetricDirection;
+  value_format: ExperimentMetricValueFormat;
+  role: "primary" | "secondary" | "guardrail";
+  variants: ExperimentMetricVariantResult[];
+}
+
+export interface ExperimentGuardrailVariantResult {
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  samples: number;
+  value: number | null;
+  control_value: number | null;
+  breached: boolean;
+  insufficient_sample: boolean;
+  reason: string | null;
+}
+
+export interface ExperimentGuardrailResult {
+  metric_key: string;
+  name: string;
+  operator: ExperimentGuardrailOperator;
+  threshold: number | null;
+  severity: ExperimentGuardrailSeverity;
+  min_sample_per_arm: number;
+  breached: boolean;
+  insufficient_sample: boolean;
+  variants: ExperimentGuardrailVariantResult[];
+  breaching_variants: string[];
+}
+
+export interface DiagnosticSliceRow {
+  dimension: "query_bucket" | "ai_answer_state" | "qu_state";
+  slice: string;
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  zero_results: number;
+  ctr: number;
+  cvr: number;
+  first_click_mrr: number;
+  zero_result_rate: number;
+  rewrite_rate: number;
+  p95_latency_ms: number | null;
+  core_metric_value: number | null;
+}
+
+export interface DiagnosticSlicesResult {
+  query_bucket: DiagnosticSliceRow[];
+  ai_answer_state?: DiagnosticSliceRow[];
+  qu_state?: DiagnosticSliceRow[];
 }
 
 export interface ExperimentLayer {
@@ -2709,7 +2888,7 @@ export interface ExperimentLayerOccupancy {
 }
 
 export interface ExperimentLiftPreview {
-  metric: "ctr" | "conversion_rate";
+  metric: string;
   variant_key: string;
   control_variant_key: string;
   relative_lift: number | null;
@@ -2736,7 +2915,7 @@ export interface ExperimentSummary {
     ruleset_versions: string[];
     pipeline_versions: string[];
   };
-  primary_metric: "ctr" | "conversion_rate";
+  primary_metric: string;
   lift_preview: ExperimentLiftPreview | null;
   guardrail_health: "not_configured" | "healthy" | "warning" | "critical";
   guardrail_breaches: string[];
@@ -2849,7 +3028,7 @@ export interface ExperimentSummaryMetrics {
 }
 
 export interface ExperimentSampleSize {
-  primary_metric: "ctr" | "conversion_rate";
+  primary_metric: string;
   alpha: number;
   power: number;
   mde_rel: number;
@@ -2862,6 +3041,8 @@ export interface ExperimentSampleSize {
   remaining_total: number | null;
   progress: number | null;
   min_sample_per_arm: number;
+  stat_type?: ExperimentMetricStatType;
+  direction?: ExperimentMetricDirection;
 }
 
 export interface ExperimentTrendSeriesPoint {
@@ -3013,6 +3194,13 @@ export interface ExperimentReport {
   name: string;
   status: string;
   config_version: number;
+  experiment_profile?: ExperimentProfile;
+  primary_metric_id?: string | null;
+  secondary_metric_ids?: string[];
+  guardrail_configs?: ExperimentGuardrailRule[];
+  metrics?: ExperimentMetricResult[];
+  guardrail_results?: ExperimentGuardrailResult[];
+  diagnostic_slices?: DiagnosticSlicesResult;
   variants: Array<{
     variant_key: string;
     is_control: boolean;
@@ -3070,7 +3258,9 @@ export interface ExperimentPlan {
   traffic_share: number;
   variants: ExperimentPlanVariant[];
   primary_metric_id: string | null;
+  secondary_metric_ids?: string[];
   guardrail_metric_ids: string[];
+  guardrail_configs?: ExperimentGuardrailRule[];
   guardrail_zero_result_max: number | null;
   analysis: ExperimentPlanAnalysis;
   rationale: string[];
