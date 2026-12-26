@@ -10,6 +10,12 @@ export const TELEMETRY_EVENT_NAMES = [
   "conversion",
   "zero_result",
   "feedback",
+  "ai_answer_impression",
+  "ai_answer_expand",
+  "ai_answer_copy",
+  "ai_answer_citation_click",
+  "ai_answer_feedback",
+  "ai_answer_followup",
 ] as const;
 export type TelemetryEventName = (typeof TELEMETRY_EVENT_NAMES)[number];
 

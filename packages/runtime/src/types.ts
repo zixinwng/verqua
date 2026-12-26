@@ -140,6 +140,8 @@ export interface SearchMeta {
   pagination_mode?: PaginationMode;
   parsed_query?: ParsedQuery | null;
   es_dsl_preview?: Record<string, unknown> | null;
+  /** Present only when the project opts into `search_ai_answer`. */
+  ai_answer?: import("./ai-answer/types.js").AiAnswerTicket;
 }
 
 export interface SearchResponse extends SharedSearchResponse {

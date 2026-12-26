@@ -1022,6 +1022,7 @@ describe("platform HTTP routes", () => {
       diagnosis: true,
       eval_assist: true,
       experiment_assist: true,
+      search_ai_answer: false,
     });
 
     const invalidCreate = await ctx.app.request(
@@ -1061,6 +1062,7 @@ describe("platform HTTP routes", () => {
       diagnosis: true,
       eval_assist: true,
       experiment_assist: true,
+      search_ai_answer: false,
     });
 
     const audits = await ctx.app.request(
@@ -1075,8 +1077,8 @@ describe("platform HTTP routes", () => {
     expect(auditBody.items[0]!.resource_id).toBe(created.id);
     expect(auditBody.items[0]!.detail).toMatchObject({
       project_id: created.id,
-      before: { enabled: true, autopilot: true, diagnosis: true, eval_assist: true, experiment_assist: true },
-      after: { enabled: true, autopilot: false, diagnosis: true, eval_assist: true, experiment_assist: true },
+      before: { enabled: true, autopilot: true, diagnosis: true, eval_assist: true, experiment_assist: true, search_ai_answer: false },
+      after: { enabled: true, autopilot: false, diagnosis: true, eval_assist: true, experiment_assist: true, search_ai_answer: false },
     });
   });
 });

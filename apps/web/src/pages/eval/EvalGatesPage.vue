@@ -3,14 +3,18 @@ import {
   ElAlert,
   ElButton,
   ElDialog,
+  ElInput,
   ElInputNumber,
   ElMessage,
   ElOption,
+  ElRadioButton,
+  ElRadioGroup,
   ElSelect,
   ElTable,
   ElTableColumn,
   ElTag,
 } from "element-plus";
+import { aiAnswerApi, type AiAnswerVersionDto } from "../../api/ai-answer";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRouter } from "vue-router";
@@ -80,6 +84,25 @@ const gatesState = useAsyncData(
 );
 
 const thresholdPreset = ref<ThresholdPresetKey | "custom">("standard");
+const searchAiAnswerEnabled = computed(() => projectStore.isSearchAiAnswerEnabled);
+const gateTarget = ref<"search" | "ai_answer">("search");
+const aiAnswerVersions = ref<AiAnswerVersionDto[]>([]);
+const aiGateForm = reactive({
+  versionId: "",
+  querySetId: "",
+  queriesText: "",
+  minFaithfulness: 0.9,
+  maxSevereHallucinations: 0,
+  minRelevance: 0.7,
+  maxTtftMs: 3500,
+  maxCostUsd: 0.05,
+});
+
+const visibleGates = computed(() =>
+  gatesState.data.value.filter((g) =>
+    searchAiAnswerEnabled.value ? true : g.mode !== "ai_answer_5dim",
+  ),
+);
 const dialogVisible = ref(false);
 const saving = ref(false);
 const formError = ref("");
@@ -124,15 +147,15 @@ watch(
 );
 
 function verdictLabel(verdict: string | null | undefined): string {
-  if (verdict === "pass") return t("eval.gates.verdictPass");
-  if (verdict === "fail") return t("eval.gates.verdictFail");
+  if (verdict === "pass" || verdict === "passed") return t("eval.gates.verdictPass");
+  if (verdict === "fail" || verdict === "failed") return t("eval.gates.verdictFail");
   if (verdict === "inconclusive") return t("eval.gates.verdictInconclusive");
   return t("eval.gates.verdictPending");
 }
 
 function verdictTone(verdict: string | null | undefined): StatusTone {
-  if (verdict === "pass") return "success";
-  if (verdict === "fail") return "danger";
+  if (verdict === "pass" || verdict === "passed") return "success";
+  if (verdict === "fail" || verdict === "failed") return "danger";
   if (verdict === "inconclusive") return "warning";
   return "neutral";
 }
@@ -162,6 +185,10 @@ function modeLabel(mode: unknown): string {
 
 function sourceSummary(sourceRef: Record<string, unknown> | null | undefined): string {
   if (!sourceRef || Object.keys(sourceRef).length === 0) return "—";
+  if (sourceRef.kind === "ai_answer") {
+    const ver = typeof sourceRef.prompt_version === "string" ? sourceRef.prompt_version : "active";
+    return `AI Answer · ${ver}`;
+  }
   const parts: string[] = [];
   if (typeof sourceRef.system === "string") parts.push(sourceRef.system);
   if (typeof sourceRef.ruleset_id === "string") parts.push(sourceRef.ruleset_id);
@@ -171,6 +198,15 @@ function sourceSummary(sourceRef: Record<string, unknown> | null | undefined): s
 
 function metricsSummary(metrics: EvalGateRun["metrics"]): string {
   if (!metrics) return "—";
+  const m = metrics as unknown as Record<string, unknown>;
+  if (typeof m.avg_faithfulness === "number") {
+    const parts = [
+      `Faith ${(m.avg_faithfulness * 100).toFixed(1)}%`,
+      `Halluc ${String(m.severe_hallucination_count ?? 0)}`,
+    ];
+    if (typeof m.p95_ttft_ms === "number") parts.push(`P95 ${m.p95_ttft_ms}ms`);
+    return parts.join(" ");
+  }
   const parts: string[] = [];
   if (typeof metrics.candidate_ndcg === "number") parts.push(`NDCG ${metrics.candidate_ndcg.toFixed(3)}`);
   if (typeof metrics.baseline_ndcg === "number") parts.push(`vs ${metrics.baseline_ndcg.toFixed(3)}`);
@@ -206,6 +242,11 @@ function markCustomThresholds() {
 }
 
 async function openCreate() {
+  gateTarget.value = "search";
+  aiGateForm.versionId = "";
+  aiGateForm.querySetId = "";
+  aiGateForm.queriesText = "";
+  aiAnswerVersions.value = [];
   form.mode = "fast_llm";
   form.baselineRoundId = "";
   form.rulesetId = "";
@@ -235,6 +276,14 @@ async function openCreate() {
     const firstRel = relList.find((r) => r.ruleset_id === form.rulesetId) ?? relList[0];
     if (firstRel) form.rulesetVersion = firstRel.ruleset_version;
     if (qsList[0]) form.querySetId = qsList[0].id;
+    if (searchAiAnswerEnabled.value) {
+      const profs = await aiAnswerApi.listProfiles(pid).catch(() => ({ items: [] }));
+      const activeProf = profs.items.find((p) => p.enabled) ?? profs.items[0];
+      if (activeProf) {
+        const vers = await aiAnswerApi.listVersions(pid, activeProf.id).catch(() => ({ items: [] }));
+        aiAnswerVersions.value = vers.items;
+      }
+    }
   } catch {
     // Keep dialog usable
   }
@@ -245,6 +294,42 @@ async function submitGate() {
   const activeProjectId = projectStore.activeProjectId;
   if (!activeProjectId) {
     formError.value = t("eval.gates.projectRequired");
+    return;
+  }
+  if (gateTarget.value === "ai_answer") {
+    const queries = aiGateForm.queriesText
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!aiGateForm.querySetId && queries.length === 0) {
+      formError.value = t("eval.gates.queriesRequired");
+      return;
+    }
+    saving.value = true;
+    try {
+      const res = await aiAnswerApi.runGate(activeProjectId, {
+        ...(aiGateForm.versionId ? { version_id: aiGateForm.versionId } : {}),
+        ...(aiGateForm.querySetId ? { query_set_id: aiGateForm.querySetId } : { queries }),
+        thresholds: {
+          min_faithfulness: aiGateForm.minFaithfulness,
+          max_severe_hallucinations: aiGateForm.maxSevereHallucinations,
+          min_relevance: aiGateForm.minRelevance,
+          max_ttft_ms: aiGateForm.maxTtftMs,
+          max_cost_per_query_usd: aiGateForm.maxCostUsd,
+        },
+      });
+      dialogVisible.value = false;
+      ElMessage.success(t("eval.gates.createSucceeded"));
+      await gatesState.run();
+      await router.push({
+        name: "eval-gate-detail",
+        params: { id: res.item.gate_run_id },
+      });
+    } catch (err) {
+      formError.value = err instanceof Error ? err.message : t("eval.gates.createFailed");
+    } finally {
+      saving.value = false;
+    }
     return;
   }
   if (!form.rulesetId.trim()) {
@@ -359,7 +444,7 @@ onMounted(loadAll);
     />
     <ElTable
       v-else
-      :data="gatesState.data.value"
+      :data="visibleGates"
       v-loading="gatesState.loading.value"
       :empty-text="t('common.empty')"
       data-test="eval-gates-table"
@@ -416,6 +501,70 @@ onMounted(loadAll);
       data-test="gate-create-dialog"
     >
       <div class="sl-stack">
+        <div v-if="searchAiAnswerEnabled" class="sl-inline" style="justify-content: space-between; flex-wrap: wrap">
+          <span class="sl-field__label">{{ t("aiAnswer.evalWizard.targetLabel") }}</span>
+          <ElRadioGroup v-model="gateTarget" data-test="gate-target-switch">
+            <ElRadioButton value="search">{{ t("aiAnswer.evalWizard.targetSearch") }}</ElRadioButton>
+            <ElRadioButton value="ai_answer">{{ t("aiAnswer.evalWizard.targetAiAnswer") }}</ElRadioButton>
+          </ElRadioGroup>
+        </div>
+
+        <template v-if="gateTarget === 'ai_answer'">
+          <FormSection
+            :title="t('aiAnswer.gates.sectionTarget')"
+            :description="t('aiAnswer.gates.sectionTargetDesc')"
+            :step="1"
+          >
+            <div class="sl-form-grid sl-form-grid--two">
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("aiAnswer.evalWizard.versionLabel") }}</span>
+                <ElSelect v-model="aiGateForm.versionId" clearable style="width: 100%" :placeholder="t('aiAnswer.evalWizard.versionFollowActive')">
+                  <ElOption v-for="v in aiAnswerVersions" :key="v.id" :value="v.id" :label="`${v.version} (${v.status})`" />
+                </ElSelect>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("eval.gates.querySetLabel") }}</span>
+                <ElSelect v-model="aiGateForm.querySetId" clearable filterable style="width: 100%" :placeholder="t('eval.gates.querySetPlaceholder')">
+                  <ElOption v-for="qs in querySets" :key="qs.id" :value="qs.id" :label="`${qs.name} (${qs.item_count ?? 0})`" />
+                </ElSelect>
+              </div>
+              <div class="sl-field sl-form-field--full">
+                <span class="sl-field__label">{{ t("aiAnswer.sandbox.queriesLabel") }}</span>
+                <ElInput v-model="aiGateForm.queriesText" type="textarea" :rows="3" :placeholder="t('aiAnswer.sandbox.defaultCompareQueries')" />
+              </div>
+            </div>
+          </FormSection>
+          <FormSection
+            :title="t('uxStandards.eval.gateSections.thresholdsTitle')"
+            :description="t('aiAnswer.gates.thresholdsDesc')"
+            :step="2"
+          >
+            <div class="sl-form-grid sl-form-grid--two">
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("aiAnswer.gates.minFaithfulness") }}</span>
+                <ElInputNumber v-model="aiGateForm.minFaithfulness" :min="0" :max="1" :step="0.05" style="width: 100%" />
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("aiAnswer.gates.maxHallucinations") }}</span>
+                <ElInputNumber v-model="aiGateForm.maxSevereHallucinations" :min="0" :max="50" style="width: 100%" />
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("aiAnswer.gates.minRelevance") }}</span>
+                <ElInputNumber v-model="aiGateForm.minRelevance" :min="0" :max="1" :step="0.05" style="width: 100%" />
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("aiAnswer.gates.maxTtftMs") }}</span>
+                <ElInputNumber v-model="aiGateForm.maxTtftMs" :min="100" :max="15000" :step="100" style="width: 100%" />
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("aiAnswer.gates.maxCostUsd") }}</span>
+                <ElInputNumber v-model="aiGateForm.maxCostUsd" :min="0.001" :max="1" :step="0.005" style="width: 100%" />
+              </div>
+            </div>
+          </FormSection>
+        </template>
+
+        <template v-else>
         <ElAlert
           v-if="form.mode === 'fast_llm' && hasPassedCalibration === false"
           type="warning"
@@ -642,6 +791,7 @@ onMounted(loadAll);
             </div>
           </details>
         </FormSection>
+        </template>
 
         <p v-if="formError" class="sl-form-error" role="alert" data-test="gate-form-error">
           {{ formError }}

@@ -63,6 +63,16 @@ import type {
 } from "./pipeline/types.js";
 import { executeSuggest } from "./suggest/index.js";
 import type { SuggestRequest, SuggestResponse } from "./suggest/types.js";
+import {
+  encodeAiAnswerToken,
+  evaluateAiAnswerTrigger,
+  generateAiAnswer as runGenerateAiAnswer,
+  streamAiAnswer as runStreamAiAnswer,
+  type AiAnswerGenerateResult,
+  type AiAnswerRequest,
+  type AiAnswerStreamEvent,
+  type DeliveredAiAnswerConfig,
+} from "./ai-answer/index.js";
 
 export interface RuntimeOptions {
   adapter: SearchAdapter;
@@ -83,11 +93,15 @@ export interface RuntimeOptions {
   quConfig?: DeliveredQuConfig | null;
   /** Optional external QU provider instance. */
   quProvider?: QuProvider | null;
+  /** Optional static AI Answer config override (used when running standalone/in tests). */
+  aiAnswer?: DeliveredAiAnswerConfig;
 }
 
 export interface SearchLabRuntime {
   search(request: RuntimeSearchRequest): Promise<SearchResponse>;
   suggest(request: SuggestRequest): Promise<SuggestResponse>;
+  streamAiAnswer(request: AiAnswerRequest): AsyncGenerator<AiAnswerStreamEvent, void, void>;
+  generateAiAnswer(request: AiAnswerRequest): Promise<AiAnswerGenerateResult>;
   close(): void;
   readonly trafficlab: TrafficLabClient | null;
   readonly rulepilot: RulePilotClient | null;
@@ -802,6 +816,77 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     }
 
     const tookMs = Math.max(0, now() - startedAt);
+    const aiAnswerConfig = options.aiAnswer ?? rulepilot?.getCachedAiAnswerConfig() ?? null;
+    let aiAnswerTicket: import("./ai-answer/types.js").AiAnswerTicket | undefined;
+    if (aiAnswerConfig?.enabled && aiAnswerConfig.profile?.enabled && !policyBlocked) {
+      const algParams =
+        assignment?.algorithm_params &&
+        typeof assignment.algorithm_params === "object" &&
+        !Array.isArray(assignment.algorithm_params)
+          ? (assignment.algorithm_params as Record<string, unknown>)
+          : null;
+      const variantAiVersion =
+        typeof algParams?.ai_answer_version === "string" &&
+        algParams.ai_answer_version.trim().length > 0
+          ? algParams.ai_answer_version.trim()
+          : null;
+      const variantSnapshot =
+        variantAiVersion && aiAnswerConfig.versions?.[variantAiVersion]
+          ? aiAnswerConfig.versions[variantAiVersion]
+          : null;
+      const effectivePromptVersion =
+        variantSnapshot?.version ??
+        variantAiVersion ??
+        aiAnswerConfig.profile.active_version ??
+        null;
+      const effectivePolicy = variantSnapshot?.trigger_policy
+        ? { ...aiAnswerConfig.profile.trigger_policy, ...variantSnapshot.trigger_policy }
+        : aiAnswerConfig.profile.trigger_policy;
+      const hasExternalKnowledgeSource = (aiAnswerConfig.knowledge_sources ?? []).some(
+        (src) =>
+          src.enabled &&
+          (src.source_type === "external_http_retriever" ||
+            src.source_type === "structured_tool_source"),
+      );
+      const evaluated = evaluateAiAnswerTrigger({
+        query: request.query,
+        policy: effectivePolicy,
+        enabled: aiAnswerConfig.profile.enabled,
+        ...(hasExternalKnowledgeSource ? {} : { serpItems: items }),
+        profileSlug: aiAnswerConfig.profile.slug,
+        promptVersion: effectivePromptVersion,
+        experimentVariant: assignment?.variant_key ?? null,
+        routingKey: assignment?.unit_id ?? hash,
+        usageToday: aiAnswerConfig.usage_today,
+        qpsScopeKey: `${aiAnswerConfig.profile.slug}`,
+        nowMs: now(),
+      });
+      if (evaluated.eligible) {
+        const answerToken = encodeAiAnswerToken({
+          query: request.query,
+          trace_id: traceId,
+          profile_slug: aiAnswerConfig.profile.slug,
+          prompt_version: effectivePromptVersion,
+          experiment_id: assignment?.experiment_id ?? null,
+          variant_key: assignment?.variant_key ?? null,
+          trigger_reason: evaluated.trigger_reason,
+          serp_items_compact: items.slice(0, 8).map((item) => ({
+            item_id: item.item_id,
+            title: item.title,
+            score: item.score,
+            category: item.category,
+            brand: item.brand,
+            price: item.price,
+            attributes: item.attributes,
+          })),
+          issued_at: now(),
+        });
+        aiAnswerTicket = { ...evaluated, answer_token: answerToken };
+      } else {
+        aiAnswerTicket = evaluated;
+      }
+    }
+
     const meta = {
       trace_id: traceId,
       query_hash: hash,
@@ -823,6 +908,7 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
       pagination_mode: paginationMode,
       ...(parsedQuery ? { parsed_query: parsedQuery } : {}),
       ...(esDslPreview ? { es_dsl_preview: esDslPreview } : {}),
+      ...(aiAnswerTicket ? { ai_answer: aiAnswerTicket } : {}),
     };
 
     if (trafficlab) {
@@ -882,13 +968,54 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     });
   }
 
+  async function* streamAiAnswer(
+    request: AiAnswerRequest,
+  ): AsyncGenerator<AiAnswerStreamEvent, void, void> {
+    const config =
+      request.config_override ??
+      options.aiAnswer ??
+      (rulepilot ? await rulepilot.getActiveAiAnswerConfig() : null);
+    yield* runStreamAiAnswer(config, {
+      ...request,
+      ...(options.rulepilot?.fetch && !request.fetchImpl
+        ? { fetchImpl: options.rulepilot.fetch }
+        : {}),
+      ...(options.now && !request.now ? { now: options.now } : {}),
+    });
+  }
+
+  async function generateAiAnswer(
+    request: AiAnswerRequest,
+  ): Promise<AiAnswerGenerateResult> {
+    const config =
+      request.config_override ??
+      options.aiAnswer ??
+      (rulepilot ? await rulepilot.getActiveAiAnswerConfig() : null);
+    return runGenerateAiAnswer(config, {
+      ...request,
+      ...(options.rulepilot?.fetch && !request.fetchImpl
+        ? { fetchImpl: options.rulepilot.fetch }
+        : {}),
+      ...(options.now && !request.now ? { now: options.now } : {}),
+    });
+  }
+
   function close(): void {
     trafficlab?.stop();
     rulepilot?.stop();
     caseloop?.stop();
   }
 
-  return { search, suggest, close, trafficlab, rulepilot, caseloop };
+  return {
+    search,
+    suggest,
+    streamAiAnswer,
+    generateAiAnswer,
+    close,
+    trafficlab,
+    rulepilot,
+    caseloop,
+  };
 }
 
 export type { UserContext };

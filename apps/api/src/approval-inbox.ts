@@ -67,6 +67,7 @@ interface ProjectMeta {
   name: string;
   slug: string;
   approvalPolicyMode: "dual_review" | "self_review" | "gate_auto_admit";
+  searchAiAnswerEnabled: boolean;
 }
 
 const PRIORITY_RANK: Record<InboxPriority, number> = {
@@ -204,17 +205,23 @@ export async function buildApprovalInbox(
     name: string;
     slug: string;
     approval_policy_json: string | null;
+    ai_capabilities_json: string | null;
   }>(
-    "SELECT id, name, slug, approval_policy_json FROM projects WHERE tenant_id = ? ORDER BY is_default DESC, created_at ASC",
+    "SELECT id, name, slug, approval_policy_json, ai_capabilities_json FROM projects WHERE tenant_id = ? ORDER BY is_default DESC, created_at ASC",
     [input.tenantId],
   );
   const projectMap = new Map<string, ProjectMeta>();
   for (const row of allProjectRows) {
+    const aiCaps = safeJsonObject(row.ai_capabilities_json);
+    const searchAiAnswerEnabled =
+      (typeof aiCaps.enabled === "boolean" ? aiCaps.enabled : true) &&
+      aiCaps.search_ai_answer === true;
     projectMap.set(row.id, {
       id: row.id,
       name: row.name,
       slug: row.slug,
       approvalPolicyMode: parseApprovalPolicyMode(row.approval_policy_json),
+      searchAiAnswerEnabled,
     });
   }
 
@@ -463,6 +470,85 @@ export async function buildApprovalInbox(
           pendingItems.push(item);
         } else {
           handledItems.push(item);
+        }
+      }
+
+      // 2c. Pending AI Answer Prompt versions (strictly opt-in projects only)
+      const aiAnswerProjectIds = reviewerProjectIds.filter(
+        (pid) => projectMap.get(pid)?.searchAiAnswerEnabled === true,
+      );
+      if (aiAnswerProjectIds.length > 0) {
+        const aaRows = await deps.db.all<{
+          id: string;
+          project_id: string;
+          profile_id: string;
+          version: string;
+          status: string;
+          submitted_by: string | null;
+          submitted_at: string | null;
+          approved_by: string | null;
+          approved_at: string | null;
+          rejected_at: string | null;
+          created_by: string | null;
+          created_at: string;
+        }>(
+          `SELECT id, project_id, profile_id, version, status, submitted_by, submitted_at,
+                  approved_by, approved_at, rejected_at, created_by, created_at
+           FROM ai_answer_versions
+           WHERE tenant_id = ?
+             AND project_id IN (${inClause(aiAnswerProjectIds)})
+             AND (
+               status = 'pending_approval'
+               ${includeHandled ? "OR (status IN ('approved', 'rejected', 'active') AND COALESCE(approved_at, rejected_at, created_at) >= ?)" : ""}
+             )
+           ORDER BY created_at DESC
+           LIMIT 100`,
+          includeHandled
+            ? [input.tenantId, ...aiAnswerProjectIds, sevenDaysAgoIso]
+            : [input.tenantId, ...aiAnswerProjectIds],
+        );
+        for (const aa of aaRows) {
+          const proj = projectMap.get(aa.project_id);
+          const policyMode = proj?.approvalPolicyMode ?? "dual_review";
+          const submittedBy = aa.submitted_by ?? aa.created_by ?? null;
+          const isPending = aa.status === "pending_approval";
+          const eligibility = releaseCanAct({
+            isHumanUser,
+            policyMode,
+            submittedBy,
+            actorUserId: input.actorUserId,
+            status: aa.status,
+          });
+          const item: InboxItem = {
+            id: `ai_answer_version:${aa.id}`,
+            category: "release",
+            sub_type: "ai_answer_version",
+            priority: "P1",
+            title: aa.version,
+            summary: `AI Answer Prompt (${aa.status})`,
+            project_id: aa.project_id,
+            project_name: proj?.name ?? null,
+            submitted_by: submittedBy,
+            created_at: aa.submitted_at ?? aa.created_at,
+            status: aa.status,
+            can_act: eligibility.can_act,
+            ...(eligibility.cannot_act_reason
+              ? { cannot_act_reason: eligibility.cannot_act_reason }
+              : {}),
+            target_route: `/rules/ai-answers?tab=versions&version=${encodeURIComponent(aa.id)}`,
+            meta: {
+              profile_id: aa.profile_id,
+              version_id: aa.id,
+              version: aa.version,
+              approval_policy_mode: policyMode,
+            },
+          };
+          if (isPending) {
+            counts.release += 1;
+            pendingItems.push(item);
+          } else {
+            handledItems.push(item);
+          }
         }
       }
     } catch {

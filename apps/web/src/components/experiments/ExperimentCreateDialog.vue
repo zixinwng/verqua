@@ -44,6 +44,7 @@ interface VariantDraft {
   is_control: boolean;
   ruleset_version: string;
   overlayRulesetVersion: string;
+  aiAnswerVersion: string;
   reuseOnlinePipeline: boolean;
   algorithmParams: string;
   pipelineProfile: string;
@@ -91,6 +92,9 @@ function buildVariantAlgorithmParams(
   }
   if (variant.overlayRulesetVersion.trim()) {
     value.overlay_ruleset_version = variant.overlayRulesetVersion.trim();
+  }
+  if (variant.aiAnswerVersion.trim()) {
+    value.ai_answer_version = variant.aiAnswerVersion.trim();
   }
   const hasExplicitPipeline =
     !variant.reuseOnlinePipeline && String(variant.pipelineProfile ?? "").trim() !== "";
@@ -150,6 +154,7 @@ export interface ExperimentCreateContext {
   modelName?: string;
   modelSlug?: string;
   endpointSlug?: string;
+  aiAnswerVersion?: string;
 }
 
 const props = withDefaults(
@@ -205,6 +210,7 @@ const routeModelId = computed(() => (props.initialContext?.modelId ?? "").trim()
 const routeModelName = computed(() => (props.initialContext?.modelName ?? "").trim());
 const routeModelSlug = computed(() => (props.initialContext?.modelSlug ?? "").trim());
 const routeEndpointSlug = computed(() => (props.initialContext?.endpointSlug ?? "").trim());
+const routeAiAnswerVersion = computed(() => (props.initialContext?.aiAnswerVersion ?? "").trim());
 const routeModelDisplayName = computed(() => routeModelName.value || routeModelId.value);
 const projectOverride = ref(routeProjectId.value);
 const effectiveProjectId = computed(
@@ -345,6 +351,7 @@ const variants = ref<VariantDraft[]>([
     is_control: true,
     ruleset_version: "",
     overlayRulesetVersion: "",
+    aiAnswerVersion: "",
     reuseOnlinePipeline: true,
     algorithmParams: "",
     pipelineProfile: "",
@@ -357,6 +364,7 @@ const variants = ref<VariantDraft[]>([
     is_control: false,
     ruleset_version: routeRulesetVersion.value,
     overlayRulesetVersion: routeOverlayRulesetVersion.value,
+    aiAnswerVersion: routeAiAnswerVersion.value,
     reuseOnlinePipeline: !routePipelineSelection.value,
     algorithmParams: "",
     pipelineProfile: routePipelineSelection.value,
@@ -447,6 +455,23 @@ const eligibleOverlayOptions = computed(() => {
     options.push({
       value: routeOverlayRulesetVersion.value,
       label: routeOverlayRulesetVersion.value,
+    });
+  }
+  return options;
+});
+
+const eligibleAiAnswerVersionOptions = computed(() => {
+  const options = (eligibleOptions.value.ai_answer_versions ?? []).map((entry) => ({
+    value: entry.version,
+    label: `${entry.profile_slug} / ${entry.version} (${entry.status})`,
+  }));
+  if (
+    routeAiAnswerVersion.value &&
+    !options.some((o) => o.value === routeAiAnswerVersion.value)
+  ) {
+    options.push({
+      value: routeAiAnswerVersion.value,
+      label: routeAiAnswerVersion.value,
     });
   }
   return options;
@@ -583,6 +608,7 @@ function applyPlan() {
       !variant.is_control && routeOverlayRulesetVersion.value
         ? routeOverlayRulesetVersion.value
         : "",
+    aiAnswerVersion: "",
     reuseOnlinePipeline: !(!variant.is_control && index > 0 && routePipelineSelection.value),
     algorithmParams: "",
     pipelineProfile:
@@ -617,6 +643,7 @@ function addVariant() {
     is_control: false,
     ruleset_version: "",
     overlayRulesetVersion: "",
+    aiAnswerVersion: "",
     reuseOnlinePipeline: true,
     algorithmParams: "",
     pipelineProfile: "",
@@ -1069,6 +1096,7 @@ async function bootstrapDialog() {
       is_control: true,
       ruleset_version: "",
       overlayRulesetVersion: "",
+      aiAnswerVersion: "",
       reuseOnlinePipeline: true,
       algorithmParams: "",
       pipelineProfile: "",
@@ -1081,6 +1109,7 @@ async function bootstrapDialog() {
       is_control: false,
       ruleset_version: routeRulesetVersion.value,
       overlayRulesetVersion: routeOverlayRulesetVersion.value,
+      aiAnswerVersion: routeAiAnswerVersion.value,
       reuseOnlinePipeline: !routePipelineSelection.value,
       algorithmParams: "",
       pipelineProfile: routePipelineSelection.value,
@@ -1787,6 +1816,26 @@ onMounted(async () => {
                         <option value="">{{ t("ux.rules.workbench.overlayNone") }}</option>
                         <option
                           v-for="opt in eligibleOverlayOptions"
+                          :key="opt.value"
+                          :value="opt.value"
+                        >
+                          {{ opt.label }}
+                        </option>
+                      </select>
+                    </label>
+                    <label
+                      v-if="projectStore.isSearchAiAnswerEnabled && eligibleAiAnswerVersionOptions.length > 0"
+                      class="sl-field"
+                    >
+                      <span class="sl-field__label">{{ t("aiAnswer.expForm.versionLabel") }}</span>
+                      <select
+                        v-model="variant.aiAnswerVersion"
+                        class="sl-select"
+                        :data-test="`experiment-variant-ai-answer-${index}`"
+                      >
+                        <option value="">{{ t("aiAnswer.expForm.followActive") }}</option>
+                        <option
+                          v-for="opt in eligibleAiAnswerVersionOptions"
                           :key="opt.value"
                           :value="opt.value"
                         >

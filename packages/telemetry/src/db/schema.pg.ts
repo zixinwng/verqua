@@ -68,6 +68,12 @@ export const telEvents = pgTable(
       t.occurredAt,
     ),
     index("tel_events_tenant_occurred_idx").on(t.tenantId, t.occurredAt),
+    index("tel_events_tenant_project_session_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.sessionId,
+      t.occurredAt,
+    ),
   ],
 );
 

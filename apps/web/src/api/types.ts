@@ -133,6 +133,7 @@ export const PROJECT_AI_CAPABILITY_KEYS = [
   "diagnosis",
   "eval_assist",
   "experiment_assist",
+  "search_ai_answer",
 ] as const;
 
 export type ProjectAiCapabilityKey = (typeof PROJECT_AI_CAPABILITY_KEYS)[number];
@@ -143,6 +144,7 @@ export interface ProjectAiCapabilities {
   diagnosis: boolean;
   eval_assist: boolean;
   experiment_assist: boolean;
+  search_ai_answer: boolean;
 }
 
 export const DEFAULT_PROJECT_AI_CAPABILITIES: ProjectAiCapabilities = {
@@ -151,6 +153,7 @@ export const DEFAULT_PROJECT_AI_CAPABILITIES: ProjectAiCapabilities = {
   diagnosis: true,
   eval_assist: true,
   experiment_assist: true,
+  search_ai_answer: false,
 };
 
 export interface SearchProject {
@@ -378,6 +381,7 @@ export interface EvalRound {
   name: string;
   status: "draft" | "rating" | "arbitrating" | "done" | "collecting";
   mode: string;
+  eval_target?: "search" | "ai_answer" | string;
   config: string;
   query_count?: number;
   item_count?: number;
@@ -545,6 +549,54 @@ export interface EvalRoundDetail {
   execution_snapshot?: EvalExecutionSnapshot | null;
   query_traces?: Record<string, EvalQueryTrace>;
   matched_rules_summary?: EvalMatchedRuleSummary[];
+  ai_answer_summary?: {
+    round_id: string;
+    name: string;
+    status: string;
+    eval_target: string;
+    summary: {
+      item_count: number;
+      avg_faithfulness: number;
+      avg_citation_accuracy: number;
+      avg_relevance_completeness: number;
+      avg_trigger_appropriateness: number;
+      avg_safety_tone: number;
+      avg_overall_score: number;
+      severe_hallucination_count: number;
+      trigger_precision: number | null;
+      trigger_recall: number | null;
+      p95_ttft_ms: number;
+      avg_cost_usd: number;
+    };
+    items: Array<{
+      id: string;
+      query_id: string;
+      query: string;
+      prompt_version: string | null;
+      triggered: boolean;
+      trigger_expected: boolean | null;
+      trigger_reason: string | null;
+      abstained: boolean;
+      answer_text: string;
+      citations: Array<{ index: number; source_type: string; source_id: string; title: string; snippet: string }>;
+      context_sources: string[];
+      ttft_ms: number;
+      total_ms: number;
+      token_count: number;
+      estimated_cost_usd: number;
+      score: {
+        source: string;
+        faithfulness: number;
+        citation_accuracy: number;
+        relevance_completeness: number;
+        trigger_appropriateness: number;
+        safety_tone: number;
+        severe_hallucination: boolean;
+        overall_score: number;
+        rationale: string | null;
+      } | null;
+    }>;
+  } | null;
 }
 
 export interface EvalJudgment {
@@ -711,9 +763,9 @@ export interface TelemetryQuerySetCreateResult extends QuerySetDetailResponse {
   summary: TelemetryQuerySetPreview;
 }
 
-export type GateMode = "fast_llm" | "hybrid_async";
+export type GateMode = "fast_llm" | "hybrid_async" | "ai_answer_5dim";
 export type GateStatus = "queued" | "running" | "completed" | "failed";
-export type GateVerdict = "pass" | "fail" | "inconclusive";
+export type GateVerdict = "pass" | "passed" | "fail" | "failed" | "inconclusive";
 
 export interface EvalGateMetrics {
   k: 10;
@@ -1310,7 +1362,14 @@ export interface DataEngineeringBrief {
   query_count: number;
 }
 
-export type DispositionTrack = "rules" | "model" | "data_engineering" | "pending";
+export type DispositionTrack =
+  | "rules"
+  | "model"
+  | "data_engineering"
+  | "ai_answer_trigger"
+  | "ai_answer_prompt"
+  | "ai_answer_model"
+  | "pending";
 
 export interface ActionTicket {
   id: string;
@@ -2129,6 +2188,14 @@ export interface EligibleRulesetOption {
   expires_at?: string | null;
 }
 
+export interface EligibleAiAnswerVersionOption {
+  id: string;
+  profile_id: string;
+  profile_slug: string;
+  version: string;
+  status: string;
+}
+
 export interface EligibleOptionsResponse {
   default_pipeline?: {
     profile_id: string | null;
@@ -2140,6 +2207,7 @@ export interface EligibleOptionsResponse {
   main_active_version?: string | null;
   pipelines: EligiblePipelineOption[];
   rulesets: EligibleRulesetOption[];
+  ai_answer_versions?: EligibleAiAnswerVersionOption[];
 }
 
 export interface PipelineOverviewRuleSummary {

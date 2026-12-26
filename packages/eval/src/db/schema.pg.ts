@@ -47,6 +47,7 @@ export const evalRounds = pgTable(
     mode: text("mode").notNull().default("human"),
     sourceMode: text("source_mode").notNull().default("manual"),
     connectorId: text("connector_id"),
+    evalTarget: text("eval_target").notNull().default("search"),
     config: text("config").notNull().default("{}"),
     createdAt: text("created_at").notNull(),
     completedAt: text("completed_at"),
@@ -54,6 +55,7 @@ export const evalRounds = pgTable(
   (t) => [
     index("eval_rounds_project_id_idx").on(t.projectId),
     index("eval_rounds_tenant_id_idx").on(t.tenantId),
+    index("eval_rounds_project_target_idx").on(t.projectId, t.evalTarget),
   ],
 );
 
@@ -347,5 +349,59 @@ export const evalResampleTasks = pgTable(
   (t) => [
     index("eval_resample_tasks_round_status_idx").on(t.roundId, t.status),
     index("eval_resample_tasks_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
+export const evalAiAnswerItems = pgTable(
+  "eval_ai_answer_items",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    roundId: text("round_id").notNull(),
+    queryId: text("query_id").notNull(),
+    queryText: text("query_text").notNull(),
+    profileId: text("profile_id"),
+    promptVersion: text("prompt_version"),
+    triggered: boolean("triggered").notNull().default(false),
+    triggerExpected: boolean("trigger_expected"),
+    triggerReason: text("trigger_reason"),
+    abstained: boolean("abstained").notNull().default(false),
+    answerText: text("answer_text").notNull().default(""),
+    citationsJson: text("citations_json").notNull().default("[]"),
+    contextSourcesJson: text("context_sources_json").notNull().default("[]"),
+    ttftMs: real("ttft_ms").notNull().default(0),
+    totalMs: real("total_ms").notNull().default(0),
+    tokenCount: integer("token_count").notNull().default(0),
+    estimatedCostUsd: real("estimated_cost_usd").notNull().default(0),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("eval_ai_answer_items_round_id_idx").on(t.roundId),
+    index("eval_ai_answer_items_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
+export const evalAiAnswerScores = pgTable(
+  "eval_ai_answer_scores",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    roundId: text("round_id").notNull(),
+    answerItemId: text("answer_item_id").notNull(),
+    source: text("source").notNull().default("llm"),
+    faithfulness: real("faithfulness").notNull(),
+    citationAccuracy: real("citation_accuracy").notNull(),
+    relevanceCompleteness: real("relevance_completeness").notNull(),
+    triggerAppropriateness: real("trigger_appropriateness").notNull(),
+    safetyTone: real("safety_tone").notNull(),
+    severeHallucination: boolean("severe_hallucination").notNull().default(false),
+    overallScore: real("overall_score").notNull(),
+    rationale: text("rationale"),
+    annotatorId: text("annotator_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("eval_ai_answer_scores_round_id_idx").on(t.roundId),
+    index("eval_ai_answer_scores_item_id_idx").on(t.answerItemId),
   ],
 );

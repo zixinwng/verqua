@@ -8,6 +8,7 @@ import {
 } from "@verqua/platform";
 import { sha256Hex } from "@verqua/shared";
 import { EvalError } from "./errors.js";
+import { summarizeAiAnswerRound } from "./ai-answer-eval.js";
 import { productFingerprint, queryHash } from "./fingerprint.js";
 import { findLowScoreQueries } from "./low-score.js";
 import { getProject, type EvalProject } from "./projects.js";
@@ -30,6 +31,7 @@ export interface EvalRoundRow {
   status: EvalRoundStatus;
   mode: string;
   source_mode?: string;
+  eval_target?: string;
   connector_id?: string | null;
   config: string;
   created_at: string;
@@ -182,6 +184,7 @@ export interface EvalRoundDetail {
   execution_snapshot?: EvalExecutionSnapshot | null;
   query_traces?: Record<string, EvalQueryTrace>;
   matched_rules_summary?: EvalMatchedRuleSummary[];
+  ai_answer_summary?: Awaited<ReturnType<typeof summarizeAiAnswerRound>> | null;
 }
 
 export interface RoundInputItem {
@@ -317,7 +320,7 @@ export async function getRoundRow(
 ): Promise<EvalRoundRow | null> {
   return (
     (await db.get<EvalRoundRow>(
-      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, connector_id, config, created_at, completed_at
+      `SELECT id, tenant_id, project_id, name, status, mode, source_mode, eval_target, connector_id, config, created_at, completed_at
        FROM eval_rounds WHERE id = ? AND tenant_id = ?`,
       [roundId, tenantId],
     )) ?? null
@@ -384,6 +387,10 @@ export async function getRound(
   const executionSnapshot = parseExecutionSnapshot(round.config);
   const queryTraces = parseQueryTraces(round.config);
   const matchedRulesSummary = parseMatchedRulesSummary(round.config);
+  const aiAnswerSummary =
+    round.eval_target === "ai_answer"
+      ? await summarizeAiAnswerRound(db, tenantId, roundId).catch(() => null)
+      : null;
   return {
     round,
     queries: visibleQueries.map((query) => ({
@@ -392,6 +399,7 @@ export async function getRound(
     })),
     judgments,
     ...(comparison ? { comparison } : {}),
+    ...(aiAnswerSummary ? { ai_answer_summary: aiAnswerSummary } : {}),
     execution_snapshot: executionSnapshot,
     query_traces: queryTraces,
     matched_rules_summary: matchedRulesSummary,
@@ -1634,16 +1642,33 @@ export async function enrichRoundRows(
 ): Promise<EvalRoundSummaryRow[]> {
   const out: EvalRoundSummaryRow[] = [];
   for (const row of rows) {
-    const counts = await db.get<{ item_count: number | string; query_count: number | string }>(
-      `SELECT COUNT(*) AS item_count, COUNT(DISTINCT query_id) AS query_count
-       FROM eval_items WHERE round_id = ?`,
-      [row.id],
-    );
-    const judged = await db.get<{ judged_count: number | string }>(
-      `SELECT COUNT(DISTINCT item_row_id) AS judged_count
-       FROM eval_judgments WHERE round_id = ? AND source != 'resample'`,
-      [row.id],
-    );
+    const isAiAnswer = row.eval_target === "ai_answer";
+    const counts = isAiAnswer
+      ? await db
+          .get<{ item_count: number | string; query_count: number | string }>(
+            `SELECT COUNT(*) AS item_count, COUNT(DISTINCT query_id) AS query_count
+             FROM eval_ai_answer_items WHERE round_id = ?`,
+            [row.id],
+          )
+          .catch(() => undefined)
+      : await db.get<{ item_count: number | string; query_count: number | string }>(
+          `SELECT COUNT(*) AS item_count, COUNT(DISTINCT query_id) AS query_count
+           FROM eval_items WHERE round_id = ?`,
+          [row.id],
+        );
+    const judged = isAiAnswer
+      ? await db
+          .get<{ judged_count: number | string }>(
+            `SELECT COUNT(DISTINCT answer_item_id) AS judged_count
+             FROM eval_ai_answer_scores WHERE round_id = ?`,
+            [row.id],
+          )
+          .catch(() => undefined)
+      : await db.get<{ judged_count: number | string }>(
+          `SELECT COUNT(DISTINCT item_row_id) AS judged_count
+           FROM eval_judgments WHERE round_id = ? AND source != 'resample'`,
+          [row.id],
+        );
     let parsed: Record<string, unknown> = {};
     try {
       const val = JSON.parse(row.config) as unknown;

@@ -10,6 +10,7 @@ import {
   type PlatformEnv,
 } from "@verqua/platform";
 import type {
+  DeliveredAiAnswerConfig,
   DeliveredRankingEndpoint,
   DeliveredSuggestConfig,
   ProviderRegistry,
@@ -88,6 +89,24 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
     tenantId: string,
     projectId?: string,
   ) => Promise<{ config: DeliveredQuConfig | null; etag: string }>;
+  /** Optional active AI Answer config delivery payload for gateway hot-sync. */
+  deliveryAiAnswerConfig?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<{ config: DeliveredAiAnswerConfig | null; etag: string }>;
+  /** Optional approved/published/active AI Answer versions for opt-in experiments. */
+  listEligibleAiAnswerVersions?: (
+    tenantId: string,
+    projectId?: string | null,
+  ) => Promise<
+    Array<{
+      id: string;
+      profile_id: string;
+      profile_slug: string;
+      version: string;
+      status: string;
+    }>
+  >;
 }
 
 async function readJson(c: Context<PlatformEnv>): Promise<Record<string, unknown>> {
@@ -426,9 +445,12 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
   });
 
   app.get("/eligible-options", async (c) => {
-    return c.json(
-      await getEligibleOptions(service.runtime, tenantIdOf(c), c.req.query("project_id") ?? null),
-    );
+    const projectId = c.req.query("project_id") ?? null;
+    const base = await getEligibleOptions(service.runtime, tenantIdOf(c), projectId);
+    if (!deps.listEligibleAiAnswerVersions) return c.json(base);
+    const aiVersions = await deps.listEligibleAiAnswerVersions(tenantIdOf(c), projectId);
+    if (aiVersions.length === 0) return c.json(base);
+    return c.json({ ...base, ai_answer_versions: aiVersions });
   });
 
   app.get("/pipeline/profiles/:id/versions", async (c) => {
@@ -1364,6 +1386,23 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       return c.json({ config: null });
     }
     const response = await deps.deliveryQuConfig(
+      tenantIdOf(c),
+      c.req.query("project_id"),
+    );
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=30");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json({ config: response.config });
+  });
+
+  app.get("/delivery/ai-answer", async (c) => {
+    if (!deps.deliveryAiAnswerConfig) {
+      return c.json({ config: { enabled: false } });
+    }
+    const response = await deps.deliveryAiAnswerConfig(
       tenantIdOf(c),
       c.req.query("project_id"),
     );

@@ -33,6 +33,10 @@ export const MCP_TOOLS = [
   "list_ranking_endpoints",
   "export_ranking_dataset",
   "start_ranking_training",
+  "get_ai_answer_resolution_metrics",
+  "list_ai_answer_versions",
+  "compare_ai_answer_sandbox",
+  "run_ai_answer_eval_round",
 ] as const;
 
 export type McpToolName = (typeof MCP_TOOLS)[number];
@@ -853,6 +857,69 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["project_id"],
     },
   },
+  {
+    name: "get_ai_answer_resolution_metrics",
+    riskLevel: "read",
+    description:
+      "Read Search AI Answer session resolution rate, reformulation rate, citation CTR, explicit positive rate and TTFT/cost metrics (GET /v1/telemetry/metrics/ai-answer).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string", description: "Project id or slug." },
+        days: { type: "integer", minimum: 1, maximum: 90, description: "Lookback window in days (default 7)." },
+      },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "list_ai_answer_versions",
+    riskLevel: "read",
+    description:
+      "List Search AI Answer profiles and their immutable Prompt versions (GET /v1/ai-answer/projects/:id/profiles).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string", description: "Project id or slug." },
+      },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "compare_ai_answer_sandbox",
+    riskLevel: "read",
+    description:
+      "Run batch A/B sandbox comparison between two AI Answer prompt versions or models (POST /v1/ai-answer/projects/:id/sandbox/compare).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string" },
+        queries: { type: "array", items: { type: "string" } },
+        query_set_id: { type: "string" },
+        cluster_id: { type: "string" },
+        left: { type: "object" },
+        right: { type: "object" },
+      },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "run_ai_answer_eval_round",
+    riskLevel: "write_confirm",
+    description:
+      "Trigger a 5-dimension AI Answer offline evaluation round (POST /v1/ai-answer/projects/:id/eval/rounds). Requires user confirmation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string" },
+        name: { type: "string" },
+        profile_id: { type: "string" },
+        version_id: { type: "string" },
+        queries: { type: "array" },
+        query_set_id: { type: "string" },
+      },
+      required: ["project_id"],
+    },
+  },
 ];
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -1129,6 +1196,48 @@ export function createMcpServer(options: VerquaMcpOptions): McpServer {
         return client.request(
           "POST",
           `/platform/projects/${encodeURIComponent(projectId)}/ranking/training-jobs`,
+          { body },
+        );
+      }
+      case "get_ai_answer_resolution_metrics": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const days = typeof args.days === "number" ? args.days : 7;
+        return client.request(
+          "GET",
+          `/telemetry/metrics/ai-answer?project_id=${encodeURIComponent(projectId)}&days=${encodeURIComponent(String(days))}`,
+        );
+      }
+      case "list_ai_answer_versions": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const profiles = (await client.request(
+          "GET",
+          `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles`,
+        )) as { items?: Array<{ id: string; slug: string; name: string; active_version: string | null }> };
+        const items = [];
+        for (const p of profiles.items ?? []) {
+          const vers = (await client.request(
+            "GET",
+            `/ai-answer/projects/${encodeURIComponent(projectId)}/profiles/${encodeURIComponent(p.id)}/versions`,
+          )) as { items?: unknown[] };
+          items.push({ ...p, versions: vers.items ?? [] });
+        }
+        return { items };
+      }
+      case "compare_ai_answer_sandbox": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const body = omit(args, "project_id", "projectId");
+        return client.request(
+          "POST",
+          `/ai-answer/projects/${encodeURIComponent(projectId)}/sandbox/compare`,
+          { body },
+        );
+      }
+      case "run_ai_answer_eval_round": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const body = omit(args, "project_id", "projectId");
+        return client.request(
+          "POST",
+          `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds`,
           { body },
         );
       }

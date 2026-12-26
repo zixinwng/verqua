@@ -638,3 +638,157 @@ export const quDictionaryEntries = pgTable(
     ),
   ],
 );
+
+export const aiAnswerKnowledgeSources = pgTable(
+  "ai_answer_knowledge_sources",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    sourceType: text("source_type").notNull(),
+    providerPreset: text("provider_preset").notNull().default("verqua_kb_v1"),
+    endpointUrl: text("endpoint_url"),
+    encryptedAuthHeader: text("encrypted_auth_header"),
+    configJson: text("config_json").notNull().default("{}"),
+    enabled: boolean("enabled").notNull().default(true),
+    lastHealthStatus: text("last_health_status"),
+    lastLatencyMs: real("last_latency_ms"),
+    lastCheckedAt: text("last_checked_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("ai_answer_knowledge_sources_project_slug_unique").on(
+      t.projectId,
+      t.slug,
+    ),
+    index("ai_answer_knowledge_sources_tenant_project_idx").on(
+      t.tenantId,
+      t.projectId,
+    ),
+  ],
+);
+
+export const aiAnswerProfiles = pgTable(
+  "ai_answer_profiles",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    mode: text("mode").notNull().default("builtin_rag"),
+    externalEndpointUrl: text("external_endpoint_url"),
+    externalProtocol: text("external_protocol")
+      .notNull()
+      .default("verqua_ai_answer_v1_sse"),
+    encryptedExternalAuth: text("encrypted_external_auth"),
+    activeVersionId: text("active_version_id"),
+    activeVersion: text("active_version"),
+    triggerPolicyJson: text("trigger_policy_json").notNull().default("{}"),
+    guardrailsJson: text("guardrails_json").notNull().default("{}"),
+    enabled: boolean("enabled").notNull().default(true),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("ai_answer_profiles_project_slug_unique").on(
+      t.projectId,
+      t.slug,
+    ),
+    index("ai_answer_profiles_tenant_project_idx").on(t.tenantId, t.projectId),
+  ],
+);
+
+export const aiAnswerVersions = pgTable(
+  "ai_answer_versions",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => aiAnswerProfiles.id, { onDelete: "cascade" }),
+    version: text("version").notNull(),
+    seq: integer("seq").notNull(),
+    status: text("status").notNull().default("draft"),
+    systemPrompt: text("system_prompt").notNull().default(""),
+    userTemplate: text("user_template").notNull().default(""),
+    contextStrategyJson: text("context_strategy_json").notNull().default("{}"),
+    modelConfigJson: text("model_config_json").notNull().default("{}"),
+    triggerPolicySnapshotJson: text("trigger_policy_snapshot_json")
+      .notNull()
+      .default("{}"),
+    guardrailsSnapshotJson: text("guardrails_snapshot_json")
+      .notNull()
+      .default("{}"),
+    gateRunId: text("gate_run_id"),
+    gateStatus: text("gate_status"),
+    submittedBy: text("submitted_by"),
+    submittedAt: text("submitted_at"),
+    approvedBy: text("approved_by"),
+    approvedAt: text("approved_at"),
+    rejectedBy: text("rejected_by"),
+    rejectedAt: text("rejected_at"),
+    reviewNote: text("review_note"),
+    publishedAt: text("published_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("ai_answer_versions_project_version_unique").on(
+      t.projectId,
+      t.version,
+    ),
+    uniqueIndex("ai_answer_versions_profile_seq_unique").on(
+      t.profileId,
+      t.seq,
+    ),
+    index("ai_answer_versions_tenant_project_status_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.status,
+    ),
+  ],
+);
+
+export const aiAnswerUsageDaily = pgTable(
+  "ai_answer_usage_daily",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    profileId: text("profile_id").notNull(),
+    dayUtc: text("day_utc").notNull(),
+    requests: integer("requests").notNull().default(0),
+    triggered: integer("triggered").notNull().default(0),
+    abstained: integer("abstained").notNull().default(0),
+    tokensUsed: integer("tokens_used").notNull().default(0),
+    costUsd: real("cost_usd").notNull().default(0),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("ai_answer_usage_daily_identity_unique").on(
+      t.projectId,
+      t.profileId,
+      t.dayUtc,
+    ),
+    index("ai_answer_usage_daily_tenant_project_day_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.dayUtc,
+    ),
+  ],
+);

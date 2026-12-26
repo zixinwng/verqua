@@ -336,6 +336,31 @@ export class VerquaTelemetryClient {
     await this.track({ ...input, event_name: "search" });
   }
 
+  /** AI Answer telemetry helpers (AA-05). */
+  async trackAiAnswerImpression(input: Omit<TelemetryEventInput, "event_name">): Promise<void> {
+    await this.track({ ...input, event_name: "ai_answer_impression" });
+  }
+
+  async trackAiAnswerExpand(input: Omit<TelemetryEventInput, "event_name">): Promise<void> {
+    await this.track({ ...input, event_name: "ai_answer_expand" });
+  }
+
+  async trackAiAnswerCopy(input: Omit<TelemetryEventInput, "event_name">): Promise<void> {
+    await this.track({ ...input, event_name: "ai_answer_copy" });
+  }
+
+  async trackAiAnswerCitationClick(input: Omit<TelemetryEventInput, "event_name">): Promise<void> {
+    await this.track({ ...input, event_name: "ai_answer_citation_click" });
+  }
+
+  async trackAiAnswerFeedback(input: Omit<TelemetryEventInput, "event_name">): Promise<void> {
+    await this.track({ ...input, event_name: "ai_answer_feedback" });
+  }
+
+  async trackAiAnswerFollowup(input: Omit<TelemetryEventInput, "event_name">): Promise<void> {
+    await this.track({ ...input, event_name: "ai_answer_followup" });
+  }
+
   private requestHeaders(): Record<string, string> {
     return {
       accept: "application/json",

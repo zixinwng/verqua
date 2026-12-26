@@ -86,10 +86,19 @@ export const useProjectStore = defineStore("project", () => {
   }));
 
   function isAiCapabilityEnabled(key: ProjectAiCapabilityKey): boolean {
-    if (isAllProjects.value) return true;
+    if (isAllProjects.value) {
+      if (key === "search_ai_answer") {
+        return projects.value.some((p) =>
+          Boolean((p.ai_capabilities?.enabled ?? true) && p.ai_capabilities?.search_ai_answer),
+        );
+      }
+      return true;
+    }
     const caps = activeProjectAiCapabilities.value;
     return caps.enabled && caps[key];
   }
+
+  const isSearchAiAnswerEnabled = computed(() => isAiCapabilityEnabled("search_ai_answer"));
 
   function setActiveProject(idOrSlug: string) {
     const matched = projects.value.find((p) => p.id === idOrSlug || p.slug === idOrSlug);
@@ -183,6 +192,7 @@ export const useProjectStore = defineStore("project", () => {
     activeProject,
     activeProjectAiCapabilities,
     isAiCapabilityEnabled,
+    isSearchAiAnswerEnabled,
     loaded,
     loading,
     error,

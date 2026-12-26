@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import {
   ElButton,
+  ElCheckbox,
   ElDialog,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElInputNumber,
   ElMessage,
   ElOption,
   ElSelect,
@@ -12,6 +17,7 @@ import {
   ElTag,
   ElTooltip,
 } from "element-plus";
+import { aiAnswerApi } from "../../api/ai-answer";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -86,6 +92,59 @@ const breadcrumbs = computed<BreadcrumbItem[]>(() => [
 ]);
 const judgments = ref<EvalJudgment[]>([]);
 const loadError = ref("");
+const aiAnswerSummary = computed(() => detail.value?.ai_answer_summary ?? null);
+const isAiAnswerRound = computed(
+  () =>
+    (detail.value?.round as { eval_target?: string } | undefined)?.eval_target === "ai_answer" ||
+    Boolean(aiAnswerSummary.value),
+);
+const aiScoreDialogOpen = ref(false);
+const aiScoreSubmitting = ref(false);
+const aiScoreTarget = ref<NonNullable<typeof aiAnswerSummary.value>["items"][number] | null>(null);
+const aiScoreForm = reactive({
+  faithfulness: 1,
+  citation_accuracy: 1,
+  relevance_completeness: 1,
+  trigger_appropriateness: 1,
+  safety_tone: 1,
+  severe_hallucination: false,
+  rationale: "",
+});
+
+function openAiScoreDialog(item: NonNullable<typeof aiAnswerSummary.value>["items"][number]) {
+  aiScoreTarget.value = item;
+  aiScoreForm.faithfulness = item.score?.faithfulness ?? 1;
+  aiScoreForm.citation_accuracy = item.score?.citation_accuracy ?? 1;
+  aiScoreForm.relevance_completeness = item.score?.relevance_completeness ?? 1;
+  aiScoreForm.trigger_appropriateness = item.score?.trigger_appropriateness ?? 1;
+  aiScoreForm.safety_tone = item.score?.safety_tone ?? 1;
+  aiScoreForm.severe_hallucination = item.score?.severe_hallucination ?? false;
+  aiScoreForm.rationale = item.score?.rationale ?? "";
+  aiScoreDialogOpen.value = true;
+}
+
+async function submitAiScore() {
+  if (!aiScoreTarget.value || !detail.value) return;
+  const pid = detail.value.round.project_id || projectStore.activeProjectId || "";
+  if (!pid) return;
+  aiScoreSubmitting.value = true;
+  try {
+    await aiAnswerApi.submitEvalScore(pid, roundId.value, aiScoreTarget.value.id, {
+      faithfulness: aiScoreForm.faithfulness,
+      citation_accuracy: aiScoreForm.citation_accuracy,
+      relevance_completeness: aiScoreForm.relevance_completeness,
+      trigger_appropriateness: aiScoreForm.trigger_appropriateness,
+      safety_tone: aiScoreForm.safety_tone,
+      severe_hallucination: aiScoreForm.severe_hallucination,
+      rationale: aiScoreForm.rationale.trim() || null,
+    });
+    aiScoreDialogOpen.value = false;
+    ElMessage.success(t("aiAnswer.eval.scoreSaved"));
+    await loadDetail();
+  } finally {
+    aiScoreSubmitting.value = false;
+  }
+}
 const project = ref<EvalProject | null>(null);
 const projectRounds = ref<EvalRound[]>([]);
 const ROUND_TABS = ["overview", "config", "insights", "compare", "blind", "qc"] as const;
@@ -1462,7 +1521,114 @@ onBeforeUnmount(stopPolling);
         {{ t("eval.roundDetail.activeHint") }}
       </div>
 
-      <ElTabs v-model="activeTab" data-test="round-detail-tabs">
+      <section
+        v-if="isAiAnswerRound && aiAnswerSummary"
+        class="sl-stack"
+        data-test="ai-answer-round-detail"
+      >
+        <div class="sl-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
+          <MetricTile
+            :label="t('aiAnswer.eval.faithfulness')"
+            :value="`${(aiAnswerSummary.summary.avg_faithfulness * 100).toFixed(1)}%`"
+            tone="accent"
+          />
+          <MetricTile
+            :label="t('aiAnswer.eval.citation')"
+            :value="`${(aiAnswerSummary.summary.avg_citation_accuracy * 100).toFixed(1)}%`"
+            tone="info"
+          />
+          <MetricTile
+            :label="t('aiAnswer.eval.relevance')"
+            :value="`${(aiAnswerSummary.summary.avg_relevance_completeness * 100).toFixed(1)}%`"
+            tone="success"
+          />
+          <MetricTile
+            :label="t('aiAnswer.eval.hallucinations')"
+            :value="aiAnswerSummary.summary.severe_hallucination_count"
+            :tone="aiAnswerSummary.summary.severe_hallucination_count > 0 ? 'danger' : 'success'"
+          />
+        </div>
+        <div class="sl-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
+          <MetricTile
+            :label="t('aiAnswer.eval.trigger')"
+            :value="`${(aiAnswerSummary.summary.avg_trigger_appropriateness * 100).toFixed(1)}%`"
+            tone="info"
+          />
+          <MetricTile
+            :label="t('aiAnswer.eval.safety')"
+            :value="`${(aiAnswerSummary.summary.avg_safety_tone * 100).toFixed(1)}%`"
+            tone="success"
+          />
+          <MetricTile
+            :label="t('aiAnswer.kpi.p95Ttft')"
+            :value="`${aiAnswerSummary.summary.p95_ttft_ms}ms`"
+          />
+          <MetricTile
+            :label="t('aiAnswer.kpi.avgCost')"
+            :value="`$${aiAnswerSummary.summary.avg_cost_usd.toFixed(4)}`"
+          />
+        </div>
+        <section class="sl-card sl-stack">
+          <h2 class="sl-card__title">{{ t("aiAnswer.eval.itemsTitle") }}</h2>
+          <ElTable
+            :data="aiAnswerSummary.items"
+            size="small"
+            data-test="ai-answer-eval-items-table"
+          >
+            <ElTableColumn prop="query" label="Query" min-width="150" />
+            <ElTableColumn :label="t('aiAnswer.eval.answerCol')" min-width="240">
+              <template #default="{ row }">
+                <div>{{ (row as any).abstained ? t("aiAnswer.sandbox.abstained", { reason: (row as any).trigger_reason || "abstained" }) : (row as any).answer_text.slice(0, 160) }}</div>
+                <div class="sl-inline sl-wrap" style="gap: 4px; margin-top: 4px">
+                  <ElTag
+                    v-for="c in (row as any).citations"
+                    :key="c.index"
+                    size="small"
+                    type="info"
+                  >
+                    [{{ c.index }}] {{ c.source_type }}
+                  </ElTag>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('aiAnswer.eval.faithfulness')" width="90">
+              <template #default="{ row }">{{ (row as any).score ? `${((row as any).score.faithfulness * 100).toFixed(0)}%` : "—" }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('aiAnswer.eval.citation')" width="90">
+              <template #default="{ row }">{{ (row as any).score ? `${((row as any).score.citation_accuracy * 100).toFixed(0)}%` : "—" }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('aiAnswer.eval.relevance')" width="90">
+              <template #default="{ row }">{{ (row as any).score ? `${((row as any).score.relevance_completeness * 100).toFixed(0)}%` : "—" }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('aiAnswer.eval.scoreSourceCol')" width="90">
+              <template #default="{ row }">
+                <ElTag v-if="(row as any).score" size="small" :type="(row as any).score.source === 'human' ? 'success' : 'info'">
+                  {{ (row as any).score.source }}
+                </ElTag>
+                <span v-else>—</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('aiAnswer.eval.rationaleCol')" min-width="160">
+              <template #default="{ row }">{{ (row as any).score?.rationale || "—" }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('aiAnswer.versions.actions')" width="120" fixed="right">
+              <template #default="{ row }">
+                <ElButton
+                  link
+                  type="primary"
+                  size="small"
+                  :data-test="`ai-answer-score-btn-${(row as any).id}`"
+                  @click="openAiScoreDialog(row as any)"
+                >
+                  {{ t("aiAnswer.eval.scoreAction") }}
+                </ElButton>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </section>
+      </section>
+
+      <ElTabs v-else v-model="activeTab" data-test="round-detail-tabs">
         <ElTabPane :label="t('eval.roundDetail.tabs.overview')" name="overview">
           <div class="sl-stack">
             <div class="sl-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
@@ -2544,6 +2710,53 @@ onBeforeUnmount(stopPolling);
       <template #footer>
         <ElButton data-test="judgment-dialog-close" @click="drawerVisible = false">
           {{ t("eval.roundDetail.drilldown.close") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="aiScoreDialogOpen"
+      :title="t('aiAnswer.eval.scoreDialogTitle')"
+      width="560px"
+      align-center
+      data-test="ai-answer-score-dialog"
+    >
+      <div v-if="aiScoreTarget" class="sl-stack">
+        <div class="sl-field__hint">
+          <strong>{{ aiScoreTarget.query }}</strong>
+        </div>
+        <ElForm label-position="top">
+          <div class="sl-form-grid">
+            <ElFormItem :label="t('aiAnswer.eval.faithfulness')">
+              <ElInputNumber v-model="aiScoreForm.faithfulness" :min="0" :max="1" :step="0.1" />
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.eval.citation')">
+              <ElInputNumber v-model="aiScoreForm.citation_accuracy" :min="0" :max="1" :step="0.1" />
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.eval.relevance')">
+              <ElInputNumber v-model="aiScoreForm.relevance_completeness" :min="0" :max="1" :step="0.1" />
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.eval.trigger')">
+              <ElInputNumber v-model="aiScoreForm.trigger_appropriateness" :min="0" :max="1" :step="0.1" />
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.eval.safety')">
+              <ElInputNumber v-model="aiScoreForm.safety_tone" :min="0" :max="1" :step="0.1" />
+            </ElFormItem>
+            <ElFormItem :label="t('aiAnswer.eval.hallucinations')">
+              <ElCheckbox v-model="aiScoreForm.severe_hallucination">
+                {{ t("aiAnswer.eval.severeHallucinationFlag") }}
+              </ElCheckbox>
+            </ElFormItem>
+          </div>
+          <ElFormItem :label="t('aiAnswer.eval.rationaleCol')">
+            <ElInput v-model="aiScoreForm.rationale" type="textarea" :rows="3" />
+          </ElFormItem>
+        </ElForm>
+      </div>
+      <template #footer>
+        <ElButton @click="aiScoreDialogOpen = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton type="primary" :loading="aiScoreSubmitting" @click="submitAiScore">
+          {{ t("common.save") }}
         </ElButton>
       </template>
     </ElDialog>

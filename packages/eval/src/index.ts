@@ -3,6 +3,7 @@ export * as evalSqliteSchema from "./db/schema.sqlite.js";
 export * as evalPgSchema from "./db/schema.pg.js";
 export * from "./db/migrations.js";
 export * from "./errors.js";
+export * from "./ai-answer-eval.js";
 export * from "./symptom-tags.js";
 export * from "./projects.js";
 export * from "./fingerprint.js";

@@ -271,7 +271,7 @@ export async function buildOverviewCommandCenter(
   if (modules.eval) {
     try {
       const gates = await listGateRuns(deps.db, input.tenantId, projectId ?? undefined);
-      const gate = gates[0] ?? null;
+      const gate = gates.find((g) => String(g.mode) !== "ai_answer_5dim") ?? null;
       if (gate) {
         const metrics = gate.metrics as {
           candidate_ndcg?: number | null;
@@ -430,7 +430,45 @@ export async function buildOverviewCommandCenter(
       const experimentNames = new Map(
         experiments.map((experiment) => [experiment.id, experiment.name]),
       );
-      const running = experiments.filter((experiment) => experiment.status === "running");
+      const projCapsRows = await deps.db.all<{
+        id: string;
+        ai_capabilities_json: string | null;
+      }>(
+        "SELECT id, ai_capabilities_json FROM projects WHERE tenant_id = ?",
+        [input.tenantId],
+      );
+      const aiAnswerEnabledByProject = new Map<string, boolean>();
+      for (const row of projCapsRows) {
+        let enabled = false;
+        if (row.ai_capabilities_json) {
+          try {
+            const caps = JSON.parse(row.ai_capabilities_json) as Record<string, unknown>;
+            enabled = caps.enabled !== false && caps.search_ai_answer === true;
+          } catch {
+            enabled = false;
+          }
+        }
+        aiAnswerEnabledByProject.set(row.id, enabled);
+      }
+      const isPureAiAnswerExperiment = (exp: (typeof experiments)[number]): boolean => {
+        const vars = exp.variants ?? [];
+        if (vars.length === 0) return false;
+        const hasAi = vars.some((v) => {
+          const ap = v.algorithm_params as Record<string, unknown> | null | undefined;
+          return Boolean(ap && typeof ap.ai_answer_version === "string" && ap.ai_answer_version.trim());
+        });
+        if (!hasAi) return false;
+        return vars.every((v) => {
+          const ap = v.algorithm_params as Record<string, unknown> | null | undefined;
+          return !v.ruleset_version && !(ap && ap.pipeline);
+        });
+      };
+      const running = experiments.filter(
+        (experiment) =>
+          experiment.status === "running" &&
+          (aiAnswerEnabledByProject.get(experiment.project_id) === true ||
+            !isPureAiAnswerExperiment(experiment)),
+      );
       const cards: OverviewActiveExperiment[] = [];
       const seenGuardrailAlerts = new Set<string>();
       const collectedGuardrailAlerts: OverviewGuardrailAlert[] = [];

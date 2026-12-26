@@ -50,12 +50,18 @@ const wizardDefaultQuerySetId = ref(
 
 const statusFilter = ref("");
 const typeFilter = ref<"all" | "regular" | "gate">("all");
+const targetFilter = ref<"all" | "search" | "ai_answer">("all");
+const showAiAnswerFilter = computed(() => projectStore.isSearchAiAnswerEnabled);
 
 const filteredRounds = computed(() =>
   roundsState.data.value.filter((round) => {
     if (statusFilter.value && round.status !== statusFilter.value) return false;
     if (typeFilter.value === "gate" && !round.is_gate_round) return false;
     if (typeFilter.value === "regular" && round.is_gate_round) return false;
+    if (showAiAnswerFilter.value && targetFilter.value !== "all") {
+      const target = (round as EvalRound & { eval_target?: string }).eval_target ?? "search";
+      if (target !== targetFilter.value) return false;
+    }
     return true;
   }),
 );
@@ -173,6 +179,16 @@ onMounted(loadAll);
         <ElRadioButton value="regular">{{ t("eval.roundsExt.typeRegular") }}</ElRadioButton>
         <ElRadioButton value="gate">{{ t("eval.roundsExt.typeGate") }}</ElRadioButton>
       </ElRadioGroup>
+      <ElRadioGroup
+        v-if="showAiAnswerFilter"
+        v-model="targetFilter"
+        size="small"
+        data-test="rounds-target-filter"
+      >
+        <ElRadioButton value="all">{{ t("eval.roundsExt.typeAll") }}</ElRadioButton>
+        <ElRadioButton value="search">{{ t("aiAnswer.evalWizard.targetSearch") }}</ElRadioButton>
+        <ElRadioButton value="ai_answer">{{ t("nav.sidebar.rules.aiAnswers") }}</ElRadioButton>
+      </ElRadioGroup>
       <ElSelect
         v-model="statusFilter"
         clearable
@@ -210,7 +226,15 @@ onMounted(loadAll);
             <ElTag v-if="row.is_gate_round" size="small" type="warning">
               {{ t("eval.roundsExt.gateBadge") }}
             </ElTag>
-            <ElTag size="small" type="info">
+            <ElTag
+              v-if="(row as EvalRound).eval_target === 'ai_answer'"
+              size="small"
+              type="success"
+              data-test="round-target-ai-answer"
+            >
+              {{ t("nav.sidebar.rules.aiAnswers") }}
+            </ElTag>
+            <ElTag v-else size="small" type="info">
               {{ isConnectorRound(row as EvalRound) ? t("eval.roundsExt.sourceConnector") : t("eval.roundsExt.sourceManual") }}
             </ElTag>
           </div>
@@ -253,13 +277,25 @@ onMounted(loadAll);
               size="small"
               type="primary"
               plain
-              @click="router.push(`/eval/tasks?round_id=${row.id}`)"
+              @click="
+                router.push(
+                  (row as EvalRound).eval_target === 'ai_answer'
+                    ? `/eval/tasks?target=ai_answer&round_id=${row.id}`
+                    : `/eval/tasks?round_id=${row.id}`,
+                )
+              "
             >
               {{ t("eval.roundsExt.goTasks") }}
             </ElButton>
             <ElButton
               size="small"
-              @click="router.push(`/eval/arbitration?round_id=${row.id}`)"
+              @click="
+                router.push(
+                  (row as EvalRound).eval_target === 'ai_answer'
+                    ? `/eval/arbitration?target=ai_answer&round_id=${row.id}`
+                    : `/eval/arbitration?round_id=${row.id}`,
+                )
+              "
             >
               {{ t("eval.roundsExt.goArbitration") }}
             </ElButton>
@@ -277,6 +313,7 @@ onMounted(loadAll);
       :prefill-queries="wizardPrefillQueries"
       :default-name="wizardDefaultName"
       :default-query-set-id="wizardDefaultQuerySetId"
+      @created="loadAll"
     />
   </div>
 </template>

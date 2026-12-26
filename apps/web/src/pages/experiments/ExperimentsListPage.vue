@@ -32,6 +32,8 @@ const projectStore = useProjectStore();
 
 const selectedLayer = ref("");
 const onlyGuardrailAlerts = ref(false);
+const onlyAiAnswer = ref(false);
+const searchAiAnswerEnabled = computed(() => projectStore.isSearchAiAnswerEnabled);
 const createDialogVisible = ref(false);
 const createDialogContext = ref<ExperimentCreateContext | null>(null);
 const tabsRefreshKey = ref(0);
@@ -68,6 +70,7 @@ function extractQueryContext(): ExperimentCreateContext {
     modelName: str("model_name"),
     modelSlug: str("model_slug"),
     endpointSlug: str("endpoint_slug"),
+    aiAnswerVersion: str("ai_answer_version"),
   };
 }
 
@@ -223,6 +226,24 @@ function pipelineVersionOf(variant: Experiment["variants"][number]): string | nu
   return typeof version === "string" && version.trim() !== "" ? version.trim() : null;
 }
 
+function aiAnswerVersionOf(variant: Experiment["variants"][number]): string | null {
+  const params = variant.algorithm_params;
+  if (!params || typeof params !== "object" || Array.isArray(params)) return null;
+  const ver = (params as Record<string, unknown>).ai_answer_version;
+  return typeof ver === "string" && ver.trim() !== "" ? ver.trim() : null;
+}
+
+function isAiAnswerExperiment(item: Experiment): boolean {
+  return (item.variants ?? []).some((variant) => Boolean(aiAnswerVersionOf(variant)));
+}
+
+function isPureAiAnswerExperiment(item: Experiment): boolean {
+  if (!isAiAnswerExperiment(item)) return false;
+  return (item.variants ?? []).every(
+    (variant) => !variant.ruleset_version && !pipelineVersionOf(variant),
+  );
+}
+
 function fallbackPolicyVersions(item: Experiment): string[] {
   const versions: string[] = [];
   for (const variant of item.variants ?? []) {
@@ -232,6 +253,10 @@ function fallbackPolicyVersions(item: Experiment): string[] {
     const pipelineVersion = pipelineVersionOf(variant);
     if (pipelineVersion && !versions.includes(pipelineVersion)) {
       versions.push(pipelineVersion);
+    }
+    const aiVersion = aiAnswerVersionOf(variant);
+    if (aiVersion && !versions.includes(aiVersion)) {
+      versions.push(aiVersion);
     }
   }
   return versions;
@@ -249,19 +274,31 @@ function toRows(items: Experiment[]): DataTableRow[] {
   const summaryMap = new Map(
     summariesState.data.value.map((summary) => [summary.experiment_id, summary]),
   );
-  const rows = items.map((item) => {
+  const visibleItems = items.filter((item) => {
+    if (!searchAiAnswerEnabled.value && isPureAiAnswerExperiment(item)) return false;
+    if (searchAiAnswerEnabled.value && onlyAiAnswer.value && !isAiAnswerExperiment(item)) {
+      return false;
+    }
+    return true;
+  });
+  const rows = visibleItems.map((item) => {
     const summary = summaryMap.get(item.id);
-    const policyVersions = summary
+    const aiVersions = Array.from(
+      new Set((item.variants ?? []).map(aiAnswerVersionOf).filter((v): v is string => Boolean(v))),
+    );
+    const baseVersions = summary
       ? [
           ...summary.bound_policy_versions.ruleset_versions,
           ...summary.bound_policy_versions.pipeline_versions,
         ]
       : fallbackPolicyVersions(item);
+    const policyVersions = Array.from(new Set([...baseVersions, ...aiVersions]));
     const layerName = layerNames.value.get(item.layer_id) ?? item.layer_id ?? "—";
     const traffic = formatTrafficRange(item.range_start, item.range_end);
     return {
       id: item.id,
       name: item.name ?? "—",
+      is_ai_answer: isAiAnswerExperiment(item),
       status: item.status ?? "draft",
       traffic_allocation: joinWithSeparator([layerName, traffic]),
       policy_versions: policyVersions,
@@ -419,6 +456,14 @@ onMounted(async () => {
         />
         <span>{{ t("ux.experiments.list.onlyGuardrailAlerts") }}</span>
       </label>
+      <label v-if="searchAiAnswerEnabled" class="experiments-guardrail-toggle">
+        <input
+          v-model="onlyAiAnswer"
+          type="checkbox"
+          data-test="experiments-ai-answer-only"
+        />
+        <span>{{ t("aiAnswer.expList.onlyAiAnswer") }}</span>
+      </label>
     </section>
 
     <ErrorState
@@ -439,13 +484,21 @@ onMounted(async () => {
       test-id="experiments-list-table"
     >
       <template #cell-name="{ row }">
-        <RouterLink
-          :to="`/experiments/${row.id}`"
-          :title="String(row.name)"
-          :data-test="`experiment-detail-link-${row.id}`"
-        >
-          {{ row.name }}
-        </RouterLink>
+        <div class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+          <RouterLink
+            :to="`/experiments/${row.id}`"
+            :title="String(row.name)"
+            :data-test="`experiment-detail-link-${row.id}`"
+          >
+            {{ row.name }}
+          </RouterLink>
+          <StatusBadge
+            v-if="searchAiAnswerEnabled && row.is_ai_answer"
+            :label="t('nav.sidebar.rules.aiAnswers')"
+            tone="success"
+            :data-test="`experiment-ai-badge-${row.id}`"
+          />
+        </div>
       </template>
       <template #cell-status_guardrail="{ row }">
         <div class="sl-inline experiments-status-badges">

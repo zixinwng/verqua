@@ -1,4 +1,4 @@
-import type { EnabledModule, ProjectRole, ProjectRoleAssignment } from "./api/client";
+import type { EnabledModule, ProjectAiCapabilityKey, ProjectRole, ProjectRoleAssignment } from "./api/client";
 import type { NavSection } from "./ui-kit";
 
 export type ModuleArea = "overview" | "evaluation" | "governance" | "admin";
@@ -20,6 +20,7 @@ export interface SidebarItemDefinition {
   aliases?: string[];
   badgeKey?: string;
   requiresArbitration?: boolean;
+  requiresAiCapability?: ProjectAiCapabilityKey;
   module?: EnabledModule;
 }
 
@@ -295,6 +296,13 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
             icon: "Search",
           },
           {
+            id: "rules-ai-answers",
+            to: "/rules/ai-answers",
+            labelKey: "nav.sidebar.rules.aiAnswers",
+            icon: "ChatDotRound",
+            requiresAiCapability: "search_ai_answer",
+          },
+          {
             id: "rules-sandbox",
             to: "/rules/sandbox",
             labelKey: "nav.sidebar.rules.sandbox",
@@ -479,16 +487,19 @@ export function buildSidebarSections(
   options: {
     canArbitrate?: boolean;
     isModuleEnabled?: (module: EnabledModule) => boolean;
+    isAiCapabilityEnabled?: (key: ProjectAiCapabilityKey) => boolean;
   } = {},
 ): NavSection[] {
   const def = SIDEBAR_NAV[area];
   const canArbitrate = options.canArbitrate ?? true;
   const isModuleEnabled = options.isModuleEnabled ?? (() => true);
+  const isAiCapabilityEnabled = options.isAiCapabilityEnabled ?? (() => false);
   const mapItems = (items: SidebarItemDefinition[]) =>
     items
       .filter(
         (item) =>
           (!item.requiresArbitration || canArbitrate) &&
+          (!item.requiresAiCapability || isAiCapabilityEnabled(item.requiresAiCapability)) &&
           (!item.module || isModuleEnabled(item.module)),
       )
       .map((item) => ({

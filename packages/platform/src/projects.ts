@@ -76,6 +76,10 @@ export function normalizeProjectAiCapabilities(raw: unknown): ProjectAiCapabilit
       typeof obj.experiment_assist === "boolean"
         ? obj.experiment_assist
         : DEFAULT_PROJECT_AI_CAPABILITIES.experiment_assist,
+    search_ai_answer:
+      typeof obj.search_ai_answer === "boolean"
+        ? obj.search_ai_answer
+        : DEFAULT_PROJECT_AI_CAPABILITIES.search_ai_answer,
   };
 }
 

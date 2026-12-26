@@ -12,7 +12,16 @@ export interface VerquaAgentToolsOptions {
   app: Hono<PlatformEnv>;
   token?: string;
   projectId?: string | null;
+  /** When false/omitted, Search AI Answer MCP tools stay hidden for zero intrusion. */
+  searchAiAnswerEnabled?: boolean;
 }
+
+const AI_ANSWER_MCP_TOOLS = new Set([
+  "get_ai_answer_resolution_metrics",
+  "list_ai_answer_versions",
+  "compare_ai_answer_sandbox",
+  "run_ai_answer_eval_round",
+]);
 
 function acceptsProjectId(def: McpToolDefinition): boolean {
   const props = def.inputSchema.properties;
@@ -43,6 +52,8 @@ export function createVerquaAgentTools(
   for (const def of TOOL_DEFINITIONS) {
     // Never expose restricted (L2 production approval/activation/conclusion) tools for execution.
     if (def.riskLevel === "restricted") continue;
+    // Strict Opt-in: hide AI Answer tools unless the active project enables search_ai_answer.
+    if (!options.searchAiAnswerEnabled && AI_ANSWER_MCP_TOOLS.has(def.name)) continue;
 
     const schema = jsonSchema<Record<string, unknown>>(def.inputSchema as Parameters<typeof jsonSchema>[0]);
     const execute = async (rawInput: Record<string, unknown>) => {
