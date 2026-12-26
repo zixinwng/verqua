@@ -109,8 +109,9 @@ describe("demo seed", () => {
         name: string;
         is_default: number | boolean;
         staging_connector_id: string | null;
+        ai_capabilities_json: string;
       }>(
-        "SELECT slug, name, is_default, staging_connector_id FROM projects ORDER BY is_default DESC, slug ASC",
+        "SELECT slug, name, is_default, staging_connector_id, ai_capabilities_json FROM projects ORDER BY is_default DESC, slug ASC",
       );
       expect(projects).toEqual([
         {
@@ -118,12 +119,14 @@ describe("demo seed", () => {
           name: "主搜",
           is_default: 1,
           staging_connector_id: "con_demo_staging",
+          ai_capabilities_json: JSON.stringify({ enabled: true, search_ai_answer: true }),
         },
         {
           slug: "shop-search",
           name: "商家搜索",
           is_default: 0,
           staging_connector_id: "con_demo_staging",
+          ai_capabilities_json: "{}",
         },
       ]);
 

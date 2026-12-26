@@ -7,7 +7,7 @@ Provide a strictly opt-in, end-to-end Search AI Answer lifecycle across Verqua r
 ## Requirements
 
 ### Requirement: Project Opt-In and Zero-Intrusion Guarantee
-Projects SHALL default to `ai_capabilities.search_ai_answer = false`. When disabled, pure-search navigation, overview NDCG/gate health, and active experiment summaries SHALL exclude AI Answer-only rounds, gates, and experiments.
+Projects SHALL default to `ai_capabilities.search_ai_answer = false`; only the demo seed explicitly opts in `proj_demo_main` (`ai_capabilities_json = {"enabled":true,"search_ai_answer":true}`) so the AI Answer console is visible after a fresh demo reset. When disabled, pure-search navigation, overview NDCG/gate health, and active experiment summaries SHALL exclude AI Answer-only rounds, gates, and experiments.
 
 #### Scenario: Pure-search overview ignores AI Answer gates and experiments
 - **WHEN** a project has `ai_capabilities.search_ai_answer = false` and contains historical `ai_answer_5dim` gates or AI Answer experiments
@@ -49,7 +49,7 @@ Projects SHALL default to `ai_capabilities.search_ai_answer = false`. When disab
 - **THEN** it creates or updates `case_clusters` with a non-null `cluster_key` and assigns the corresponding AI Answer disposition track
 
 ### Requirement: Opt-In Web Console, API Prefix Contract, and Demo Seed
-`apps/web` SHALL provide `/rules/ai-answers` with 5 tabs (`overview`, `versions`, `sandbox`, `eval`, `badcases`), mirrored `zh-CN.ts`/`en-US.ts` copy, and `aiAnswerApi` calling `/api`-prefixed endpoints without double JSON encoding (raw `fetch` only for SSE). Demo seed SHALL add `exp_demo_ai_answer_v2`, `evr_demo_ai_answer_1` (reusing `evq_demo_001..003`), and `gate_demo_ai_answer_1` while keeping `proj_demo_main.ai_capabilities.search_ai_answer = false`.
+`apps/web` SHALL provide `/rules/ai-answers` with 5 tabs (`overview`, `versions`, `sandbox`, `eval`, `badcases`), mirrored `zh-CN.ts`/`en-US.ts` copy, and `aiAnswerApi` calling `/api`-prefixed endpoints without double JSON encoding (raw `fetch` only for SSE). Demo seed SHALL add `exp_demo_ai_answer_v2`, `evr_demo_ai_answer_1` (reusing `evq_demo_001..003`), and `gate_demo_ai_answer_1` while enabling `proj_demo_main.ai_capabilities.search_ai_answer = true` by default (other seeded projects remain `false`).
 
 #### Scenario: Console API client uses /api prefix and single JSON encoding
 - **WHEN** the console loads AI Answer workbench, arbitration, or profile endpoints via `aiAnswerApi`

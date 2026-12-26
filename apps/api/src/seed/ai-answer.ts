@@ -9,9 +9,11 @@ import { queryHash } from "@verqua/shared";
 import { DEMO_PROJECT_ID, DEMO_USER_IDS, type DemoSeedContext } from "./constants.js";
 
 /**
- * Seeds Search AI Answer prototype assets under `proj_demo_main` while keeping
- * `proj_demo_main.ai_capabilities.search_ai_answer = false` by default so the
- * pure-search experience remains 100% zero-intrusion until toggled on.
+ * Seeds Search AI Answer prototype assets under `proj_demo_main`.
+ * The demo project's `ai_capabilities_json` opts in with
+ * `{ enabled: true, search_ai_answer: true }` at seed time so the AI Answer
+ * console is visible immediately after a fresh demo reset; other projects
+ * still default to `search_ai_answer = false` (platform opt-in default).
  */
 export async function seedAiAnswerData(
   db: PlatformDatabase,

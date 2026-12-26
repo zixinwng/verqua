@@ -172,7 +172,7 @@ describe("Demo v2 end-to-end acceptance data", () => {
         baseline_ndcg: 0.718,
         verdict: "pass",
       });
-      expect(overview.body.active_experiments).toHaveLength(2);
+      expect(overview.body.active_experiments).toHaveLength(3);
       const pendingApprovals = overview.body.inbox.items.find(
         (item: any) => item.key === "pending_approvals",
       );

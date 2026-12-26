@@ -146,8 +146,8 @@ export async function ensureDemoPlatform(
   await tx.run(
     `INSERT INTO projects
       (id, tenant_id, slug, name, description, primary_connector_id, staging_connector_id,
-       field_mapping_json, approval_policy_json, status, is_default, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+       field_mapping_json, approval_policy_json, ai_capabilities_json, status, is_default, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
     [
       DEMO_PROJECT_ID,
       tenantId,
@@ -158,6 +158,7 @@ export async function ensureDemoPlatform(
       DEMO_STAGING_CONNECTOR_ID,
       JSON.stringify({ title: "title", category: "category", price: "price" }),
       "{}",
+      JSON.stringify({ enabled: true, search_ai_answer: true }),
       true,
       createdAt,
       at,
