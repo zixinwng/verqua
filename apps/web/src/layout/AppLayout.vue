@@ -17,6 +17,7 @@ import { ApiError, evalApi, experimentsApi } from "../api/client";
 import { uxCasesApi } from "../api/ux/cases";
 import LocaleToggle from "../components/LocaleToggle.vue";
 import AppShell from "../ui-kit/AppShell.vue";
+import BrandMark from "../ui-kit/BrandMark.vue";
 import { useAuthStore } from "../stores/auth";
 import { useInboxStore } from "../stores/inbox";
 import { ALL_PROJECTS_VALUE, useProjectStore } from "../stores/project";
@@ -455,7 +456,7 @@ onMounted(() => {
     <template #brand>
       <div class="sl-header__brand">
         <a class="sl-brand" href="/assistant" data-test="brand-link" @click.prevent="navigate('/assistant')">
-          <span class="sl-brand__mark" aria-hidden="true">{{ t("layout.brandMark") }}</span>
+          <BrandMark :size="26" />
           <span>{{ t("layout.brand") }}</span>
         </a>
         <span
