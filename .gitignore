@@ -24,3 +24,4 @@ pnpm-debug.log*
 opencode.json
 opencode.jsonc
 apps/api/wrangler.jsonc
+openspec/
