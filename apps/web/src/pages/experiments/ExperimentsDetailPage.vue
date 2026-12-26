@@ -1,16 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElMessage,
-  ElOption,
-  ElSelect,
-  ElTabPane,
-  ElTable,
-  ElTableColumn,
-  ElTabs,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElDialog, ElMessage, ElOption, ElSelect, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTooltip } from "element-plus";;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -3236,24 +3225,25 @@ onMounted(loadAll);
       <div class="sl-stack" data-test="experiment-conclusion-dialog">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("experiments.detail.decisionLabel") }}</span>
-          <select v-model="conclusionDecision" class="sl-select" data-test="conclusion-decision">
-            <option v-for="decision in DECISIONS" :key="decision" :value="decision">
-              {{ decisionLabel(decision) }} ({{ decision }})
-            </option>
-          </select>
+          <ElSelect
+            v-model="conclusionDecision"
+            data-test="conclusion-decision"
+            :placeholder="t('experiments.detail.decisionLabel')"
+          >
+            <ElOption v-for="decision in DECISIONS" :key="decision" :value="decision" :label="decisionLabel(decision) + ' (' + decision + ')'" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("experiments.detail.variantLabel") }}</span>
-          <select v-model="conclusionVariant" class="sl-select" data-test="conclusion-variant">
-            <option value="">{{ t("experiments.detail.variantNone") }}</option>
-            <option
-              v-for="variant in experiment?.variants ?? []"
-              :key="variant.variant_key"
-              :value="variant.variant_key"
-            >
-              {{ variant.variant_key }} · {{ variant.name }}
-            </option>
-          </select>
+          <ElSelect
+            v-model="conclusionVariant"
+            data-test="conclusion-variant"
+            :empty-values="[undefined, null]"
+            :placeholder="t('experiments.detail.variantNone')"
+          >
+            <ElOption value="" :label="t('experiments.detail.variantNone')" />
+            <ElOption v-for="variant in experiment?.variants ?? []" :key="variant.variant_key" :value="variant.variant_key" :label="variant.variant_key + ' · ' + variant.name" />
+          </ElSelect>
         </label>
         <div class="sl-field" data-test="conclusion-variant-versions">
           <span class="sl-field__label">{{ t("experiments.detail.conclusionVariantVersions") }}</span>

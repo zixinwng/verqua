@@ -1,10 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElMessage,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElDialog, ElMessage, ElTooltip, ElSelect, ElOption } from "element-plus";;
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
@@ -1472,33 +1467,27 @@ onBeforeUnmount(stopPolling);
         <p class="sl-card__description">{{ t("overview.autopilot.startDialogHint") }}</p>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.formRuleset") }}</span>
-          <select
+          <ElSelect
             v-model="startForm.rulesetId"
-            class="sl-select"
             data-test="autopilot-form-ruleset"
+            :empty-values="[undefined, null]"
+            :placeholder="t('overview.autopilot.defaultRuleset')"
           >
-            <option value="">{{ t("overview.autopilot.defaultRuleset") }}</option>
-            <option v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id">
-              {{ ruleset.name }} ({{ ruleset.slug }})
-            </option>
-          </select>
+            <ElOption value="" :label="t('overview.autopilot.defaultRuleset')" />
+            <ElOption v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id" :label="ruleset.name + ' (' + ruleset.slug + ')'" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.formCluster") }}</span>
-          <select
+          <ElSelect
             v-model="startForm.clusterId"
-            class="sl-select"
             data-test="autopilot-form-cluster"
+            :empty-values="[undefined, null]"
+            :placeholder="t('overview.autopilot.formClusterPlaceholder')"
           >
-            <option value="">{{ t("overview.autopilot.formClusterPlaceholder") }}</option>
-            <option
-              v-for="cluster in clustersState.data.value"
-              :key="cluster.cluster_id"
-              :value="cluster.cluster_id"
-            >
-              {{ cluster.title }} ({{ cluster.cluster_id }})
-            </option>
-          </select>
+            <ElOption value="" :label="t('overview.autopilot.formClusterPlaceholder')" />
+            <ElOption v-for="cluster in clustersState.data.value" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title + ' (' + cluster.cluster_id + ')'" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.formQuery") }}</span>
@@ -1549,12 +1538,15 @@ onBeforeUnmount(stopPolling);
         <p class="sl-card__description">{{ t("overview.autopilot.decision.adoptDialogHint") }}</p>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.acceptTargetRuleset") }}</span>
-          <select v-model="adoptRulesetId" class="sl-select" data-test="autopilot-adopt-ruleset">
-            <option value="">{{ t("overview.autopilot.defaultRuleset") }}</option>
-            <option v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id">
-              {{ ruleset.name }} ({{ ruleset.slug }})
-            </option>
-          </select>
+          <ElSelect
+            v-model="adoptRulesetId"
+            data-test="autopilot-adopt-ruleset"
+            :empty-values="[undefined, null]"
+            :placeholder="t('overview.autopilot.defaultRuleset')"
+          >
+            <ElOption value="" :label="t('overview.autopilot.defaultRuleset')" />
+            <ElOption v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id" :label="ruleset.name + ' (' + ruleset.slug + ')'" />
+          </ElSelect>
         </label>
         <label class="sl-inline" style="gap: 8px">
           <input
@@ -1675,20 +1667,15 @@ onBeforeUnmount(stopPolling);
         </span>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("overview.autopilot.acceptTargetRuleset") }}</span>
-          <select
+          <ElSelect
             v-model="acceptRulesetId"
-            class="sl-select"
             data-test="autopilot-accept-ruleset"
+            :empty-values="[undefined, null]"
+            :placeholder="t('overview.autopilot.formRulesetPlaceholder')"
           >
-            <option value="">{{ t("overview.autopilot.formRulesetPlaceholder") }}</option>
-            <option
-              v-for="ruleset in rulesetsState.data.value"
-              :key="ruleset.id"
-              :value="ruleset.id"
-            >
-              {{ ruleset.name }} ({{ ruleset.slug }})
-            </option>
-          </select>
+            <ElOption value="" :label="t('overview.autopilot.formRulesetPlaceholder')" />
+            <ElOption v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id" :label="ruleset.name + ' (' + ruleset.slug + ')'" />
+          </ElSelect>
         </label>
         <p v-if="acceptError" class="sl-form-error" role="alert" data-test="autopilot-accept-error">
           {{ acceptError }}

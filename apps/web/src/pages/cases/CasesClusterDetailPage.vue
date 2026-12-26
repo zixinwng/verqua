@@ -1,17 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElTabPane,
-  ElTable,
-  ElTableColumn,
-  ElTabs,
-  ElTimeline,
-  ElTimelineItem,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTimeline, ElTimelineItem, ElTooltip, ElSelect, ElOption } from "element-plus";;
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -2470,11 +2458,13 @@ onMounted(loadAll);
     >
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.clusterDetail.statusSelectLabel") }}</span>
-        <select v-model="nextStatus" class="sl-select" data-test="cluster-status-select">
-          <option v-for="status in statusTransitions" :key="status" :value="status">
-            {{ statusLabel(status) }}
-          </option>
-        </select>
+        <ElSelect
+          v-model="nextStatus"
+          data-test="cluster-status-select"
+          :placeholder="t('cases.clusterDetail.statusSelectLabel')"
+        >
+          <ElOption v-for="status in statusTransitions" :key="status" :value="status" :label="statusLabel(status)" />
+        </ElSelect>
       </label>
       <template #footer>
         <ElButton @click="statusDialogVisible = false">{{ t("common.cancel") }}</ElButton>
@@ -2610,48 +2600,39 @@ onMounted(loadAll);
         <div class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.governance.attribution.categoryLabel") }}</span>
-            <select
+            <ElSelect
               v-model="attributionForm.root_cause_category"
-              class="sl-select"
               data-test="attribution-form-category"
+              :empty-values="[undefined, null]"
+              :placeholder="t('cases.clusters.allRootCauses')"
             >
-              <option value="">{{ t("cases.clusters.allRootCauses") }}</option>
-              <option v-for="category in ROOT_CAUSES" :key="category" :value="category">
-                {{ rootCauseLabel(category) }}
-              </option>
-            </select>
+              <ElOption value="" :label="t('cases.clusters.allRootCauses')" />
+              <ElOption v-for="category in ROOT_CAUSES" :key="category" :value="category" :label="rootCauseLabel(category)" />
+            </ElSelect>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.governance.attribution.severityLabel") }}</span>
-            <select
+            <ElSelect
               v-model="attributionForm.severity"
-              class="sl-select"
               data-test="attribution-form-severity"
+              :placeholder="t('cases.governance.attribution.severityLabel')"
             >
-              <option v-for="severity in SEVERITIES" :key="severity" :value="severity">
-                {{ severityLabel(severity) }}
-              </option>
-            </select>
+              <ElOption v-for="severity in SEVERITIES" :key="severity" :value="severity" :label="severityLabel(severity)" />
+            </ElSelect>
           </label>
         </div>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.attribution.ownerLabel") }}</span>
-          <select
+          <ElSelect
             v-model="attributionForm.assignee_id"
-            class="sl-select"
             data-test="attribution-form-owner"
+            :empty-values="[undefined, null]"
+            :placeholder="t('cases.governance.attribution.ownerUnassigned')"
           >
-            <option value="">{{ t("cases.governance.attribution.ownerUnassigned") }}</option>
-            <option
-              v-if="attributionForm.assignee_id && !ownerOptions.some((entry) => entry.id === attributionForm.assignee_id)"
-              :value="attributionForm.assignee_id"
-            >
-              {{ attributionForm.assignee_id }}
-            </option>
-            <option v-for="option in ownerOptions" :key="option.id" :value="option.id">
-              {{ option.label }}
-            </option>
-          </select>
+            <ElOption value="" :label="t('cases.governance.attribution.ownerUnassigned')" />
+            <ElOption v-if="attributionForm.assignee_id && !ownerOptions.some((entry) => entry.id === attributionForm.assignee_id)" :value="attributionForm.assignee_id" :label="attributionForm.assignee_id" />
+            <ElOption v-for="option in ownerOptions" :key="option.id" :value="option.id" :label="option.label" />
+          </ElSelect>
           <span v-if="ownerLoadFailed" class="sl-field__hint">
             {{ t("cases.governance.attribution.ownerLoadFailed") }}
           </span>
@@ -2719,22 +2700,16 @@ onMounted(loadAll);
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketAssigneeLabel") }}</span>
-          <select
+          <ElSelect
             v-model="ticketForm.assignee_id"
-            class="sl-select"
             data-test="ticket-form-assignee"
+            :empty-values="[undefined, null]"
+            :placeholder="t('cases.governance.attribution.ownerUnassigned')"
           >
-            <option value="">{{ t("cases.governance.attribution.ownerUnassigned") }}</option>
-            <option
-              v-if="ticketForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketForm.assignee_id)"
-              :value="ticketForm.assignee_id"
-            >
-              {{ ticketForm.assignee_id }}
-            </option>
-            <option v-for="option in ownerOptions" :key="option.id" :value="option.id">
-              {{ option.label }}
-            </option>
-          </select>
+            <ElOption value="" :label="t('cases.governance.attribution.ownerUnassigned')" />
+            <ElOption v-if="ticketForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketForm.assignee_id)" :value="ticketForm.assignee_id" :label="ticketForm.assignee_id" />
+            <ElOption v-for="option in ownerOptions" :key="option.id" :value="option.id" :label="option.label" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketNoteLabel") }}</span>
@@ -2787,34 +2762,26 @@ onMounted(loadAll);
       <div class="sl-stack">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketStatusLabel") }}</span>
-          <select
+          <ElSelect
             v-model="ticketEditForm.status"
-            class="sl-select"
             data-test="ticket-update-status"
+            :placeholder="t('cases.governance.routing.ticketStatusLabel')"
           >
-            <option v-for="status in TICKET_STATUSES" :key="status" :value="status">
-              {{ ticketStatusLabel(status) }}
-            </option>
-          </select>
+            <ElOption v-for="status in TICKET_STATUSES" :key="status" :value="status" :label="ticketStatusLabel(status)" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketAssigneeLabel") }}</span>
-          <select
+          <ElSelect
             v-model="ticketEditForm.assignee_id"
-            class="sl-select"
             data-test="ticket-update-assignee"
+            :empty-values="[undefined, null]"
+            :placeholder="t('cases.governance.attribution.ownerUnassigned')"
           >
-            <option value="">{{ t("cases.governance.attribution.ownerUnassigned") }}</option>
-            <option
-              v-if="ticketEditForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketEditForm.assignee_id)"
-              :value="ticketEditForm.assignee_id"
-            >
-              {{ ticketEditForm.assignee_id }}
-            </option>
-            <option v-for="option in ownerOptions" :key="option.id" :value="option.id">
-              {{ option.label }}
-            </option>
-          </select>
+            <ElOption value="" :label="t('cases.governance.attribution.ownerUnassigned')" />
+            <ElOption v-if="ticketEditForm.assignee_id && !ownerOptions.some((entry) => entry.id === ticketEditForm.assignee_id)" :value="ticketEditForm.assignee_id" :label="ticketEditForm.assignee_id" />
+            <ElOption v-for="option in ownerOptions" :key="option.id" :value="option.id" :label="option.label" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.routing.ticketExternalRefLabel") }}</span>

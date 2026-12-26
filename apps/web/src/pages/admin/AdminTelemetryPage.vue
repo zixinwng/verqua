@@ -1,15 +1,5 @@
 <script setup lang="ts">
-import {
-  ElAlert,
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElTabPane,
-  ElTabs,
-  ElTable,
-  ElTableColumn,
-} from "element-plus";
+import { ElAlert, ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -852,14 +842,14 @@ onMounted(async () => {
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("admin.telemetry.metrics.granularityLabel") }}</span>
-                <select
+                <ElSelect
                   v-model="metricsGranularity"
-                  class="sl-select"
                   data-test="telemetry-metrics-granularity"
+                  :placeholder="t('admin.telemetry.metrics.granularityLabel')"
                 >
-                  <option value="day">{{ t("admin.telemetry.metrics.granularityDay") }}</option>
-                  <option value="hour">{{ t("admin.telemetry.metrics.granularityHour") }}</option>
-                </select>
+                  <ElOption value="day" :label="t('admin.telemetry.metrics.granularityDay')" />
+                  <ElOption value="hour" :label="t('admin.telemetry.metrics.granularityHour')" />
+                </ElSelect>
               </label>
             </div>
             <p v-if="metricsError" class="sl-form-error" role="alert" data-test="telemetry-metrics-error">
@@ -1112,14 +1102,14 @@ onMounted(async () => {
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("admin.telemetry.sources.formMethod") }}</span>
-            <select
+            <ElSelect
               v-model="sourceForm.method"
-              class="sl-select"
               data-test="telemetry-source-method"
+              :placeholder="t('admin.telemetry.sources.formMethod')"
             >
-              <option value="GET">GET</option>
-              <option value="POST">POST</option>
-            </select>
+              <ElOption value="GET" label="GET" />
+              <ElOption value="POST" label="POST" />
+            </ElSelect>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("admin.telemetry.sources.formTimeout") }}</span>
@@ -1238,14 +1228,14 @@ onMounted(async () => {
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("admin.telemetry.sources.syncGranularity") }}</span>
-          <select
+          <ElSelect
             v-model="syncForm.granularity"
-            class="sl-select"
             data-test="telemetry-sync-granularity"
+            :placeholder="t('admin.telemetry.sources.syncGranularity')"
           >
-            <option value="day">{{ t("admin.telemetry.metrics.granularityDay") }}</option>
-            <option value="hour">{{ t("admin.telemetry.metrics.granularityHour") }}</option>
-          </select>
+            <ElOption value="day" :label="t('admin.telemetry.metrics.granularityDay')" />
+            <ElOption value="hour" :label="t('admin.telemetry.metrics.granularityHour')" />
+          </ElSelect>
         </label>
         <p v-if="syncError" class="sl-form-error" role="alert" data-test="telemetry-sync-error">
           {{ syncError }}

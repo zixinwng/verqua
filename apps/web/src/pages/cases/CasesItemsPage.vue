@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElPagination,
-  ElTable,
-  ElTableColumn,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElDialog, ElInput, ElMessage, ElPagination, ElTable, ElTableColumn, ElTooltip, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
@@ -648,63 +639,59 @@ onMounted(async () => {
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.items.filterStatus") }}</span>
-        <select
+        <ElSelect
           v-model="filters.status"
-          class="sl-select"
           data-test="cases-item-status-filter"
           @change="applyFilters"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('cases.items.allStatuses')"
         >
-          <option value="">{{ t("cases.items.allStatuses") }}</option>
-          <option v-for="status in STATUSES" :key="status" :value="status">
-            {{ statusLabel(status) }}
-          </option>
-        </select>
+          <ElOption value="" :label="t('cases.items.allStatuses')" />
+          <ElOption v-for="status in STATUSES" :key="status" :value="status" :label="statusLabel(status)" />
+        </ElSelect>
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.items.filterSignal") }}</span>
-        <select
+        <ElSelect
           v-model="filters.signal_type"
-          class="sl-select"
           data-test="cases-item-signal-filter"
           @change="applyFilters"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('cases.items.allSignals')"
         >
-          <option value="">{{ t("cases.items.allSignals") }}</option>
-          <option v-for="signal in SIGNAL_TYPES" :key="signal" :value="signal">
-            {{ signalLabel(signal) }}
-          </option>
-        </select>
+          <ElOption value="" :label="t('cases.items.allSignals')" />
+          <ElOption v-for="signal in SIGNAL_TYPES" :key="signal" :value="signal" :label="signalLabel(signal)" />
+        </ElSelect>
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.items.filterSeverity") }}</span>
-        <select
+        <ElSelect
           v-model="filters.severity"
-          class="sl-select"
           data-test="cases-item-severity-filter"
           @change="applyFilters"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('cases.items.allSeverities')"
         >
-          <option value="">{{ t("cases.items.allSeverities") }}</option>
-          <option v-for="severity in SEVERITIES" :key="severity" :value="severity">
-            {{ severityLabel(severity) }}
-          </option>
-        </select>
+          <ElOption value="" :label="t('cases.items.allSeverities')" />
+          <ElOption v-for="severity in SEVERITIES" :key="severity" :value="severity" :label="severityLabel(severity)" />
+        </ElSelect>
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.items.filterCluster") }}</span>
-        <select
+        <ElSelect
           v-model="filters.cluster_id"
-          class="sl-select"
           data-test="cases-item-cluster-filter"
           @change="applyFilters"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('cases.items.allClusters')"
         >
-          <option value="">{{ t("cases.items.allClusters") }}</option>
-          <option
-            v-for="cluster in clustersState.data.value"
-            :key="cluster.cluster_id"
-            :value="cluster.cluster_id"
-          >
-            {{ cluster.title }}
-          </option>
-        </select>
+          <ElOption value="" :label="t('cases.items.allClusters')" />
+          <ElOption v-for="cluster in clustersState.data.value" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title" />
+        </ElSelect>
       </label>
       <div class="sl-inline sl-wrap items-window-meta" data-test="cases-items-window-meta">
         <TimeRangeFilter
@@ -915,23 +902,23 @@ onMounted(async () => {
         <div class="sl-form-grid">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.items.formSignal") }}</span>
-            <select v-model="addForm.signal_type" class="sl-select" data-test="badcase-form-signal">
-              <option v-for="signal in SIGNAL_TYPES" :key="signal" :value="signal">
-                {{ signalLabel(signal) }}
-              </option>
-            </select>
+            <ElSelect
+              v-model="addForm.signal_type"
+              data-test="badcase-form-signal"
+              :placeholder="t('cases.items.formSignal')"
+            >
+              <ElOption v-for="signal in SIGNAL_TYPES" :key="signal" :value="signal" :label="signalLabel(signal)" />
+            </ElSelect>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.items.formSeverity") }}</span>
-            <select
+            <ElSelect
               v-model="addForm.severity"
-              class="sl-select"
               data-test="badcase-form-severity"
+              :placeholder="t('cases.items.formSeverity')"
             >
-              <option v-for="severity in SEVERITIES" :key="severity" :value="severity">
-                {{ severityLabel(severity) }}
-              </option>
-            </select>
+              <ElOption v-for="severity in SEVERITIES" :key="severity" :value="severity" :label="severityLabel(severity)" />
+            </ElSelect>
           </label>
           <label class="sl-field">
             <span class="sl-field__label">{{ t("cases.items.formPv") }}</span>
@@ -1036,20 +1023,15 @@ onMounted(async () => {
       <div class="sl-stack">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.batch.assignClusterLabel") }}</span>
-          <select
+          <ElSelect
             v-model="batchAssignForm.cluster_id"
-            class="sl-select"
             data-test="cases-batch-assign-cluster"
+            :empty-values="[undefined, null]"
+            :placeholder="t('cases.governance.batch.assignSelectPlaceholder')"
           >
-            <option value="">{{ t("cases.governance.batch.assignSelectPlaceholder") }}</option>
-            <option
-              v-for="cluster in clustersState.data.value.filter((item) => item.status !== 'closed')"
-              :key="cluster.cluster_id"
-              :value="cluster.cluster_id"
-            >
-              {{ cluster.title }}
-            </option>
-          </select>
+            <ElOption value="" :label="t('cases.governance.batch.assignSelectPlaceholder')" />
+            <ElOption v-for="cluster in clustersState.data.value.filter((item) => item.status !== 'closed')" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title" />
+          </ElSelect>
         </label>
         <p v-if="batchAssignError" class="sl-form-error" role="alert">
           {{ batchAssignError }}
@@ -1079,14 +1061,14 @@ onMounted(async () => {
       <div class="sl-stack">
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.batch.closeModeLabel") }}</span>
-          <select
+          <ElSelect
             v-model="batchCloseForm.mode"
-            class="sl-select"
             data-test="cases-batch-close-mode"
+            :placeholder="t('cases.governance.batch.closeModeLabel')"
           >
-            <option value="close">{{ t("cases.governance.batch.closeModeClose") }}</option>
-            <option value="ignore">{{ t("cases.governance.batch.closeModeIgnore") }}</option>
-          </select>
+            <ElOption value="close" :label="t('cases.governance.batch.closeModeClose')" />
+            <ElOption value="ignore" :label="t('cases.governance.batch.closeModeIgnore')" />
+          </ElSelect>
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.governance.batch.closeReasonLabel") }}</span>

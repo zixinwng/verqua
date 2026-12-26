@@ -9,11 +9,11 @@
 
 ## 2. Phase 2 — 下拉框全面统一（UI-03）
 
-- [ ] 2.1 扩展源码守卫测试断言 `rg "<select\b"` 在 `apps/web/src/**/*.vue` 为 0、`primitives.css` 无 `.sl-select` 样式定义但保留 `.sl-project-switcher` 宽度规则；先在 `test/helpers.ts` 提供兼容原生与 `ElSelect` 的 `setControlValue` / `controlValue` 辅助并添加单元测试
-- [ ] 2.2 Batch A 迁移（`RulesRulesetDetailPage`、`RulesSandboxPage`、`EvalRoundDetailPage`、`ExperimentsDetailPage`、`AppLayout` 顶栏项目切换器）：原生 select → `ElSelect` + `ElOption`，筛选/工具栏/行内用 `size="small"`，保留 `data-test` 与宽度约束
-- [ ] 2.3 Batch B 迁移（`ExperimentsMetricsPage`、`ExperimentCreateDialog`、`CasesItemsPage`、`OverviewWorkbenchPage`、`CasesClusterDetailPage`、`CasesClustersPage`、`AutopilotRuleTuneDialog`、`AutopilotPage`、`AdminMembersPage`、`RulesReleasesPage`）
-- [ ] 2.4 Batch C 迁移（`AdminProjectsPage`、`AdminTelemetryPage`、`RulesBlocklistPage`、`CasesImportDialog`、`ExperimentsGuardrailsPage`、`ExperimentsListPage`），并从 `primitives.css` 移除 `.sl-select` 规则
-- [ ] 2.5 同步适配涉及这些 select 的测试断言/`field`/`setField` 调用（不削弱断言强度），运行 `apps/web` 全量 vitest 与 `typecheck` 确认通过
+- [x] 2.1 扩展源码守卫测试断言 `rg "<select\b"` 在 `apps/web/src/**/*.vue` 为 0、`primitives.css` 无 `.sl-select` 样式定义但保留 `.sl-project-switcher` 宽度规则；先在 `test/helpers.ts` 提供兼容原生与 `ElSelect` 的 `setControlValue` / `controlValue` 辅助并添加单元测试
+- [x] 2.2 Batch A 迁移（`RulesRulesetDetailPage`、`RulesSandboxPage`、`EvalRoundDetailPage`、`ExperimentsDetailPage`、`AppLayout` 顶栏项目切换器）：原生 select → `ElSelect` + `ElOption`，筛选/工具栏/行内用 `size="small"`，保留 `data-test` 与宽度约束
+- [x] 2.3 Batch B 迁移（`ExperimentsMetricsPage`、`ExperimentCreateDialog`、`CasesItemsPage`、`OverviewWorkbenchPage`、`CasesClusterDetailPage`、`CasesClustersPage`、`AutopilotRuleTuneDialog`、`AutopilotPage`、`AdminMembersPage`、`RulesReleasesPage`）
+- [x] 2.4 Batch C 迁移（`AdminProjectsPage`、`AdminTelemetryPage`、`RulesBlocklistPage`、`CasesImportDialog`、`ExperimentsGuardrailsPage`、`ExperimentsListPage`），并从 `primitives.css` 移除 `.sl-select` 规则
+- [x] 2.5 同步适配涉及这些 select 的测试断言/`field`/`setField` 调用（不削弱断言强度），运行 `apps/web` 全量 vitest 与 `typecheck` 确认通过
 
 ## 3. Phase 3 — 筛选栏与基础控件收敛（UI-04 / UI-05.2 / UI-05.3）
 

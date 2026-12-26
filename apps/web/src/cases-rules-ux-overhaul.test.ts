@@ -1,11 +1,6 @@
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -101,7 +96,7 @@ describe("cases & rules UX overhaul (P0-P2)", () => {
     await click(wrapper, "ruleset-add-rule");
     await flushPromises();
     for (const type of ["synonym", "rewrite", "boost", "bury", "pin", "block", "filter", "fallback"]) {
-      await field(wrapper, "rule-form-type").setValue(type);
+      await setControlValue(wrapper, "rule-form-type", type);
       await flushPromises();
       const dialogText = document.body.textContent ?? "";
       expect(dialogText).not.toMatch(/rules\.rulesets\.form[A-Z]/);
@@ -244,7 +239,7 @@ describe("cases & rules UX overhaul (P0-P2)", () => {
     // Non-query dimension locks match_mode to exact
     await click(wrapper, "blocklist-add");
     await flushPromises();
-    await field(wrapper, "blocklist-form-dimension").setValue("blocked_item");
+    await setControlValue(wrapper, "blocklist-form-dimension", "blocked_item");
     await flushPromises();
     expect(field(wrapper, "blocklist-form-mode").attributes("disabled")).toBeDefined();
     (document.body.querySelector(".el-dialog__headerbtn") as HTMLButtonElement | null)?.click();
@@ -258,7 +253,7 @@ describe("cases & rules UX overhaul (P0-P2)", () => {
     expect(deletedUrl).toContain("/api/rules/blocklist/entries/gbe-1");
 
     // Org scope disables add button for non-admin
-    await field(wrapper, "blocklist-scope-toggle").setValue("org");
+    await setControlValue(wrapper, "blocklist-scope-toggle", "org");
     await flushPromises();
     expect(wrapper.find('[data-test="blocklist-add"]').attributes("disabled")).toBeDefined();
   });
@@ -292,13 +287,13 @@ describe("cases & rules UX overhaul (P0-P2)", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/rules/rulesets/rs-1");
     await flushPromises();
-    await wrapper.find('[data-test="project-switcher"]').setValue("proj_shop");
+    await setControlValue(wrapper, 'project-switcher', "proj_shop");
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/rules/rulesets");
 
     await ctx.router.push("/rules/pipelines/rpp-1");
     await flushPromises();
-    await wrapper.find('[data-test="project-switcher"]').setValue("proj_main");
+    await setControlValue(wrapper, 'project-switcher', "proj_main");
     await flushPromises();
     expect(ctx.router.currentRoute.value.path).toBe("/rules/pipelines");
   });
@@ -387,7 +382,7 @@ describe("cases & rules UX overhaul (P0-P2)", () => {
     await click(wrapper, "cluster-merge-selected");
     await flushPromises();
     expect(resolveElement(wrapper, "cluster-merge-dialog")).not.toBeNull();
-    await field(wrapper, "cluster-merge-target").setValue("clu-a");
+    await setControlValue(wrapper, "cluster-merge-target", "clu-a");
     await click(wrapper, "cluster-merge-confirm");
     await flushPromises();
     expect(mergeBody).toMatchObject({ target_cluster_id: "clu-a" });

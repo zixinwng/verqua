@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
+import { ElMessage, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -441,12 +441,16 @@ onMounted(async () => {
     <section class="sl-card sl-inline experiments-layer-filter">
       <label class="sl-field">
         <span class="sl-field__label">{{ t("experiments.list.layerFilterLabel") }}</span>
-        <select v-model="selectedLayer" class="sl-select" data-test="experiments-layer-filter">
-          <option value="">{{ t("experiments.list.layerFilterAll") }}</option>
-          <option v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id">
-            {{ layer.name }}
-          </option>
-        </select>
+        <ElSelect
+          v-model="selectedLayer"
+          data-test="experiments-layer-filter"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('experiments.list.layerFilterAll')"
+        >
+          <ElOption value="" :label="t('experiments.list.layerFilterAll')" />
+          <ElOption v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id" :label="layer.name" />
+        </ElSelect>
       </label>
       <label class="experiments-guardrail-toggle">
         <input

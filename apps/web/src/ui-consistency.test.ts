@@ -4,9 +4,10 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { defineComponent, nextTick } from "vue";
-import { ElConfigProvider, ElOption, ElSelect, ElTable } from "element-plus";
+import { ElConfigProvider, ElDialog, ElInput, ElOption, ElSelect, ElTable } from "element-plus";
 import { describe, expect, it } from "vitest";
 import App from "./App.vue";
+import { controlValue, setControlValue } from "./test/helpers";
 import enUS from "./locales/en-US";
 import zhCN from "./locales/zh-CN";
 
@@ -198,5 +199,75 @@ describe("UI-02 Element Plus locale provider and select placeholders", () => {
     expect(selectPlaceholder()).toBe("Select");
     expect(wrapper.find(".el-table__empty-text").text()).toBe("No Data");
     wrapper.unmount();
+  });
+});
+
+describe("UI-03 native select retirement and control test helpers", () => {
+  it("contains zero native <select> elements in Vue sources", () => {
+    const offenders: string[] = [];
+    for (const file of vueFiles(SRC_ROOT)) {
+      const source = readFileSync(file, "utf8");
+      for (const _tag of extractTags(source, "select")) {
+        offenders.push(relative(SRC_ROOT, file));
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("removes .sl-select styles from primitives.css while keeping .sl-project-switcher sizing", () => {
+    const primitives = readFileSync(join(SRC_ROOT, "ui-kit/primitives.css"), "utf8");
+    expect(primitives).not.toMatch(/\.sl-select\b/u);
+    expect(primitives).toMatch(/\.sl-project-switcher\s*\{[^}]*width:/u);
+  });
+
+  it("setControlValue and controlValue handle ElSelect (including value='' option, @change, and teleported dialogs) and ElInput", async () => {
+    const changes: unknown[] = [];
+    const Host = defineComponent({
+      components: { ElDialog, ElInput, ElOption, ElSelect },
+      data: () => ({
+        open: true,
+        policy: "",
+        reason: "",
+        name: "",
+      }),
+      methods: {
+        onPolicyChange(val: unknown) {
+          changes.push(val);
+        },
+      },
+      template: `
+        <ElDialog v-model="open" append-to-body>
+          <ElSelect v-model="policy" data-test="dlg-policy" :empty-values="[undefined, null]" placeholder="策略" @change="onPolicyChange">
+            <ElOption value="" label="默认" />
+            <ElOption value="required" label="必须" />
+          </ElSelect>
+          <ElInput v-model="name" data-test="dlg-name" placeholder="名称" />
+        </ElDialog>
+        <ElInput v-model="reason" data-test="native-like-input" />
+      `,
+    });
+    const wrapper = mount(Host, { attachTo: document.body });
+    await flushPromises();
+
+    expect(controlValue(wrapper, "dlg-policy")).toBe("");
+    expect(wrapper.findComponent(ElSelect).find(".el-select__placeholder").text()).toBe("默认");
+
+    await setControlValue(wrapper, "dlg-policy", "required");
+    expect(controlValue(wrapper, "dlg-policy")).toBe("required");
+    expect(changes).toEqual(["required"]);
+    // displayed label also updates (proving internal select state synced, not just model)
+    expect(wrapper.findComponent(ElSelect).find(".el-select__placeholder").text()).toBe("必须");
+
+    await setControlValue(wrapper, "dlg-policy", "");
+    expect(controlValue(wrapper, "dlg-policy")).toBe("");
+
+    await setControlValue(wrapper, "dlg-name", "新名称");
+    expect(controlValue(wrapper, "dlg-name")).toBe("新名称");
+
+    await setControlValue(wrapper, "native-like-input", "hello");
+    expect(controlValue(wrapper, "native-like-input")).toBe("hello");
+
+    wrapper.unmount();
+    document.body.innerHTML = "";
   });
 });

@@ -1,11 +1,6 @@
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlOptions } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -635,14 +630,14 @@ describe("query workbench page", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/overview/workbench");
     await flushPromises();
-    expect(wrapper.find('[data-test="workbench-candidate-pipeline"]').text()).toContain("语义重排管线");
-    expect(wrapper.find('[data-test="workbench-candidate-pipeline"]').text()).toContain("pl-semantic-rerank-v3");
-    expect(wrapper.find('[data-test="workbench-candidate-ruleset"]').text()).toContain("rp-main-search-main-v2");
-    expect(wrapper.find('[data-test="workbench-baseline-ruleset"]').text()).toContain("无规则裸引擎");
+    expect(controlOptions(wrapper, "workbench-candidate-pipeline").map((o) => o.label).join(" ")).toContain("语义重排管线");
+    expect(controlOptions(wrapper, "workbench-candidate-pipeline").map((o) => o.label).join(" ")).toContain("pl-semantic-rerank-v3");
+    expect(controlOptions(wrapper, "workbench-candidate-ruleset").map((o) => o.label).join(" ")).toContain("rp-main-search-main-v2");
+    expect(controlOptions(wrapper, "workbench-baseline-ruleset").map((o) => o.label).join(" ")).toContain("无规则裸引擎");
 
     // Selecting a version before running does not trigger a query request.
-    await wrapper.find('[data-test="workbench-baseline-ruleset"]').setValue("bare");
-    await wrapper.find('[data-test="workbench-candidate-pipeline"]').setValue("pipeline:rpp_demo_semantic:draft");
+    await setControlValue(wrapper, 'workbench-baseline-ruleset', "bare");
+    await setControlValue(wrapper, 'workbench-candidate-pipeline', "pipeline:rpp_demo_semantic:draft");
     await flushPromises();
     expect(queryCalls).toHaveLength(0);
 
@@ -657,20 +652,20 @@ describe("query workbench page", () => {
     expect(wrapper.find('[data-test="serp-diff-panel"]').text()).toContain("pl-semantic-rerank-v4");
 
     // Switching the candidate ruleset version reruns immediately and updates the column header.
-    await wrapper.find('[data-test="workbench-candidate-ruleset"]').setValue("ruleset:rs_demo_main:draft");
+    await setControlValue(wrapper, 'workbench-candidate-ruleset', "ruleset:rs_demo_main:draft");
     await flushPromises();
     expect(queryCalls).toHaveLength(2);
     expect(queryCalls[1]).toContain("candidate_ruleset_id=rs_demo_main");
     expect(queryCalls[1]).toContain("candidate_ruleset_mode=draft");
     expect(wrapper.find('[data-test="serp-diff-panel"]').text()).toContain("draft:main");
 
-    await wrapper.find('[data-test="workbench-candidate-pipeline"]').setValue("version:pl-semantic-rerank-v3");
+    await setControlValue(wrapper, 'workbench-candidate-pipeline', "version:pl-semantic-rerank-v3");
     await flushPromises();
     expect(queryCalls).toHaveLength(3);
     expect(queryCalls[2]).toContain("candidate_pipeline_version=pl-semantic-rerank-v3");
     expect(wrapper.find('[data-test="serp-diff-panel"]').text()).toContain("pl-semantic-rerank-v3");
 
-    await wrapper.find('[data-test="workbench-candidate-ruleset"]').setValue("release:rs_demo_main:rp-main-search-main-v2");
+    await setControlValue(wrapper, 'workbench-candidate-ruleset', "release:rs_demo_main:rp-main-search-main-v2");
     await flushPromises();
     expect(queryCalls).toHaveLength(4);
     expect(queryCalls[3]).toContain("candidate_ruleset_version=rp-main-search-main-v2");

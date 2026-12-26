@@ -1,7 +1,7 @@
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { ElPagination } from "element-plus";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createTestApp, defaultMockHandler, installFetchMock, mountAt } from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -180,8 +180,8 @@ describe("cases governance P0 features", () => {
     await flushPromises();
     expect(requests.some((url) => url.includes(`search=${encodeURIComponent("耳机")}`))).toBe(true);
 
-    await field(wrapper, "cases-item-signal-filter").setValue("low_ctr");
-    await field(wrapper, "cases-item-severity-filter").setValue("high");
+    await setControlValue(wrapper, "cases-item-signal-filter", "low_ctr");
+    await setControlValue(wrapper, "cases-item-severity-filter", "high");
     await flushPromises();
     const lastUrl = requests[requests.length - 1]!;
     expect(lastUrl).toContain("signal_type=low_ctr");
@@ -198,7 +198,7 @@ describe("cases governance P0 features", () => {
 
     await click(wrapper, "cases-batch-assign");
     await flushPromises();
-    await field(wrapper, "cases-batch-assign-cluster").setValue("clu-1");
+    await setControlValue(wrapper, "cases-batch-assign-cluster", "clu-1");
     await click(wrapper, "cases-batch-assign-confirm");
     await flushPromises();
     expect(batchBodies.assign).toMatchObject({
@@ -212,7 +212,7 @@ describe("cases governance P0 features", () => {
     await flushPromises();
     await click(wrapper, "cases-batch-close");
     await flushPromises();
-    await field(wrapper, "cases-batch-close-mode").setValue("ignore");
+    await setControlValue(wrapper, "cases-batch-close-mode", "ignore");
     await field(wrapper, "cases-batch-close-reason").setValue("重复反馈");
     await click(wrapper, "cases-batch-close-confirm");
     await flushPromises();
@@ -431,9 +431,9 @@ describe("cases governance P0 features", () => {
     expect(wrapper.find('[data-test="cluster-queue-count-merge_suggestion"]').text()).toBe("1");
     expect(wrapper.find('[data-test="cluster-queue-count-pending_attribution"]').text()).toBe("1");
 
-    await field(wrapper, "cluster-signal-filter").setValue("zero_result");
-    await field(wrapper, "cluster-root-cause-filter").setValue("synonym");
-    await field(wrapper, "cluster-severity-filter").setValue("high");
+    await setControlValue(wrapper, "cluster-signal-filter", "zero_result");
+    await setControlValue(wrapper, "cluster-root-cause-filter", "synonym");
+    await setControlValue(wrapper, "cluster-severity-filter", "high");
     await flushPromises();
     const listCall = calls.filter((call) => call.url.startsWith("/api/cases/clusters?")).at(-1)!;
     expect(listCall.url).toContain("signal=zero_result");
@@ -605,11 +605,11 @@ describe("cases governance P0 features", () => {
     await click(wrapper, "cluster-edit-attribution");
     await flushPromises();
     expect(resolveElement(wrapper, "cluster-attribution-dialog")).not.toBeNull();
-    await field(wrapper, "attribution-form-category").setValue("data");
-    await field(wrapper, "attribution-form-severity").setValue("critical");
+    await setControlValue(wrapper, "attribution-form-category", "data");
+    await setControlValue(wrapper, "attribution-form-severity", "critical");
     await field(wrapper, "attribution-form-summary").setValue("人工确认是商品数据缺失");
     await field(wrapper, "attribution-form-recommendation").setValue("补齐商品属性");
-    await field(wrapper, "attribution-form-owner").setValue("u_algo");
+    await setControlValue(wrapper, "attribution-form-owner", "u_algo");
     await field(wrapper, "attribution-form-note").setValue("人工修正");
     await click(wrapper, "attribution-edit-submit");
     await flushPromises();
@@ -778,7 +778,7 @@ describe("cases governance P0 features", () => {
     await flushPromises();
     expect(resolveElement(wrapper, "cluster-ticket-dialog")).not.toBeNull();
     await field(wrapper, "ticket-form-title").setValue("排序模型优化任务单");
-    await field(wrapper, "ticket-form-assignee").setValue("u_algo");
+    await setControlValue(wrapper, "ticket-form-assignee", "u_algo");
     await click(wrapper, "ticket-form-submit");
     await flushPromises();
     const createCall = calls.find((call) => call.url.endsWith("/tickets") && call.method === "POST")!;
@@ -793,7 +793,7 @@ describe("cases governance P0 features", () => {
 
     await click(wrapper, "ticket-edit-tkt_1");
     await flushPromises();
-    await field(wrapper, "ticket-update-status").setValue("in_progress");
+    await setControlValue(wrapper, "ticket-update-status", "in_progress");
     await field(wrapper, "ticket-update-ref").setValue("JIRA-42");
     await click(wrapper, "ticket-update-submit");
     await flushPromises();

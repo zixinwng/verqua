@@ -1,15 +1,5 @@
 <script setup lang="ts">
-import {
-  ElAlert,
-  ElButton,
-  ElDialog,
-  ElMessage,
-  ElSwitch,
-  ElTable,
-  ElTableColumn,
-  ElTag,
-  ElTooltip,
-} from "element-plus";
+import { ElAlert, ElButton, ElDialog, ElMessage, ElSwitch, ElTable, ElTableColumn, ElTag, ElTooltip, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -394,29 +384,27 @@ onMounted(loadAll);
           <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("admin.projects.formPrimaryConnector") }}</span>
-              <select
+              <ElSelect
                 v-model="form.primary_connector_id"
-                class="sl-select"
                 data-test="admin-project-primary-connector"
+                :empty-values="[undefined, null]"
+                :placeholder="t('admin.projects.connectorNone')"
               >
-                <option value="">{{ t("admin.projects.connectorNone") }}</option>
-                <option v-for="c in connectors" :key="c.id" :value="c.id">
-                  {{ c.name }} ({{ c.type }})
-                </option>
-              </select>
+                <ElOption value="" :label="t('admin.projects.connectorNone')" />
+                <ElOption v-for="c in connectors" :key="c.id" :value="c.id" :label="c.name + ' (' + c.type + ')'" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("admin.projects.formStagingConnector") }}</span>
-              <select
+              <ElSelect
                 v-model="form.staging_connector_id"
-                class="sl-select"
                 data-test="admin-project-staging-connector"
+                :empty-values="[undefined, null]"
+                :placeholder="t('admin.projects.connectorNone')"
               >
-                <option value="">{{ t("admin.projects.connectorNone") }}</option>
-                <option v-for="c in connectors" :key="c.id" :value="c.id">
-                  {{ c.name }} ({{ c.type }})
-                </option>
-              </select>
+                <ElOption value="" :label="t('admin.projects.connectorNone')" />
+                <ElOption v-for="c in connectors" :key="c.id" :value="c.id" :label="c.name + ' (' + c.type + ')'" />
+              </ElSelect>
             </label>
             <label class="sl-inline sl-form-field--full">
               <input v-model="form.is_default" type="checkbox" data-test="admin-project-default" />
@@ -432,15 +420,13 @@ onMounted(loadAll);
         >
           <label class="sl-field">
             <span class="sl-field__label">{{ t("admin.projects.formApprovalPolicy") }}</span>
-            <select
+            <ElSelect
               v-model="form.approval_policy"
-              class="sl-select"
               data-test="admin-project-approval-policy"
+              :placeholder="t('admin.projects.formApprovalPolicy')"
             >
-              <option v-for="mode in POLICY_MODES" :key="mode" :value="mode">
-                {{ policyLabel(mode) }}
-              </option>
-            </select>
+              <ElOption v-for="mode in POLICY_MODES" :key="mode" :value="mode" :label="policyLabel(mode)" />
+            </ElSelect>
             <span class="sl-field__hint">{{ policyDescription(form.approval_policy) }}</span>
           </label>
         </FormSection>

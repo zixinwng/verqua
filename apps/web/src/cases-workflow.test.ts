@@ -1,11 +1,6 @@
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -323,7 +318,7 @@ describe("cases smart add, structured evidence detail and eval import", () => {
     expect(wrapper.find('[data-test="import-file-panel"]').attributes("style")).toContain("display: none");
     expect(wrapper.find('[data-test="import-source-eval"]').attributes("aria-selected")).toBe("true");
     const roundSelect = wrapper.find('[data-test="import-eval-round"]');
-    await roundSelect.setValue("evr-1");
+    await setControlValue(wrapper, 'import-eval-round', "evr-1");
     await flushPromises();
     expect(requests.some((url) => url.includes("low-score-queries"))).toBe(true);
     expect(wrapper.find('[data-test="import-eval-candidates"]').exists()).toBe(true);

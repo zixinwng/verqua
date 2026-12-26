@@ -2,12 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, controlOptions, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -26,7 +21,7 @@ function field(wrapper: VueWrapper, testId: string): DOMWrapper<Element> {
 }
 
 async function setField(wrapper: VueWrapper, testId: string, value: string | boolean) {
-  await field(wrapper, testId).setValue(value);
+  await setControlValue(wrapper, testId, value);
 }
 
 async function click(wrapper: VueWrapper, testId: string) {
@@ -36,7 +31,7 @@ async function click(wrapper: VueWrapper, testId: string) {
 }
 
 function inputValue(wrapper: VueWrapper, testId: string): string {
-  return (field(wrapper, testId).element as HTMLInputElement).value;
+  return String(controlValue(wrapper, testId) ?? "");
 }
 
 function displayNone(wrapper: VueWrapper, testId: string): boolean {
@@ -124,9 +119,11 @@ describe("Experiments new page UX", () => {
     const wrapper = await mountAt(ctx, "/experiments/new");
     await flushPromises();
 
-    const querySetSelect = wrapper.find('[data-test="experiment-query-set-import"]');
-    expect(querySetSelect.text()).toContain("核心查询集 · v3 (head)");
-    expect(querySetSelect.text()).not.toContain("路");
+    const querySetLabels = controlOptions(wrapper, "experiment-query-set-import")
+      .map((option) => option.label)
+      .join("\n");
+    expect(querySetLabels).toContain("核心查询集 · v3 (head)");
+    expect(querySetLabels).not.toContain("路");
 
     await setField(wrapper, "experiment-goal", "验证同义词规则对搜索点击率的提升");
     await click(wrapper, "experiment-plan-button");
@@ -493,7 +490,7 @@ describe("Experiments new page UX", () => {
     ).toBe("rp-main-v1");
 
     await click(wrapper, "experiment-mode-manual");
-    expect((field(wrapper, "experiment-layer").element as HTMLSelectElement).value).toBe(
+    expect(controlValue(wrapper, "experiment-layer")).toBe(
       "layer-1",
     );
     expect(wrapper.find('[data-test="experiment-occupancy"]').text()).toContain("运行中实验");
@@ -503,12 +500,8 @@ describe("Experiments new page UX", () => {
 
     await setField(wrapper, "experiment-name", "手动配置实验");
     await click(wrapper, "experiment-wizard-next");
-    expect(
-      (field(wrapper, "experiment-variant-ruleset-1").element as HTMLSelectElement).value,
-    ).toBe("rp-main-v1");
-    expect(
-      (field(wrapper, "experiment-variant-pipeline-profile-1").element as HTMLSelectElement).value,
-    ).toBe("alt::pl-alt-v2");
+    expect(controlValue(wrapper, "experiment-variant-ruleset-1")).toBe("rp-main-v1");
+    expect(controlValue(wrapper, "experiment-variant-pipeline-profile-1")).toBe("alt::pl-alt-v2");
 
     await click(wrapper, "experiment-mode-ai");
     await setField(wrapper, "experiment-goal", "独立保存的 AI 目标");

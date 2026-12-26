@@ -27,6 +27,8 @@ export default {
     search: "Search",
     reset: "Reset",
     ph: {
+      generic: "Select",
+      scope: "Select scope",
       fieldType: "Select field type",
       env: "Select environment",
       window: "Select time window",

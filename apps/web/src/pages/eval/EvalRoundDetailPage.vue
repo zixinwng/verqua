@@ -1,22 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElCheckbox,
-  ElDialog,
-  ElForm,
-  ElFormItem,
-  ElInput,
-  ElInputNumber,
-  ElMessage,
-  ElOption,
-  ElSelect,
-  ElTable,
-  ElTableColumn,
-  ElTabPane,
-  ElTabs,
-  ElTag,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElTabPane, ElTabs, ElTag, ElTooltip } from "element-plus";;
 import { aiAnswerApi } from "../../api/ai-answer";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -2153,17 +2136,16 @@ onBeforeUnmount(stopPolling);
               <div class="sl-inline" style="flex-wrap: wrap; align-items: flex-end">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("eval.roundDetail.compare.baseline") }}</span>
-                  <select
+                  <ElSelect
                     v-model="baselineRoundId"
-                    class="sl-select"
                     data-test="baseline-round-select"
                     @change="onBaselineChange"
+                    :empty-values="[undefined, null]"
+                    :placeholder="t('eval.roundDetail.compare.noBaseline')"
                   >
-                    <option value="">{{ t("eval.roundDetail.compare.noBaseline") }}</option>
-                    <option v-for="round in availableBaselines" :key="round.id" :value="round.id">
-                      {{ round.name }}
-                    </option>
-                  </select>
+                    <ElOption value="" :label="t('eval.roundDetail.compare.noBaseline')" />
+                    <ElOption v-for="round in availableBaselines" :key="round.id" :value="round.id" :label="round.name" />
+                  </ElSelect>
                 </label>
                 <div class="sl-inline">
                   <ElButton data-test="export-metrics-json" @click="exportMetricsJson">
@@ -2283,16 +2265,15 @@ onBeforeUnmount(stopPolling);
               <div class="sl-inline" style="flex-wrap: wrap; align-items: flex-end">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("eval.roundDetail.blind.baseline") }}</span>
-                  <select
+                  <ElSelect
                     v-model="blindBaselineRoundId"
-                    class="sl-select"
                     data-test="blind-baseline-select"
+                    :empty-values="[undefined, null]"
+                    :placeholder="t('eval.roundDetail.blind.noBaseline')"
                   >
-                    <option value="">{{ t("eval.roundDetail.blind.noBaseline") }}</option>
-                    <option v-for="round in availableBaselines" :key="round.id" :value="round.id">
-                      {{ round.name }}
-                    </option>
-                  </select>
+                    <ElOption value="" :label="t('eval.roundDetail.blind.noBaseline')" />
+                    <ElOption v-for="round in availableBaselines" :key="round.id" :value="round.id" :label="round.name" />
+                  </ElSelect>
                 </label>
                 <ElButton
                   :loading="blindLoading"
@@ -2469,16 +2450,15 @@ onBeforeUnmount(stopPolling);
                   <template #default="{ row }">
                     <div class="sl-stack" style="gap: 6px">
                       <div class="sl-inline" style="gap: 6px; flex-wrap: nowrap">
-                        <select
+                        <ElSelect
                           v-model="qcGrades[row.item_row_id]"
-                          class="sl-select"
-                          style="width: 72px; flex: 0 0 auto"
-                          :data-test="`qc-arbitrate-grade-${row.item_row_id}`"
+                                                    :data-test="`qc-arbitrate-grade-${row.item_row_id}`"
+                          size="small"
+                          class="qc-grade-select"
+                          :placeholder="t('common.ph.generic')"
                         >
-                          <option v-for="grade in gradeOptions" :key="grade" :value="String(grade)">
-                            {{ grade }}
-                          </option>
-                        </select>
+                          <ElOption v-for="grade in gradeOptions" :key="grade" :value="String(grade)" :label="grade" />
+                        </ElSelect>
                         <ElSelect
                           v-if="availableSymptomTags.length > 0"
                           v-model="qcSymptomTags[row.item_row_id]"
@@ -2644,15 +2624,13 @@ onBeforeUnmount(stopPolling);
             <div class="sl-form-grid">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("eval.roundDetail.drilldown.manualGrade") }}</span>
-                <select
+                <ElSelect
                   v-model="manualGrades[item.id]"
-                  class="sl-select"
                   :data-test="`manual-grade-${item.id}`"
+                  :placeholder="t('eval.roundDetail.drilldown.manualGrade')"
                 >
-                  <option v-for="grade in gradeOptions" :key="grade" :value="String(grade)">
-                    {{ grade }}
-                  </option>
-                </select>
+                  <ElOption v-for="grade in gradeOptions" :key="grade" :value="String(grade)" :label="grade" />
+                </ElSelect>
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("eval.roundDetail.drilldown.manualReason") }}</span>
@@ -2891,5 +2869,10 @@ onBeforeUnmount(stopPolling);
   .rd-stages {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.qc-grade-select {
+  width: 72px;
+  flex: 0 0 auto;
 }
 </style>

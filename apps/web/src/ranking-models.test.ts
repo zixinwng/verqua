@@ -5,12 +5,7 @@ import RankingEndpointOrOnnxDialog from "./components/ranking/RankingEndpointOrO
 import SerpDiffPanel from "./components/rules/SerpDiffPanel.vue";
 import enUS from "./locales/en-US";
 import zhCN from "./locales/zh-CN";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -266,12 +261,9 @@ describe("ranking models console & closed-loop UI", () => {
     expect(nameInput.value).toBe("排序模型实验：Main Search GMV Ranker");
     const pipelineRoot = wrapper.find('[data-test="experiment-variant-pipeline-profile-1"]');
     expect(pipelineRoot.exists()).toBe(true);
-    const pipelineSelect = (
-      pipelineRoot.element.tagName === "SELECT"
-        ? pipelineRoot.element
-        : pipelineRoot.find("select").element
-    ) as HTMLSelectElement;
-    expect(pipelineSelect.value).toBe("ltr-gmv-rank::pl-ltr-gmv-rank-v1");
+    expect(controlValue(wrapper, "experiment-variant-pipeline-profile-1")).toBe(
+      "ltr-gmv-rank::pl-ltr-gmv-rank-v1",
+    );
     const controlPipelineField = wrapper.find('[data-test="experiment-variant-pipeline-0"]');
     expect(controlPipelineField.text()).toContain("更换实验管线");
     expect(controlPipelineField.text()).toContain("当前复用线上管线");

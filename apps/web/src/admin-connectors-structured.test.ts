@@ -1,11 +1,6 @@
 import { flushPromises, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -24,11 +19,11 @@ function field(wrapper: VueWrapper, testId: string): DOMWrapper<Element> {
 }
 
 async function setField(wrapper: VueWrapper, testId: string, value: string) {
-  await field(wrapper, testId).setValue(value);
+  await setControlValue(wrapper, testId, value);
 }
 
 function fieldValue(wrapper: VueWrapper, testId: string): string {
-  return (field(wrapper, testId).element as HTMLInputElement | HTMLTextAreaElement).value;
+  return String(controlValue(wrapper, testId) ?? "");
 }
 
 async function selectOption(wrapper: VueWrapper, testId: string, label: string) {

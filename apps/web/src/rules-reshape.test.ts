@@ -1,11 +1,6 @@
 import { DOMWrapper, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 function jsonBody(init: RequestInit): Record<string, unknown> {
   return JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -316,10 +311,10 @@ describe("rules & pipeline architecture reshape (RP-01..RP-06)", () => {
 
     // Pipeline select hidden by default (reuses live pipeline)
     expect(document.body.querySelector('[data-test="experiment-variant-pipeline-profile-1"]')).toBeNull();
-    await field(wrapper, "experiment-layer").setValue("layer-1");
+    await setControlValue(wrapper, "experiment-layer", "layer-1");
     await field(wrapper, "experiment-name").setValue("Overlay 实验");
-    await field(wrapper, "experiment-variant-ruleset-1").setValue("rp-main-v1");
-    await field(wrapper, "experiment-variant-overlay-1").setValue("rp-ov-phone-v1");
+    await setControlValue(wrapper, "experiment-variant-ruleset-1", "rp-main-v1");
+    await setControlValue(wrapper, "experiment-variant-overlay-1", "rp-ov-phone-v1");
     await field(wrapper, "experiment-mode-manual").trigger("click");
     await field(wrapper, "experiment-wizard-step-3").trigger("click");
     await field(wrapper, "experiment-create-button").trigger("click");

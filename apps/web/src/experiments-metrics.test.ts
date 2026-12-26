@@ -5,12 +5,7 @@ import type {
   ExperimentMetric,
   ExperimentMetricTemplate,
 } from "./api/client";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -37,7 +32,7 @@ function field(wrapper: VueWrapper, testId: string): DOMWrapper<Element> {
 }
 
 async function setField(wrapper: VueWrapper, testId: string, value: string | boolean) {
-  await field(wrapper, testId).setValue(value);
+  await setControlValue(wrapper, testId, value);
 }
 
 async function click(wrapper: VueWrapper, testId: string) {
@@ -52,7 +47,7 @@ async function click(wrapper: VueWrapper, testId: string) {
 }
 
 function inputValue(wrapper: VueWrapper, testId: string): string {
-  return (field(wrapper, testId).element as HTMLInputElement).value;
+  return String(controlValue(wrapper, testId) ?? "");
 }
 
 const layerFixture = {

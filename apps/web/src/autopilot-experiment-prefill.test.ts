@@ -1,11 +1,6 @@
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -188,7 +183,7 @@ const PREFILL_PATH =
 
 async function fillRequiredFields(wrapper: VueWrapper) {
   await field(wrapper, "experiment-name").setValue("降噪耳机同义词实验");
-  await field(wrapper, "experiment-layer").setValue("layer-1");
+  await setControlValue(wrapper, "experiment-layer", "layer-1");
 }
 
 describe("Autopilot experiment prefill", () => {
@@ -215,22 +210,20 @@ describe("Autopilot experiment prefill", () => {
     expect(rawDebug.element.tagName).toBe("DETAILS");
     expect(rawDebug.attributes("open")).toBeUndefined();
     expect(rawDebug.text()).toContain('"query_set_id": "qs_1"');
-    expect((field(wrapper, "experiment-query-set-import").element as HTMLSelectElement).value).toBe(
+    expect(controlValue(wrapper, "experiment-query-set-import")).toBe(
       "qs_1",
     );
 
     expect((field(wrapper, "experiment-ruleset-version").element as HTMLInputElement).value).toBe(
       "rp-main-v1",
     );
-    expect((field(wrapper, "experiment-variant-ruleset-0").element as HTMLInputElement).value).toBe(
+    expect(controlValue(wrapper, "experiment-variant-ruleset-0")).toBe(
       "",
     );
-    expect((field(wrapper, "experiment-variant-ruleset-1").element as HTMLInputElement).value).toBe(
+    expect(controlValue(wrapper, "experiment-variant-ruleset-1")).toBe(
       "rp-main-v1",
     );
-    expect(
-      (field(wrapper, "experiment-variant-pipeline-profile-1").element as HTMLSelectElement).value,
-    ).toBe("main::pl-main-v2");
+    expect(controlValue(wrapper, "experiment-variant-pipeline-profile-1")).toBe("main::pl-main-v2");
 
     await fillRequiredFields(wrapper);
     await wrapper.find('[data-test="experiment-mode-manual"]').trigger("click");

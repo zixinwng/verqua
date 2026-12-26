@@ -1,12 +1,6 @@
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-  type TestAppContext,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, type TestAppContext, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -627,8 +621,8 @@ describe("Autopilot cockpit", () => {
     await click(wrapper, "autopilot-adopt-run-adopt");
     await flushPromises();
     expect(resolveElement(wrapper, "autopilot-adopt-dialog")).not.toBeNull();
-    expect((field(wrapper, "autopilot-adopt-ruleset").element as HTMLSelectElement).value).toBe("rs-1");
-    await field(wrapper, "autopilot-adopt-ruleset").setValue("rs-2");
+    expect(controlValue(wrapper, "autopilot-adopt-ruleset")).toBe("rs-1");
+    await setControlValue(wrapper, "autopilot-adopt-ruleset", "rs-2");
     await field(wrapper, "autopilot-adopt-request-gate").setValue(true);
     await click(wrapper, "autopilot-adopt-confirm");
     await flushPromises();

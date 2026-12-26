@@ -1,11 +1,6 @@
 import { flushPromises, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -81,12 +76,9 @@ describe("AdminProjectsPage approval policy controls", () => {
 
     await click(wrapper, "admin-project-edit-main");
     await flushPromises();
-    expect(field(wrapper, "admin-project-approval-policy").element).toHaveProperty(
-      "value",
-      "self_review",
-    );
+    expect(controlValue(wrapper, "admin-project-approval-policy")).toBe("self_review");
     expect(wrapper.text()).toContain("单人/测试项目");
-    await field(wrapper, "admin-project-approval-policy").setValue("gate_auto_admit");
+    await setControlValue(wrapper, "admin-project-approval-policy", "gate_auto_admit");
     await click(wrapper, "admin-project-save");
     await flushPromises();
     expect(patchBody).toMatchObject({
@@ -155,10 +147,7 @@ describe("AdminProjectsPage approval policy controls", () => {
     await flushPromises();
     await click(wrapper, "admin-project-create-open");
     await flushPromises();
-    expect(field(wrapper, "admin-project-approval-policy").element).toHaveProperty(
-      "value",
-      "dual_review",
-    );
+    expect(controlValue(wrapper, "admin-project-approval-policy")).toBe("dual_review");
     await field(wrapper, "admin-project-name").setValue("新项目");
     await field(wrapper, "admin-project-slug").setValue("new");
     await click(wrapper, "admin-project-save");

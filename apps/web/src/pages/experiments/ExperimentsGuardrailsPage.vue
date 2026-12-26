@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElMessage, ElTable, ElTableColumn } from "element-plus";
+import { ElButton, ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -189,24 +189,34 @@ onMounted(async () => {
     <section class="sl-card sl-inline" style="flex-wrap: wrap; align-items: flex-end">
       <label class="sl-field">
         <span class="sl-field__label">{{ t("experiments.guardrails.filterStatusLabel") }}</span>
-        <select v-model="statusFilter" class="sl-select" data-test="guardrails-status-filter">
-          <option value="">{{ t("experiments.guardrails.filterAll") }}</option>
-          <option value="open">{{ t("experiments.guardrails.statuses.open") }}</option>
-          <option value="acknowledged">
-            {{ t("experiments.guardrails.statuses.acknowledged") }}
-          </option>
-          <option value="resolved">{{ t("experiments.guardrails.statuses.resolved") }}</option>
-        </select>
+        <ElSelect
+          v-model="statusFilter"
+          data-test="guardrails-status-filter"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('experiments.guardrails.filterAll')"
+        >
+          <ElOption value="" :label="t('experiments.guardrails.filterAll')" />
+          <ElOption value="open" :label="t('experiments.guardrails.statuses.open')" />
+          <ElOption value="acknowledged" :label="t('experiments.guardrails.statuses.acknowledged')" />
+          <ElOption value="resolved" :label="t('experiments.guardrails.statuses.resolved')" />
+        </ElSelect>
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("experiments.guardrails.filterSeverityLabel") }}</span>
-        <select v-model="severityFilter" class="sl-select" data-test="guardrails-severity-filter">
-          <option value="">{{ t("experiments.guardrails.filterAll") }}</option>
-          <option value="critical">{{ t("experiments.guardrails.severities.critical") }}</option>
-          <option value="high">{{ t("experiments.guardrails.severities.high") }}</option>
-          <option value="medium">{{ t("experiments.guardrails.severities.medium") }}</option>
-          <option value="low">{{ t("experiments.guardrails.severities.low") }}</option>
-        </select>
+        <ElSelect
+          v-model="severityFilter"
+          data-test="guardrails-severity-filter"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('experiments.guardrails.filterAll')"
+        >
+          <ElOption value="" :label="t('experiments.guardrails.filterAll')" />
+          <ElOption value="critical" :label="t('experiments.guardrails.severities.critical')" />
+          <ElOption value="high" :label="t('experiments.guardrails.severities.high')" />
+          <ElOption value="medium" :label="t('experiments.guardrails.severities.medium')" />
+          <ElOption value="low" :label="t('experiments.guardrails.severities.low')" />
+        </ElSelect>
       </label>
     </section>
     <ErrorState

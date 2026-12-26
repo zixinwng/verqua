@@ -1,11 +1,6 @@
 import { flushPromises, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -124,7 +119,7 @@ describe("admin RBAC pages", () => {
     await flushPromises();
     await field(wrapper, "member-form-email").setValue("new@example.com");
     await field(wrapper, "member-form-name").setValue("New Member");
-    await field(wrapper, "member-form-role").setValue("editor");
+    await setControlValue(wrapper, "member-form-role", "editor");
     await field(wrapper, "member-form-password").setValue("secret");
     await wrapper.find('[data-test="member-form-submit"]').trigger("click");
     await flushPromises();
@@ -158,8 +153,8 @@ describe("admin RBAC pages", () => {
     expect(memberList.text()).not.toContain("owner@example.com");
     expect(memberList.find('[data-test="project-member-remove-usr_other"]').exists()).toBe(true);
     expect(memberList.find('[data-test="project-member-remove-usr_owner"]').exists()).toBe(false);
-    await field(wrapper, "project-member-project").setValue("proj_demo_main");
-    await field(wrapper, "project-member-role").setValue("annotator");
+    await setControlValue(wrapper, "project-member-project", "proj_demo_main");
+    await setControlValue(wrapper, "project-member-role", "annotator");
     const assign = wrapper.find('[data-test="project-member-assign"]');
     expect(assign.exists()).toBe(true);
     await assign.trigger("click");

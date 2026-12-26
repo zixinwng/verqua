@@ -1,11 +1,6 @@
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue } from "./test/helpers";
 
 const mountedWrappers: VueWrapper[] = [];
 
@@ -804,7 +799,7 @@ describe("eval round detail blind review & QC arbitration tabs", () => {
     await wrapper.find("#tab-blind").trigger("click");
     await flushPromises();
     const baselineSelect = wrapper.find('[data-test="blind-baseline-select"]');
-    await baselineSelect.setValue("evr-0");
+    await setControlValue(wrapper, 'blind-baseline-select', "evr-0");
     await wrapper.find('[data-test="blind-load"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-test="blind-review-panel"]').text()).toContain("蓝牙耳机");
@@ -820,7 +815,7 @@ describe("eval round detail blind review & QC arbitration tabs", () => {
     expect(wrapper.find('[data-test="qc-arbitration-panel"]').text()).toContain("质检仲裁");
     expect(wrapper.find('[data-test="qc-agreement-rate"]').text()).toContain("0.0%");
 
-    await wrapper.find('[data-test="qc-arbitrate-grade-i1"]').setValue("1");
+    await setControlValue(wrapper, 'qc-arbitrate-grade-i1', "1");
     await wrapper.find('[data-test="qc-arbitrate-reason-i1"]').setValue("仲裁折中");
     await wrapper.find('[data-test="qc-arbitrate-submit-i1"]').trigger("click");
     await flushPromises();

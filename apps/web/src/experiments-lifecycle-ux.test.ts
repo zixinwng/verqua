@@ -1,11 +1,6 @@
 import { flushPromises, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createTestApp,
-  defaultMockHandler,
-  installFetchMock,
-  mountAt,
-} from "./test/helpers";
+import { createTestApp, defaultMockHandler, installFetchMock, mountAt, setControlValue, controlValue } from "./test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -31,7 +26,7 @@ function field(wrapper: VueWrapper, testId: string): DOMWrapper<Element> {
 }
 
 async function setField(wrapper: VueWrapper, testId: string, value: string | boolean) {
-  await field(wrapper, testId).setValue(value);
+  await setControlValue(wrapper, testId, value);
 }
 
 async function click(wrapper: VueWrapper, testId: string) {
@@ -145,13 +140,9 @@ describe("experiments lifecycle UX", () => {
     expect((field(wrapper, "experiment-ruleset-version").element as HTMLInputElement).value).toBe(
       "rp-main-v1",
     );
-    expect(
-      (field(wrapper, "experiment-variant-ruleset-1").element as HTMLSelectElement).value,
-    ).toBe("rp-main-v1");
-    expect(
-      (field(wrapper, "experiment-variant-pipeline-profile-1").element as HTMLSelectElement).value,
-    ).toBe("alt::pl-alt-v2");
-    expect((field(wrapper, "experiment-layer").element as HTMLSelectElement).value).toBe(
+    expect(controlValue(wrapper, "experiment-variant-ruleset-1")).toBe("rp-main-v1");
+    expect(controlValue(wrapper, "experiment-variant-pipeline-profile-1")).toBe("alt::pl-alt-v2");
+    expect(controlValue(wrapper, "experiment-layer")).toBe(
       "layer-1",
     );
     expect(occupancyRequests.length).toBeGreaterThan(0);

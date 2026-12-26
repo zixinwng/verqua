@@ -27,6 +27,8 @@ export default {
     search: "查询",
     reset: "重置",
     ph: {
+      generic: "请选择",
+      scope: "选择范围",
       fieldType: "选择字段类型",
       env: "选择环境",
       window: "选择时间窗口",

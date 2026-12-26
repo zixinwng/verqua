@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
+import { ElMessage, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -438,10 +438,14 @@ onMounted(() => {
         </label>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("workbench.envLabel") }}</span>
-          <select v-model="env" class="sl-select" data-test="workbench-env">
-            <option value="primary">{{ t("workbench.envPrimary") }}</option>
-            <option value="staging">{{ t("workbench.envStaging") }}</option>
-          </select>
+          <ElSelect
+            v-model="env"
+            data-test="workbench-env"
+            :placeholder="t('workbench.envLabel')"
+          >
+            <ElOption value="primary" :label="t('workbench.envPrimary')" />
+            <ElOption value="staging" :label="t('workbench.envStaging')" />
+          </ElSelect>
         </label>
         <button
           type="button"
@@ -460,45 +464,39 @@ onMounted(() => {
           <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__hint">{{ t("ux.workbench.selector.pipelineLabel") }}</span>
-              <select
+              <ElSelect
                 v-model="baselinePipelineSelection"
-                class="sl-select"
                 :disabled="optionsLoading"
                 data-test="workbench-baseline-pipeline"
                 @change="onVersionSelectionChange"
+                :placeholder="t('ux.workbench.selector.pipelineLabel')"
               >
-                <option v-for="option in pipelineOptions" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+                <ElOption v-for="option in pipelineOptions" :key="option.value" :value="option.value" :label="option.label" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__hint">{{ t("ux.workbench.selector.rulesetLabel") }}</span>
-              <select
+              <ElSelect
                 v-model="baselineRulesetSelection"
-                class="sl-select"
                 :disabled="optionsLoading"
                 data-test="workbench-baseline-ruleset"
                 @change="onVersionSelectionChange"
+                :placeholder="t('ux.workbench.selector.rulesetLabel')"
               >
-                <option v-for="option in rulesetOptions" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+                <ElOption v-for="option in rulesetOptions" :key="option.value" :value="option.value" :label="option.label" />
+              </ElSelect>
             </label>
             <label v-if="baselineRulesetSelection !== 'bare'" class="sl-field">
               <span class="sl-field__hint">{{ t("ux.rules.workbench.overlayLabel") }}</span>
-              <select
+              <ElSelect
                 v-model="baselineOverlaySelection"
-                class="sl-select"
                 :disabled="optionsLoading"
                 data-test="workbench-baseline-overlay"
                 @change="onVersionSelectionChange"
+                :placeholder="t('ux.rules.workbench.overlayLabel')"
               >
-                <option v-for="option in overlayOptions" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+                <ElOption v-for="option in overlayOptions" :key="option.value" :value="option.value" :label="option.label" />
+              </ElSelect>
             </label>
           </div>
         </div>
@@ -508,45 +506,39 @@ onMounted(() => {
           <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__hint">{{ t("ux.workbench.selector.pipelineLabel") }}</span>
-              <select
+              <ElSelect
                 v-model="candidatePipelineSelection"
-                class="sl-select"
                 :disabled="optionsLoading"
                 data-test="workbench-candidate-pipeline"
                 @change="onVersionSelectionChange"
+                :placeholder="t('ux.workbench.selector.pipelineLabel')"
               >
-                <option v-for="option in pipelineOptions" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+                <ElOption v-for="option in pipelineOptions" :key="option.value" :value="option.value" :label="option.label" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__hint">{{ t("ux.workbench.selector.rulesetLabel") }}</span>
-              <select
+              <ElSelect
                 v-model="candidateRulesetSelection"
-                class="sl-select"
                 :disabled="optionsLoading"
                 data-test="workbench-candidate-ruleset"
                 @change="onVersionSelectionChange"
+                :placeholder="t('ux.workbench.selector.rulesetLabel')"
               >
-                <option v-for="option in rulesetOptions" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+                <ElOption v-for="option in rulesetOptions" :key="option.value" :value="option.value" :label="option.label" />
+              </ElSelect>
             </label>
             <label v-if="candidateRulesetSelection !== 'bare'" class="sl-field">
               <span class="sl-field__hint">{{ t("ux.rules.workbench.overlayLabel") }}</span>
-              <select
+              <ElSelect
                 v-model="candidateOverlaySelection"
-                class="sl-select"
                 :disabled="optionsLoading"
                 data-test="workbench-candidate-overlay"
                 @change="onVersionSelectionChange"
+                :placeholder="t('ux.rules.workbench.overlayLabel')"
               >
-                <option v-for="option in overlayOptions" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+                <ElOption v-for="option in overlayOptions" :key="option.value" :value="option.value" :label="option.label" />
+              </ElSelect>
             </label>
           </div>
         </div>

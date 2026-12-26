@@ -1,16 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElPagination,
-  ElTabPane,
-  ElTabs,
-  ElTable,
-  ElTableColumn,
-  ElTooltip,
-} from "element-plus";
+import { ElButton, ElDialog, ElInput, ElMessage, ElPagination, ElTabPane, ElTabs, ElTable, ElTableColumn, ElTooltip, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -537,72 +526,71 @@ onMounted(() => {
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.clusters.statusFilter") }}</span>
-        <select
+        <ElSelect
           v-model="filters.status"
-          class="sl-select"
           data-test="cluster-status-filter"
           @change="onFilterChange"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('cases.clusters.allStatuses')"
         >
-          <option value="">{{ t("cases.clusters.allStatuses") }}</option>
-          <option v-for="status in STATUSES" :key="status" :value="status">
-            {{ statusLabel(status) }}
-          </option>
-        </select>
+          <ElOption value="" :label="t('cases.clusters.allStatuses')" />
+          <ElOption v-for="status in STATUSES" :key="status" :value="status" :label="statusLabel(status)" />
+        </ElSelect>
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.clusters.signalFilter") }}</span>
-        <select
+        <ElSelect
           v-model="filters.signal"
-          class="sl-select"
           data-test="cluster-signal-filter"
           @change="onFilterChange"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('cases.clusters.allSignals')"
         >
-          <option value="">{{ t("cases.clusters.allSignals") }}</option>
-          <option v-for="sig in SIGNALS" :key="sig" :value="sig">
-            {{ signal(sig) }}
-          </option>
-        </select>
+          <ElOption value="" :label="t('cases.clusters.allSignals')" />
+          <ElOption v-for="sig in SIGNALS" :key="sig" :value="sig" :label="signal(sig)" />
+        </ElSelect>
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.clusters.rootCauseFilter") }}</span>
-        <select
+        <ElSelect
           v-model="filters.rootCause"
-          class="sl-select"
           data-test="cluster-root-cause-filter"
           @change="onFilterChange"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('cases.clusters.allRootCauses')"
         >
-          <option value="">{{ t("cases.clusters.allRootCauses") }}</option>
-          <option v-for="rc in ROOT_CAUSES" :key="rc" :value="rc">
-            {{ rootCause(rc) }}
-          </option>
-        </select>
+          <ElOption value="" :label="t('cases.clusters.allRootCauses')" />
+          <ElOption v-for="rc in ROOT_CAUSES" :key="rc" :value="rc" :label="rootCause(rc)" />
+        </ElSelect>
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.governance.filterSeverity") }}</span>
-        <select
+        <ElSelect
           v-model="filters.severity"
-          class="sl-select"
           data-test="cluster-severity-filter"
           @change="onFilterChange"
+          size="small"
+          :empty-values="[undefined, null]"
+          :placeholder="t('cases.governance.allSeverities')"
         >
-          <option value="">{{ t("cases.governance.allSeverities") }}</option>
-          <option v-for="sev in SEVERITIES" :key="sev" :value="sev">
-            {{ severity(sev) }}
-          </option>
-        </select>
+          <ElOption value="" :label="t('cases.governance.allSeverities')" />
+          <ElOption v-for="sev in SEVERITIES" :key="sev" :value="sev" :label="severity(sev)" />
+        </ElSelect>
       </label>
       <label class="sl-field">
         <span class="sl-field__label">{{ t("cases.clusters.sortLabel") }}</span>
-        <select
+        <ElSelect
           v-model="filters.sort"
-          class="sl-select"
           data-test="cluster-sort"
           @change="onFilterChange"
+          size="small"
+          :placeholder="t('cases.clusters.sortLabel')"
         >
-          <option v-for="sort in SORTS" :key="sort" :value="sort">
-            {{ t(`cases.clusters.sorts.${sort}`) }}
-          </option>
-        </select>
+          <ElOption v-for="sort in SORTS" :key="sort" :value="sort" :label="t(`cases.clusters.sorts.${sort}`)" />
+        </ElSelect>
       </label>
     </section>
 
@@ -892,19 +880,13 @@ onMounted(() => {
         <p class="sl-card__description">{{ t("cases.clusters.mergeDialogHint") }}</p>
         <label class="sl-field">
           <span class="sl-field__label">{{ t("cases.clusters.mergeTargetLabel") }}</span>
-          <select
+          <ElSelect
             v-model="mergeTargetId"
-            class="sl-select"
             data-test="cluster-merge-target"
+            :placeholder="t('cases.clusters.mergeTargetLabel')"
           >
-            <option
-              v-for="row in selectedRows"
-              :key="row.cluster_id"
-              :value="row.cluster_id"
-            >
-              {{ row.title }} (PV {{ formatPv(displayPv(row)) }})
-            </option>
-          </select>
+            <ElOption v-for="row in selectedRows" :key="row.cluster_id" :value="row.cluster_id" :label="row.title + ' (PV ' + formatPv(displayPv(row)) + ')'" />
+          </ElSelect>
         </label>
       </div>
       <template #footer>

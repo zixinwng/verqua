@@ -9,7 +9,7 @@ import {
   Sunny,
   SwitchButton,
 } from "@element-plus/icons-vue";
-import { ElButton, ElDialog, ElIcon, ElMessage, ElTag } from "element-plus";
+import { ElButton, ElDialog, ElIcon, ElMessage, ElTag, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
@@ -266,13 +266,14 @@ const projectSwitcherValue = computed(() =>
     : projectStore.activeProjectId,
 );
 
-function handleProjectSwitcherChange(event: Event) {
-  const value = (event.target as HTMLSelectElement).value;
-  if (value === ALL_PROJECTS_VALUE) {
+function handleProjectSwitcherChange(value: string | number | undefined) {
+  if (value === undefined || value === null || value === "") return;
+  const id = String(value);
+  if (id === ALL_PROJECTS_VALUE) {
     projectStore.setAllProjects();
     return;
   }
-  projectStore.setActiveProject(value);
+  projectStore.setActiveProject(id);
 }
 
 watch(
@@ -462,25 +463,20 @@ onMounted(() => {
           class="sl-header__slash"
           aria-hidden="true"
         >/</span>
-        <select
+        <ElSelect
           v-if="projectStore.projects.length > 0"
-          :value="projectSwitcherValue"
-          class="sl-select sl-project-switcher"
+          :model-value="projectSwitcherValue"
+          size="small"
+          class="sl-project-switcher"
+          filterable
           :aria-label="t('projectSwitcher.label')"
           data-test="project-switcher"
-          @change="handleProjectSwitcherChange"
+          :placeholder="t('projectSwitcher.label')"
+          @update:model-value="handleProjectSwitcherChange"
         >
-          <option
-            v-if="canViewAllProjects"
-            :value="ALL_PROJECTS_VALUE"
-            data-test="project-switcher-all-option"
-          >
-            {{ t("ux.overview.projectSwitcher.allProjects") }}
-          </option>
-          <option v-for="proj in projectStore.projects" :key="proj.id" :value="proj.id">
-            {{ proj.name }} ({{ proj.slug }})
-          </option>
-        </select>
+          <ElOption v-if="canViewAllProjects" :value="ALL_PROJECTS_VALUE" data-test="project-switcher-all-option" :label="t('ux.overview.projectSwitcher.allProjects')" />
+          <ElOption v-for="proj in projectStore.projects" :key="proj.id" :value="proj.id" :label="proj.name + ' (' + proj.slug + ')'" />
+        </ElSelect>
         <span
           v-if="activeArea === 'admin'"
           class="sl-chip"

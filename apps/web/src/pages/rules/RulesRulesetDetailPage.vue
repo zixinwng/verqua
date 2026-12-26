@@ -1,18 +1,5 @@
 <script setup lang="ts">
-import {
-  ElButton,
-  ElDatePicker,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElOption,
-  ElSelect,
-  ElSwitch,
-  ElTabPane,
-  ElTable,
-  ElTableColumn,
-  ElTabs,
-} from "element-plus";
+import { ElButton, ElDatePicker, ElDialog, ElInput, ElMessage, ElOption, ElSelect, ElSwitch, ElTabPane, ElTable, ElTableColumn, ElTabs, ElOptionGroup } from "element-plus";;
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -1800,11 +1787,15 @@ function rowClassName({ row }: { row: RuleItem }): string {
         <div v-if="isOverlayRuleset" class="sl-form-grid sl-form-grid--two" data-test="rule-form-patch-section">
           <label class="sl-field">
             <span class="sl-field__label">{{ t("ux.rules.rulesets.patchOpLabel") }}</span>
-            <select v-model="ruleForm.op" class="sl-select" data-test="rule-form-op">
-              <option value="add">{{ t("ux.rules.rulesets.patchOpAdd") }}</option>
-              <option value="override">{{ t("ux.rules.rulesets.patchOpOverride") }}</option>
-              <option value="disable">{{ t("ux.rules.rulesets.patchOpDisable") }}</option>
-            </select>
+            <ElSelect
+              v-model="ruleForm.op"
+              data-test="rule-form-op"
+              :placeholder="t('ux.rules.rulesets.patchOpLabel')"
+            >
+              <ElOption value="add" :label="t('ux.rules.rulesets.patchOpAdd')" />
+              <ElOption value="override" :label="t('ux.rules.rulesets.patchOpOverride')" />
+              <ElOption value="disable" :label="t('ux.rules.rulesets.patchOpDisable')" />
+            </ElSelect>
           </label>
           <label v-if="ruleForm.op === 'override' || ruleForm.op === 'disable'" class="sl-field">
             <span class="sl-field__label">{{ t("ux.rules.rulesets.targetMainRuleLabel") }}</span>
@@ -1834,16 +1825,16 @@ function rowClassName({ row }: { row: RuleItem }): string {
           <div class="sl-form-grid sl-form-grid--two">
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.formMatchMode") }}</span>
-              <select
+              <ElSelect
                 v-model="ruleForm.matchMode"
-                class="sl-select"
                 data-test="rule-form-match-mode"
+                :placeholder="t('rules.rulesets.formMatchMode')"
               >
-                <option value="exact">{{ matchModeLabel("exact") }}</option>
-                <option value="contains">{{ matchModeLabel("contains") }}</option>
-                <option value="regex">{{ matchModeLabel("regex") }}</option>
-                <option value="any">{{ matchModeLabel("any") }}</option>
-              </select>
+                <ElOption value="exact" :label="matchModeLabel('exact')" />
+                <ElOption value="contains" :label="matchModeLabel('contains')" />
+                <ElOption value="regex" :label="matchModeLabel('regex')" />
+                <ElOption value="any" :label="matchModeLabel('any')" />
+              </ElSelect>
             </label>
             <label class="sl-field">
               <span class="sl-field__label">{{ t("rules.rulesets.formPattern") }}</span>
@@ -1931,26 +1922,16 @@ function rowClassName({ row }: { row: RuleItem }): string {
 
           <label class="sl-field">
             <span class="sl-field__label">{{ t("rules.rulesets.formRuleType") }}</span>
-            <select
+            <ElSelect
               v-model="ruleForm.type"
-              class="sl-select"
               data-test="rule-form-type"
               @change="onRuleTypeChange"
+              :placeholder="t('rules.rulesets.formRuleType')"
             >
-              <optgroup
-                v-for="group in RULE_INTENT_GROUPS"
-                :key="group"
-                :label="intentGroupLabel(group)"
-              >
-                <option
-                  v-for="type in ruleTypesForIntentGroup(group)"
-                  :key="type"
-                  :value="type"
-                >
-                  {{ typeLabel(type) }}
-                </option>
-              </optgroup>
-            </select>
+              <ElOptionGroup v-for="group in RULE_INTENT_GROUPS" :key="group" :label="intentGroupLabel(group)">
+                <ElOption v-for="type in ruleTypesForIntentGroup(group)" :key="type" :value="type" :label="typeLabel(type)" />
+              </ElOptionGroup>
+            </ElSelect>
           </label>
 
           <template v-if="ruleForm.type === 'rewrite'">
@@ -1963,14 +1944,14 @@ function rowClassName({ row }: { row: RuleItem }): string {
             <div class="sl-form-grid sl-form-grid--two">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldDirection") }}</span>
-                <select
+                <ElSelect
                   v-model="ruleForm.direction"
-                  class="sl-select"
                   data-test="rule-payload-direction"
+                  :placeholder="t('rules.rulesets.fieldDirection')"
                 >
-                  <option value="two_way">{{ t("rules.rulesets.directionTwoWay") }}</option>
-                  <option value="one_way">{{ t("rules.rulesets.directionOneWay") }}</option>
-                </select>
+                  <ElOption value="two_way" :label="t('rules.rulesets.directionTwoWay')" />
+                  <ElOption value="one_way" :label="t('rules.rulesets.directionOneWay')" />
+                </ElSelect>
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldTerms") }}</span>
@@ -1990,14 +1971,14 @@ function rowClassName({ row }: { row: RuleItem }): string {
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldStrategy") }}</span>
-                <select
+                <ElSelect
                   v-model="ruleForm.strategy"
-                  class="sl-select"
                   data-test="rule-payload-strategy"
+                  :placeholder="t('rules.rulesets.fieldStrategy')"
                 >
-                  <option value="fallback_query">{{ t("rules.rulesets.strategyFallbackQuery") }}</option>
-                  <option value="inject_items">{{ t("rules.rulesets.strategyInjectItems") }}</option>
-                </select>
+                  <ElOption value="fallback_query" :label="t('rules.rulesets.strategyFallbackQuery')" />
+                  <ElOption value="inject_items" :label="t('rules.rulesets.strategyInjectItems')" />
+                </ElSelect>
               </label>
             </div>
             <label v-if="ruleForm.strategy === 'inject_items'" class="sl-field">
@@ -2065,16 +2046,14 @@ function rowClassName({ row }: { row: RuleItem }): string {
             <div class="sl-form-grid sl-form-grid--two">
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldScope") }}</span>
-                <select
+                <ElSelect
                   v-model="ruleForm.scope"
-                  class="sl-select"
                   data-test="rule-payload-scope"
                   @change="onScopeChange"
+                  :placeholder="t('rules.rulesets.fieldScope')"
                 >
-                  <option v-for="scope in scopeOptionsForType" :key="scope" :value="scope">
-                    {{ scopeLabel(scope) }}
-                  </option>
-                </select>
+                  <ElOption v-for="scope in scopeOptionsForType" :key="scope" :value="scope" :label="scopeLabel(scope)" />
+                </ElSelect>
               </label>
               <label
                 v-if="!usesShopScope && !usesCategoryHierarchy"
@@ -2253,16 +2232,20 @@ function rowClassName({ row }: { row: RuleItem }): string {
             >
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldMode") }}</span>
-                <select v-model="ruleForm.mode" class="sl-select" data-test="rule-payload-mode">
+                <ElSelect
+                  v-model="ruleForm.mode"
+                  data-test="rule-payload-mode"
+                  :placeholder="t('rules.rulesets.fieldMode')"
+                >
                   <template v-if="ruleForm.type === 'boost'">
-                    <option value="multiply">{{ modeLabel("multiply") }}</option>
-                    <option value="add">{{ modeLabel("add") }}</option>
+                    <ElOption value="multiply" :label="modeLabel('multiply')" />
+                    <ElOption value="add" :label="modeLabel('add')" />
                   </template>
                   <template v-else>
-                    <option value="multiply">{{ modeLabel("multiply") }}</option>
-                    <option value="demote_to_bottom">{{ modeLabel("demote_to_bottom") }}</option>
+                    <ElOption value="multiply" :label="modeLabel('multiply')" />
+                    <ElOption value="demote_to_bottom" :label="modeLabel('demote_to_bottom')" />
                   </template>
-                </select>
+                </ElSelect>
               </label>
               <label v-if="ruleForm.mode !== 'demote_to_bottom'" class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldWeight") }}</span>
@@ -2270,17 +2253,15 @@ function rowClassName({ row }: { row: RuleItem }): string {
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.fieldApplyStage") }}</span>
-                <select
+                <ElSelect
                   v-model="ruleForm.applyStage"
-                  class="sl-select"
                   data-test="rule-form-apply-stage"
+                  :placeholder="t('rules.rulesets.fieldApplyStage')"
                 >
-                  <option value="auto">{{ t("rules.rulesets.applyStageAuto") }}</option>
-                  <option value="recall_pushdown">
-                    {{ t("rules.rulesets.applyStageRecall") }}
-                  </option>
-                  <option value="post_rank">{{ t("rules.rulesets.applyStagePostRank") }}</option>
-                </select>
+                  <ElOption value="auto" :label="t('rules.rulesets.applyStageAuto')" />
+                  <ElOption value="recall_pushdown" :label="t('rules.rulesets.applyStageRecall')" />
+                  <ElOption value="post_rank" :label="t('rules.rulesets.applyStagePostRank')" />
+                </ElSelect>
               </label>
             </div>
           </template>
@@ -2336,15 +2317,13 @@ function rowClassName({ row }: { row: RuleItem }): string {
             >
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.conditionKeyLabel") }}</span>
-                <select
+                <ElSelect
                   v-model="row.key"
-                  class="sl-select"
                   :data-test="`rule-condition-row-${index}-field`"
+                  :placeholder="t('rules.rulesets.conditionKeyLabel')"
                 >
-                  <option v-for="key in RULE_CONDITION_KEYS" :key="key" :value="key">
-                    {{ conditionKeyLabel(key) }}
-                  </option>
-                </select>
+                  <ElOption v-for="key in RULE_CONDITION_KEYS" :key="key" :value="key" :label="conditionKeyLabel(key)" />
+                </ElSelect>
               </label>
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("rules.rulesets.conditionValueLabel") }}</span>
@@ -2677,10 +2656,13 @@ function rowClassName({ row }: { row: RuleItem }): string {
             class="sl-inline sl-between"
           >
             <span class="sl-mono">{{ conflict.rule_id }} ({{ conflict.reason }})</span>
-            <select v-model="revertResolutions[conflict.rule_id]" class="sl-select">
-              <option value="keep_current">{{ t("ux.rules.rulesets.keepCurrent") }}</option>
-              <option value="restore_before">{{ t("ux.rules.rulesets.restoreBefore") }}</option>
-            </select>
+            <ElSelect
+              v-model="revertResolutions[conflict.rule_id]"
+              :placeholder="t('ux.rules.rulesets.revertConflictTitle')"
+            >
+              <ElOption value="keep_current" :label="t('ux.rules.rulesets.keepCurrent')" />
+              <ElOption value="restore_before" :label="t('ux.rules.rulesets.restoreBefore')" />
+            </ElSelect>
           </div>
         </div>
 

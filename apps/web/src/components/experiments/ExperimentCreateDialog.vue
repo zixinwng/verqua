@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElDialog, ElMessage, ElTooltip } from "element-plus";
+import { ElDialog, ElMessage, ElTooltip, ElSelect, ElOption, ElOptionGroup } from "element-plus";;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -1821,49 +1821,23 @@ onMounted(async () => {
               />
               <label v-if="metricsAvailable" class="sl-field">
                 <span class="sl-field__label">{{ t("ux.experiments.ai.primaryMetricLabel") }}</span>
-                <select
+                <ElSelect
                   v-model="primaryMetric"
-                  class="sl-select"
                   data-test="experiment-primary-metric"
+                  :empty-values="[undefined, null]"
+                  :placeholder="t('ux.experiments.ai.primaryMetricAuto')"
                 >
-                  <option value="">{{ t("ux.experiments.ai.primaryMetricAuto") }}</option>
-                  <optgroup
-                    v-if="aiCoreMetricOptions.length > 0"
-                    :label="t('ux.experiments.wizard.scenarioPureSearch')"
-                  >
-                    <option
-                      v-for="metric in aiCoreMetricOptions"
-                      :key="metric.metric_key"
-                      :value="metric.metric_key"
-                    >
-                      {{ joinWithSeparator([metric.name, metric.metric_key]) }}
-                    </option>
-                  </optgroup>
-                  <optgroup
-                    v-if="projectStore.isSearchAiAnswerEnabled && aiAnswerMetricOptions.length > 0"
-                    :label="t('ux.experiments.wizard.scenarioAiAnswer')"
-                  >
-                    <option
-                      v-for="metric in aiAnswerMetricOptions"
-                      :key="metric.metric_key"
-                      :value="metric.metric_key"
-                    >
-                      {{ joinWithSeparator([metric.name, metric.metric_key]) }}
-                    </option>
-                  </optgroup>
-                  <optgroup
-                    v-if="customMetricOptionsForForm.length > 0"
-                    :label="t('ux.experiments.metrics.customTitle')"
-                  >
-                    <option
-                      v-for="metric in customMetricOptionsForForm"
-                      :key="metric.metric_key"
-                      :value="metric.metric_key"
-                    >
-                      {{ joinWithSeparator([metric.name, metric.metric_key]) }}
-                    </option>
-                  </optgroup>
-                </select>
+                  <ElOption value="" :label="t('ux.experiments.ai.primaryMetricAuto')" />
+                  <ElOptionGroup v-if="aiCoreMetricOptions.length > 0" :label="t('ux.experiments.wizard.scenarioPureSearch')">
+                    <ElOption v-for="metric in aiCoreMetricOptions" :key="metric.metric_key" :value="metric.metric_key" :label="joinWithSeparator([metric.name, metric.metric_key])" />
+                  </ElOptionGroup>
+                  <ElOptionGroup v-if="projectStore.isSearchAiAnswerEnabled && aiAnswerMetricOptions.length > 0" :label="t('ux.experiments.wizard.scenarioAiAnswer')">
+                    <ElOption v-for="metric in aiAnswerMetricOptions" :key="metric.metric_key" :value="metric.metric_key" :label="joinWithSeparator([metric.name, metric.metric_key])" />
+                  </ElOptionGroup>
+                  <ElOptionGroup v-if="customMetricOptionsForForm.length > 0" :label="t('ux.experiments.metrics.customTitle')">
+                    <ElOption v-for="metric in customMetricOptionsForForm" :key="metric.metric_key" :value="metric.metric_key" :label="joinWithSeparator([metric.name, metric.metric_key])" />
+                  </ElOptionGroup>
+                </ElSelect>
               </label>
               <AppInput
                 v-else
@@ -2062,15 +2036,13 @@ onMounted(async () => {
                 />
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("experiments.new.assignmentUnitLabel") }}</span>
-                  <select
+                  <ElSelect
                     v-model="assignmentUnit"
-                    class="sl-select"
                     data-test="experiment-assignment-unit"
+                    :placeholder="t('experiments.new.assignmentUnitLabel')"
                   >
-                    <option v-for="unit in ASSIGNMENT_UNITS" :key="unit" :value="unit">
-                      {{ unitLabel(unit) }} ({{ unit }})
-                    </option>
-                  </select>
+                    <ElOption v-for="unit in ASSIGNMENT_UNITS" :key="unit" :value="unit" :label="unitLabel(unit) + ' (' + unit + ')'" />
+                  </ElSelect>
                 </label>
                 <label class="sl-field sl-form-field--full">
                   <span class="sl-field__label">{{ t("experiments.new.descriptionLabel") }}</span>
@@ -2091,16 +2063,15 @@ onMounted(async () => {
             >
               <label class="sl-field">
                 <span class="sl-field__label">{{ t("experiments.new.layerLabel") }}</span>
-                <select v-model="layerId" class="sl-select" data-test="experiment-layer">
-                  <option value="">{{ t("experiments.new.layerPlaceholder") }}</option>
-                  <option
-                    v-for="layer in layersState.data.value"
-                    :key="layer.id"
-                    :value="layer.id"
-                  >
-                    {{ layer.name }}
-                  </option>
-                </select>
+                <ElSelect
+                  v-model="layerId"
+                  data-test="experiment-layer"
+                  :empty-values="[undefined, null]"
+                  :placeholder="t('experiments.new.layerPlaceholder')"
+                >
+                  <ElOption value="" :label="t('experiments.new.layerPlaceholder')" />
+                  <ElOption v-for="layer in layersState.data.value" :key="layer.id" :value="layer.id" :label="layer.name" />
+                </ElSelect>
                 <span
                   v-if="layersState.loaded.value && layersState.data.value.length === 0"
                   class="sl-field__hint"
@@ -2303,57 +2274,42 @@ onMounted(async () => {
                     </label>
                     <label class="sl-field">
                       <span class="sl-field__label">{{ t("ux.experiments.wizard.variantRulesetLabel") }}</span>
-                      <select
+                      <ElSelect
                         v-model="variant.ruleset_version"
-                        class="sl-select"
                         :data-test="`experiment-variant-ruleset-${index}`"
+                        :empty-values="[undefined, null]"
+                        :placeholder="t('rules.ia.expFollowBoundRuleset')"
                       >
-                        <option value="">{{ t("rules.ia.expFollowBoundRuleset") }}</option>
-                        <option
-                          v-for="opt in eligibleRulesetOptions"
-                          :key="opt.value"
-                          :value="opt.value"
-                        >
-                          {{ opt.label }}
-                        </option>
-                      </select>
+                        <ElOption value="" :label="t('rules.ia.expFollowBoundRuleset')" />
+                        <ElOption v-for="opt in eligibleRulesetOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+                      </ElSelect>
                     </label>
                     <label class="sl-field">
                       <span class="sl-field__label">{{ t("ux.rules.experiments.overlayVersionLabel") }}</span>
-                      <select
+                      <ElSelect
                         v-model="variant.overlayRulesetVersion"
-                        class="sl-select"
                         :data-test="`experiment-variant-overlay-${index}`"
+                        :empty-values="[undefined, null]"
+                        :placeholder="t('ux.rules.workbench.overlayNone')"
                       >
-                        <option value="">{{ t("ux.rules.workbench.overlayNone") }}</option>
-                        <option
-                          v-for="opt in eligibleOverlayOptions"
-                          :key="opt.value"
-                          :value="opt.value"
-                        >
-                          {{ opt.label }}
-                        </option>
-                      </select>
+                        <ElOption value="" :label="t('ux.rules.workbench.overlayNone')" />
+                        <ElOption v-for="opt in eligibleOverlayOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+                      </ElSelect>
                     </label>
                     <label
                       v-if="projectStore.isSearchAiAnswerEnabled && eligibleAiAnswerVersionOptions.length > 0"
                       class="sl-field"
                     >
                       <span class="sl-field__label">{{ t("aiAnswer.expForm.versionLabel") }}</span>
-                      <select
+                      <ElSelect
                         v-model="variant.aiAnswerVersion"
-                        class="sl-select"
                         :data-test="`experiment-variant-ai-answer-${index}`"
+                        :empty-values="[undefined, null]"
+                        :placeholder="t('aiAnswer.expForm.followActive')"
                       >
-                        <option value="">{{ t("aiAnswer.expForm.followActive") }}</option>
-                        <option
-                          v-for="opt in eligibleAiAnswerVersionOptions"
-                          :key="opt.value"
-                          :value="opt.value"
-                        >
-                          {{ opt.label }}
-                        </option>
-                      </select>
+                        <ElOption value="" :label="t('aiAnswer.expForm.followActive')" />
+                        <ElOption v-for="opt in eligibleAiAnswerVersionOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+                      </ElSelect>
                     </label>
                     <div
                       class="sl-field sl-form-field--full"
@@ -2368,21 +2324,16 @@ onMounted(async () => {
                         />
                         <span>{{ t("ux.rules.experiments.overridePipeline") }}</span>
                       </label>
-                      <select
-                        v-if="!variant.reuseOnlinePipeline"
+                      <ElSelect
                         v-model="variant.pipelineProfile"
-                        class="sl-select"
+                        v-if="!variant.reuseOnlinePipeline"
                         :data-test="`experiment-variant-pipeline-profile-${index}`"
+                        :empty-values="[undefined, null]"
+                        :placeholder="t('rules.ia.expDefaultPipelineOption')"
                       >
-                        <option value="">{{ t("rules.ia.expDefaultPipelineOption") }}</option>
-                        <option
-                          v-for="opt in eligiblePipelineOptions"
-                          :key="opt.value"
-                          :value="opt.value"
-                        >
-                          {{ opt.label }}
-                        </option>
-                      </select>
+                        <ElOption value="" :label="t('rules.ia.expDefaultPipelineOption')" />
+                        <ElOption v-for="opt in eligiblePipelineOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+                      </ElSelect>
                       <span
                         v-if="!variant.reuseOnlinePipeline"
                         class="sl-field__hint"
@@ -2521,51 +2472,23 @@ onMounted(async () => {
                     <span class="sl-field__label">
                       {{ t("ux.experiments.wizard.primaryMetricLabel") }}
                     </span>
-                    <select
+                    <ElSelect
                       v-model="primaryMetricId"
-                      class="sl-select"
                       data-test="experiment-primary-metric-select"
+                      :empty-values="[undefined, null]"
+                      :placeholder="t('ux.experiments.wizard.primaryMetricPlaceholder')"
                     >
-                      <option value="">
-                        {{ t("ux.experiments.wizard.primaryMetricPlaceholder") }}
-                      </option>
-                      <optgroup
-                        v-if="aiCoreMetricOptions.length > 0"
-                        :label="t('ux.experiments.wizard.scenarioPureSearch')"
-                      >
-                        <option
-                          v-for="metric in aiCoreMetricOptions"
-                          :key="metric.metric_key"
-                          :value="metric.metric_key"
-                        >
-                          {{ joinWithSeparator([metric.name, metric.metric_key]) }}
-                        </option>
-                      </optgroup>
-                      <optgroup
-                        v-if="projectStore.isSearchAiAnswerEnabled && aiAnswerMetricOptions.length > 0"
-                        :label="t('ux.experiments.wizard.scenarioAiAnswer')"
-                      >
-                        <option
-                          v-for="metric in aiAnswerMetricOptions"
-                          :key="metric.metric_key"
-                          :value="metric.metric_key"
-                        >
-                          {{ joinWithSeparator([metric.name, metric.metric_key]) }}
-                        </option>
-                      </optgroup>
-                      <optgroup
-                        v-if="customMetricOptionsForForm.length > 0"
-                        :label="t('ux.experiments.metrics.customTitle')"
-                      >
-                        <option
-                          v-for="metric in customMetricOptionsForForm"
-                          :key="metric.metric_key"
-                          :value="metric.metric_key"
-                        >
-                          {{ joinWithSeparator([metric.name, metric.metric_key]) }}
-                        </option>
-                      </optgroup>
-                    </select>
+                      <ElOption value="" :label="t('ux.experiments.wizard.primaryMetricPlaceholder')" />
+                      <ElOptionGroup v-if="aiCoreMetricOptions.length > 0" :label="t('ux.experiments.wizard.scenarioPureSearch')">
+                        <ElOption v-for="metric in aiCoreMetricOptions" :key="metric.metric_key" :value="metric.metric_key" :label="joinWithSeparator([metric.name, metric.metric_key])" />
+                      </ElOptionGroup>
+                      <ElOptionGroup v-if="projectStore.isSearchAiAnswerEnabled && aiAnswerMetricOptions.length > 0" :label="t('ux.experiments.wizard.scenarioAiAnswer')">
+                        <ElOption v-for="metric in aiAnswerMetricOptions" :key="metric.metric_key" :value="metric.metric_key" :label="joinWithSeparator([metric.name, metric.metric_key])" />
+                      </ElOptionGroup>
+                      <ElOptionGroup v-if="customMetricOptionsForForm.length > 0" :label="t('ux.experiments.metrics.customTitle')">
+                        <ElOption v-for="metric in customMetricOptionsForForm" :key="metric.metric_key" :value="metric.metric_key" :label="joinWithSeparator([metric.name, metric.metric_key])" />
+                      </ElOptionGroup>
+                    </ElSelect>
                   </label>
                   <details class="sl-advanced-json" data-test="experiment-sample-params">
                     <summary>{{ t("ux.experiments.wizard.sampleParamsTitle") }}</summary>
@@ -2650,21 +2573,19 @@ onMounted(async () => {
                         <span class="sl-field__label">
                           {{ t("ux.experiments.wizard.guardrailOperatorLabel") }}
                         </span>
-                        <select
-                          class="sl-select"
-                          :value="rule.operator"
+                        <ElSelect
+                          :model-value="rule.operator"
                           :data-test="`experiment-guardrail-operator-${index}`"
-                          @change="
+                          @update:model-value="
                             setGuardrailOperator(
                               index,
-                              ($event.target as HTMLSelectElement).value,
+                              $event,
                             )
                           "
+                          :placeholder="t('ux.experiments.wizard.guardrailOperatorLabel')"
                         >
-                          <option v-for="operator in GUARDRAIL_OPERATORS" :key="operator" :value="operator">
-                            {{ t(`ux.experiments.metrics.operators.${operator}`) }}
-                          </option>
-                        </select>
+                          <ElOption v-for="operator in GUARDRAIL_OPERATORS" :key="operator" :value="operator" :label="t(`ux.experiments.metrics.operators.${operator}`)" />
+                        </ElSelect>
                       </label>
                       <label v-if="rule.operator !== 'anti_siphoning'" class="sl-field">
                         <span class="sl-field__label">
@@ -2688,25 +2609,21 @@ onMounted(async () => {
                         <span class="sl-field__label">
                           {{ t("ux.experiments.wizard.guardrailSeverityLabel") }}
                         </span>
-                        <select
-                          class="sl-select"
-                          :value="rule.severity"
+                        <ElSelect
+                          :model-value="rule.severity"
                           :data-test="`experiment-guardrail-severity-${index}`"
-                          @change="
+                          @update:model-value="
                             setGuardrailSeverity(
                               index,
-                              ($event.target as HTMLSelectElement).value,
+                              $event,
                             )
                           "
+                          :placeholder="t('ux.experiments.wizard.guardrailSeverityLabel')"
                         >
-                          <option v-for="severity in GUARDRAIL_SEVERITIES" :key="severity" :value="severity">
-                            {{
-                              severity === "critical"
-                                ? t("ux.experiments.wizard.hardGuardrail")
-                                : t("ux.experiments.wizard.softGuardrail")
-                            }}
-                          </option>
-                        </select>
+                          <ElOption v-for="severity in GUARDRAIL_SEVERITIES" :key="severity" :value="severity" :label="severity === 'critical'
+                                ? t('ux.experiments.wizard.hardGuardrail')
+                                : t('ux.experiments.wizard.softGuardrail')" />
+                        </ElSelect>
                       </label>
                       <label class="sl-field">
                         <span class="sl-field__label">
@@ -2743,22 +2660,15 @@ onMounted(async () => {
                       <span class="sl-field__label">
                         {{ t("ux.experiments.wizard.addGuardrailMetricLabel") }}
                       </span>
-                      <select
+                      <ElSelect
                         v-model="newGuardrailMetricKey"
-                        class="sl-select"
                         data-test="experiment-add-guardrail-metric"
+                        :empty-values="[undefined, null]"
+                        :placeholder="t('ux.experiments.wizard.addGuardrailPlaceholder')"
                       >
-                        <option value="">
-                          {{ t("ux.experiments.wizard.addGuardrailPlaceholder") }}
-                        </option>
-                        <option
-                          v-for="metric in addableGuardrailMetrics"
-                          :key="metric.metric_key"
-                          :value="metric.metric_key"
-                        >
-                          {{ joinWithSeparator([metric.name, metric.metric_key]) }}
-                        </option>
-                      </select>
+                        <ElOption value="" :label="t('ux.experiments.wizard.addGuardrailPlaceholder')" />
+                        <ElOption v-for="metric in addableGuardrailMetrics" :key="metric.metric_key" :value="metric.metric_key" :label="joinWithSeparator([metric.name, metric.metric_key])" />
+                      </ElSelect>
                     </label>
                     <AppButton
                       variant="secondary"
@@ -2857,18 +2767,17 @@ onMounted(async () => {
                 </div>
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("experimentsNewExtra.querySetImportLabel") }}</span>
-                  <select
+                  <ElSelect
                     v-model="selectedQuerySetId"
-                    class="sl-select"
                     :disabled="querySetImporting"
                     data-test="experiment-query-set-import"
                     @change="importQuerySet"
+                    :empty-values="[undefined, null]"
+                    :placeholder="t('experimentsNewExtra.querySetImportPlaceholder')"
                   >
-                    <option value="">{{ t("experimentsNewExtra.querySetImportPlaceholder") }}</option>
-                    <option v-for="set in querySetOptions" :key="set.id" :value="set.id">
-                      {{ joinWithSeparator([set.name, `v${set.version} (${set.kind})`]) }}
-                    </option>
-                  </select>
+                    <ElOption value="" :label="t('experimentsNewExtra.querySetImportPlaceholder')" />
+                    <ElOption v-for="set in querySetOptions" :key="set.id" :value="set.id" :label="joinWithSeparator([set.name, `v${set.version} (${set.kind})`])" />
+                  </ElSelect>
                 </label>
                 <AdvancedJsonDisclosure
                   test-id="experiment-query-set-advanced"
