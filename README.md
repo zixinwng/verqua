@@ -228,6 +228,20 @@ docker compose up -d --build
 - 静态校验（无需 Docker daemon）：`pnpm check:selfhost` 会解析 `docker-compose.yml` 与 `.env.example`，校验 Dockerfile 各 target/`COPY --from` 引用、Compose 服务/构建 target/命名卷/`demo` profile/环境变量以及 Nginx 反代模板；真实 `docker build` / `docker compose config` 仍需在安装 Docker 的环境执行。
 - `examples/ruleset-only.yaml`、`examples/trafficlab-only.yaml` 可按需只启用部分集成；生产环境请显式提供 `VERQUA_SESSION_SECRET`、`VERQUA_ENCRYPTION_KEY` 等密钥，不要使用开发默认值。
 
+## Cloudflare Workers 演示部署
+
+`apps/api/wrangler.jsonc` 定义名为 `verqua` 的 Worker：同时托管 `apps/web/dist` 静态资源、`/api/*` 与 `/v1/*` API、`/ranking/*` 演示排序协议，并绑定 D1 数据库 `verqua`。默认访问地址为 `https://verqua.wangzixin1113.workers.dev`（项目名与 URL 均不含 `demo`）。
+
+```bash
+# VERQUA_PUBLIC_URL 用于写入种子 ranking endpoint 地址，需与 Worker 公网地址一致
+VERQUA_PUBLIC_URL=https://verqua.wangzixin1113.workers.dev pnpm deploy:cloudflare
+```
+
+- 部署脚本（`scripts/deploy-cloudflare.mjs`）依次执行：构建 `@verqua/api` 依赖图与 Web 静态产物 → 通过 `apps/api/scripts/export-cloudflare-seed.mjs` 导出「迁移 + 73 张表/11,871 行种子数据」SQL 并校验行数 → 按 chunk 通过 `wrangler d1 execute --remote --file` 灌入 D1 → 校验/上传 Worker 密钥（`VERQUA_SESSION_SECRET`、`VERQUA_ENCRYPTION_KEY`，缺失时通过环境变量提供）→ `wrangler deploy` → 对首页、登录、`/api/platform/auth/me`、`/api/overview` 与 `/ranking/*` 做 smoke test。
+- Worker 入口为 `apps/api/src/cloudflare.ts`；`VERQUA_RUN_MIGRATIONS=false` 让 Worker 跳过冷启动迁移，避免 D1 单次调用查询额度不足。种子连接器使用 in-process demo 搜索引擎，无需单独运行 `demo-search` 服务。
+- **Demo 密码算力**：免费 Workers 单请求 CPU 预算只有 10ms，120,000 次 PBKDF2 会触发超时。种子账号密码哈希使用 `DEMO_PASSWORD_HASH_ITERATIONS = 1000`（`pbkdf2$sha256$1000$...`，`verifyPassword` 按存储的迭代数校验），`wrangler.jsonc` 同时设置 `VERQUA_DEMO_MODE=true`，让演示环境内的改密/新建成员等运行时哈希也走同一低成本档位；本地/自托管未设置该变量时仍为 120,000 次。
+- Demo 账号不变：租户 `demo`，`admin@verqua.dev / verqua123`（owner）等。
+
 ## 更多验证命令
 
 ```bash
@@ -235,6 +249,7 @@ pnpm test                                   # 全 workspace 单元/集成测试
 pnpm typecheck                              # 全包类型检查
 pnpm --filter @verqua/web build             # 构建 Web 控制台静态产物
 pnpm check:selfhost                         # 校验 Dockerfile/Compose/.env.example/Nginx 自托管资产
+pnpm deploy:cloudflare                      # 部署 Cloudflare Worker verqua（D1 种子 + 静态资源 + smoke）
 pnpm test:e2e                               # demo-search + gateway smoke
 pnpm test:e2e:fullstack                     # demo-search + API + gateway 真实 HTTP 闭环
 ```

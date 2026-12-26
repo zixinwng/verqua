@@ -1,6 +1,12 @@
 import { base64ToBytes, bytesToBase64, randomBytes } from "./ids.js";
 
-const ITERATIONS = 120_000;
+export const PASSWORD_HASH_ITERATIONS = 120_000;
+/**
+ * Deliberately cheap PBKDF2 work factor for the shared public demo accounts
+ * (Cloudflare Workers Free has a 10ms CPU budget; 120k iterations blows it).
+ * Only selected via VERQUA_DEMO_MODE=true or explicit seed parameter.
+ */
+export const DEMO_PASSWORD_HASH_ITERATIONS = 1_000;
 const KEY_LENGTH_BYTES = 32;
 const SALT_BYTES = 16;
 const DIGEST = "SHA-256";
@@ -31,7 +37,18 @@ export function validatePasswordStrength(password: string): PasswordStrengthResu
   return { ok: true };
 }
 
-export async function hashPassword(password: string, iterations = ITERATIONS): Promise<string> {
+function defaultHashIterations(): number {
+  const demoMode =
+    typeof process !== "undefined" ? process.env?.VERQUA_DEMO_MODE : undefined;
+  return demoMode === "true" || demoMode === "1"
+    ? DEMO_PASSWORD_HASH_ITERATIONS
+    : PASSWORD_HASH_ITERATIONS;
+}
+
+export async function hashPassword(
+  password: string,
+  iterations = defaultHashIterations(),
+): Promise<string> {
   const salt = randomBytes(SALT_BYTES);
   const key = await crypto.subtle.importKey(
     "raw",

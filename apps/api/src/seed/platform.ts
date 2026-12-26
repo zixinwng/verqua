@@ -1,4 +1,8 @@
-import { hashPassword, type PlatformDatabase } from "@verqua/platform";
+import {
+  DEMO_PASSWORD_HASH_ITERATIONS,
+  hashPassword,
+  type PlatformDatabase,
+} from "@verqua/platform";
 import { sha256Hex } from "@verqua/shared";
 import {
   DEMO_ADMIN_EMAIL,
@@ -66,7 +70,7 @@ export async function ensureDemoPlatform(
   }
 
   const tenantId = DEMO_TENANT_ID;
-  const passwordHash = await hashPassword("verqua123");
+  const passwordHash = await hashPassword("verqua123", DEMO_PASSWORD_HASH_ITERATIONS);
   const createdAt = isoAtDay(anchor, 13, 8, 0);
 
   await tx.run(
@@ -109,7 +113,9 @@ export async function ensureDemoPlatform(
     );
   }
 
-  const connectorConfig = JSON.stringify({ baseUrl: demoSearchUrl, mode: "http" });
+  const connectorConfig = JSON.stringify(
+    demoSearchUrl ? { baseUrl: demoSearchUrl, mode: "http" } : { mode: "in-process" },
+  );
   await tx.run(
     `INSERT INTO connectors
       (id, tenant_id, name, type, config_json, encrypted_secrets, is_default, created_at, updated_at)

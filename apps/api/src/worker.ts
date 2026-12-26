@@ -15,6 +15,8 @@ export interface ApiWorkerEnv {
   VERQUA_SESSION_SECRET?: string;
   VERQUA_ENCRYPTION_KEY?: string;
   VERQUA_AI_MODEL?: string;
+  /** Set to "false"/"0" when the schema was applied out-of-band (e.g. Cloudflare deploy pipeline). */
+  VERQUA_RUN_MIGRATIONS?: string;
   [key: string]: unknown;
 }
 
@@ -59,10 +61,14 @@ export async function createWorkerApiFromEnv(
     throw new Error("verqua-api worker requires a D1 DB binding or injected database");
   }
 
+  const runMigrations =
+    env.VERQUA_RUN_MIGRATIONS !== "false" && env.VERQUA_RUN_MIGRATIONS !== "0";
+
   const api = await createApi({
     ...(options.database ? { database: options.database } : { d1: env.DB! }),
     sessionSecret,
     encryptionKey,
+    runMigrations,
     ...(llmClient !== undefined ? { llmClient } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
