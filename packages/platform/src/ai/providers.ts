@@ -13,7 +13,14 @@ import {
 } from "./types.js";
 
 const OPENCODE_HOST = "opencode.ai";
-const DEFAULT_OPENCODE_SESSION_ID = randomId("ses");
+// Generated lazily inside request handling: Workers forbids crypto random
+// generation in the global scope during module evaluation.
+let defaultOpenCodeSessionId: string | null = null;
+
+function openCodeSessionId(): string {
+  defaultOpenCodeSessionId ??= randomId("ses");
+  return defaultOpenCodeSessionId;
+}
 
 /**
  * OpenCode Go and Console inference gateways require the `x-opencode-session`
@@ -38,7 +45,7 @@ export function openAiCompatibleHeaders(
     "content-type": "application/json",
     authorization: `Bearer ${apiKey}`,
     ...(isOpenCodeGatewayUrl(baseUrl)
-      ? { "x-opencode-session": sessionId ?? DEFAULT_OPENCODE_SESSION_ID }
+      ? { "x-opencode-session": sessionId ?? openCodeSessionId() }
       : {}),
   };
 }

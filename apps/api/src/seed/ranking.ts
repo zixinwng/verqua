@@ -644,7 +644,7 @@ export async function seedRankingData(
   );
 
   /* Inference endpoints ---------------------------------------------- */
-  const demoBase = ctx.demoSearchUrl.replace(/\/+$/u, "");
+  const demoBase = (ctx.rankingBaseUrl ?? ctx.demoSearchUrl).replace(/\/+$/u, "");
   const demoHealthConfig = JSON.stringify({ health_path: "/ranking/healthz" });
   const endpointRows: Array<Array<unknown>> = [
     [

@@ -133,11 +133,15 @@ export interface DemoSeedContext {
   anchor: Date;
   at: string;
   demoSearchUrl: string;
+  /** Base URL used for seeded ranking endpoint URLs; defaults to demoSearchUrl. */
+  rankingBaseUrl?: string;
 }
 
 export interface SeedDemoOptions {
   now?: () => Date;
   demoSearchUrl?: string;
+  /** Override the base URL embedded in seeded ranking endpoints (e.g. deployed worker origin). */
+  rankingBaseUrl?: string;
 }
 
 export interface SeedDemoResult {

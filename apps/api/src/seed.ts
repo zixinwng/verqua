@@ -50,6 +50,7 @@ export async function seedDemoData(
 ): Promise<SeedDemoResult> {
   const demoSearchUrl =
     options.demoSearchUrl ?? process.env.DEMO_SEARCH_URL ?? DEMO_CONNECTOR_URL;
+  const rankingBaseUrl = options.rankingBaseUrl ?? demoSearchUrl;
   const anchor = (options.now ?? (() => new Date()))();
   let seeded = false;
   let tenantId = "";
@@ -63,6 +64,7 @@ export async function seedDemoData(
       anchor,
       at: anchor.toISOString(),
       demoSearchUrl,
+      rankingBaseUrl,
     };
     await seedPlatformGovernance(tx, ctx);
     await seedTelemetryData(tx, ctx);

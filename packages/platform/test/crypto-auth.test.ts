@@ -87,6 +87,23 @@ describe("passwords and tokens", () => {
     await expect(verifyPassword("x", "pbkdf2$sha256$0$YQ==$Yg==")).resolves.toBe(false);
   });
 
+  it("uses the cheap demo work factor only when VERQUA_DEMO_MODE is enabled", async () => {
+    const previous = process.env.VERQUA_DEMO_MODE;
+    try {
+      process.env.VERQUA_DEMO_MODE = "true";
+      const demoHash = await hashPassword("demo-pass1");
+      expect(demoHash.startsWith("pbkdf2$sha256$1000$")).toBe(true);
+      await expect(verifyPassword("demo-pass1", demoHash)).resolves.toBe(true);
+
+      delete process.env.VERQUA_DEMO_MODE;
+      const strongHash = await hashPassword("demo-pass1");
+      expect(strongHash.startsWith("pbkdf2$sha256$120000$")).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.VERQUA_DEMO_MODE;
+      else process.env.VERQUA_DEMO_MODE = previous;
+    }
+  });
+
   it("generates API tokens, hashes them, and parses scopes", () => {
     const generated = generateApiToken();
     expect(generated.token.startsWith("vqt_")).toBe(true);
