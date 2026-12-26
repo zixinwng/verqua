@@ -1,6 +1,26 @@
 import { randomId, type DomainEventBus, type PlatformDatabase } from "@verqua/platform";
 import { ExperimentError } from "./errors.js";
+import {
+  loadExperimentEvents,
+  syncExpEventToTelEvents,
+  type NormalizedExperimentEvent,
+} from "./events.js";
 import { autoPauseExperiment } from "./lifecycle.js";
+import {
+  buildVariantBuckets,
+  computeAiAnswerAnalysis,
+  computeMetricResultForCatalog,
+  evaluateGuardrailRules,
+  parseGuardrailConfigsJson,
+  resolveExperimentGuardrailRules,
+  type ExperimentGuardrailResult,
+} from "./metric-engine.js";
+import {
+  getBuiltinMetricDefinition,
+  listProjectMetrics,
+  type ExperimentGuardrailRule,
+  type ExperimentMetric,
+} from "./metrics.js";
 
 export type TelemetryEventName = "exposure" | "zero_result" | "click" | "conversion" | "error";
 
@@ -344,6 +364,8 @@ interface GuardrailCandidate {
   variantKey: string;
   message: string;
   details: Record<string, unknown>;
+  severity?: "critical" | "warning";
+  suggestedConclusion?: string;
 }
 
 async function upsertGuardrailAlert(
@@ -366,24 +388,26 @@ async function upsertGuardrailAlert(
      LIMIT 1`,
     [input.experimentId, candidate.alertType, candidate.variantKey],
   );
+  const severity = candidate.severity ?? "critical";
+  const suggestedConclusion = candidate.suggestedConclusion ?? "rollback";
   if (existing) {
     await db.run(
       `UPDATE exp_alerts SET severity = ?, message = ?, details = ?, suggested_conclusion = ?, updated_at = ? WHERE id = ?`,
       [
-        "critical",
+        severity,
         candidate.message,
         JSON.stringify(candidate.details),
-        "rollback",
+        suggestedConclusion,
         input.nowIso,
         existing.id,
       ],
     );
     return serializeAlert({
       ...existing,
-      severity: "critical",
+      severity,
       message: candidate.message,
       details: JSON.stringify(candidate.details),
-      suggested_conclusion: "rollback",
+      suggested_conclusion: suggestedConclusion,
       updated_at: input.nowIso,
     });
   }
@@ -393,11 +417,11 @@ async function upsertGuardrailAlert(
     project_id: input.projectId,
     experiment_id: input.experimentId,
     alert_type: candidate.alertType,
-    severity: "critical",
+    severity,
     variant_key: candidate.variantKey,
     message: candidate.message,
     details: JSON.stringify(candidate.details),
-    suggested_conclusion: "rollback",
+    suggested_conclusion: suggestedConclusion,
     status: "open",
     acknowledged_by: null,
     acknowledged_at: null,
@@ -451,191 +475,150 @@ export async function evaluateExperimentGuardrails(
     guardrail_p95_latency_max_ms: number | null;
     guardrail_ctr_drop_max_rel: number | null;
     guardrail_error_rate_max: number | null;
+    guardrail_configs_json: string | null;
     guardrail_auto_pause: number | boolean;
   }>(
     `SELECT id, project_id, name, status, guardrail_zero_result_max,
             guardrail_p95_latency_max_ms, guardrail_ctr_drop_max_rel,
-            guardrail_error_rate_max, guardrail_auto_pause
+            guardrail_error_rate_max, guardrail_configs_json, guardrail_auto_pause
      FROM exp_experiments WHERE id = ? AND tenant_id = ?`,
     [experimentId, tenantId],
   );
   if (!experiment) return { alerts: [], auto_paused: false };
-  const zeroThreshold = experiment.guardrail_zero_result_max;
-  const p95Threshold = options.onlyZeroResult ? null : experiment.guardrail_p95_latency_max_ms;
-  const ctrDropThreshold = options.onlyZeroResult ? null : experiment.guardrail_ctr_drop_max_rel;
-  const errorRateThreshold = options.onlyZeroResult ? null : experiment.guardrail_error_rate_max;
-  if (
-    zeroThreshold === null &&
-    p95Threshold === null &&
-    ctrDropThreshold === null &&
-    errorRateThreshold === null
-  ) {
-    return { alerts: [], auto_paused: false };
+  let rules: ExperimentGuardrailRule[] = resolveExperimentGuardrailRules({
+    guardrail_configs: parseGuardrailConfigsJson(experiment.guardrail_configs_json),
+    guardrail_zero_result_max: experiment.guardrail_zero_result_max,
+    guardrail_p95_latency_max_ms: experiment.guardrail_p95_latency_max_ms,
+    guardrail_ctr_drop_max_rel: experiment.guardrail_ctr_drop_max_rel,
+    guardrail_error_rate_max: experiment.guardrail_error_rate_max,
+  });
+  if (options.onlyZeroResult) {
+    rules = rules.filter((rule) => rule.metric_key === "zero_result_rate");
   }
-  const variants = await db.all<{
+  if (rules.length === 0) return { alerts: [], auto_paused: false };
+  const variantRows = await db.all<{
     variant_key: string;
     is_control: number | boolean;
   }>(
     `SELECT variant_key, is_control FROM exp_variants WHERE experiment_id = ?`,
     [experimentId],
   );
-  if (variants.length === 0) return { alerts: [], auto_paused: false };
-  const controlVariant = variants.find((variant) => Boolean(variant.is_control));
-
-  const exposureRows = await db.all<{ variant_key: string | null; n: number }>(
-    `SELECT variant_key, COUNT(*) AS n FROM exp_events
-     WHERE experiment_id = ? AND event_name = ?
-     GROUP BY variant_key`,
-    [experimentId, "exposure"],
-  );
-  const exposureCounts = new Map<string, number>();
-  for (const row of exposureRows) {
-    if (row.variant_key === null) continue;
-    exposureCounts.set(row.variant_key, Number(row.n));
+  if (variantRows.length === 0) return { alerts: [], auto_paused: false };
+  const variants = variantRows.map((row) => ({
+    variant_key: row.variant_key,
+    is_control: Boolean(row.is_control),
+  }));
+  const controlKey =
+    variants.find((variant) => variant.is_control)?.variant_key ?? variants[0]?.variant_key ?? null;
+  const loaded = await loadExperimentEvents(db, tenantId, experimentId);
+  const buckets = buildVariantBuckets(loaded.events, variants);
+  const antiSiphoningRule =
+    rules.find((rule) => rule.metric_key === "anti_siphoning_health") ?? null;
+  const aiAnalysis = computeAiAnswerAnalysis(loaded.events, variants, controlKey, {
+    antiSiphoningRule,
+  });
+  const metricsByKey = new Map<string, ExperimentMetric>();
+  try {
+    const projectMetrics = await listProjectMetrics(db, tenantId, experiment.project_id, {
+      includeArchived: true,
+      aiEnabled: true,
+    });
+    for (const metric of projectMetrics) metricsByKey.set(metric.metric_key, metric);
+  } catch {
+    // fall through to static builtin catalog
   }
-
-  const clickRows = await db.all<{ variant_key: string | null; n: number }>(
-    `SELECT variant_key, COUNT(*) AS n FROM exp_events
-     WHERE experiment_id = ? AND event_name = ?
-     GROUP BY variant_key`,
-    [experimentId, "click"],
-  );
-  const clickCounts = new Map<string, number>();
-  for (const row of clickRows) {
-    if (row.variant_key === null) continue;
-    clickCounts.set(row.variant_key, Number(row.n));
-  }
-
-  const zeroRows = await db.all<{ variant_key: string | null; props: string }>(
-    `SELECT variant_key, props FROM exp_events
-     WHERE experiment_id = ? AND event_name = ?`,
-    [experimentId, "zero_result"],
-  );
-  const zeroCounts = new Map<string, number>();
-  for (const row of zeroRows) {
-    if (row.variant_key === null) continue;
-    let props: Record<string, unknown> = {};
-    try {
-      const parsed = JSON.parse(row.props) as unknown;
-      if (isRecord(parsed)) props = parsed;
-    } catch {
-      props = {};
+  const metricResults = new Map<
+    string,
+    ReturnType<typeof computeMetricResultForCatalog>
+  >();
+  for (const rule of rules) {
+    let metric = metricsByKey.get(rule.metric_key);
+    if (!metric) {
+      const synthesized = getBuiltinMetricDefinition(rule.metric_key);
+      if (synthesized) {
+        metricsByKey.set(rule.metric_key, synthesized);
+        metric = synthesized;
+      }
     }
-    if (props.policy_blocked === true) continue;
-    zeroCounts.set(row.variant_key, (zeroCounts.get(row.variant_key) ?? 0) + 1);
+    if (!metric) continue;
+    metricResults.set(
+      rule.metric_key,
+      computeMetricResultForCatalog(
+        metric,
+        "guardrail",
+        variants,
+        buckets,
+        aiAnalysis,
+        0.05,
+      ),
+    );
   }
+  const evaluations: ExperimentGuardrailResult[] = evaluateGuardrailRules({
+    rules,
+    metricsByKey,
+    metricResults,
+    buckets,
+    aiAnalysis,
+    variants,
+    alpha: 0.05,
+  });
 
-  const errorRows = await db.all<{ variant_key: string | null; n: number }>(
-    `SELECT variant_key, COUNT(*) AS n FROM exp_events
-     WHERE experiment_id = ? AND event_name = ?
-     GROUP BY variant_key`,
-    [experimentId, "error"],
-  );
-  const errorCounts = new Map<string, number>();
-  for (const row of errorRows) {
-    if (row.variant_key === null) continue;
-    errorCounts.set(row.variant_key, Number(row.n));
-  }
-
-  const latencyRows = await db.all<{ variant_key: string | null; latency_ms: number }>(
-    `SELECT variant_key, latency_ms FROM exp_events
-     WHERE experiment_id = ? AND latency_ms IS NOT NULL`,
-    [experimentId],
-  );
-  const latenciesByVariant = new Map<string, number[]>();
-  for (const row of latencyRows) {
-    if (row.variant_key === null) continue;
-    if (typeof row.latency_ms !== "number" || !Number.isFinite(row.latency_ms)) continue;
-    const list = latenciesByVariant.get(row.variant_key) ?? [];
-    list.push(Number(row.latency_ms));
-    latenciesByVariant.set(row.variant_key, list);
-  }
-
-  const controlExposures = controlVariant
-    ? (exposureCounts.get(controlVariant.variant_key) ?? 0)
-    : 0;
-  const controlClicks = controlVariant
-    ? (clickCounts.get(controlVariant.variant_key) ?? 0)
-    : 0;
-  const controlCtr =
-    controlExposures > 0 ? controlClicks / controlExposures : null;
+  const alertTypeForMetric = (metricKey: string): string => {
+    switch (metricKey) {
+      case "zero_result_rate":
+        return "zero_result_guardrail";
+      case "p95_latency_ms":
+        return "p95_latency_guardrail";
+      case "ctr":
+        return "ctr_drop_guardrail";
+      case "error_rate":
+        return "error_rate_guardrail";
+      case "anti_siphoning_health":
+        return "anti_siphoning_guardrail";
+      case "query_reformulation_rate":
+        return "query_reformulation_guardrail";
+      case "ai_p95_ttft_ms":
+        return "ai_p95_ttft_guardrail";
+      case "ai_avg_cost_usd":
+        return "ai_avg_cost_guardrail";
+      default:
+        return `${metricKey}_guardrail`;
+    }
+  };
 
   const candidates: GuardrailCandidate[] = [];
-  for (const variant of variants) {
-    if (Boolean(variant.is_control)) continue;
-    const exposures = exposureCounts.get(variant.variant_key) ?? 0;
-    if (zeroThreshold !== null) {
-      const zeroResults = zeroCounts.get(variant.variant_key) ?? 0;
-      const rate = exposures > 0 ? zeroResults / exposures : zeroResults > 0 ? 1 : 0;
-      if (rate > zeroThreshold) {
-        candidates.push({
-          alertType: "zero_result_guardrail",
-          variantKey: variant.variant_key,
-          message: `Zero-result rate ${(rate * 100).toFixed(2)}% exceeds guardrail ${(zeroThreshold * 100).toFixed(2)}% for variant ${variant.variant_key}`,
-          details: {
-            threshold: zeroThreshold,
-            rate,
-            exposure_count: exposures,
-            zero_result_count: zeroResults,
-            variant_key: variant.variant_key,
-          },
-        });
-      }
-    }
-    if (p95Threshold !== null) {
-      const latencies = latenciesByVariant.get(variant.variant_key) ?? [];
-      const value = p95Of(latencies);
-      if (latencies.length > 0 && value !== null && value > p95Threshold) {
-        candidates.push({
-          alertType: "p95_latency_guardrail",
-          variantKey: variant.variant_key,
-          message: `P95 latency ${value}ms exceeds guardrail ${p95Threshold}ms for variant ${variant.variant_key}`,
-          details: {
-            threshold_ms: p95Threshold,
-            p95_latency_ms: value,
-            samples: latencies.length,
-            variant_key: variant.variant_key,
-          },
-        });
-      }
-    }
-    if (ctrDropThreshold !== null && controlCtr !== null && controlCtr > 0 && exposures > 0) {
-      const clicks = clickCounts.get(variant.variant_key) ?? 0;
-      const rate = clicks / exposures;
-      const relativeDrop = 1 - rate / controlCtr;
-      if (relativeDrop > ctrDropThreshold) {
-        candidates.push({
-          alertType: "ctr_drop_guardrail",
-          variantKey: variant.variant_key,
-          message: `CTR drop ${(relativeDrop * 100).toFixed(2)}% exceeds guardrail ${(ctrDropThreshold * 100).toFixed(2)}% for variant ${variant.variant_key}`,
-          details: {
-            threshold_rel: ctrDropThreshold,
-            control_rate: controlCtr,
-            rate,
-            relative_drop: relativeDrop,
-            exposure_count: exposures,
-            variant_key: variant.variant_key,
-          },
-        });
-      }
-    }
-    if (errorRateThreshold !== null && exposures > 0) {
-      const errors = errorCounts.get(variant.variant_key) ?? 0;
-      const rate = errors / exposures;
-      if (rate > errorRateThreshold) {
-        candidates.push({
-          alertType: "error_rate_guardrail",
-          variantKey: variant.variant_key,
-          message: `Error rate ${(rate * 100).toFixed(2)}% exceeds guardrail ${(errorRateThreshold * 100).toFixed(2)}% for variant ${variant.variant_key}`,
-          details: {
-            threshold: errorRateThreshold,
-            rate,
-            exposure_count: exposures,
-            error_count: errors,
-            variant_key: variant.variant_key,
-          },
-        });
-      }
+  let hasCriticalBreach = false;
+  for (const result of evaluations) {
+    if (!result.breached) continue;
+    if (result.severity === "critical") hasCriticalBreach = true;
+    for (const variantKey of result.breaching_variants) {
+      const variantResult = result.variants.find(
+        (entry) => entry.variant_key === variantKey,
+      );
+      candidates.push({
+        alertType: alertTypeForMetric(result.metric_key),
+        variantKey,
+        severity: result.severity,
+        suggestedConclusion: result.severity === "critical" ? "rollback" : "investigate",
+        message: `${result.metric_key} guardrail breached for variant ${variantKey}${
+          variantResult?.reason ? `: ${variantResult.reason}` : ""
+        }`,
+        details: {
+          metric_key: result.metric_key,
+          operator: result.operator,
+          threshold: result.threshold,
+          severity: result.severity,
+          min_sample_per_arm: result.min_sample_per_arm,
+          variant_key: variantKey,
+          value: variantResult?.value ?? null,
+          rate: variantResult?.value ?? null,
+          exposure_count: variantResult?.exposures ?? 0,
+          reason: variantResult?.reason ?? null,
+          ...(result.metric_key === "anti_siphoning_health"
+            ? { verdict: aiAnalysis.anti_siphoning.verdict }
+            : {}),
+        },
+      });
     }
   }
 
@@ -658,9 +641,12 @@ export async function evaluateExperimentGuardrails(
     !options.onlyZeroResult &&
     Boolean(experiment.guardrail_auto_pause) &&
     experiment.status === "running" &&
-    candidates.length > 0
+    hasCriticalBreach
   ) {
-    const reason = `护栏严重越界：${candidates
+    const criticalCandidates = candidates.filter(
+      (candidate) => (candidate.severity ?? "critical") === "critical",
+    );
+    const reason = `护栏严重越界：${criticalCandidates
       .map((candidate) => `${candidate.alertType}:${candidate.variantKey}`)
       .join(", ")}`;
     const result = await autoPauseExperiment(db, tenantId, experimentId, reason, {
@@ -742,13 +728,14 @@ export async function ingestEvents(
         continue;
       }
     }
+    const eventRowId = randomId("expev");
     try {
       await db.run(
         `INSERT INTO exp_events
           (id, tenant_id, project_id, experiment_id, variant_key, event_name, unit_id, event_id, config_version, ruleset_version, query_hash, trace_id, rank, item_id, result_count, took_ms, first_click_rank, latency_ms, rewritten, query_bucket, props, context, occurred_at, received_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          randomId("expev"),
+          eventRowId,
           tenantId,
           expProjectId,
           event.experimentId,
@@ -785,6 +772,52 @@ export async function ingestEvents(
       }
       throw error;
     }
+    const normalizedSync: NormalizedExperimentEvent = {
+      event_name: event.eventName,
+      raw_event_name: event.eventName,
+      variant_key: event.variantKey,
+      unit_id: event.unitId,
+      session_id: null,
+      occurred_at: event.occurredAt,
+      received_at: nowIso,
+      query: null,
+      query_hash: event.queryHash,
+      trace_id: event.traceId,
+      result_count: event.resultCount,
+      rank: event.rank,
+      item_id: event.itemId,
+      dwell_ms: null,
+      latency_ms: event.latencyMs,
+      value: typeof event.props.value === "number" ? event.props.value : null,
+      props: event.props,
+      context: event.context,
+      rewritten: event.rewritten,
+      query_bucket:
+        event.queryBucket === "head" ||
+        event.queryBucket === "torso" ||
+        event.queryBucket === "tail"
+          ? event.queryBucket
+          : null,
+      first_click_rank: event.firstClickRank,
+      qu_filtered: typeof event.props.qu_filtered === "boolean" ? event.props.qu_filtered : null,
+      policy_blocked: event.props.policy_blocked === true,
+      category: typeof event.props.category === "string" ? event.props.category : null,
+      custom_event_name:
+        typeof event.props.custom_event_name === "string"
+          ? event.props.custom_event_name
+          : null,
+      event_id: event.eventId,
+      config_version: event.configVersion,
+      ruleset_version: event.rulesetVersion,
+      source: "exp_events",
+    };
+    await syncExpEventToTelEvents(db, {
+      tenantId,
+      projectId: expProjectId,
+      experimentId: event.experimentId,
+      eventRowId,
+      event: normalizedSync,
+    });
     accepted += 1;
     touchedExperiments.add(event.experimentId);
   }

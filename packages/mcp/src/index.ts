@@ -29,6 +29,7 @@ export const MCP_TOOLS = [
   "list_query_sets",
   "list_rulesets",
   "list_experiments",
+  "list_experiment_metrics",
   "list_ranking_models",
   "list_ranking_endpoints",
   "export_ranking_dataset",
@@ -215,7 +216,7 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
     name: "create_experiment",
     riskLevel: "write_confirm",
     description:
-      "Create an online experiment (POST /v1/experiments/experiments). Variants may bind approved ruleset versions via ruleset_version and pipeline profile/version/tunables overrides via algorithm_params.pipeline.",
+      "Create an online experiment (POST /v1/experiments/experiments). Supports experiment_profile, primary_metric_id, secondary_metric_ids, structured guardrail_configs (all metric keys from list_experiment_metrics), legacy guardrail_zero_result_max, plus variants bound to approved ruleset versions and pipeline overrides.",
     inputSchema: {
       type: "object",
       properties: {
@@ -229,6 +230,41 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
         },
         name: { type: "string", description: "Experiment name." },
         description: { type: "string", description: "Optional experiment description." },
+        experiment_profile: {
+          type: "string",
+          enum: ["pure_search", "ai_answer", "hybrid"],
+          description:
+            "Experiment scenario profile. auto-inferred to ai_answer when a variant binds algorithm_params.ai_answer_version. Requires search_ai_answer capability when ai_answer.",
+        },
+        primary_metric_id: {
+          type: "string",
+          description:
+            "Primary metric_key from list_experiment_metrics (e.g. ctr, conversion_rate, session_resolution_rate). Defaults by profile when omitted.",
+        },
+        secondary_metric_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Secondary observation metric_keys from list_experiment_metrics.",
+        },
+        guardrail_configs: {
+          type: "array",
+          description:
+            "Structured guardrail rules: { metric_key, operator: max|min|relative_drop_max|relative_rise_max|anti_siphoning, threshold, severity: critical|warning, min_sample_per_arm }.",
+          items: {
+            type: "object",
+            properties: {
+              metric_key: { type: "string" },
+              operator: {
+                type: "string",
+                enum: ["max", "min", "relative_drop_max", "relative_rise_max", "anti_siphoning"],
+              },
+              threshold: { type: ["number", "null"] },
+              severity: { type: "string", enum: ["critical", "warning"] },
+              min_sample_per_arm: { type: "integer", minimum: 0 },
+            },
+            required: ["metric_key", "operator", "severity", "min_sample_per_arm"],
+          },
+        },
         status: {
           type: "string",
           enum: ["draft", "running", "paused", "concluded", "archived"],
@@ -732,6 +768,21 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
     },
   },
   {
+    name: "list_experiment_metrics",
+    riskLevel: "read",
+    description:
+      "List the project experiment metric catalog and default guardrail configurations (GET /v1/experiments/metrics). Automatically hides the L2 AI Answer metric package unless search_ai_answer is enabled.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: {
+          type: "string",
+          description: "Optional project id/slug scope.",
+        },
+      },
+    },
+  },
+  {
     name: "list_ranking_models",
     riskLevel: "read",
     description:
@@ -1158,6 +1209,19 @@ export function createMcpServer(options: VerquaMcpOptions): McpServer {
           query: {
             project_id: optionalString(args, "project_id", "projectId"),
             status: optionalString(args, "status"),
+          },
+        });
+      }
+      case "list_experiment_metrics": {
+        return client.request("GET", "/experiments/metrics", {
+          query: {
+            project_id: optionalString(args, "project_id", "projectId"),
+            include_archived:
+              typeof args.include_archived === "boolean"
+                ? args.include_archived
+                  ? "true"
+                  : "false"
+                : optionalString(args, "include_archived", "includeArchived"),
           },
         });
       }

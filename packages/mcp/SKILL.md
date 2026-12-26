@@ -68,7 +68,8 @@ MCP Server 协议版本为 `2024-11-05`，支持 `initialize`、`ping`、`tools/
 | `suggest_rules` | 基于查询/问题簇生成 AI 规则建议（可带 `project_id`） | `POST /v1/rules/ai/suggestions` |
 | `get_eligible_options` | 查询已审批可发布的规则集版本与管线 profile/version/tunables | `GET /v1/rules/eligible-options?project_id=` |
 | `preview_sandbox` | 确定性沙箱回放：支持 `rules` / `ruleset_id` / `ruleset_ids`、`project_id`、`pipeline_id`（或 `pipeline_profile_id`）、`pipeline_version`、`pipeline_mode`、`top_k` | `POST /v1/rules/sandbox/preview` |
-| `create_experiment` | 创建线上实验；variant 支持 `ruleset_version` 与 `algorithm_params.pipeline { profile, version?, tunables? }` | `POST /v1/experiments/experiments` |
+| `list_experiment_metrics` | 列出项目可用实验指标库与默认护栏配置（自动按 `search_ai_answer` 过滤 L2 AI 回答指标） | `GET /v1/experiments/metrics?project_id=` |
+| `create_experiment` | 创建线上实验；支持 `experiment_profile`、`primary_metric_id`、`secondary_metric_ids`、结构化 `guardrail_configs`（指标来自 `list_experiment_metrics`）以及 variant 的 `ruleset_version` 与 `algorithm_params.pipeline { profile, version?, tunables? }` | `POST /v1/experiments/experiments` |
 | `conclude_experiment` | 提交实验结论（需人工确认后传 `human_confirmed: true`） | `POST /v1/experiments/experiments/:id/conclusions` |
 | `start_autopilot_run` | 启动 Autopilot 运行（可带 `project_id`、`ruleset_id`、`suggestion_id`、`source_cluster_id`、`query`、`request_gate`、`idempotency_key` 等） | `POST /v1/rules/autopilot/runs` |
 | `get_autopilot_run` | 查看 Autopilot 运行状态与步骤（`run_id`） | `GET /v1/rules/autopilot/runs/:id` |
@@ -89,7 +90,7 @@ MCP Server 协议版本为 `2024-11-05`，支持 `initialize`、`ping`、`tools/
    - 传 `project_id` 做归属校验，传 `top_k` 控制结果数量。
    对比 Before/After SERP 与 `stage_traces`，确认无回归后再进入下一步。
 8. **创建实验 / 提交变更请求**：
-   - 需要线上验证时调用 `create_experiment`：传 `project_id`、`layer_id`、`name`、`variants`（至少一个 control），variant 可按 `get_eligible_options` 填 `ruleset_version` 与 `algorithm_params.pipeline`；也可以创建草稿实验等待人工启动/发布。
+   - 需要线上验证时先调用 `list_experiment_metrics`（带 `project_id`）确认可用 `primary_metric_id`、`secondary_metric_ids` 与默认护栏配置，再调用 `create_experiment`：传 `project_id`、`layer_id`、`name`、`variants`（至少一个 control），按需传 `experiment_profile`、`primary_metric_id`、`secondary_metric_ids`、`guardrail_configs`，variant 可按 `get_eligible_options` 填 `ruleset_version` 与 `algorithm_params.pipeline`；也可以创建草稿实验等待人工启动/发布。
    - 可用 `start_autopilot_run`（`ruleset_id` + `source_cluster_id` 或 `query`，按需 `request_gate: true`）自动串联建议、沙箱与门禁请求，并用 `get_autopilot_run` 轮询状态。
    - 涉及生产环境影响的发布/激活/遥测源变更等，必须由人工在控制台提交/审批 `change_requests`；Agent 可调用 `list_change_requests` 查看当前待审批单，但不得声称已获批。
 9. **复验与复盘**：变更生效后用 `get_query_metrics` 对比窗口指标，必要时 `create_regression_gate` 固化离线回归门禁；实验结论必须经人工确认后才能调用 `conclude_experiment` 并传 `human_confirmed: true`。

@@ -13,6 +13,15 @@ import {
 } from "@verqua/platform";
 import { interpretConclusion, planExperiment } from "./ai.js";
 import {
+  archiveProjectMetric,
+  createProjectMetric,
+  listMetricTemplates,
+  listProjectMetrics,
+  resolveMetricsProject,
+  updateProjectMetric,
+  type ExperimentGuardrailRule,
+} from "./metrics.js";
+import {
   pauseExperimentFromAlert,
   updateAlertStatus,
   type AlertStatus,
@@ -245,6 +254,109 @@ export function createExperimentRoutes(
   );
   app.use("*", requireModule("experiments"));
 
+  /* ------------------------------------------------------------------ */
+  /* Metric library                                                      */
+  /* ------------------------------------------------------------------ */
+
+  app.get("/metrics", requireScope("experiments:read"), async (c) => {
+    const tenant = c.get("tenant");
+    try {
+      const project = await resolveMetricsProject(deps.db, tenant.id, c.req.query("project_id"));
+      const includeArchived = ["1", "true"].includes(
+        (c.req.query("include_archived") ?? "").toLowerCase(),
+      );
+      const items = await listProjectMetrics(deps.db, tenant.id, project.id, {
+        includeArchived,
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json({ items, project_id: project.id });
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.get("/metrics/templates", requireScope("experiments:read"), async (c) => {
+    const tenant = c.get("tenant");
+    try {
+      const project = await resolveMetricsProject(deps.db, tenant.id, c.req.query("project_id"));
+      const items = await listMetricTemplates(deps.db, tenant.id, project.id, {
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json({ items, templates: items, project_id: project.id });
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.post("/metrics", requireExperimentWrite, async (c) => {
+    const tenant = c.get("tenant");
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+    try {
+      const project = await resolveMetricsProject(deps.db, tenant.id, extractProjectKey(body));
+      const created = await createProjectMetric(deps.db, {
+        tenantId: tenant.id,
+        projectId: project.id,
+        createdBy: c.get("auth").userId ?? c.get("auth").id ?? null,
+        metric_key: body.metric_key ?? body.metricKey,
+        name: body.name,
+        description: body.description,
+        category: body.category,
+        stat_type: body.stat_type ?? body.statType,
+        unit_scope: body.unit_scope ?? body.unitScope,
+        direction: body.direction,
+        value_format: body.value_format ?? body.valueFormat,
+        ...(body.definition !== undefined ? { definition: body.definition } : {}),
+        ...(body.definition_json !== undefined ? { definition_json: body.definition_json } : {}),
+        ...(body.is_default_guardrail !== undefined
+          ? { is_default_guardrail: body.is_default_guardrail }
+          : {}),
+        ...(body.default_guardrail_config !== undefined
+          ? { default_guardrail_config: body.default_guardrail_config }
+          : {}),
+        ...(body.default_guardrail_config_json !== undefined
+          ? { default_guardrail_config_json: body.default_guardrail_config_json }
+          : {}),
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json(created, 201);
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.patch("/metrics/:id", requireExperimentWrite, async (c) => {
+    const tenant = c.get("tenant");
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+    try {
+      const updated = await updateProjectMetric(deps.db, {
+        tenantId: tenant.id,
+        metricId: c.req.param("id"),
+        actorId: c.get("auth").userId ?? c.get("auth").id ?? null,
+        body,
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json(updated);
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.delete("/metrics/:id", requireExperimentWrite, async (c) => {
+    const tenant = c.get("tenant");
+    try {
+      const archived = await archiveProjectMetric(deps.db, {
+        tenantId: tenant.id,
+        metricId: c.req.param("id"),
+        ...(deps.now ? { now: deps.now() } : {}),
+      });
+      return c.json(archived);
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
   async function guardExperimentAi(
     c: Context<PlatformEnv>,
     tenantId: string,
@@ -421,6 +533,32 @@ export function createExperimentRoutes(
         ["cluster_ids", "clusterIds"],
         "cluster_ids",
       );
+      const experimentProfile = optionalStringField(
+        body,
+        ["experiment_profile", "experimentProfile"],
+        "experiment_profile",
+      );
+      const primaryMetricId = optionalStringField(
+        body,
+        ["primary_metric_id", "primaryMetricId"],
+        "primary_metric_id",
+      );
+      const secondaryMetricIds = optionalStringArrayField(
+        body,
+        ["secondary_metric_ids", "secondaryMetricIds"],
+        "secondary_metric_ids",
+      );
+      const guardrailConfigsRaw =
+        body.guardrail_configs !== undefined
+          ? body.guardrail_configs
+          : body.guardrailConfigs;
+      if (
+        guardrailConfigsRaw !== undefined &&
+        guardrailConfigsRaw !== null &&
+        !Array.isArray(guardrailConfigsRaw)
+      ) {
+        throw new ExperimentError(400, "invalid_guardrail", "guardrail_configs must be an array");
+      }
       const analysisRaw =
         body.analysis_params !== undefined
           ? body.analysis_params
@@ -493,6 +631,16 @@ export function createExperimentRoutes(
         ...(clusterIds !== undefined ? { clusterIds } : {}),
         ...(analysisRaw !== undefined
           ? { analysisParams: analysisRaw as ExperimentAnalysisParams | null }
+          : {}),
+        ...(experimentProfile !== undefined && experimentProfile !== null
+          ? { experimentProfile: experimentProfile as CreateExperimentInput["experimentProfile"] }
+          : {}),
+        ...(primaryMetricId !== undefined ? { primaryMetricId } : {}),
+        ...(secondaryMetricIds !== undefined ? { secondaryMetricIds } : {}),
+        ...(guardrailConfigsRaw !== undefined
+          ? {
+              guardrailConfigs: (guardrailConfigsRaw ?? []) as ExperimentGuardrailRule[],
+            }
           : {}),
         ...(typeof body.created_by === "string" ? { createdBy: body.created_by } : {}),
         variants: Array.isArray(body.variants)
@@ -961,6 +1109,33 @@ export function createExperimentRoutes(
       const denied = await guardExperimentAi(c, tenant.id, project.id);
       if (denied) return denied;
     }
+    let metricsCatalog:
+      | Array<{
+          id: string;
+          name?: string;
+          isGuardrail?: boolean;
+          statType?: string;
+          direction?: string;
+          defaultGuardrailConfig?: ExperimentGuardrailRule | null;
+        }>
+      | undefined;
+    if (project) {
+      try {
+        const projectMetrics = await listProjectMetrics(deps.db, tenant.id, project.id, {
+          ...(deps.now ? { now: deps.now() } : {}),
+        });
+        metricsCatalog = projectMetrics.map((metric) => ({
+          id: metric.metric_key,
+          name: metric.name,
+          isGuardrail: metric.is_default_guardrail,
+          statType: metric.stat_type,
+          direction: metric.direction,
+          defaultGuardrailConfig: metric.default_guardrail_config,
+        }));
+      } catch {
+        metricsCatalog = undefined;
+      }
+    }
     const result = await planExperiment(
       {
         goal: body.goal,
@@ -972,6 +1147,7 @@ export function createExperimentRoutes(
         ...(typeof body.primary_metric_id === "string"
           ? { primaryMetricId: body.primary_metric_id }
           : {}),
+        ...(metricsCatalog ? { metrics: metricsCatalog } : {}),
       },
       { ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}) },
     );

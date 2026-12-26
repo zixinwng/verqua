@@ -89,7 +89,7 @@ const previewResult = ref<SuggestPreviewResponse | null>(null);
 
 const modeLabel = computed(() => t(`suggest.modes.${form.mode}`));
 const healthTone = computed<StatusTone>(() => {
-  if (config.value?.last_health_status === "healthy") return "positive";
+  if (config.value?.last_health_status === "healthy") return "success";
   if (config.value?.last_health_status === "unhealthy") return "danger";
   return "neutral";
 });
@@ -324,7 +324,7 @@ onMounted(() => {
     >
       <template #actions>
         <div class="sl-inline sl-wrap">
-          <StatusBadge :tone="form.enabled ? 'positive' : 'neutral'">
+          <StatusBadge :tone="form.enabled ? 'success' : 'neutral'">
             {{ form.enabled ? t("suggest.status.enabled") : t("suggest.status.disabled") }}
           </StatusBadge>
           <StatusBadge tone="info">
@@ -503,7 +503,7 @@ onMounted(() => {
                   >
                     {{ t("suggest.actions.testConnection") }}
                   </ElButton>
-                  <StatusBadge v-if="testResult" :tone="testResult.ok ? 'positive' : 'danger'">
+                  <StatusBadge v-if="testResult" :tone="testResult.ok ? 'success' : 'danger'">
                     {{
                       testResult.ok
                         ? t("suggest.messages.testOk", { ms: Math.round(testResult.latency_ms) })
@@ -574,7 +574,7 @@ onMounted(() => {
               />
               <ElTableColumn :label="t('suggest.dictionary.colStatus')" width="110">
                 <template #default="{ row }">
-                  <StatusBadge :tone="row.enabled ? 'positive' : 'neutral'">
+                  <StatusBadge :tone="row.enabled ? 'success' : 'neutral'">
                     {{ row.enabled ? t("suggest.status.enabled") : t("suggest.status.disabled") }}
                   </StatusBadge>
                 </template>
@@ -586,7 +586,7 @@ onMounted(() => {
                       link
                       type="primary"
                       :disabled="!canEdit"
-                      @click="openEditDict(row)"
+                      @click="openEditDict(row as SuggestDictionaryEntry)"
                     >
                       {{ t("suggest.actions.edit") }}
                     </ElButton>
@@ -594,7 +594,7 @@ onMounted(() => {
                       link
                       type="danger"
                       :disabled="!canEdit"
-                      @click="removeDictEntry(row)"
+                      @click="removeDictEntry(row as SuggestDictionaryEntry)"
                     >
                       {{ t("suggest.actions.delete") }}
                     </ElButton>
@@ -647,7 +647,7 @@ onMounted(() => {
             <StatusBadge tone="neutral">
               {{ t("suggest.preview.metaLatency", { ms: previewResult.meta.took_ms }) }}
             </StatusBadge>
-            <StatusBadge :tone="previewResult.meta.fail_open ? 'warning' : 'positive'">
+            <StatusBadge :tone="previewResult.meta.fail_open ? 'warning' : 'success'">
               {{
                 previewResult.meta.fail_open
                   ? t("suggest.preview.failOpenTrue")

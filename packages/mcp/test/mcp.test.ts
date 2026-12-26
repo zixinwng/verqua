@@ -336,6 +336,20 @@ describe("verqua-mcp server", () => {
     expect(props.ruleset_version?.type).toBe("string");
     expect(props.ruleset_version?.description).toMatch(/ruleset/i);
     expect(props.guardrail_zero_result_max).toBeDefined();
+    expect(props.experiment_profile).toBeDefined();
+    expect(props.experiment_profile.enum).toEqual(["pure_search", "ai_answer", "hybrid"]);
+    expect(props.primary_metric_id?.type).toBe("string");
+    expect(props.secondary_metric_ids?.type).toBe("array");
+    expect(props.guardrail_configs?.type).toBe("array");
+    expect(props.guardrail_configs.items.properties.metric_key).toBeDefined();
+    expect(props.guardrail_configs.items.properties.operator.enum).toEqual([
+      "max",
+      "min",
+      "relative_drop_max",
+      "relative_rise_max",
+      "anti_siphoning",
+    ]);
+    expect(props.guardrail_configs.items.properties.min_sample_per_arm).toBeDefined();
     expect(props.query_set).toBeDefined();
     const variantProps = props.variants.items.properties as Record<string, any>;
     expect(variantProps.ruleset_version?.type).toBe("string");
@@ -350,6 +364,17 @@ describe("verqua-mcp server", () => {
     expect(def!.inputSchema.required).toEqual(
       expect.arrayContaining(["layer_id", "name", "variants"]),
     );
+  });
+
+  it("dispatches list_experiment_metrics to the project metric library", async () => {
+    const { server, calls } = makeServer((url) => ({ ok: true, url }));
+    await server.callTool("list_experiment_metrics", { project_id: "main-search" });
+    expect(calls).toEqual([
+      expect.objectContaining({
+        url: "https://api.verqua.test/v1/experiments/metrics?project_id=main-search",
+        method: "GET",
+      }),
+    ]);
   });
 
   it("maps tools/call success and failures to MCP content results", async () => {
@@ -426,9 +451,9 @@ describe("verqua-mcp server", () => {
     expect(responses[2]).toMatchObject({ error: { code: -32700 } });
   });
 
-  it("assigns riskLevel metadata across all 32 tools (21 read, 10 write_confirm, 1 restricted)", () => {
-    expect(MCP_TOOLS).toHaveLength(32);
-    expect(TOOL_DEFINITIONS).toHaveLength(32);
+  it("assigns riskLevel metadata across all 33 tools (22 read, 10 write_confirm, 1 restricted)", () => {
+    expect(MCP_TOOLS).toHaveLength(33);
+    expect(TOOL_DEFINITIONS).toHaveLength(33);
     expect(TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual([...MCP_TOOLS]);
 
     const expected: Record<McpToolRiskLevel, string[]> = {
@@ -448,6 +473,7 @@ describe("verqua-mcp server", () => {
         "list_query_sets",
         "list_rulesets",
         "list_experiments",
+        "list_experiment_metrics",
         "list_ranking_models",
         "list_ranking_endpoints",
         "export_ranking_dataset",
@@ -480,7 +506,7 @@ describe("verqua-mcp server", () => {
       actual[def.riskLevel].push(def.name);
     }
 
-    expect(actual.read).toHaveLength(21);
+    expect(actual.read).toHaveLength(22);
     expect(actual.write_confirm).toHaveLength(10);
     expect(actual.restricted).toHaveLength(1);
     expect(actual.read.sort()).toEqual(expected.read.sort());

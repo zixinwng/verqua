@@ -1,4 +1,8 @@
 import { tryGenerateStructured, type LlmClient } from "@verqua/platform";
+import {
+  normalizeGuardrailConfigs,
+  type ExperimentGuardrailRule,
+} from "./metrics.js";
 import type { ConclusionDecision } from "./report.js";
 
 export type PlanAssignmentUnit = "user" | "session" | "query" | "request";
@@ -9,6 +13,15 @@ export type PlanDegradedReason =
   | "timeout"
   | "invalid_output"
   | "upstream_error";
+
+export interface PlanInputMetric {
+  id: string;
+  name?: string;
+  isGuardrail?: boolean;
+  statType?: string;
+  direction?: string;
+  defaultGuardrailConfig?: ExperimentGuardrailRule | null;
+}
 
 export interface ExperimentPlanVariant {
   key: string;
@@ -33,7 +46,9 @@ export interface ExperimentPlan {
   traffic_share: number;
   variants: ExperimentPlanVariant[];
   primary_metric_id: string | null;
+  secondary_metric_ids: string[];
   guardrail_metric_ids: string[];
+  guardrail_configs: ExperimentGuardrailRule[];
   guardrail_zero_result_max: number | null;
   analysis: ExperimentPlanAnalysis;
   rationale: string[];
@@ -51,7 +66,7 @@ export interface PlanInput {
   goal: string;
   rulesetVersion?: string;
   primaryMetricId?: string;
-  metrics?: Array<{ id: string; name?: string; isGuardrail?: boolean }>;
+  metrics?: PlanInputMetric[];
 }
 
 export interface PlanOptions {
@@ -80,21 +95,68 @@ function isSearchLike(goal: string, metrics: PlanInput["metrics"]): boolean {
 
 export function heuristicPlan(input: PlanInput): ExperimentPlan {
   const searchLike = isSearchLike(input.goal, input.metrics);
+  const metrics = input.metrics;
+  const hasCatalog = metrics !== undefined;
+  const catalog = metrics ?? [];
+  const allowed = new Set(catalog.map((metric) => metric.id));
   const shortGoal = truncate(input.goal, 60);
-  const guardrails = (input.metrics ?? [])
+  const goalLower = input.goal.toLowerCase();
+  const aiLike =
+    hasCatalog &&
+    allowed.has("session_resolution_rate") &&
+    (goalLower.includes("ai") ||
+      goalLower.includes("回答") ||
+      input.goal.includes("解决率") ||
+      input.goal.includes("防虹吸"));
+  const guardrailMetrics = catalog
     .filter((metric) => metric.isGuardrail)
-    .slice(0, 10)
-    .map((metric) => metric.id);
+    .slice(0, 10);
+  const guardrailIds = guardrailMetrics.map((metric) => metric.id);
+  const requestedPrimary = input.primaryMetricId?.trim();
   const primary =
-    input.primaryMetricId ??
-    (input.metrics ?? []).find((metric) => !metric.isGuardrail)?.id ??
+    (requestedPrimary && (!hasCatalog || allowed.has(requestedPrimary))
+      ? requestedPrimary
+      : undefined) ??
+    (aiLike
+      ? "session_resolution_rate"
+      : allowed.has("ctr")
+        ? "ctr"
+        : undefined) ??
+    catalog.find((metric) => !metric.isGuardrail)?.id ??
+    catalog[0]?.id ??
     null;
+  const secondaryMetricIds = catalog
+    .filter(
+      (metric) =>
+        metric.id !== primary &&
+        !guardrailIds.includes(metric.id) &&
+        metric.id !== "session_resolution_rate" &&
+        metric.id !== "anti_siphoning_health",
+    )
+    .slice(0, 4)
+    .map((metric) => metric.id);
+  const guardrailConfigs: ExperimentGuardrailRule[] = [];
+  for (const metric of guardrailMetrics) {
+    if (metric.id === "ctr" && aiLike) continue;
+    if (metric.defaultGuardrailConfig) {
+      guardrailConfigs.push({
+        ...metric.defaultGuardrailConfig,
+        metric_key: metric.id,
+      });
+    }
+  }
+  const zeroRule = guardrailConfigs.find(
+    (rule) => rule.metric_key === "zero_result_rate" && rule.operator === "max",
+  );
   const rationale = [
     "当前结果由规则引擎生成，未调用外部模型，请人工复核后再确认。",
     "按用户级分桶，先将 20% 的分层流量投入实验，对照组与实验组各占一半。",
   ];
   if (searchLike) {
     rationale.push("检测到搜索类目标，零结果率护栏阈值按 8% 预填，可按需调整。");
+  }
+  if (aiLike) {
+    rationale.push("检测到 AI 回答目标，已推荐会话解决率为核心指标并移除 CTR 跌幅硬护栏。");
   }
   if (input.rulesetVersion) {
     rationale.push(`实验组将绑定规则版本 ${input.rulesetVersion}。`);
@@ -121,8 +183,17 @@ export function heuristicPlan(input: PlanInput): ExperimentPlan {
       },
     ],
     primary_metric_id: primary,
-    guardrail_metric_ids: guardrails,
-    guardrail_zero_result_max: searchLike ? 0.08 : null,
+    secondary_metric_ids: secondaryMetricIds,
+    guardrail_metric_ids: aiLike
+      ? guardrailIds.filter((id) => id !== "ctr")
+      : guardrailIds,
+    guardrail_configs: guardrailConfigs,
+    guardrail_zero_result_max:
+      (aiLike || hasCatalog
+        ? zeroRule?.threshold ?? null
+        : searchLike
+          ? 0.08
+          : null),
     analysis: {
       alpha: 0.05,
       power: 0.8,
@@ -135,7 +206,10 @@ export function heuristicPlan(input: PlanInput): ExperimentPlan {
   };
 }
 
-function normalizeModelPlan(raw: unknown): ExperimentPlan | null {
+function normalizeModelPlan(
+  raw: unknown,
+  metrics?: PlanInputMetric[],
+): ExperimentPlan | null {
   if (!isRecord(raw)) return null;
   const assignmentUnits: PlanAssignmentUnit[] = ["user", "session", "query", "request"];
   const variance: PlanVarianceReduction[] = ["none", "cuped"];
@@ -223,6 +297,45 @@ function normalizeModelPlan(raw: unknown): ExperimentPlan | null {
     ? raw.guardrail_metric_ids.filter((value): value is string => typeof value === "string")
     : [];
   if (!Array.isArray(raw.guardrail_metric_ids)) return null;
+  if (raw.guardrail_metric_ids.some((value) => typeof value !== "string")) return null;
+
+  const catalog = metrics ?? [];
+  const allowedMetrics = new Set(catalog.map((metric) => metric.id));
+  if (metrics) {
+    if (primaryMetric !== null && !allowedMetrics.has(primaryMetric)) return null;
+    if (guardrailIds.some((id) => !allowedMetrics.has(id))) return null;
+  }
+
+  let secondaryMetricIds: string[] = [];
+  if (raw.secondary_metric_ids !== undefined && raw.secondary_metric_ids !== null) {
+    if (
+      !Array.isArray(raw.secondary_metric_ids) ||
+      raw.secondary_metric_ids.some((value) => typeof value !== "string")
+    ) {
+      return null;
+    }
+    secondaryMetricIds = (raw.secondary_metric_ids as string[])
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (metrics && secondaryMetricIds.some((id) => !allowedMetrics.has(id))) {
+      return null;
+    }
+  } else if (metrics) {
+    secondaryMetricIds = catalog
+      .filter(
+        (metric) =>
+          metric.id !== primaryMetric &&
+          !guardrailIds.includes(metric.id) &&
+          metric.id !== "anti_siphoning_health" &&
+          metric.id !== "session_resolution_rate",
+      )
+      .slice(0, 4)
+      .map((metric) => metric.id);
+  }
+  secondaryMetricIds = Array.from(new Set(secondaryMetricIds)).filter(
+    (id) => id !== primaryMetric,
+  );
+
   const zeroResult =
     raw.guardrail_zero_result_max === null ||
     raw.guardrail_zero_result_max === undefined
@@ -233,6 +346,40 @@ function normalizeModelPlan(raw: unknown): ExperimentPlan | null {
         ? raw.guardrail_zero_result_max
         : undefined;
   if (zeroResult === undefined) return null;
+
+  let guardrailConfigs: ExperimentGuardrailRule[] = [];
+  if (raw.guardrail_configs !== undefined && raw.guardrail_configs !== null) {
+    try {
+      guardrailConfigs = normalizeGuardrailConfigs(raw.guardrail_configs);
+    } catch {
+      return null;
+    }
+    if (metrics && guardrailConfigs.some((rule) => !allowedMetrics.has(rule.metric_key))) {
+      return null;
+    }
+  } else {
+    if (
+      zeroResult !== null &&
+      !guardrailConfigs.some((rule) => rule.metric_key === "zero_result_rate")
+    ) {
+      guardrailConfigs.push({
+        metric_key: "zero_result_rate",
+        operator: "max",
+        threshold: zeroResult,
+        severity: "critical",
+        min_sample_per_arm: 50,
+      });
+    }
+    for (const metric of catalog) {
+      if (!guardrailIds.includes(metric.id)) continue;
+      if (!metric.defaultGuardrailConfig) continue;
+      if (guardrailConfigs.some((rule) => rule.metric_key === metric.id)) continue;
+      guardrailConfigs.push({
+        ...metric.defaultGuardrailConfig,
+        metric_key: metric.id,
+      });
+    }
+  }
   if (!isRecord(raw.analysis)) return null;
   const analysis = raw.analysis;
   if (
@@ -265,7 +412,9 @@ function normalizeModelPlan(raw: unknown): ExperimentPlan | null {
     traffic_share: raw.traffic_share,
     variants,
     primary_metric_id: primaryMetric,
+    secondary_metric_ids: secondaryMetricIds,
     guardrail_metric_ids: [...new Set(guardrailIds)],
+    guardrail_configs: guardrailConfigs,
     guardrail_zero_result_max: zeroResult,
     analysis: {
       alpha: analysis.alpha,
@@ -296,9 +445,22 @@ export async function planExperiment(
     degraded_reason: reason,
     plan: heuristicPlan(input),
   });
+  const catalogHint =
+    input.metrics && input.metrics.length > 0
+      ? ` primary_metric_id and every guardrail_metric_ids entry MUST be selected from the allowed metrics catalog: ${JSON.stringify(
+          input.metrics.map((metric) => ({
+            id: metric.id,
+            name: metric.name ?? metric.id,
+            stat_type: metric.statType,
+            direction: metric.direction,
+            guardrail: Boolean(metric.isGuardrail),
+          })),
+        )}. Also return secondary_metric_ids, guardrail_configs.`
+      : "";
   const attempt = await tryGenerateStructured(options.llmClient ?? null, {
     system:
-      "You plan online search experiments. Return strict JSON with fields: name, hypothesis, assignment_unit, traffic_share, variants (key,name,share,is_control,ruleset_version), primary_metric_id, guardrail_metric_ids, guardrail_zero_result_max, analysis, rationale, risks.",
+      "You plan online search experiments. Return strict JSON with fields: name, hypothesis, assignment_unit, traffic_share, variants (key,name,share,is_control,ruleset_version), primary_metric_id, secondary_metric_ids, guardrail_metric_ids, guardrail_configs, guardrail_zero_result_max, analysis, rationale, risks." +
+      catalogHint,
     user: JSON.stringify({
       goal: input.goal,
       ruleset_version: input.rulesetVersion ?? null,
@@ -308,7 +470,7 @@ export async function planExperiment(
     parse: (value) => value,
   });
   if (!attempt.ok) return heuristic(mapDegradedReason(attempt.error.code));
-  const normalized = normalizeModelPlan(attempt.result.data);
+  const normalized = normalizeModelPlan(attempt.result.data, input.metrics);
   if (!normalized) return heuristic("invalid_output");
   return { source: "llm", degraded: false, plan: normalized };
 }

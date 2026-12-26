@@ -1,4 +1,5 @@
 import { DEMO_SKUS, getDemoProduct } from "@verqua/demo-search";
+import { BUILTIN_METRICS } from "@verqua/experiments";
 import type { PlatformDatabase } from "@verqua/platform";
 import { queryHash } from "@verqua/shared";
 import {
@@ -448,14 +449,94 @@ export async function seedExperimentsData(
   tx: PlatformDatabase,
   ctx: DemoSeedContext,
 ): Promise<void> {
+  const { anchor, ids } = ctx;
+  const tenantId = ids.tenantId;
+
   const marker = await tx.get<{ id: string }>(
     "SELECT id FROM exp_layers WHERE tenant_id = ? LIMIT 1",
-    [ctx.ids.tenantId],
+    [ids.tenantId],
   );
   if (marker) return;
 
-  const { anchor, ids } = ctx;
-  const tenantId = ids.tenantId;
+  /* Metric library (L1 core-search builtins + one custom Top3 CTR) ------- */
+  const metricRows: Array<Array<unknown>> = BUILTIN_METRICS.filter(
+    (metric) => metric.capability_scope === "core_search",
+  ).map((seed) => [
+    `expm_demo_${seed.metric_key}`,
+    tenantId,
+    DEMO_PROJECT_ID,
+    seed.metric_key,
+    seed.name,
+    seed.description,
+    "builtin",
+    seed.capability_scope,
+    seed.category,
+    seed.stat_type,
+    seed.unit_scope,
+    seed.direction,
+    seed.value_format,
+    JSON.stringify(seed.definition),
+    seed.default_guardrail_config !== null,
+    seed.default_guardrail_config ? JSON.stringify(seed.default_guardrail_config) : null,
+    false,
+    ids.adminId,
+    ctx.at,
+    ctx.at,
+  ]);
+  metricRows.push([
+    "expm_demo_top3_ctr",
+    tenantId,
+    DEMO_PROJECT_ID,
+    "top3_ctr",
+    "Top3 点击率",
+    "点击位次 <= 3 的点击次数 / 曝光次数（示例自定义指标）",
+    "custom",
+    "custom",
+    "quality",
+    "proportion",
+    "exposure",
+    "higher_is_better",
+    "percent",
+    JSON.stringify({
+      numerator_event: "click",
+      numerator_filters: [{ field: "rank", op: "lte", value: 3 }],
+      aggregation: "count",
+      denominator_mode: "exposures",
+    }),
+    false,
+    null,
+    false,
+    ids.adminId,
+    ctx.at,
+    ctx.at,
+  ]);
+  await insertBatch(
+    tx,
+    "exp_metrics",
+    [
+      "id",
+      "tenant_id",
+      "project_id",
+      "metric_key",
+      "name",
+      "description",
+      "source_kind",
+      "capability_scope",
+      "category",
+      "stat_type",
+      "unit_scope",
+      "direction",
+      "value_format",
+      "definition_json",
+      "is_default_guardrail",
+      "default_guardrail_config_json",
+      "is_archived",
+      "created_by",
+      "created_at",
+      "updated_at",
+    ],
+    metricRows,
+  );
 
   /* Layers ----------------------------------------------------------- */
   const layerRows = [
@@ -668,6 +749,37 @@ export async function seedExperimentsData(
       isoAtDay(anchor, 2, 10, 30),
     ],
   ];
+  const experimentRowsWithMetrics = experimentRows.map((row) => {
+    const zero = row[15] as number | null;
+    const p95 = row[16] as number | null;
+    const ctr = row[17] as number | null;
+    const error = row[18] as number | null;
+    const rules: Array<Record<string, unknown>> = [];
+    if (zero !== null && zero !== undefined) {
+      rules.push({ metric_key: "zero_result_rate", operator: "max", threshold: zero, severity: "critical", min_sample_per_arm: 50 });
+    }
+    if (p95 !== null && p95 !== undefined) {
+      rules.push({ metric_key: "p95_latency_ms", operator: "max", threshold: p95, severity: "critical", min_sample_per_arm: 50 });
+    }
+    if (ctr !== null && ctr !== undefined) {
+      rules.push({ metric_key: "ctr", operator: "relative_drop_max", threshold: ctr, severity: "critical", min_sample_per_arm: 100 });
+    }
+    if (error !== null && error !== undefined) {
+      rules.push({ metric_key: "error_rate", operator: "max", threshold: error, severity: "critical", min_sample_per_arm: 50 });
+    }
+    const isLtr = row[0] === DEMO_LTR_GMV_EXPERIMENT_ID;
+    const primary = isLtr ? "conversion_rate" : "ctr";
+    const secondary = isLtr
+      ? ["ctr", "first_click_mrr", "zero_result_rate"]
+      : ["conversion_rate", "first_click_mrr", "zero_result_rate"];
+    return [
+      ...row,
+      "pure_search",
+      primary,
+      JSON.stringify(secondary),
+      JSON.stringify(rules),
+    ];
+  });
   await insertBatch(
     tx,
     "exp_experiments",
@@ -701,8 +813,12 @@ export async function seedExperimentsData(
       "concluded_at",
       "created_at",
       "updated_at",
+      "experiment_profile",
+      "primary_metric_id",
+      "secondary_metric_ids_json",
+      "guardrail_configs_json",
     ],
-    experimentRows,
+    experimentRowsWithMetrics,
   );
 
   /* Variants --------------------------------------------------------- */

@@ -51,6 +51,7 @@ import ExperimentsListPage from "./pages/experiments/ExperimentsListPage.vue";
 import ExperimentsLayersPage from "./pages/experiments/ExperimentsLayersPage.vue";
 import ExperimentsDetailPage from "./pages/experiments/ExperimentsDetailPage.vue";
 import ExperimentsGuardrailsPage from "./pages/experiments/ExperimentsGuardrailsPage.vue";
+import ExperimentsMetricsPage from "./pages/experiments/ExperimentsMetricsPage.vue";
 import AdminOrganizationPage from "./pages/admin/AdminOrganizationPage.vue";
 import AdminProjectsPage from "./pages/admin/AdminProjectsPage.vue";
 import AdminConnectorsPage from "./pages/admin/AdminConnectorsPage.vue";
@@ -295,6 +296,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           path: "experiments/list",
           name: "experiments-list",
           component: ExperimentsListPage,
+          meta: { module: "experiments" },
+        },
+        {
+          path: "experiments/metrics",
+          name: "experiments-metrics",
+          component: ExperimentsMetricsPage,
           meta: { module: "experiments" },
         },
         {

@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS "exp_experiments" (
   "guardrail_error_rate_max" real,
   "guardrail_auto_pause" integer NOT NULL DEFAULT 0,
   "analysis_params_json" text,
+  "experiment_profile" text NOT NULL DEFAULT 'pure_search',
+  "primary_metric_id" text,
+  "secondary_metric_ids_json" text NOT NULL DEFAULT '[]',
+  "guardrail_configs_json" text NOT NULL DEFAULT '[]',
   "query_set_id" text,
   "linked_cluster_ids_json" text NOT NULL DEFAULT '[]',
   "decision" text,
@@ -159,3 +163,30 @@ CREATE TABLE IF NOT EXISTS "exp_conclusions" (
 );
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "exp_conclusions_experiment_created_idx" ON "exp_conclusions" ("experiment_id", "created_at");
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "exp_metrics" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL REFERENCES "tenants"("id"),
+  "project_id" text NOT NULL REFERENCES "projects"("id"),
+  "metric_key" text NOT NULL,
+  "name" text NOT NULL,
+  "description" text,
+  "source_kind" text NOT NULL,
+  "capability_scope" text NOT NULL,
+  "category" text NOT NULL,
+  "stat_type" text NOT NULL,
+  "unit_scope" text NOT NULL,
+  "direction" text NOT NULL,
+  "value_format" text NOT NULL,
+  "definition_json" text NOT NULL DEFAULT '{}',
+  "is_default_guardrail" integer NOT NULL DEFAULT 0,
+  "default_guardrail_config_json" text,
+  "is_archived" integer NOT NULL DEFAULT 0,
+  "created_by" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "exp_metrics_tenant_project_key_unique" ON "exp_metrics" ("tenant_id", "project_id", "metric_key");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "exp_metrics_tenant_project_scope_idx" ON "exp_metrics" ("tenant_id", "project_id", "capability_scope", "is_archived");

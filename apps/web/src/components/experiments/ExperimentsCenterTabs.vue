@@ -25,7 +25,8 @@ const displayAlertCount = computed(() =>
   props.openAlertCount !== null ? props.openAlertCount : fetchedAlertCount.value,
 );
 
-const activeTab = computed<"list" | "guardrails" | "layers">(() => {
+const activeTab = computed<"list" | "metrics" | "guardrails" | "layers">(() => {
+  if (route.path.startsWith("/experiments/metrics")) return "metrics";
   if (route.path.startsWith("/experiments/guardrails")) return "guardrails";
   if (route.path.startsWith("/experiments/layers")) return "layers";
   return "list";
@@ -72,6 +73,16 @@ onMounted(() => {
       data-test="experiments-tab-list"
     >
       {{ t("ux.experiments.nav.tabList") }}
+    </RouterLink>
+    <RouterLink
+      to="/experiments/metrics"
+      role="tab"
+      class="exp-center-tab"
+      :class="{ 'is-active': activeTab === 'metrics' }"
+      :aria-selected="activeTab === 'metrics'"
+      data-test="experiments-tab-metrics"
+    >
+      {{ t("ux.experiments.nav.tabMetrics") }}
     </RouterLink>
     <RouterLink
       to="/experiments/guardrails"

@@ -56,6 +56,16 @@ export const expExperiments = pgTable(
     guardrailErrorRateMax: real("guardrail_error_rate_max"),
     guardrailAutoPause: boolean("guardrail_auto_pause").notNull().default(false),
     analysisParamsJson: text("analysis_params_json"),
+    experimentProfile: text("experiment_profile")
+      .notNull()
+      .default("pure_search"),
+    primaryMetricId: text("primary_metric_id"),
+    secondaryMetricIdsJson: text("secondary_metric_ids_json")
+      .notNull()
+      .default("[]"),
+    guardrailConfigsJson: text("guardrail_configs_json")
+      .notNull()
+      .default("[]"),
     querySetId: text("query_set_id"),
     linkedClusterIdsJson: text("linked_cluster_ids_json").notNull().default("[]"),
     decision: text("decision"),
@@ -100,6 +110,45 @@ export const expVariants = pgTable(
       t.variantKey,
     ),
     index("exp_variants_experiment_id_idx").on(t.experimentId),
+  ],
+);
+
+export const expMetrics = pgTable(
+  "exp_metrics",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    metricKey: text("metric_key").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    sourceKind: text("source_kind").notNull(),
+    capabilityScope: text("capability_scope").notNull(),
+    category: text("category").notNull(),
+    statType: text("stat_type").notNull(),
+    unitScope: text("unit_scope").notNull(),
+    direction: text("direction").notNull(),
+    valueFormat: text("value_format").notNull(),
+    definitionJson: text("definition_json").notNull().default("{}"),
+    isDefaultGuardrail: boolean("is_default_guardrail").notNull().default(false),
+    defaultGuardrailConfigJson: text("default_guardrail_config_json"),
+    isArchived: boolean("is_archived").notNull().default(false),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("exp_metrics_tenant_project_key_unique").on(
+      t.tenantId,
+      t.projectId,
+      t.metricKey,
+    ),
+    index("exp_metrics_tenant_project_scope_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.capabilityScope,
+      t.isArchived,
+    ),
   ],
 );
 
