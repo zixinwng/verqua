@@ -50,6 +50,7 @@ describe("dual-dialect migrations", () => {
       "ai_answer_profiles",
       "ai_answer_versions",
       "ai_answer_usage_daily",
+      "search_api_keys",
     ];
     for (const sql of [SQLITE_BASELINE_SQL, PG_BASELINE_SQL]) {
       for (const table of expected) {
@@ -91,6 +92,7 @@ describe("dual-dialect migrations", () => {
         "ai_answer_profiles",
         "ai_answer_versions",
         "ai_answer_usage_daily",
+        "search_api_keys",
       ]),
     );
 
@@ -148,6 +150,8 @@ describe("dual-dialect migrations", () => {
     const col = columns.find((c) => c.name === "ai_capabilities_json");
     expect(col).toBeDefined();
     expect(col?.dflt_value).toBe("'{}'");
+    const gatewayUrlCol = columns.find((c) => c.name === "gateway_public_url");
+    expect(gatewayUrlCol).toBeDefined();
     await db.close();
   });
 

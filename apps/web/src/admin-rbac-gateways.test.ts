@@ -209,8 +209,8 @@ describe("admin gateway control plane page", () => {
     });
 
     const ctx = createTestApp();
-    const wrapper = await mountAt(ctx, "/admin/gateways");
-    expect(wrapper.find("h1").text()).toBe("网关节点");
+    const wrapper = await mountAt(ctx, "/admin/gateways?tab=nodes");
+    expect(wrapper.find("h1").text()).toBe("网关与服务接入");
     const text = wrapper.text();
     expect(text).toContain("node-1");
     expect(text).toContain("在线");

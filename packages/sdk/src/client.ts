@@ -1,7 +1,14 @@
 import {
   queryHash,
+  type AiAnswerGenerateResult,
+  type AiAnswerRequest,
+  type AiAnswerStreamEvent,
   type SearchRequest,
   type SearchResponse,
+  type SuggestItem,
+  type SuggestMeta,
+  type SuggestRequest,
+  type SuggestResponse,
 } from "@verqua/runtime";
 import { VerquaSdkError } from "./errors.js";
 import {
@@ -11,6 +18,55 @@ import {
   type LocalAssignmentContext,
 } from "./local.js";
 
+export type {
+  AiAnswerGenerateResult,
+  AiAnswerRequest,
+  AiAnswerStreamEvent,
+  SuggestItem,
+  SuggestMeta,
+  SuggestRequest,
+  SuggestResponse,
+};
+
+export type AiAnswerResponse = AiAnswerGenerateResult;
+
+export type AiAnswerSseEvent =
+  | AiAnswerStreamEvent
+  | { type: "citation"; citation?: unknown; [key: string]: unknown };
+
+export interface StreamAiAnswerOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface GatewayClickEventInput {
+  trace_id?: string;
+  experiment_id?: string;
+  variant_key?: string;
+  item_id: string;
+  rank: number;
+  props?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface GatewayConversionEventInput {
+  trace_id?: string;
+  experiment_id?: string;
+  variant_key?: string;
+  item_id?: string;
+  rank?: number;
+  value?: number;
+  props?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface GatewayEventAck {
+  accepted: boolean;
+  forwarded: boolean;
+  event: "click" | "conversion";
+  reason?: string;
+}
+
 export const SDK_VERSION = "0.1.0";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -19,11 +75,15 @@ export interface VerquaClientOptions {
   baseUrl: string;
   /** Bearer session/API token. Optional for public search calls. */
   token?: string;
+  /** Project-level Search API Key (`vq_live_...`) for data-plane gateway calls. */
+  apiKey?: string;
+  /** Optional project slug to route gateway calls through `/v1/projects/:slug/...`. */
+  projectSlug?: string;
   /** API prefix for module routes. Defaults to `/v1`. */
   apiPrefix?: string;
   /** Override the search gateway base URL. Defaults to `baseUrl`. */
   searchBaseUrl?: string;
-  /** Override the search route path. Defaults to `/v1/search`. */
+  /** Override the search route path. Defaults to `/v1/projects/:slug/search` or `/v1/search`. */
   searchPath?: string;
   /** Request timeout in milliseconds. Defaults to 10_000. */
   timeoutMs?: number;
@@ -195,8 +255,10 @@ export class VerquaClient {
   readonly apiPrefix: string;
   readonly searchBaseUrl: string;
   readonly searchPath: string;
+  readonly projectSlug?: string;
   readonly timeoutMs: number;
   private readonly token?: string;
+  private readonly apiKey?: string;
   private readonly fetchImpl: typeof fetch;
   private readonly headers: Record<string, string>;
   readonly now: () => Date;
@@ -206,7 +268,17 @@ export class VerquaClient {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
     this.apiPrefix = normalizeApiPrefix(options.apiPrefix);
     this.searchBaseUrl = normalizeBaseUrl(options.searchBaseUrl ?? this.baseUrl);
-    this.searchPath = options.searchPath ?? "/v1/search";
+    if (options.projectSlug !== undefined) {
+      if (typeof options.projectSlug !== "string" || options.projectSlug.trim() === "") {
+        throw invalid("projectSlug must be a non-empty string");
+      }
+      this.projectSlug = options.projectSlug.trim();
+    }
+    this.searchPath =
+      options.searchPath ??
+      (this.projectSlug
+        ? `/v1/projects/${encodeURIComponent(this.projectSlug)}/search`
+        : "/v1/search");
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
       throw invalid("timeoutMs must be a positive number");
@@ -220,8 +292,20 @@ export class VerquaClient {
       if (typeof options.token !== "string") throw invalid("token must be a string");
       this.token = options.token;
     }
+    if (options.apiKey !== undefined) {
+      if (typeof options.apiKey !== "string") throw invalid("apiKey must be a string");
+      this.apiKey = options.apiKey;
+    }
     this.headers = { ...(options.headers ?? {}) };
     this.now = options.now ?? (() => new Date());
+  }
+
+  private gatewayUrl(suffix: string): string {
+    const clean = suffix.replace(/^\/+/u, "");
+    if (this.projectSlug) {
+      return `${this.searchBaseUrl}/v1/projects/${encodeURIComponent(this.projectSlug)}/${clean}`;
+    }
+    return `${this.searchBaseUrl}/v1/${clean}`;
   }
 
   private buildHeaders(extra?: Record<string, string>): Record<string, string> {
@@ -230,7 +314,12 @@ export class VerquaClient {
       "content-type": "application/json",
       "x-verqua-sdk-version": SDK_VERSION,
       ...this.headers,
-      ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
+      ...(this.apiKey ? { "x-verqua-api-key": this.apiKey } : {}),
+      ...(this.token
+        ? { authorization: `Bearer ${this.token}` }
+        : this.apiKey
+          ? { authorization: `Bearer ${this.apiKey}` }
+          : {}),
       ...(extra ?? {}),
     };
   }
@@ -341,7 +430,7 @@ export class VerquaClient {
     return data as T;
   }
 
-  /** Calls `POST /v1/search` on the search gateway (or the configured path). */
+  /** Calls `POST /v1/(projects/:slug/)search` on the search gateway (or the configured path). */
   async search(request: VerquaSearchRequest): Promise<VerquaSearchResponse> {
     if (!isRecord(request) || !isNonEmptyString(request.query)) {
       throw invalid("search query must be a non-empty string");
@@ -358,6 +447,251 @@ export class VerquaClient {
       throw new VerquaSdkError("invalid_response", "search response is missing items");
     }
     return data as unknown as VerquaSearchResponse;
+  }
+
+  /** Calls `POST /v1/(projects/:slug/)suggest` on the search gateway. */
+  async suggest(request: SuggestRequest): Promise<SuggestResponse> {
+    if (!isRecord(request) || typeof request.prefix !== "string") {
+      throw invalid("suggest prefix must be a string");
+    }
+    const { data } = await this.send(
+      this.gatewayUrl("suggest"),
+      "POST",
+      request,
+      this.buildHeaders(),
+      this.timeoutMs,
+    );
+    if (!isRecord(data) || !Array.isArray(data.items)) {
+      throw new VerquaSdkError("invalid_response", "suggest response is missing items");
+    }
+    return data as unknown as SuggestResponse;
+  }
+
+  /** Calls `POST /v1/(projects/:slug/)ai-answer` (synchronous JSON) on the search gateway. */
+  async aiAnswer(request: AiAnswerRequest): Promise<AiAnswerResponse> {
+    if (
+      !isRecord(request) ||
+      (!isNonEmptyString(request.answer_token) && !isNonEmptyString(request.query))
+    ) {
+      throw invalid("aiAnswer requires answer_token or a non-empty query");
+    }
+    const { data } = await this.send(
+      this.gatewayUrl("ai-answer"),
+      "POST",
+      request,
+      this.buildHeaders(),
+      this.timeoutMs,
+    );
+    if (!isRecord(data)) {
+      throw new VerquaSdkError("invalid_response", "ai-answer response must be an object");
+    }
+    return data as unknown as AiAnswerResponse;
+  }
+
+  /** Calls `POST /v1/(projects/:slug/)ai-answer/stream` and yields parsed SSE events. */
+  async *streamAiAnswer(
+    request: AiAnswerRequest,
+    options: StreamAiAnswerOptions = {},
+  ): AsyncGenerator<AiAnswerSseEvent, void, void> {
+    if (
+      !isRecord(request) ||
+      (!isNonEmptyString(request.answer_token) && !isNonEmptyString(request.query))
+    ) {
+      throw invalid("streamAiAnswer requires answer_token or a non-empty query");
+    }
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    const controller = new AbortController();
+    let timedOut = false;
+    const onParentAbort = () => controller.abort(options.signal?.reason);
+    if (options.signal) {
+      if (options.signal.aborted) {
+        controller.abort(options.signal.reason);
+      } else {
+        options.signal.addEventListener("abort", onParentAbort, { once: true });
+      }
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error(`stream timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    try {
+      let response: Response;
+      try {
+        response = await this.fetchImpl(this.gatewayUrl("ai-answer/stream"), {
+          method: "POST",
+          headers: this.buildHeaders({ accept: "text/event-stream" }),
+          body: JSON.stringify(request),
+          signal: controller.signal,
+        });
+      } catch (cause) {
+        if (controller.signal.aborted) {
+          throw new VerquaSdkError(
+            "timeout",
+            timedOut
+              ? `stream timed out after ${timeoutMs}ms`
+              : "stream aborted",
+            { cause },
+          );
+        }
+        throw new VerquaSdkError(
+          "network_error",
+          `stream request failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          { cause },
+        );
+      }
+
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        let parsed: unknown;
+        try {
+          parsed = text ? (JSON.parse(text) as unknown) : undefined;
+        } catch {
+          parsed = undefined;
+        }
+        const extracted = extractError(parsed);
+        throw new VerquaSdkError(
+          errorCodeFor(response.status, extracted.serverCode),
+          extracted.message ?? `HTTP ${response.status}`,
+          {
+            status: response.status,
+            ...(extracted.serverCode ? { serverCode: extracted.serverCode } : {}),
+            ...(extracted.details !== undefined ? { details: extracted.details } : {}),
+          },
+        );
+      }
+
+      if (!response.body) {
+        throw new VerquaSdkError("invalid_response", "SSE response body is empty");
+      }
+
+      reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const parseFrame = (rawFrame: string): AiAnswerSseEvent | null => {
+        const lines = rawFrame.split(/\r?\n/u);
+        let eventName = "";
+        const dataLines: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith(":") || line.length === 0) continue;
+          const colon = line.indexOf(":");
+          const field = colon === -1 ? line : line.slice(0, colon);
+          const rawVal = colon === -1 ? "" : line.slice(colon + 1);
+          const value = rawVal.startsWith(" ") ? rawVal.slice(1) : rawVal;
+          if (field === "event") eventName = value.trim();
+          else if (field === "data") dataLines.push(value);
+        }
+        if (dataLines.length === 0) return null;
+        const dataText = dataLines.join("\n");
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(dataText) as unknown;
+        } catch {
+          return null;
+        }
+        if (!isRecord(parsed)) return null;
+        if (typeof parsed.type !== "string" && eventName) {
+          return { ...parsed, type: eventName } as AiAnswerSseEvent;
+        }
+        return parsed as AiAnswerSseEvent;
+      };
+
+      while (true) {
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        try {
+          chunk = await reader.read();
+        } catch (cause) {
+          if (controller.signal.aborted) {
+            throw new VerquaSdkError(
+              "timeout",
+              timedOut
+                ? `stream timed out after ${timeoutMs}ms`
+                : "stream aborted",
+              { cause },
+            );
+          }
+          throw new VerquaSdkError(
+            "network_error",
+            `stream read failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+            { cause },
+          );
+        }
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        while (true) {
+          const match = /\r?\n\r?\n/u.exec(buffer);
+          if (!match) break;
+          const frame = buffer.slice(0, match.index);
+          buffer = buffer.slice(match.index + match[0].length);
+          const event = parseFrame(frame);
+          if (event) yield event;
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim().length > 0) {
+        const trailing = parseFrame(buffer);
+        if (trailing) yield trailing;
+      }
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onParentAbort);
+      if (reader) {
+        await reader.cancel().catch(() => undefined);
+      }
+    }
+  }
+
+  /** Reports a click event to `POST /v1/(projects/:slug/)events/click` for automatic experiment attribution. */
+  async trackGatewayClick(input: GatewayClickEventInput): Promise<GatewayEventAck> {
+    if (!isRecord(input)) throw invalid("click event body must be an object");
+    if (!isNonEmptyString(input.item_id)) throw invalid("item_id is required");
+    if (!Number.isInteger(input.rank) || input.rank < 1) {
+      throw invalid("rank must be a positive integer");
+    }
+    const hasTrace = isNonEmptyString(input.trace_id);
+    const hasExp =
+      isNonEmptyString(input.experiment_id) && isNonEmptyString(input.variant_key);
+    if (!hasTrace && !hasExp) {
+      throw invalid("trackGatewayClick requires trace_id or experiment_id + variant_key");
+    }
+    const { data } = await this.send(
+      this.gatewayUrl("events/click"),
+      "POST",
+      input,
+      this.buildHeaders(),
+      this.timeoutMs,
+    );
+    return data as unknown as GatewayEventAck;
+  }
+
+  /** Reports a conversion event to `POST /v1/(projects/:slug/)events/conversion` for automatic experiment attribution. */
+  async trackGatewayConversion(
+    input: GatewayConversionEventInput,
+  ): Promise<GatewayEventAck> {
+    if (!isRecord(input)) throw invalid("conversion event body must be an object");
+    const hasTrace = isNonEmptyString(input.trace_id);
+    const hasExp =
+      isNonEmptyString(input.experiment_id) &&
+      isNonEmptyString(input.variant_key) &&
+      isNonEmptyString(input.item_id) &&
+      typeof input.rank === "number" &&
+      Number.isInteger(input.rank) &&
+      input.rank >= 1;
+    if (!hasTrace && !hasExp) {
+      throw invalid(
+        "trackGatewayConversion requires trace_id or experiment_id + variant_key + rank + item_id",
+      );
+    }
+    const { data } = await this.send(
+      this.gatewayUrl("events/conversion"),
+      "POST",
+      input,
+      this.buildHeaders(),
+      this.timeoutMs,
+    );
+    return data as unknown as GatewayEventAck;
   }
 
   private resolveQueryHash(input: TelemetryBaseInput): string | undefined {

@@ -27,6 +27,7 @@ import type {
   GatewayPipelineConfig,
   GatewayProjectConfig,
 } from "./config.js";
+import { createSearchKeyStore, type SearchKeyStore } from "./search-keys.js";
 
 export interface GatewayBootstrapOptions {
   fetch?: FetchLike;
@@ -53,8 +54,10 @@ export interface Gateway {
   projects: Record<string, GatewayProjectRuntime>;
   app: ReturnType<typeof createApp>;
   metrics: GatewayMetricsSnapshot;
+  searchKeyStore: SearchKeyStore;
   reportHeartbeat(): Promise<boolean>;
   stopHeartbeat(): void;
+  stopSearchKeys(): void;
 }
 
 export interface GatewayHeartbeatReportInput {
@@ -348,12 +351,21 @@ export function createGateway(
     total_requests: 0,
     fail_open_count: 0,
   };
+  const searchKeyStore = createSearchKeyStore({
+    config,
+    defaultProject: defaultSlug,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.logger ? { logger: options.logger } : {}),
+    ...(options.now ? { now: options.now } : {}),
+    startPolling: options.startPolling ?? true,
+  });
   const appDependencies: GatewayAppDependencies = {
     config,
     runtime: primary.runtime,
     adapter: primary.adapter,
     projects,
     defaultProject: defaultSlug,
+    searchKeyStore,
     metrics,
     ...(options.logger ? { logger: options.logger } : {}),
     ...(options.now ? { now: options.now } : {}),
@@ -389,11 +401,15 @@ export function createGateway(
     }, intervalMs);
     (heartbeatTimer as unknown as { unref?: () => void }).unref?.();
   }
+  const stopSearchKeys = (): void => {
+    searchKeyStore.stop();
+  };
   const stopHeartbeat = (): void => {
     if (heartbeatTimer !== null) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
     }
+    stopSearchKeys();
   };
 
   return {
@@ -403,7 +419,9 @@ export function createGateway(
     projects,
     app,
     metrics,
+    searchKeyStore,
     reportHeartbeat,
     stopHeartbeat,
+    stopSearchKeys,
   };
 }

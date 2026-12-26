@@ -16,6 +16,11 @@ import {
   type TelemetryEvent,
 } from "@verqua/runtime";
 import type { GatewayConfig } from "./config.js";
+import {
+  createSearchKeyStore,
+  type SearchKeyScope,
+  type SearchKeyStore,
+} from "./search-keys.js";
 
 export interface GatewayMetricsSnapshot {
   total_requests: number;
@@ -28,6 +33,7 @@ export interface GatewayAppDependencies {
   adapter: SearchAdapter;
   projects?: Record<string, { adapter: SearchAdapter; runtime: SearchLabRuntime }>;
   defaultProject?: string;
+  searchKeyStore?: SearchKeyStore;
   waitUntil?: (task: Promise<unknown>) => void;
   logger?: RuntimeLogger;
   now?: () => number;
@@ -262,6 +268,66 @@ export function createApp(deps: GatewayAppDependencies): Hono {
   const now = deps.now ?? Date.now;
   const startedAt = now();
   const { config, runtime, adapter } = deps;
+  const defaultProjectSlug = deps.defaultProject ?? config.defaultProject ?? "default";
+  const authMode = config.server.authMode ?? "none";
+  const searchKeyStore =
+    deps.searchKeyStore ??
+    createSearchKeyStore({
+      config,
+      defaultProject: defaultProjectSlug,
+      ...(deps.logger ? { logger: deps.logger } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+      startPolling: false,
+    });
+
+  function extractSearchApiKey(context: Context): string | undefined {
+    const bearer = bearerToken(context.req.header("authorization"));
+    if (bearer) return bearer.trim();
+    const headerKey = context.req.header("x-verqua-api-key")?.trim();
+    return headerKey && headerKey.length > 0 ? headerKey : undefined;
+  }
+
+  async function enforceSearchAuth(
+    context: Context,
+    projectSlug: string | undefined,
+    scope: SearchKeyScope,
+  ): Promise<Response | null> {
+    if (authMode === "none") return null;
+    await searchKeyStore.ensureLoaded();
+    const resolvedSlug = projectSlug ?? defaultProjectSlug;
+    const rawKey = extractSearchApiKey(context);
+    const result = searchKeyStore.verify(rawKey, resolvedSlug, scope);
+    if (result.ok) return null;
+    if (authMode === "optional") {
+      if (rawKey) {
+        deps.logger?.warn?.("gateway.search_key_invalid", {
+          project_slug: resolvedSlug,
+          scope,
+          reason: result.reason,
+        });
+      }
+      return null;
+    }
+    if (result.reason === "project_forbidden") {
+      return context.json(
+        errorBody("PROJECT_FORBIDDEN", `API key is not authorized for project: ${resolvedSlug}`),
+        403,
+      );
+    }
+    if (result.reason === "scope_forbidden") {
+      return context.json(
+        errorBody("PROJECT_FORBIDDEN", `API key lacks required scope: ${scope}`),
+        403,
+      );
+    }
+    const message =
+      result.reason === "missing"
+        ? "missing Search API Key"
+        : result.reason === "expired"
+          ? "Search API Key has expired"
+          : "invalid Search API Key";
+    return context.json(errorBody("UNAUTHORIZED", message), 401);
+  }
 
   function schedule(context: Context, task: Promise<unknown>): void {
     const guarded = task.catch((error: unknown) => {
@@ -297,7 +363,7 @@ export function createApp(deps: GatewayAppDependencies): Hono {
     if (deps.projects) {
       return deps.projects[projectSlug] ?? null;
     }
-    if (projectSlug === (deps.defaultProject ?? "default")) {
+    if (projectSlug === defaultProjectSlug) {
       return { adapter, runtime };
     }
     return null;
@@ -305,6 +371,8 @@ export function createApp(deps: GatewayAppDependencies): Hono {
 
   async function handleSearch(context: Context, projectSlug?: string) {
     if (deps.metrics) deps.metrics.total_requests += 1;
+    const authError = await enforceSearchAuth(context, projectSlug, "search");
+    if (authError) return authError;
     const target = resolveProjectTarget(projectSlug);
     if (!target) {
       return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
@@ -378,6 +446,8 @@ export function createApp(deps: GatewayAppDependencies): Hono {
   );
 
   async function handleSuggest(context: Context, projectSlug?: string) {
+    const authError = await enforceSearchAuth(context, projectSlug, "suggest");
+    if (authError) return authError;
     const target = resolveProjectTarget(projectSlug);
     if (!target) {
       return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
@@ -426,6 +496,8 @@ export function createApp(deps: GatewayAppDependencies): Hono {
   }
 
   async function handleAiAnswerJson(context: Context, projectSlug?: string) {
+    const authError = await enforceSearchAuth(context, projectSlug, "ai_answer");
+    if (authError) return authError;
     const target = resolveProjectTarget(projectSlug);
     if (!target) {
       return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
@@ -469,6 +541,8 @@ export function createApp(deps: GatewayAppDependencies): Hono {
   }
 
   async function handleAiAnswerStream(context: Context, projectSlug?: string) {
+    const authError = await enforceSearchAuth(context, projectSlug, "ai_answer");
+    if (authError) return authError;
     const target = resolveProjectTarget(projectSlug);
     if (!target) {
       return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
@@ -543,6 +617,8 @@ export function createApp(deps: GatewayAppDependencies): Hono {
     name: "click" | "conversion",
     projectSlug?: string,
   ) {
+    const authError = await enforceSearchAuth(context, projectSlug, "events");
+    if (authError) return authError;
     const target = resolveProjectTarget(projectSlug);
     if (!target) {
       return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
@@ -600,15 +676,29 @@ export function createApp(deps: GatewayAppDependencies): Hono {
     if (!target) {
       return context.json(errorBody("PROJECT_NOT_FOUND", `unknown project: ${projectSlug}`), 404);
     }
+    const searchKeysChanged = await searchKeyStore.refresh(true);
     const targetRuntime = target.runtime;
     if (!targetRuntime.rulepilot) {
-      return context.json({ invalidated: false, changed: false, blocklist_version: null }, 200);
+      return context.json(
+        {
+          invalidated: searchKeysChanged,
+          changed: searchKeysChanged,
+          blocklist_version: null,
+          search_keys_version: searchKeyStore.getVersion(),
+        },
+        200,
+      );
     }
     const before = targetRuntime.rulepilot.getCachedBlocklist()?.blocklist_version ?? null;
     const updated = await targetRuntime.rulepilot.invalidateBlocklist();
     const version = updated?.blocklist_version ?? before;
     return context.json(
-      { invalidated: true, changed: version !== before, blocklist_version: version },
+      {
+        invalidated: true,
+        changed: version !== before || searchKeysChanged,
+        blocklist_version: version,
+        search_keys_version: searchKeyStore.getVersion(),
+      },
       200,
     );
   }

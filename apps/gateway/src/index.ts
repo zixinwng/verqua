@@ -25,6 +25,7 @@ export {
   type ConfigSources,
   type EnvMap,
   type GatewayAdapterConfig,
+  type GatewayAuthMode,
   type GatewayConfig,
   type GatewayHeartbeatConfig,
   type GatewayPipelineConfig,
@@ -35,6 +36,14 @@ export {
   type RulePilotConfig,
   type TrafficLabConfig,
 } from "./config.js";
+export {
+  createSearchKeyStore,
+  type SearchKeyRecord,
+  type SearchKeyScope,
+  type SearchKeyStore,
+  type SearchKeyStoreOptions,
+  type SearchKeyVerifyResult,
+} from "./search-keys.js";
 export {
   createWaitUntilShim,
   formatStartupConfig,

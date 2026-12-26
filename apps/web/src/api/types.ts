@@ -167,6 +167,7 @@ export interface SearchProject {
   field_mapping: Record<string, unknown>;
   approval_policy?: ProjectApprovalPolicy;
   ai_capabilities?: ProjectAiCapabilities;
+  gateway_public_url?: string | null;
   status: "active" | "archived";
   is_default: boolean;
   created_at: string;
@@ -182,6 +183,7 @@ export interface CreateSearchProjectBody {
   field_mapping?: Record<string, unknown>;
   approval_policy?: ProjectApprovalPolicy;
   ai_capabilities?: Partial<ProjectAiCapabilities>;
+  gateway_public_url?: string | null;
   status?: "active" | "archived";
   is_default?: boolean;
 }
@@ -194,8 +196,75 @@ export interface UpdateSearchProjectBody {
   field_mapping?: Record<string, unknown>;
   approval_policy?: ProjectApprovalPolicy;
   ai_capabilities?: Partial<ProjectAiCapabilities>;
+  gateway_public_url?: string | null;
   status?: "active" | "archived";
   is_default?: boolean;
+}
+
+export type SearchApiKeyScope = "search" | "suggest" | "ai_answer" | "events";
+
+export const SEARCH_API_KEY_SCOPES: SearchApiKeyScope[] = [
+  "search",
+  "suggest",
+  "ai_answer",
+  "events",
+];
+
+export interface SearchApiKey {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: SearchApiKeyScope[];
+  status: "active" | "expired" | "revoked";
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface CreateSearchApiKeyBody {
+  name: string;
+  scopes?: SearchApiKeyScope[];
+  expires_at?: string | null;
+}
+
+export interface CreateSearchApiKeyResponse {
+  item: SearchApiKey;
+  key: string;
+}
+
+export interface GatewayTestSearchBody {
+  project_id?: string;
+  query: string;
+  top_k?: number;
+  api_key?: string;
+  gateway_url?: string;
+}
+
+export interface GatewayTestSearchResponse {
+  ok: boolean;
+  status: number;
+  target_url: string;
+  latency_ms: number;
+  trace_id: string | null;
+  headers: {
+    "x-searchlab-trace-id": string | null;
+    "content-type": string | null;
+  };
+  summary: {
+    took_ms: number;
+    total: number;
+    items_count: number;
+    ruleset_version: string | null;
+    experiment_id: string | null;
+    variant_key: string | null;
+    ai_answer_eligible: boolean;
+    has_ai_answer_ticket: boolean;
+  };
+  body: unknown;
 }
 
 export interface LlmProvider {

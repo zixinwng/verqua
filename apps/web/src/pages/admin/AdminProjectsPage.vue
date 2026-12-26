@@ -2,7 +2,7 @@
 import { ElAlert, ElButton, ElDialog, ElMessage, ElSwitch, ElTable, ElTableColumn, ElTag, ElTooltip, ElSelect, ElOption, ElInput } from "element-plus";;;
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import {
   DEFAULT_PROJECT_AI_CAPABILITIES,
   PROJECT_AI_CAPABILITY_KEYS,
@@ -24,6 +24,7 @@ import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatStatusLabel } from "../../utils/labels";
 
 const { t } = useI18n();
+const router = useRouter();
 const projectStore = useProjectStore();
 
 const loading = ref(false);
@@ -245,6 +246,13 @@ async function saveProject() {
   }
 }
 
+function openIntegration(row: SearchProject) {
+  void router.push({
+    path: "/admin/gateways",
+    query: { tab: "integration", project: row.slug },
+  });
+}
+
 onMounted(loadAll);
 </script>
 
@@ -326,15 +334,24 @@ onMounted(loadAll);
             </ElTooltip>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('admin.projects.colActions')" width="110">
+        <ElTableColumn :label="t('admin.projects.colActions')" width="190">
           <template #default="{ row }">
-            <ElButton
-              size="small"
-              :data-test="`admin-project-edit-${row.slug}`"
-              @click="openEdit(row as SearchProject)"
-            >
-              {{ t("admin.projects.editAction") }}
-            </ElButton>
+            <div class="sl-inline">
+              <ElButton
+                size="small"
+                :data-test="`admin-project-integration-${row.slug}`"
+                @click="openIntegration(row as SearchProject)"
+              >
+                {{ t("admin.projects.integrationAction") }}
+              </ElButton>
+              <ElButton
+                size="small"
+                :data-test="`admin-project-edit-${row.slug}`"
+                @click="openEdit(row as SearchProject)"
+              >
+                {{ t("admin.projects.editAction") }}
+              </ElButton>
+            </div>
           </template>
         </ElTableColumn>
       </ElTable>

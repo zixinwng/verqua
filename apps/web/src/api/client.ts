@@ -44,7 +44,12 @@ import type {
   Connector,
   ConnectorTestResult,
   CreateApiTokenResponse,
+  CreateSearchApiKeyBody,
+  CreateSearchApiKeyResponse,
   CreateSearchProjectBody,
+  GatewayTestSearchBody,
+  GatewayTestSearchResponse,
+  SearchApiKey,
   SearchProject,
   UpdateSearchProjectBody,
   DeliveryRulesetSummary,
@@ -627,6 +632,35 @@ export const platformApi = {
       `/api/platform/gateways/${seg(id)}/invalidate`,
       { method: "POST", body },
     );
+  },
+  testGatewaySearch(body: GatewayTestSearchBody) {
+    return apiRequest<GatewayTestSearchResponse>("/api/platform/gateways/test-search", {
+      method: "POST",
+      body,
+    });
+  },
+  async listSearchApiKeys(projectId: string) {
+    return unwrapItems<SearchApiKey>(
+      await apiRequest<ListResponse<SearchApiKey>>(
+        `/api/platform/projects/${seg(projectId)}/search-keys`,
+      ),
+    );
+  },
+  createSearchApiKey(projectId: string, body: CreateSearchApiKeyBody) {
+    return apiRequest<CreateSearchApiKeyResponse>(
+      `/api/platform/projects/${seg(projectId)}/search-keys`,
+      { method: "POST", body },
+    );
+  },
+  revokeSearchApiKey(projectId: string, keyId: string) {
+    return apiRequest<{
+      id: string;
+      revoked: boolean;
+      revoked_at: string;
+      invalidated_gateways: number;
+    }>(`/api/platform/projects/${seg(projectId)}/search-keys/${seg(keyId)}`, {
+      method: "DELETE",
+    });
   },
   async listQuerySets(
     query: { project_id?: string; kind?: QuerySetKind } = {},
