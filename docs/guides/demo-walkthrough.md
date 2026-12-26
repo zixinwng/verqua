@@ -34,10 +34,10 @@ All demo accounts belong to tenant **`demo`** with password **`verqua123`**:
 
 | Email | Tenant Role | Default Landing | Purpose |
 | :--- | :--- | :--- | :--- |
-| `admin@verqua.dev` | `owner` | `/overview` | Full access including `/admin/*` (connectors, module switches, tokens, approvals). Implicit `project_admin` on seeded projects. |
-| `reviewer@verqua.dev` | `editor` | `/overview` | Business modules & `/rules/releases` dual-review; cannot access `/admin/*`. `editor` on main search, `viewer` on merchant search. |
+| `admin@verqua.dev` | `owner` | `/assistant` | Full access including `/admin/*` (connectors, module switches, tokens, approvals). Implicit `project_admin` on seeded projects. |
+| `reviewer@verqua.dev` | `editor` | `/assistant` | Business modules & `/rules/releases` dual-review; cannot access `/admin/*`. `editor` on main search, `viewer` on merchant search. |
 | `annotator@verqua.dev` | `viewer` | `/eval/tasks` | Explicit `annotator` on main search — demonstrates human annotation workbench and qualification gates. |
-| `ops@verqua.dev` | `admin` | `/overview` | Secondary admin for multi-admin approval and audit demos. |
+| `ops@verqua.dev` | `admin` | `/assistant` | Secondary admin for multi-admin approval and audit demos. |
 
 Use the **Demo Login** button on the login/landing page or enter credentials manually.
 
@@ -68,6 +68,6 @@ Production-impacting changes (e.g., activating, updating, disabling, or syncing 
 ## 5. Account Self-Service, Safety Prompts & i18n
 
 - **Account Settings & Password Rotation**: Click your username in the top bar to inspect tenant/project roles and rotate your password (`POST /api/platform/auth/change-password`; requires 8–128 chars with both letters and digits; rotates session token; API tokens cannot call it).
-- **Role-Aware Landing**: When no safe internal `?redirect=` is provided, `annotator` users (with `eval` enabled) land directly on `/eval/tasks`; all other roles land on `/overview`. External redirects are ignored.
+- **Role-Aware Landing & Redirects**: Safe internal `?redirect=` paths are honored first and external redirects are ignored. Without a safe redirect, annotators land on `/eval/tasks` when `eval` is enabled (`/assistant` when disabled) — covering both tenant role `annotator` and tenant `viewer` accounts holding project-level `annotator` assignments (without higher `editor` / `project_admin` project roles, such as `annotator@verqua.dev`). All other roles land on `/assistant` (AI Assistant).
 - **Member Removal Safety**: Removing tenant or project members in `/admin/members` opens a confirmation dialog displaying the member's identity and access impact.
 - **Bilingual UI (`zh-CN` / `en-US`)**: Use the `LocaleToggle` control in the header, login page, or landing page. Preference persists in `localStorage` (`verqua-locale`) and updates `<html lang>` plus Element Plus built-in strings. Parity is enforced by `apps/web/src/i18n.test.ts`.

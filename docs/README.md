@@ -13,7 +13,7 @@ Documentation is organized into active user/operator guides, visual assets, and 
 
 ## Visual Preview Assets (`docs/assets/`)
 
-- [Asset Spec & Screenshot Slots](./assets/README.md)
+- [Brand Assets & Screenshot Spec](./assets/README.md)
 
 ## Backlog & Historical Archive
 
@@ -22,7 +22,7 @@ Documentation is organized into active user/operator guides, visual assets, and 
 
 ## Root-Level Reference Docs
 
-- [`README.md`](../README.md) / [`README.zh-CN.md`](../README.zh-CN.md) — bilingual project overview and 3-minute quick start.
+- [`README.md`](../README.md) (default, Simplified Chinese) / [`README.en.md`](../README.en.md) (English) — bilingual project overview and 3-minute quick start.
 - [`DESIGN.md`](../DESIGN.md) — Verqua Design System tokens and global UX standards.
 - [`SECURITY.md`](../SECURITY.md) — private vulnerability reporting policy.
 - [`AGENTS.md`](../AGENTS.md) — engineering constraints and repository conventions for AI-assisted development.

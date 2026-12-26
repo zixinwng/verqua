@@ -20,7 +20,8 @@ cp .env.example .env
 # Generate strong random values for production:
 #   openssl rand -hex 32
 # Replace VERQUA_SESSION_SECRET, VERQUA_ENCRYPTION_KEY, and GATEWAY_INTERNAL_TOKEN in .env
-docker compose up -d --build
+# Include built-in demo-v2 search engine (omit --profile demo if connecting your own engine)
+docker compose --profile demo up -d --build
 ```
 
 Default host URLs:
