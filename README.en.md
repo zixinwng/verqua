@@ -23,7 +23,7 @@
 
 ## Live Demo & Visual Preview
 
-- **Online Demo**: [Verqua Live Demo Console](https://verqua.wangzixin1113.workers.dev/) *(shared public environment — do not enter real API keys or sensitive data)*
+- **Online Demo**: [Verqua Live Demo Console](https://verqua.zixinwng.workers.dev/) *(shared public environment — do not enter real API keys or sensitive data)*
 - **Demo Credentials**: Tenant `demo` · Email `admin@verqua.dev` · Password `verqua123` (lands on AI Assistant `/assistant`)
   - Other seeded accounts (same password): `reviewer@verqua.dev` (`editor`), `annotator@verqua.dev` (`viewer`; `annotator` on main search, lands on `/eval/tasks`), `ops@verqua.dev` (`admin`) — useful for [dual-review & multi-role demos](./docs/guides/demo-walkthrough.md).
 

@@ -23,7 +23,7 @@
 
 ## 在线演示与界面预览
 
-- **在线 Demo**：[Verqua 在线演示控制台](https://verqua.wangzixin1113.workers.dev/) *(公共演示环境，请勿录入真实密钥或敏感数据)*
+- **在线 Demo**：[Verqua 在线演示控制台](https://verqua.zixinwng.workers.dev/) *(公共演示环境，请勿录入真实密钥或敏感数据)*
 - **演示账号**：租户 `demo` · 邮箱 `admin@verqua.dev` · 密码 `verqua123`（登录后默认进入 AI 助手 `/assistant`）
   - 其余预置账号（密码同为 `verqua123`）：`reviewer@verqua.dev`（`editor`）、`annotator@verqua.dev`（租户 `viewer` / 主搜标注员 `annotator`，登录后进入标注台 `/eval/tasks`）、`ops@verqua.dev`（`admin`）——用于 [双人审批与多角色演示](./docs/guides/demo-walkthrough.md)。
 
