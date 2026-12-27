@@ -5,9 +5,11 @@ import {
   requireAuth,
   requireModule,
   requireScope,
+  resolveRuntimeLlmClient,
   resolveTenantProject,
   type DomainEventBus,
   type LlmClient,
+  type LlmClientResolver,
   type PlatformDatabase,
   type PlatformEnv,
 } from "@verqua/platform";
@@ -66,6 +68,7 @@ export interface ExperimentRoutesDeps {
   now?: () => Date;
   bus?: DomainEventBus;
   llmClient?: LlmClient | null;
+  llmClientResolver?: LlmClientResolver;
   validateVariantBindings?: (input: {
     tenantId: string;
     projectId: string;
@@ -1136,6 +1139,7 @@ export function createExperimentRoutes(
         metricsCatalog = undefined;
       }
     }
+    const llmClient = await resolveRuntimeLlmClient(deps, tenant.id);
     const result = await planExperiment(
       {
         goal: body.goal,
@@ -1149,7 +1153,7 @@ export function createExperimentRoutes(
           : {}),
         ...(metricsCatalog ? { metrics: metricsCatalog } : {}),
       },
-      { ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}) },
+      { llmClient },
     );
     return c.json(result);
   });
@@ -1191,6 +1195,7 @@ export function createExperimentRoutes(
       if (denied) return denied;
     }
     const deterministic = body.deterministic;
+    const llmClient = await resolveRuntimeLlmClient(deps, tenant.id);
     const result = await interpretConclusion(
       {
         deterministic: {
@@ -1208,7 +1213,7 @@ export function createExperimentRoutes(
         srmBreached: body.srm_breached === true || body.srmBreached === true,
         underpowered: body.underpowered === true,
       },
-      { ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}) },
+      { llmClient },
     );
     return c.json(result);
   });

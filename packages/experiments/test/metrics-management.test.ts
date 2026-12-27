@@ -595,4 +595,53 @@ describe("experiment metric library", () => {
     expect(fallback).toMatchObject({ source: "heuristic", degraded: true });
     expect((fallback.plan as { primary_metric_id: string }).primary_metric_id).toBe("ctr");
   });
+
+  it("resolves the tenant LLM lazily for AI plan and interpret when no static client is injected", async () => {
+    const resolvedTenants: string[] = [];
+    const validInterpret = {
+      recommendation: "rollback",
+      variant_key: "treatment",
+      confidence: "high",
+      reasons: ["核心指标下降，建议回滚"],
+      slice_highlights: [],
+    };
+    const lazyApp = createExperimentRoutes({
+      db,
+      sessionSecret: SESSION_SECRET,
+      llmClientResolver: async (tenantId) => {
+        resolvedTenants.push(tenantId);
+        return makeFakeLlmClient((system) => {
+          if (system.includes("interpret")) return validInterpret;
+          return VALID_PLAN;
+        });
+      },
+    });
+    const planRes = await lazyApp.request("/ai/plan", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({ project_id: projectId, goal: "提升搜索点击率" }),
+    });
+    expect(planRes.status).toBe(200);
+    expect(await jsonBody(planRes)).toMatchObject({ source: "llm", degraded: false });
+
+    const interpretRes = await lazyApp.request("/ai/interpret", {
+      method: "POST",
+      headers: auth(token),
+      body: JSON.stringify({
+        project_id: projectId,
+        deterministic: {
+          type: "rollback",
+          variant_key: "treatment",
+          reason: "核心指标下降",
+        },
+      }),
+    });
+    expect(interpretRes.status).toBe(200);
+    expect(await jsonBody(interpretRes)).toMatchObject({
+      source: "llm",
+      degraded: false,
+      recommendation: "rollback",
+    });
+    expect(resolvedTenants).toEqual([tenantId, tenantId]);
+  });
 });

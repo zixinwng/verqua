@@ -53,6 +53,51 @@ describe("tenant-configured default LLM provider", () => {
             reason: "LLM 建议兜底",
           },
         };
+      } else if (user.includes('"goal"')) {
+        content = {
+          name: "租户 LLM 实验方案",
+          hypothesis: "验证租户默认提供方可规划实验",
+          assignment_unit: "user",
+          traffic_share: 20,
+          variants: [
+            {
+              key: "control",
+              name: "对照组",
+              share: 50,
+              is_control: true,
+              ruleset_version: null,
+            },
+            {
+              key: "treatment",
+              name: "实验组",
+              share: 50,
+              is_control: false,
+              ruleset_version: null,
+            },
+          ],
+          primary_metric_id: null,
+          secondary_metric_ids: [],
+          guardrail_metric_ids: [],
+          guardrail_configs: [],
+          guardrail_zero_result_max: null,
+          analysis: {
+            alpha: 0.05,
+            power: 0.8,
+            mde_rel: 0.05,
+            variance_reduction: "none",
+            multiple_testing: "holm",
+          },
+          rationale: ["由租户默认 LLM 生成实验方案"],
+          risks: ["样本量需人工复核"],
+        };
+      } else if (user.includes('"deterministic"')) {
+        content = {
+          recommendation: "rollback",
+          variant_key: "treatment",
+          confidence: "high",
+          reasons: ["指标显著下降，建议回滚"],
+          slice_highlights: ["treatment"],
+        };
       } else if (user.includes('"cases"')) {
         content = {
           clusters: [
@@ -160,6 +205,49 @@ describe("tenant-configured default LLM provider", () => {
       });
       expect(diagnosis.diagnosis.summary).toContain("租户默认提供方已生效");
 
+      const plan = await api.app.request("/v1/experiments/ai/plan", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ project_id: project.id, goal: "提升搜索点击率" }),
+      });
+      expect(plan.status).toBe(200);
+      const planned = (await plan.json()) as {
+        source: string;
+        degraded: boolean;
+        degraded_reason?: string;
+        plan: { name: string };
+      };
+      expect(planned).toMatchObject({
+        source: "llm",
+        degraded: false,
+        plan: { name: "租户 LLM 实验方案" },
+      });
+      expect(planned.degraded_reason).toBeUndefined();
+
+      const interpretation = await api.app.request("/v1/experiments/ai/interpret", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          project_id: project.id,
+          deterministic: {
+            type: "rollback",
+            variant_key: "treatment",
+            reason: "核心指标下降",
+          },
+        }),
+      });
+      expect(interpretation.status).toBe(200);
+      const interpreted = (await interpretation.json()) as {
+        source: string;
+        degraded: boolean;
+        recommendation: string;
+      };
+      expect(interpreted).toMatchObject({
+        source: "llm",
+        degraded: false,
+        recommendation: "rollback",
+      });
+
       const ingest = await api.app.request("/v1/cases/ingest/badcases", {
         method: "POST",
         headers,
@@ -193,7 +281,7 @@ describe("tenant-configured default LLM provider", () => {
       expect(organized).toMatchObject({ source: "ai", fallback: false });
       expect(organized.clusters[0]?.title).toBe("租户 LLM 语义归簇");
 
-      expect(llmCalls.length).toBeGreaterThanOrEqual(2);
+      expect(llmCalls.length).toBeGreaterThanOrEqual(4);
       expect(llmCalls.every((call) => call.url === "https://tenant-llm.example/v1/chat/completions")).toBe(
         true,
       );

@@ -32,7 +32,7 @@ Click **Test Connection** in the console (or call `POST /api/platform/connectors
 
 Verqua does **not** seed fake API keys by default. To enable LLM-powered clustering, auto-diagnosis, pre-annotation, and rule suggestions, add an OpenAI-compatible provider at **Admin → LLM Providers** (`/admin/llm`) and run **Test Connection** (`POST /api/platform/llm-providers/:id/test`, `owner`/`admin`, 8s timeout, sends a minimal `max_tokens: 1` probe returning `{ ok, latency_ms, model, error?, status? }`). The first usable provider is automatically marked as the tenant default (and deleting the default promotes the next usable provider); you can also toggle the default manually.
 
-The tenant's default provider is resolved dynamically and used by autopilot/rule suggestions, case clustering/diagnosis, smart diagnosis, workbench diagnosis, eval LLM judging and AI answers. When no usable default LLM provider is configured, the overview, Autopilot cockpit, and smart case creation dialog show a non-blocking banner and gracefully fall back to deterministic heuristics.
+The tenant's default provider is resolved dynamically and used by autopilot/rule suggestions, case clustering/diagnosis, smart diagnosis, workbench diagnosis, experiment AI planning/conclusion interpretation, eval LLM judging and AI answers. When no usable default LLM provider is configured, the overview, Autopilot cockpit, and smart case creation dialog show a non-blocking banner and gracefully fall back to deterministic heuristics.
 
 ## 3. Telemetry Ingestion with `@verqua/sdk`
 

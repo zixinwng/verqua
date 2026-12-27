@@ -689,6 +689,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     bus,
     ...(deps.now ? { now: deps.now } : {}),
+    llmClientResolver: tenantLlmResolver,
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
     validateLinkedEntities: async ({ tenantId, projectId, clusterIds, querySetId }) => {
       if (querySetId) {
