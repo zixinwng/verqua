@@ -27,3 +27,4 @@
 | 2026-12-26 | [ui-consistency-and-style-polish-requirements.md](./ui-consistency-and-style-polish-requirements.md) | 合并 `dab68c8`（Phase 1–4 全部完成，源码守卫 `apps/web/src/ui-consistency.test.ts`） |
 | 2026-12-26 | [search-serving-integration-guide-requirements.md](./search-serving-integration-guide-requirements.md) | 合并 `9912c88`（`bd2967f`，Phase 1–3 全部完成：服务接入中心、SDK 对齐与 Search API Key 鉴权） |
 | 2026-12-26 | [open-source-readiness-requirements.md](./open-source-readiness-requirements.md) | 合并 `6113dd7`（Phase 1–3 全部完成：AGPL-3.0/Apache-2.0 协议、脱敏、双语 README、CI 与仓库瘦身） |
+| 2026-12-27 | [landing-page-ai-first-redesign-requirements.md](./landing-page-ai-first-redesign-requirements.md) | 提交 `fa08248` / `ba53a06` / `d1068fe`（落地页 AI-Native 重构、文案与布局收敛、中文标题分段迁入 locale 并通过 CI） |
