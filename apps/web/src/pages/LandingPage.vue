@@ -112,11 +112,12 @@ const isEn = computed(() => String(locale.value).startsWith("en"));
 
 const heroTitleLines = computed(() => {
   if (!String(locale.value).startsWith("zh")) return null;
-  const full = t("landing.title");
-  if (full === "Verqua 让 AI 驱动搜索质量优化，诊断、修复、实验一步闭环。") {
-    return ["Verqua 让 AI 驱动", "搜索质量优化，", "诊断、修复、实验一步闭环。"];
-  }
-  return null;
+  const lines = [
+    t("landing.titleLine1"),
+    t("landing.titleLine2"),
+    t("landing.titleLine3"),
+  ];
+  return lines.join("") === t("landing.title") ? lines : null;
 });
 
 onMounted(() => {

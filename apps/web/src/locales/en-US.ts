@@ -308,6 +308,9 @@ export default {
     githubAction: "GitHub",
     eyebrow: "AI-Driven Search Quality Platform",
     title: "Verqua drives search quality with AI—diagnose, fix, and test in one loop.",
+    titleLine1: "Verqua drives search quality with AI—",
+    titleLine2: "diagnose, fix, and test",
+    titleLine3: "in one loop.",
     subtitle:
       "No engineering team needed—1–2 product or ops people + AI can keep improving search.",
     demoAction: "Launch Live Demo",
