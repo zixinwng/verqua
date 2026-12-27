@@ -543,6 +543,119 @@ function safeStringify(value: unknown): string {
   }
 }
 
+const LIST_STRING_SHRINK_LIMITS = [120, 90, 64, 44, 32, 24] as const;
+const LIST_SLICE_STRING_LIMIT = LIST_STRING_SHRINK_LIMITS[LIST_STRING_SHRINK_LIMITS.length - 1];
+
+function truncateStringsDeep(value: unknown, maxChars: number): unknown {
+  if (typeof value === "string") return truncateString(value, maxChars);
+  if (Array.isArray(value)) {
+    return value.map((entry) => truncateStringsDeep(entry, maxChars));
+  }
+  if (isRecord(value)) {
+    const out: JsonRecord = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = truncateStringsDeep(entry, maxChars);
+    }
+    return out;
+  }
+  return value;
+}
+
+function pruneNullishDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((entry) => pruneNullishDeep(entry));
+  if (isRecord(value)) {
+    const out: JsonRecord = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry === null || entry === undefined) continue;
+      out[key] = pruneNullishDeep(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * Keeps list tool outputs as valid, structured JSON when they exceed the
+ * context budget. It first drops null placeholders and shortens long prose
+ * fields so every item can stay visible, then falls back to a structured item
+ * prefix with pagination metadata instead of cutting the raw JSON string
+ * mid-object.
+ */
+function fitStructuredListToBudget(
+  projected: JsonRecord,
+  maxChars: number,
+): JsonRecord | null {
+  const rawItems = projected.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return null;
+
+  const pruned = pruneNullishDeep(projected);
+  const prunedRecord = isRecord(pruned) ? pruned : projected;
+  const prunedItems = Array.isArray(prunedRecord.items) ? prunedRecord.items : rawItems;
+  if (safeStringify(prunedRecord).length <= maxChars) return prunedRecord;
+
+  const base: JsonRecord = {};
+  for (const [key, value] of Object.entries(prunedRecord)) {
+    if (key !== "items") base[key] = value;
+  }
+
+  for (const limit of LIST_STRING_SHRINK_LIMITS) {
+    const candidate: JsonRecord = {
+      ...base,
+      items: prunedItems.map((item) => truncateStringsDeep(item, limit)),
+    };
+    if (safeStringify(candidate).length <= maxChars) return candidate;
+  }
+
+  const existingOmitted =
+    typeof prunedRecord._omitted_items === "number" &&
+    Number.isFinite(prunedRecord._omitted_items)
+      ? Math.max(0, Math.floor(prunedRecord._omitted_items))
+      : 0;
+  const offset =
+    typeof prunedRecord.offset === "number" && Number.isFinite(prunedRecord.offset)
+      ? Math.floor(prunedRecord.offset)
+      : null;
+  const baseWithoutPaging: JsonRecord = {};
+  for (const [key, value] of Object.entries(prunedRecord)) {
+    if (
+      key === "items" ||
+      key === "_truncated" ||
+      key === "_omitted_items" ||
+      key === "_next_offset" ||
+      key === "_hint"
+    ) {
+      continue;
+    }
+    baseWithoutPaging[key] = value;
+  }
+  const preparedItems = prunedItems.map((item) =>
+    truncateStringsDeep(item, LIST_SLICE_STRING_LIMIT),
+  );
+  const buildSliced = (count: number): JsonRecord => ({
+    ...baseWithoutPaging,
+    items: preparedItems.slice(0, count),
+    _truncated: true,
+    _omitted_items: existingOmitted + (prunedItems.length - count),
+    ...(offset !== null ? { _next_offset: offset + count } : {}),
+    _hint: "Output trimmed to fit context budget; pass offset/limit to inspect the remaining items.",
+  });
+
+  let low = 1;
+  let high = prunedItems.length;
+  let best: JsonRecord | null = null;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = buildSliced(mid);
+    if (safeStringify(candidate).length <= maxChars) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return best;
+}
+
 /**
  * Projects a tool's raw API response down to high-signal fields for the LLM and
  * enforces a hard serialized character budget so context never explodes.
@@ -724,6 +837,11 @@ export function compactToolOutput(
   const compacted = recursiveCompact(projected);
   const compactedSerialized = safeStringify(compacted);
   if (compactedSerialized.length <= maxChars) return compacted;
+
+  if (isRecord(projected)) {
+    const fittedList = fitStructuredListToBudget(projected, maxChars);
+    if (fittedList) return fittedList;
+  }
 
   const hint =
     "Tool output exceeded context budget. Narrow filters (e.g. query, status, smaller limit) to inspect specific items.";

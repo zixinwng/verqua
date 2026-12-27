@@ -102,6 +102,7 @@ Validates `Dockerfile` stages and `COPY --from` references, `docker-compose.yml`
 | `VERQUA_WRANGLER_CONFIG` | `apps/api/wrangler.jsonc` | Optional path override for Wrangler config |
 | `VERQUA_RUN_MIGRATIONS` | `true` | Set to `false` on Workers when schema/seed are applied out of band via D1 |
 | `VERQUA_DEMO_MODE` | `false` | Enables low-CPU PBKDF2 iteration budget (1,000) for Workers Free demo instances only |
+| `VERQUA_ASSISTANT_STREAMING` | `false` on Workers | Set to `true` to re-enable token streaming for the AI Assistant on Workers; the Worker defaults to buffered UI-message responses to stay within Cloudflare CPU limits |
 
 ## 5. Cloudflare Workers + D1 Demo Deployment
 

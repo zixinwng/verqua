@@ -124,6 +124,12 @@ export interface ApiBootstrapOptions extends VerquaDatabaseSelection {
   runMigrations?: boolean;
   /** Inject an existing event bus. */
   eventBus?: DomainEventBus;
+  /**
+   * Whether the built-in assistant may stream model deltas to the browser.
+   * Cloudflare Workers entrypoints disable this to stay inside the Workers CPU
+   * budget; Node/self-host deployments keep token streaming enabled.
+   */
+  assistantStreaming?: boolean;
 }
 
 export interface ApiRuntimeServices {

@@ -4,11 +4,15 @@ import {
   APICallError,
   NoOutputGeneratedError,
   convertToModelMessages,
+  createUIMessageStreamResponse,
+  generateText,
   pruneMessages,
   stepCountIs,
   streamText,
+  type FinishReason,
   type LanguageModel,
   type UIMessage,
+  type UIMessageChunk,
 } from "ai";
 import {
   decryptSecret,
@@ -35,6 +39,11 @@ export interface AssistantRoutesDeps {
   now?: () => Date;
   /** Optional language model override for deterministic unit tests. */
   assistantModel?: LanguageModel | null;
+  /**
+   * Stream token deltas as they arrive. Disable on CPU-constrained runtimes
+   * (Cloudflare Workers) to generate buffered answers and stay under the CPU limit.
+   */
+  assistantStreaming?: boolean;
 }
 
 function extractBearerToken(header: string | undefined): string | undefined {
@@ -142,6 +151,210 @@ function hasToolWithoutTrailingText(parts: unknown): boolean {
     }
   }
   return lastToolIndex >= 0 && lastTextIndex < lastToolIndex;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+interface BufferedGenerationStep {
+  content?: unknown[];
+}
+
+interface BufferedGenerationResult {
+  steps?: BufferedGenerationStep[];
+  finishReason?: unknown;
+  text?: unknown;
+}
+
+/**
+ * Projects a non-streaming generateText result into both persisted UIMessage
+ * parts and the equivalent UI message stream chunks so the browser receives the
+ * same message shape as the streaming path without forwarding thousands of
+ * token deltas through the Worker runtime.
+ */
+export function buildBufferedAssistantOutput(
+  result: unknown,
+  messageId: string,
+): { parts: unknown[]; chunks: UIMessageChunk[] } {
+  const record = isRecord(result) ? (result as BufferedGenerationResult) : {};
+  const steps = Array.isArray(record.steps) ? record.steps : [];
+  const parts: unknown[] = [];
+  const chunks: UIMessageChunk[] = [{ type: "start", messageId }];
+  let reasoningSeq = 0;
+  let textSeq = 0;
+
+  const emitText = (text: string) => {
+    const id = `${messageId}-t${textSeq++}`;
+    chunks.push({ type: "text-start", id });
+    chunks.push({ type: "text-delta", id, delta: text });
+    chunks.push({ type: "text-end", id });
+    parts.push({ type: "text", text });
+  };
+
+  for (const step of steps) {
+    parts.push({ type: "step-start" });
+    chunks.push({ type: "start-step" });
+    const content = Array.isArray(step.content) ? step.content : [];
+    const resultsById = new Map<string, Record<string, unknown>>();
+    const approvalsById = new Map<string, string>();
+    const errorsById = new Map<string, string>();
+
+    for (const item of content) {
+      if (!isRecord(item)) continue;
+      if (item.type === "tool-result" && typeof item.toolCallId === "string") {
+        resultsById.set(item.toolCallId, item);
+      } else if (item.type === "tool-error" && typeof item.toolCallId === "string") {
+        const errorText =
+          typeof item.error === "string"
+            ? item.error
+            : item.error instanceof Error
+              ? item.error.message
+              : "Tool execution failed";
+        errorsById.set(item.toolCallId, errorText);
+      } else if (item.type === "tool-approval-request") {
+        const nestedToolCall = isRecord(item.toolCall) ? item.toolCall : null;
+        const toolCallId =
+          typeof nestedToolCall?.toolCallId === "string"
+            ? nestedToolCall.toolCallId
+            : typeof item.toolCallId === "string"
+              ? item.toolCallId
+              : null;
+        const approvalId = typeof item.approvalId === "string" ? item.approvalId : null;
+        if (toolCallId && approvalId) approvalsById.set(toolCallId, approvalId);
+      }
+    }
+
+    for (const item of content) {
+      if (!isRecord(item)) continue;
+      if (item.type === "reasoning" && typeof item.text === "string" && item.text.trim()) {
+        const id = `${messageId}-r${reasoningSeq++}`;
+        chunks.push({ type: "reasoning-start", id });
+        chunks.push({ type: "reasoning-delta", id, delta: item.text });
+        chunks.push({ type: "reasoning-end", id });
+        parts.push({ type: "reasoning", id, text: item.text, state: "done" });
+      } else if (item.type === "text" && typeof item.text === "string" && item.text.trim()) {
+        emitText(item.text);
+      } else if (
+        item.type === "tool-call" &&
+        typeof item.toolCallId === "string" &&
+        typeof item.toolName === "string"
+      ) {
+        const toolCallId = item.toolCallId;
+        const toolName = item.toolName;
+        const input = item.input;
+        const partType = `tool-${toolName}`;
+        chunks.push({ type: "tool-input-start", toolCallId, toolName });
+        chunks.push({ type: "tool-input-available", toolCallId, toolName, input });
+
+        const approvalId = approvalsById.get(toolCallId);
+        if (approvalId) {
+          chunks.push({ type: "tool-approval-request", approvalId, toolCallId });
+          parts.push({
+            type: partType,
+            toolCallId,
+            state: "approval-requested",
+            input,
+            approval: { id: approvalId },
+          });
+          continue;
+        }
+        const resultItem = resultsById.get(toolCallId);
+        if (resultItem) {
+          const output = "output" in resultItem ? resultItem.output : undefined;
+          chunks.push({ type: "tool-output-available", toolCallId, output });
+          parts.push({
+            type: partType,
+            toolCallId,
+            state: "output-available",
+            input,
+            output,
+          });
+          continue;
+        }
+        const errorText = errorsById.get(toolCallId);
+        if (errorText !== undefined) {
+          chunks.push({ type: "tool-output-error", toolCallId, errorText });
+          parts.push({
+            type: partType,
+            toolCallId,
+            state: "output-error",
+            input,
+            errorText,
+          });
+          continue;
+        }
+        parts.push({ type: partType, toolCallId, state: "input-available", input });
+      }
+    }
+    chunks.push({ type: "finish-step" });
+  }
+
+  if (parts.length === 0 && typeof record.text === "string" && record.text.trim()) {
+    const id = `${messageId}-t${textSeq++}`;
+    chunks.push({ type: "text-start", id });
+    chunks.push({ type: "text-delta", id, delta: record.text });
+    chunks.push({ type: "text-end", id });
+    parts.push({ type: "text", text: record.text });
+  }
+
+  chunks.push({
+    type: "finish",
+    ...(typeof record.finishReason === "string"
+      ? { finishReason: record.finishReason as FinishReason }
+      : {}),
+  });
+  return { parts, chunks };
+}
+
+function uiChunksToStream(chunks: UIMessageChunk[]): ReadableStream<UIMessageChunk> {
+  return new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+}
+
+async function upsertAssistantMessage(
+  db: PlatformDatabase,
+  input: {
+    tenantId: string;
+    conversationId: string;
+    messageId: string;
+    parts: unknown[];
+    finishedAt: string;
+  },
+): Promise<void> {
+  const exists = await db.get<{ id: string }>(
+    "SELECT id FROM agent_messages WHERE id = ? AND conversation_id = ?",
+    [input.messageId, input.conversationId],
+  );
+  if (exists) {
+    await db.run(
+      `UPDATE agent_messages SET parts_json = ? WHERE id = ? AND conversation_id = ?`,
+      [JSON.stringify(input.parts), input.messageId, input.conversationId],
+    );
+  } else {
+    await db.run(
+      `INSERT INTO agent_messages
+         (id, tenant_id, conversation_id, role, parts_json, usage_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.messageId,
+        input.tenantId,
+        input.conversationId,
+        "assistant",
+        JSON.stringify(input.parts),
+        null,
+        input.finishedAt,
+      ],
+    );
+  }
+  await db.run(
+    "UPDATE agent_conversations SET updated_at = ? WHERE id = ? AND tenant_id = ?",
+    [input.finishedAt, input.conversationId, input.tenantId],
+  );
 }
 
 function buildSystemPrompt(input: {
@@ -414,6 +627,81 @@ export function registerAssistantRoutes(
       reasoning: "before-last-message",
       toolCalls: "before-last-2-messages",
     });
+
+    const assistantStreaming = deps.assistantStreaming !== false;
+    if (!assistantStreaming) {
+      try {
+        const result = await generateText({
+          model,
+          system,
+          messages: modelMessages,
+          tools,
+          stopWhen: stepCountIs(MAX_ASSISTANT_STEPS),
+          maxRetries: 2,
+          timeout: { stepMs: 90_000, totalMs: 240_000 },
+          prepareStep: ({ stepNumber, steps }) => {
+            const totalToolCalls = steps.reduce(
+              (sum, step) => sum + (step.toolCalls?.length ?? 0),
+              0,
+            );
+            if (
+              stepNumber >= MAX_ASSISTANT_STEPS - 1 ||
+              totalToolCalls >= MAX_TOOL_CALLS_BEFORE_SYNTHESIS
+            ) {
+              return { toolChoice: "none" as const };
+            }
+            return undefined;
+          },
+        });
+        const messageId = randomId("agm");
+        const { parts, chunks } = buildBufferedAssistantOutput(result, messageId);
+        if (hasToolWithoutTrailingText(parts)) {
+          console.warn("[assistant] buffered output finished without final text", {
+            conversationId,
+            partsCount: parts.length,
+          });
+        }
+        const finishedAt = now().toISOString();
+        try {
+          await upsertAssistantMessage(deps.db, {
+            tenantId: tenant.id,
+            conversationId,
+            messageId,
+            parts,
+            finishedAt,
+          });
+        } catch (error) {
+          console.error("[assistant] buffered persistence failed", {
+            conversationId,
+            tenantId: tenant.id,
+            error,
+          });
+        }
+        return createUIMessageStreamResponse({
+          stream: uiChunksToStream(chunks),
+          headers: {
+            "x-verqua-conversation-id": conversationId,
+          },
+        });
+      } catch (error) {
+        const errorText =
+          error instanceof Error && ASSISTANT_ERROR_CODES.has(error.message)
+            ? error.message
+            : formatAssistantStreamError(error);
+        console.error("[assistant] buffered generation error", {
+          conversationId,
+          tenantId: tenant.id,
+          error,
+        });
+        return createUIMessageStreamResponse({
+          stream: uiChunksToStream([{ type: "error", errorText }]),
+          headers: {
+            "x-verqua-conversation-id": conversationId,
+          },
+        });
+      }
+    }
+
     const result = streamText({
       model,
       system,
@@ -477,35 +765,13 @@ export function registerAssistantRoutes(
             typeof responseMessage.id === "string" && responseMessage.id.trim() !== ""
               ? responseMessage.id
               : randomId("agm");
-          const exists = await deps.db.get<{ id: string }>(
-            "SELECT id FROM agent_messages WHERE id = ? AND conversation_id = ?",
-            [msgId, conversationId],
-          );
-          if (exists) {
-            await deps.db.run(
-              `UPDATE agent_messages SET parts_json = ? WHERE id = ? AND conversation_id = ?`,
-              [JSON.stringify(parts), msgId, conversationId],
-            );
-          } else {
-            await deps.db.run(
-              `INSERT INTO agent_messages
-                 (id, tenant_id, conversation_id, role, parts_json, usage_json, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)`,
-              [
-                msgId,
-                tenant.id,
-                conversationId,
-                responseMessage.role,
-                JSON.stringify(parts),
-                null,
-                finishedAt,
-              ],
-            );
-          }
-          await deps.db.run(
-            "UPDATE agent_conversations SET updated_at = ? WHERE id = ? AND tenant_id = ?",
-            [finishedAt, conversationId, tenant.id],
-          );
+          await upsertAssistantMessage(deps.db, {
+            tenantId: tenant.id,
+            conversationId,
+            messageId: msgId,
+            parts,
+            finishedAt,
+          });
         } catch {
           // Persistence failure must not crash the completed stream.
         }

@@ -80,6 +80,7 @@ export interface ApiAppDependencies {
   calibrationKappaThreshold?: number;
   confidenceThreshold?: number;
   trainerUrl?: string;
+  assistantStreaming?: boolean;
   services?: Partial<ApiRuntimeServices>;
   /**
    * Register the eval `rules.gate.requested` consumer in `createEvalRoutes`.
@@ -950,6 +951,9 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.assistantModel !== undefined ? { assistantModel: deps.assistantModel } : {}),
+    ...(deps.assistantStreaming !== undefined
+      ? { assistantStreaming: deps.assistantStreaming }
+      : {}),
   });
 
   registerRankingRoutes(app, {
@@ -1061,6 +1065,9 @@ export async function createApi(
       : {}),
     ...(options.confidenceThreshold !== undefined
       ? { confidenceThreshold: options.confidenceThreshold }
+      : {}),
+    ...(options.assistantStreaming !== undefined
+      ? { assistantStreaming: options.assistantStreaming }
       : {}),
   });
   return { ...runtime, app };

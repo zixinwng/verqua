@@ -86,6 +86,37 @@ function makeToolThenTextModel() {
   });
 }
 
+function makeBufferedToolThenTextModel() {
+  let calls = 0;
+  return new MockLanguageModelV4({
+    doGenerate: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          content: [
+            { type: "reasoning", text: "Fetching overview first." },
+            {
+              type: "tool-call",
+              toolCallId: "tc_buf_1",
+              toolName: "get_overview_summary",
+              input: JSON.stringify({ days: 7 }),
+            },
+          ],
+          finishReason: { unified: "tool-calls", raw: "tool_calls" },
+          usage: makeUsage(),
+          warnings: [],
+        };
+      }
+      return {
+        content: [{ type: "text", text: "Buffered report ready." }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: makeUsage(),
+        warnings: [],
+      };
+    },
+  });
+}
+
 async function setupBase() {
   const api = await createApi({
     sqlite: ":memory:",
@@ -285,6 +316,195 @@ describe("assistant API and MCP bridge", () => {
     }
   });
 
+  it("generates buffered UI messages with tool output in one response for CPU-constrained runtimes", async () => {
+    const api = await createApi({
+      sqlite: ":memory:",
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+    });
+    const seeded = await seedTenant(api.db);
+    const appWithModel = createApiApp({
+      db: api.db,
+      bus: api.bus,
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+      services: api.services,
+      registerEvents: false,
+      assistantModel: makeBufferedToolThenTextModel(),
+      assistantStreaming: false,
+    });
+    const headers = {
+      authorization: `Bearer ${seeded.token}`,
+      "content-type": "application/json",
+    };
+    const projRes = await appWithModel.request("/api/platform/projects", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "Main Search", slug: "main-search", is_default: true }),
+    });
+    const project = ((await projRes.json()) as { item: { id: string } }).item;
+    try {
+      const chatRes = await appWithModel.request("/v1/platform/assistant/chat", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          project_id: project.id,
+          messages: [
+            {
+              id: "msg_buf_user_1",
+              role: "user",
+              parts: [{ type: "text", text: "给我一份近 7 天搜索概览报告" }],
+            },
+          ],
+        }),
+      });
+      expect(chatRes.status).toBe(200);
+      const convId = chatRes.headers.get("x-verqua-conversation-id");
+      expect(convId).toBeTruthy();
+      const sse = await chatRes.text();
+      expect(sse).toContain("Buffered report ready.");
+      expect(sse).toContain("get_overview_summary");
+      expect(sse).toContain("tool-output-available");
+      expect(sse).toContain('"type":"finish"');
+
+      const detailRes = await appWithModel.request(
+        `/api/platform/assistant/conversations/${convId}`,
+        { headers: { authorization: `Bearer ${seeded.token}` } },
+      );
+      expect(detailRes.status).toBe(200);
+      const detail = (await detailRes.json()) as {
+        messages: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+      };
+      const assistant = detail.messages.find((message) => message.role === "assistant");
+      expect(assistant).toBeTruthy();
+      const toolPart = assistant!.parts.find(
+        (part) => part.type === "tool-get_overview_summary",
+      );
+      expect(toolPart).toMatchObject({ state: "output-available" });
+      expect(
+        assistant!.parts.some((part) => part.type === "text" && part.text === "Buffered report ready."),
+      ).toBe(true);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("buffers approval-requested write tools without executing them", async () => {
+    const approvalModel = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "tc_buf_approval",
+            toolName: "create_eval_round",
+            input: JSON.stringify({ name: "Buffered Round", mode: "human" }),
+          },
+        ],
+        finishReason: { unified: "tool-calls", raw: "tool_calls" },
+        usage: makeUsage(),
+        warnings: [],
+      }),
+    });
+    const api = await createApi({
+      sqlite: ":memory:",
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+    });
+    const seeded = await seedTenant(api.db);
+    const appWithModel = createApiApp({
+      db: api.db,
+      bus: api.bus,
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+      services: api.services,
+      registerEvents: false,
+      assistantModel: approvalModel,
+      assistantStreaming: false,
+    });
+    try {
+      const res = await appWithModel.request("/api/platform/assistant/chat", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${seeded.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          messages: [
+            {
+              id: "u_buf_approval",
+              role: "user",
+              parts: [{ type: "text", text: "新建一轮人工测评" }],
+            },
+          ],
+        }),
+      });
+      expect(res.status).toBe(200);
+      const convId = res.headers.get("x-verqua-conversation-id");
+      const sse = await res.text();
+      expect(sse).toContain("tool-approval-request");
+      expect(sse).toContain("create_eval_round");
+      const detailRes = await appWithModel.request(
+        `/api/platform/assistant/conversations/${convId}`,
+        { headers: { authorization: `Bearer ${seeded.token}` } },
+      );
+      const detail = (await detailRes.json()) as {
+        messages: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+      };
+      const assistant = detail.messages.find((message) => message.role === "assistant");
+      const approvalPart = assistant?.parts.find(
+        (part) => part.type === "tool-create_eval_round",
+      );
+      expect(approvalPart).toMatchObject({ state: "approval-requested" });
+      expect((approvalPart?.approval as { id?: string })?.id).toBeTruthy();
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("maps buffered generation errors to a UI error chunk", async () => {
+    const failingModel = new MockLanguageModelV4({
+      doGenerate: async () => {
+        const error = new Error("Request timed out after 90000ms");
+        error.name = "TimeoutError";
+        throw error;
+      },
+    });
+    const api = await createApi({
+      sqlite: ":memory:",
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+    });
+    const seeded = await seedTenant(api.db);
+    const appWithModel = createApiApp({
+      db: api.db,
+      bus: api.bus,
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+      services: api.services,
+      registerEvents: false,
+      assistantModel: failingModel,
+      assistantStreaming: false,
+    });
+    try {
+      const res = await appWithModel.request("/api/platform/assistant/chat", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${seeded.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          messages: [{ id: "u_buf_err", role: "user", parts: [{ type: "text", text: "Hi" }] }],
+        }),
+      });
+      expect(res.status).toBe(200);
+      const sse = await res.text();
+      expect(sse).toContain("upstream_timeout");
+      expect(sse).not.toContain("An error occurred.");
+    } finally {
+      await api.close();
+    }
+  });
+
   it("supports plain text streaming with injected assistantModel", async () => {
     const api = await createApi({
       sqlite: ":memory:",
@@ -465,6 +685,92 @@ describe("assistant API and MCP bridge", () => {
     expect(compactedUnknown._truncated).toBe(true);
     expect(compactedUnknown._original_chars).toBeGreaterThan(4_000);
     expect(JSON.stringify(compactedUnknown).length).toBeLessThanOrEqual(1200);
+  });
+
+  it("keeps list_clusters structured under budget with progressive trimming and paging", () => {
+    const demoClusters = {
+      total: 7,
+      limit: 8,
+      offset: 0,
+      queue_counts: { all: 7, pending_attribution: 1, merge_suggestion: 2 },
+      pending_unclustered_badcases: 0,
+      window: { from: "2026-12-21T00:00:00.000Z", to: "2026-12-28T00:00:00.000Z", days: 7 },
+      items: Array.from({ length: 7 }, (_, i) => ({
+        cluster_id: `clu_demo_${i}`,
+        title: `示例头部热词召回与排序问题簇 ${i}`,
+        severity: i < 2 ? "high" : "medium",
+        status: "fixing",
+        signal_bucket: "low_relevance",
+        root_cause_category: "ranking",
+        root_cause_summary: "根因摘要".repeat(45),
+        recommendation: "优化建议".repeat(45),
+        case_count: 3,
+        pv: 35000 - i * 100,
+        pv_source: "live",
+        affected_pv: 6000,
+        assignee_id: "usr_demo_reviewer",
+        linked_ruleset_version: "rp-main-search-main-v2",
+        linked_experiment_id: "exp_demo_search_rank",
+        metrics: {
+          known: true,
+          pv: 35000 - i * 100,
+          ctr: 0.0658,
+          cvr: 0.0163,
+          zero_result_rate: 0.1511,
+        },
+        offline_metrics: {
+          known: true,
+          avg_ndcg: null,
+          topk_avg_score: 1.7778,
+          low_score_rate: 0.4286,
+          avg_relevance_score: 1.7778,
+        },
+        stage: {
+          key: "online_experiment_running",
+          track: "verification",
+          main_status: "fixing",
+          sub_stage: "online_experiment",
+          reason: null,
+          ticket_status: null,
+        },
+        provenance: { blob: "X".repeat(1200) },
+        representative_queries: ["机械键盘", "儿童防晒衣", "户外露营灯"],
+      })),
+    };
+    const compacted = compactToolOutput("list_clusters", demoClusters) as {
+      items?: Array<Record<string, unknown>>;
+      preview?: string;
+      _truncated?: boolean;
+      _omitted_items?: number;
+      _next_offset?: number;
+    };
+    expect(Array.isArray(compacted.items)).toBe(true);
+    expect(compacted.preview).toBeUndefined();
+    expect(compacted.items).toHaveLength(7);
+    expect(compacted.items!.map((item) => item.cluster_id)).toEqual(
+      demoClusters.items.map((item) => item.cluster_id),
+    );
+    expect(JSON.stringify(compacted).length).toBeLessThanOrEqual(
+      DEFAULT_MAX_TOOL_OUTPUT_CHARS,
+    );
+    const firstSummary = String(compacted.items![0]!.root_cause_summary);
+    expect(firstSummary.length).toBeLessThan(180);
+    expect(firstSummary.endsWith("…")).toBe(true);
+
+    const tight = compactToolOutput("list_clusters", demoClusters, 1500) as {
+      items: Array<Record<string, unknown>>;
+      preview?: string;
+      _truncated?: boolean;
+      _omitted_items?: number;
+      _next_offset?: number;
+    };
+    expect(tight.preview).toBeUndefined();
+    expect(tight._truncated).toBe(true);
+    expect(tight.items.length).toBeGreaterThan(0);
+    expect(tight.items.length).toBeLessThan(7);
+    expect(tight._omitted_items).toBe(7 - tight.items.length);
+    expect(tight._next_offset).toBe(tight.items.length);
+    expect(JSON.stringify(tight).length).toBeLessThanOrEqual(1500);
   });
 
   it("forces final-step text synthesis when tool call budget is reached", async () => {

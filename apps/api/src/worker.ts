@@ -69,6 +69,10 @@ export async function createWorkerApiFromEnv(
     sessionSecret,
     encryptionKey,
     runMigrations,
+    // Workers run under a tight CPU budget (and connection/streaming overhead
+    // is expensive in isolates). Buffer the model answer into one UI message
+    // stream instead of forwarding every token delta through the isolate.
+    assistantStreaming: env.VERQUA_ASSISTANT_STREAMING === "true",
     ...(llmClient !== undefined ? { llmClient } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
