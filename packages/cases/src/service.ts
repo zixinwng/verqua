@@ -30,6 +30,7 @@ import {
 import { computeCaseInsights } from "./case-insights.js";
 import { parseDaysParam, type MetricsWindow } from "./metrics.js";
 import {
+  handleAutopilotBriefCompleted,
   handleAutopilotTriageBrief,
   handleEvalRoundCompleted,
   handleExperimentConcluded,
@@ -39,7 +40,12 @@ import {
   getCasesLoopFunnel,
   type CasesLoopFunnel,
 } from "./funnel.js";
-import { AUTOPILOT_TRIAGE_BRIEF_EVENT } from "@verqua/shared";
+import {
+  AUTOPILOT_BRIEF_COMPLETED_EVENT,
+  AUTOPILOT_TRIAGE_BRIEF_EVENT,
+  CASES_CLUSTER_CLOSED_EVENT,
+  type CasesClusterClosedEventPayload,
+} from "@verqua/shared";
 import {
   inClause,
   runtimeNow,
@@ -227,6 +233,11 @@ export class CasesService {
       bus.on(
         AUTOPILOT_TRIAGE_BRIEF_EVENT,
         (event) => handleAutopilotTriageBrief(this.runtime, event).catch(() => undefined),
+        "cases",
+      ),
+      bus.on(
+        AUTOPILOT_BRIEF_COMPLETED_EVENT,
+        (event) => handleAutopilotBriefCompleted(this.runtime, event).catch(() => undefined),
         "cases",
       ),
     );
@@ -715,6 +726,25 @@ export class CasesService {
         now,
       ],
     );
+    if (status === "closed" && this.runtime.eventBus) {
+      const payload: CasesClusterClosedEventPayload = {
+        cluster_id: clusterId,
+        project_id: row.project_id,
+        source: "status_updated",
+        note: null,
+        closed_by: null,
+        closed_at: now,
+      };
+      await this.runtime.eventBus
+        .publish({
+          type: CASES_CLUSTER_CLOSED_EVENT,
+          tenantId,
+          projectId: row.project_id,
+          source: "cases",
+          payload,
+        })
+        .catch(() => undefined);
+    }
     return getCluster(this.runtime, tenantId, clusterId);
   }
 

@@ -55,7 +55,6 @@ export const TERMINAL_RUN_STATUSES: readonly AutopilotStatus[] = [
   "gate_failed",
   "cancelled",
   "dismissed",
-  "model_brief_created",
   "experiment_created",
 ];
 

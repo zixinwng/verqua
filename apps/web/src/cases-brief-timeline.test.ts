@@ -106,6 +106,11 @@ describe("Cases cluster timeline brief events", () => {
     expect(modelEvent.text()).toContain(
       "已同步 Autopilot 优化建议单（模型优化轨 · 根因 排序）",
     );
+    const briefCard = modelEvent.find('[data-test="cluster-event-brief-card-ev-model"]');
+    expect(briefCard.exists()).toBe(true);
+    expect(briefCard.text()).toContain("Model optimization brief for ranking issue");
+    expect(briefCard.text()).toContain("Retrain ranking model");
+    expect(briefCard.text()).toContain("规则兜底");
     const raw = modelEvent.find("details.cluster-event-raw");
     expect(raw.exists()).toBe(true);
     expect(raw.attributes("open")).toBeUndefined();
@@ -117,5 +122,11 @@ describe("Cases cluster timeline brief events", () => {
     expect(engineeringEvent.text()).toContain(
       "已同步 Autopilot 优化建议单（数据与工程轨 · 根因 数据）",
     );
+
+    // Routing tab also surfaces synced Autopilot brief
+    const routingBrief = wrapper.find('[data-test="cluster-routing-autopilot-brief"]');
+    expect(routingBrief.exists()).toBe(true);
+    expect(routingBrief.text()).toContain("Autopilot 同步的优化单");
+    expect(routingBrief.text()).toContain("Model optimization brief for ranking issue");
   });
 });

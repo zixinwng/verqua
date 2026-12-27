@@ -305,7 +305,7 @@ describe("Autopilot walkthrough UX", () => {
 
     const scanButton = wrapper.find('[data-test="autopilot-scan-all"]');
     expect(scanButton.classes()).toContain("el-button--primary");
-    expect(scanButton.text()).toContain("一键全局巡检");
+    expect(scanButton.text()).toContain("一键巡检新问题");
     const manualButton = wrapper.find('[data-test="autopilot-start"]');
     expect(manualButton.exists()).toBe(true);
     expect(manualButton.classes()).not.toContain("el-button--primary");
@@ -316,7 +316,8 @@ describe("Autopilot walkthrough UX", () => {
     const decisionCard = wrapper.find('[data-test="autopilot-decision-run-a"]');
     const primary = decisionCard.find('[data-test="autopilot-adopt-run-a"]');
     expect(primary.classes()).toContain("el-button--primary");
-    expect(primary.text()).toContain("采纳并自动跑门禁");
+    expect(primary.text()).toContain("采纳并验证");
+    expect(decisionCard.find('[data-test="autopilot-safety-hint-run-a"]').text()).toContain("不会直接影响线上流量");
     expect(decisionCard.find('[data-test="autopilot-dismiss-run-a"]').text()).toContain("暂不采纳");
     expect(decisionCard.find('[data-test="autopilot-more-run-a"]').exists()).toBe(true);
     const tuneItem = decisionCard.find('[data-test="autopilot-tune-run-a"]');
@@ -515,7 +516,7 @@ describe("Autopilot walkthrough UX", () => {
     const nextStep = returnedCard.find('[data-test="autopilot-next-step-run-adopt"]');
     expect(nextStep.exists()).toBe(true);
     expect(nextStep.text()).toContain("下一步");
-    expect(nextStep.text()).toContain("提交审批上线");
+    expect(nextStep.text()).toContain("提交发布审批");
     expect(returnedCard.find('[data-test="autopilot-submit-approval-run-adopt"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="autopilot-feedback-releases-link"]').attributes("href")).toBe(
       "/rules/releases?status=pending_approval",
@@ -614,17 +615,164 @@ describe("Autopilot walkthrough UX", () => {
       "算法优化单已生成",
     );
     expect(wrapper.find('[data-test="autopilot-feedback-cases-link"]').attributes("href")).toBe(
-      "/cases/clusters/clu-rank",
+      "/cases/clusters/clu-rank?tab=routing",
     );
     expect(wrapper.find('[data-test="autopilot-tab-progress"]').attributes("aria-selected")).toBe("true");
     expect(wrapper.find('[data-test="autopilot-tab-count-pending"]').text()).toBe("(0)");
     expect(wrapper.find('[data-test="autopilot-tab-count-progress"]').text()).toBe("(1)");
     expect(wrapper.find('[data-test="autopilot-decision-run-model"]').exists()).toBe(false);
     const progressCard = wrapper.find('[data-test="autopilot-run-run-model"]');
-    expect(progressCard.text()).toContain("算法优化单已同步");
+    expect(progressCard.text()).toContain("已转算法优化单");
     expect(
       progressCard.find('[data-test="autopilot-cases-brief-link-run-model"]').attributes("href"),
-    ).toBe("/cases/clusters/clu-rank");
+    ).toBe("/cases/clusters/clu-rank?tab=routing");
+    expect(progressCard.find('[data-test="autopilot-resume-run-model"]').exists()).toBe(false);
+    expect(progressCard.find('[data-test="autopilot-complete-run-model"]').exists()).toBe(true);
+    expect(progressCard.find('[data-test="autopilot-cancel-run-model"]').attributes("disabled")).toBeUndefined();
+    // Model track stepper shows only real stages, not rule generation/sandbox/approval
+    expect(progressCard.find('[data-test="autopilot-stage-proposal"]').exists()).toBe(false);
+    expect(progressCard.find('[data-test="autopilot-stage-gate"]').exists()).toBe(false);
+    expect(progressCard.find('[data-test="autopilot-stage-approval"]').exists()).toBe(false);
+    expect(progressCard.find('[data-test="autopilot-stage-brief"]').exists()).toBe(true);
+    expect(progressCard.find('[data-test="autopilot-stage-verify"]').exists()).toBe(true);
+    expect(progressCard.find('[data-test="autopilot-stage-closed"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("formats match conditions naturally, surfaces suggestion reasons/links, handles engineering brief copy, manual completion, and onboarding dismissal", async () => {
+    localStorage.clear();
+    let completeBody: Record<string, unknown> | null = null;
+    const runs: Array<Record<string, unknown>> = [
+      runFixture({
+        run_id: "run-eng-brief",
+        ruleset_id: null,
+        status: "model_brief_created",
+        current_step: "triage",
+        suggestion_id: null,
+        suggestion: null,
+        preview_snapshot: null,
+        triage: {
+          track: "engineering",
+          root_cause_category: "data",
+          decision: "brief_created",
+        },
+        cluster_context: {
+          cluster_id: "clu-eng",
+          title: "属性索引不一致",
+          root_cause_category: "data",
+          root_cause_summary: "类目字段丢失",
+          confidence: 80,
+          affected_pv: 900,
+          case_count: 1,
+        },
+        source: { cluster_id: "clu-eng", query: "咖啡机" },
+      }),
+    ];
+    const suggestions = [
+      suggestionFixture({
+        suggestion_id: "sug-rich",
+        source_cluster_id: "clu-syn",
+        provider: "rule-fallback",
+        rules: [
+          {
+            index: 0,
+            type: "rewrite",
+            match: { mode: "contains", pattern: "Delonghi咖啡机" },
+            priority: 10,
+            payload: { target_query: "德龙咖啡机" },
+            confidence: 0.7,
+            needs_review: true,
+            reason: "品牌中英文别名缺失导致零结果",
+            source_case_id: null,
+          },
+        ],
+        warnings: ["llm_not_configured:rule_fallback"],
+      }),
+    ];
+    installAutopilotMock({
+      runs,
+      suggestions,
+      onRequest(url, init) {
+        if (url.endsWith("/runs/run-eng-brief/complete") && (init.method ?? "GET") === "POST") {
+          completeBody = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+          runs[0] = {
+            ...runs[0],
+            status: "completed",
+            current_step: "completed",
+            triage: {
+              ...(runs[0]!.triage as Record<string, unknown>),
+              completion_source: "manual",
+              completion_note: completeBody.note,
+              completion_ref: completeBody.external_ref,
+            },
+          };
+          return { body: runs[0] };
+        }
+        return undefined;
+      },
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview/autopilot");
+    await flushPromises();
+
+    // Onboarding banner visible & dismiss persists
+    expect(wrapper.find('[data-test="autopilot-onboarding-bar"]').exists()).toBe(true);
+    await click(wrapper, "autopilot-onboarding-dismiss");
+    expect(wrapper.find('[data-test="autopilot-onboarding-bar"]').exists()).toBe(false);
+    expect(localStorage.getItem("verqua.autopilot.onboardingDismissed")).toBe("1");
+
+    // AP-BUG-01 & AP-BUG-02 on suggestion card
+    const sugCard = wrapper.find('[data-test="autopilot-suggestion-card-sug-rich"]');
+    expect(sugCard.text()).not.toContain("contains:Delonghi咖啡机");
+    expect(sugCard.text()).toContain("当搜索词包含「Delonghi咖啡机」时");
+    expect(sugCard.find('[data-test="autopilot-suggestion-reason-sug-rich-0"]').text()).toContain(
+      "品牌中英文别名缺失导致零结果",
+    );
+    expect(sugCard.find('[data-test="autopilot-suggestion-warnings-sug-rich"]').exists()).toBe(true);
+    expect(sugCard.find('[data-test="autopilot-suggestion-cluster-link-sug-rich"]').attributes("href")).toBe(
+      "/cases/clusters/clu-syn",
+    );
+    expect(sugCard.find('[data-test="autopilot-suggestion-sandbox-link-sug-rich"]').attributes("href")).toBe(
+      "/rules/sandbox?cluster_id=clu-syn&ruleset_id=rs-1",
+    );
+    expect(sugCard.text()).not.toContain("sug-rich");
+
+    // Tech details dialog opens cleanly
+    await click(wrapper, "autopilot-suggestion-detail-sug-rich");
+    expect(resolveElement(wrapper, "autopilot-suggestion-detail-dialog")).not.toBeNull();
+    expect(resolveElement(wrapper, "autopilot-suggestion-detail-body")?.textContent).toContain("sug-rich");
+
+    // AP-BUG-04 engineering track copy & link, plus AP-FLOW-01 manual completion
+    await click(wrapper, "autopilot-tab-progress");
+    const engCard = wrapper.find('[data-test="autopilot-run-run-eng-brief"]');
+    expect(engCard.text()).toContain("已转工程排查单");
+    expect(engCard.text()).toContain("排查单与导出报告");
+    expect(engCard.text()).not.toContain("导出训练样本");
+    expect(engCard.find('[data-test="autopilot-cases-brief-link-run-eng-brief"]').attributes("href")).toBe(
+      "/cases/clusters/clu-eng?tab=routing",
+    );
+
+    await click(wrapper, "autopilot-complete-run-eng-brief");
+    const noteEl = resolveElement(wrapper, "autopilot-complete-note");
+    expect(noteEl).not.toBeNull();
+    const noteInput =
+      noteEl!.tagName === "TEXTAREA"
+        ? new DOMWrapper(noteEl as Element)
+        : new DOMWrapper(noteEl as Element).find("textarea");
+    await noteInput.setValue("已修复索引脚本");
+    const refEl = resolveElement(wrapper, "autopilot-complete-external-ref");
+    expect(refEl).not.toBeNull();
+    const refInput =
+      refEl!.tagName === "INPUT"
+        ? new DOMWrapper(refEl as Element)
+        : new DOMWrapper(refEl as Element).find("input");
+    await refInput.setValue("ENG-99");
+    await click(wrapper, "autopilot-complete-confirm");
+    expect(completeBody).toEqual({ note: "已修复索引脚本", external_ref: "ENG-99" });
+    expect(wrapper.find('[data-test="autopilot-tab-done"]').attributes("aria-selected")).toBe("true");
+    expect(wrapper.find('[data-test="autopilot-completion-source-run-eng-brief"]').text()).toContain(
+      "已手动标记完成",
+    );
     wrapper.unmount();
   });
 });

@@ -1,7 +1,15 @@
 import {
+  CASES_CLUSTER_CLOSED_EVENT,
+  CASES_ROUTING_TICKET_UPDATED_EVENT,
+  RANKING_TRAINING_JOB_COMPLETED_EVENT,
+} from "@verqua/shared";
+import {
+  handleCasesClusterClosedEvent,
+  handleCasesTicketUpdatedEvent,
   handleClusterHandoff,
   handleEvalGateCompleted,
   handleExperimentConcludedEvent,
+  handleRankingTrainingJobCompletedEvent,
 } from "./events.js";
 import type {
   RuleReleaseRow,
@@ -68,6 +76,7 @@ import {
   adoptAutopilotRun,
   advanceAutopilotRun,
   cancelAutopilotRun,
+  completeAutopilotRun,
   dismissAutopilotRun,
   getAutopilotRun,
   linkAutopilotExperiment,
@@ -77,6 +86,7 @@ import {
   submitAutopilotApproval,
   tuneAutopilotRun,
   type AdoptAutopilotInput,
+  type CompleteAutopilotInput,
   type StartAutopilotInput,
   type TuneRulePatch,
 } from "./autopilot/pipeline.js";
@@ -123,6 +133,30 @@ export class RulesService {
       bus.on(
         "experiments.concluded",
         (event) => handleExperimentConcludedEvent(this.runtime, event).catch(() => undefined),
+        "rules",
+      ),
+      bus.on(
+        CASES_CLUSTER_CLOSED_EVENT,
+        (event) =>
+          handleCasesClusterClosedEvent(this.runtime, event)
+            .then(() => undefined)
+            .catch(() => undefined),
+        "rules",
+      ),
+      bus.on(
+        CASES_ROUTING_TICKET_UPDATED_EVENT,
+        (event) =>
+          handleCasesTicketUpdatedEvent(this.runtime, event)
+            .then(() => undefined)
+            .catch(() => undefined),
+        "rules",
+      ),
+      bus.on(
+        RANKING_TRAINING_JOB_COMPLETED_EVENT,
+        (event) =>
+          handleRankingTrainingJobCompletedEvent(this.runtime, event)
+            .then(() => undefined)
+            .catch(() => undefined),
         "rules",
       ),
     );
@@ -391,6 +425,10 @@ export class RulesService {
     return cancelAutopilotRun(this.runtime, tenantId, runId);
   }
 
+  completeAutopilotRun(tenantId: string, runId: string, input: CompleteAutopilotInput = {}) {
+    return completeAutopilotRun(this.runtime, tenantId, runId, input);
+  }
+
   getAutopilotSettings(tenantId: string, projectId?: string) {
     return getAutopilotSettings(this.runtime, tenantId, projectId);
   }
@@ -486,6 +524,20 @@ export class RulesService {
 
   handleExperimentConcluded(event: Parameters<typeof handleExperimentConcludedEvent>[1]) {
     return handleExperimentConcludedEvent(this.runtime, event);
+  }
+
+  handleCasesClusterClosed(event: Parameters<typeof handleCasesClusterClosedEvent>[1]) {
+    return handleCasesClusterClosedEvent(this.runtime, event);
+  }
+
+  handleCasesTicketUpdated(event: Parameters<typeof handleCasesTicketUpdatedEvent>[1]) {
+    return handleCasesTicketUpdatedEvent(this.runtime, event);
+  }
+
+  handleRankingTrainingJobCompleted(
+    event: Parameters<typeof handleRankingTrainingJobCompletedEvent>[1],
+  ) {
+    return handleRankingTrainingJobCompletedEvent(this.runtime, event);
   }
 
   async getReleaseRowForGate(tenantId: string, gateRunId: string): Promise<RuleReleaseRow | undefined> {

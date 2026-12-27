@@ -21,6 +21,7 @@ const IN_FLIGHT_STATUSES = [
   "waiting_gate",
   "gate_passed",
   "model_track_recommended",
+  "model_brief_created",
 ] as const;
 
 const ACTIVE_CLUSTER_STATUSES = new Set(["open", "attributed", "fixing"]);

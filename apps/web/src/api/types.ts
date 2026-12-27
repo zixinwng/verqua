@@ -1473,6 +1473,19 @@ export interface ClusterRoutingResult {
   rules: { handoff_available: boolean; sandbox_path: string; autopilot_path: string };
   model_brief: ModelOptimizationBrief | null;
   data_brief: DataEngineeringBrief | null;
+  autopilot_brief?: {
+    brief_id: string | null;
+    run_id: string | null;
+    track: string | null;
+    title: string | null;
+    summary: string | null;
+    root_cause_category: string | null;
+    affected_pv: number | null;
+    problem_patterns: string[];
+    recommended_actions: string[];
+    source: string | null;
+    created_at: string | null;
+  } | null;
   mitigation: {
     available: boolean;
     handoff_available: boolean;
@@ -2481,6 +2494,14 @@ export interface RuleSuggestion {
   status: string;
   created_by: string;
   created_at: string;
+  cluster_context?: {
+    cluster_id: string;
+    title?: string;
+    root_cause_category?: string | null;
+    root_cause_summary?: string | null;
+    affected_pv?: number;
+    case_count?: number;
+  } | null;
 }
 
 export interface AutopilotClusterContext {
@@ -2549,6 +2570,11 @@ export interface AutopilotTriage {
   approval_submitted_by?: string | null;
   approval_mode?: string;
   experiment_linked_at?: string | null;
+  completion_source?: string | null;
+  completion_ref?: string | null;
+  completion_note?: string | null;
+  completed_by?: string | null;
+  completed_at?: string | null;
 }
 
 export interface AutopilotDecisionContext {

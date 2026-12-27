@@ -2085,6 +2085,15 @@ export const rulesApi = {
       method: "POST",
     });
   },
+  completeAutopilotRun(
+    id: string,
+    body: { note?: string; external_ref?: string } = {},
+  ) {
+    return apiRequest<AutopilotRun>(`/api/rules/autopilot/runs/${seg(id)}/complete`, {
+      method: "POST",
+      body,
+    });
+  },
   getAutopilotSettings(query: { project_id?: string } = {}) {
     return apiRequest<AutopilotSettingsDto>("/api/rules/autopilot/settings", { query });
   },

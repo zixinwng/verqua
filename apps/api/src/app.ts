@@ -960,6 +960,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     db: deps.db,
     sessionSecret: deps.sessionSecret,
     encryptionKey: deps.encryptionKey,
+    eventBus: bus,
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.trainerUrl ? { trainerUrl: deps.trainerUrl } : {}),

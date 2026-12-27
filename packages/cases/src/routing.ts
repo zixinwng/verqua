@@ -1,4 +1,8 @@
 import { createSampledQuerySet, randomId } from "@verqua/platform";
+import {
+  CASES_ROUTING_TICKET_UPDATED_EVENT,
+  type CasesRoutingTicketUpdatedEventPayload,
+} from "@verqua/shared";
 import type { ClusterRootCauseCategory } from "./db/schema.shared.js";
 import { getClusterRow } from "./clustering.js";
 import { CasesError } from "./errors.js";
@@ -158,6 +162,20 @@ export interface DataBrief {
   query_count: number;
 }
 
+export interface AutopilotSyncedBrief {
+  brief_id: string | null;
+  run_id: string | null;
+  track: string | null;
+  title: string | null;
+  summary: string | null;
+  root_cause_category: string | null;
+  affected_pv: number | null;
+  problem_patterns: string[];
+  recommended_actions: string[];
+  source: string | null;
+  created_at: string | null;
+}
+
 export interface ClusterRoutingResult {
   cluster_id: string;
   project_id: string;
@@ -178,6 +196,7 @@ export interface ClusterRoutingResult {
     autopilot_path: string;
   };
   ai_answer_brief?: AiAnswerRoutingBrief | null;
+  autopilot_brief?: AutopilotSyncedBrief | null;
   tickets: ActionTicketDto[];
 }
 
@@ -484,6 +503,50 @@ async function loadTickets(
   return rows.map(serializeTicket);
 }
 
+function toStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    : [];
+}
+
+async function loadLatestAutopilotBrief(
+  runtime: CasesRuntime,
+  tenantId: string,
+  clusterId: string,
+): Promise<AutopilotSyncedBrief | null> {
+  const row = await runtime.db.get<{ payload_json: string | null; created_at: string }>(
+    `SELECT payload_json, created_at FROM case_history_events
+     WHERE tenant_id = ? AND cluster_id = ? AND kind = 'brief'
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [tenantId, clusterId],
+  );
+  if (!row?.payload_json) return null;
+  const payload = safeJson<Record<string, unknown> | null>(row.payload_json, null);
+  if (!isRecord(payload)) return null;
+  const detail = isRecord(payload.detail) ? payload.detail : {};
+  return {
+    brief_id: typeof payload.brief_id === "string" ? payload.brief_id : typeof detail.brief_id === "string" ? detail.brief_id : null,
+    run_id: typeof payload.run_id === "string" ? payload.run_id : typeof detail.run_id === "string" ? detail.run_id : null,
+    track: typeof payload.track === "string" ? payload.track : typeof detail.track === "string" ? detail.track : null,
+    title: typeof payload.title === "string" ? payload.title : typeof detail.title === "string" ? detail.title : null,
+    summary: typeof payload.summary === "string" ? payload.summary : typeof detail.summary === "string" ? detail.summary : null,
+    root_cause_category: typeof payload.root_cause_category === "string" ? payload.root_cause_category : typeof detail.root_cause_category === "string" ? detail.root_cause_category : null,
+    affected_pv: typeof payload.affected_pv === "number" ? payload.affected_pv : typeof detail.affected_pv === "number" ? detail.affected_pv : null,
+    problem_patterns: toStringArray(
+      Array.isArray(payload.problem_patterns)
+        ? payload.problem_patterns
+        : detail.problem_patterns,
+    ),
+    recommended_actions: toStringArray(
+      Array.isArray(payload.recommended_actions)
+        ? payload.recommended_actions
+        : detail.recommended_actions,
+    ),
+    source: typeof payload.source === "string" ? payload.source : typeof detail.source === "string" ? detail.source : null,
+    created_at: row.created_at,
+  };
+}
+
 async function buildRoutingForCluster(
   runtime: CasesRuntime,
   tenantId: string,
@@ -501,6 +564,7 @@ async function buildRoutingForCluster(
     cluster.root_cause_category,
     members.map((m) => m.query),
   );
+  const autopilotBrief = await loadLatestAutopilotBrief(runtime, tenantId, cluster.id);
   return {
     cluster_id: cluster.id,
     project_id: cluster.project_id,
@@ -515,6 +579,7 @@ async function buildRoutingForCluster(
     model_brief: modelBrief,
     data_brief: dataBrief,
     ...(aiAnswerBrief ? { ai_answer_brief: aiAnswerBrief } : {}),
+    ...(autopilotBrief ? { autopilot_brief: autopilotBrief } : {}),
     mitigation: {
       available: true,
       handoff_available: true,
@@ -987,6 +1052,28 @@ export async function updateActionTicket(
     "SELECT * FROM case_action_tickets WHERE id = ? AND tenant_id = ?",
     [ticketId, tenantId],
   );
+  if (changed.includes("status") && runtime.eventBus && updated) {
+    const payload: CasesRoutingTicketUpdatedEventPayload = {
+      ticket_id: ticketId,
+      cluster_id: row.cluster_id,
+      project_id: row.project_id,
+      kind: row.kind,
+      status: updated.status,
+      previous_status: row.status,
+      external_ref: updated.external_ref,
+      updated_by: actorId,
+      updated_at: now,
+    };
+    await runtime.eventBus
+      .publish({
+        type: CASES_ROUTING_TICKET_UPDATED_EVENT,
+        tenantId,
+        projectId: row.project_id,
+        source: "cases",
+        payload,
+      })
+      .catch(() => undefined);
+  }
   return { ticket: serializeTicket(updated!) };
 }
 

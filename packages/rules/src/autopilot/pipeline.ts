@@ -1,5 +1,10 @@
 import { randomId } from "@verqua/platform";
-import type { AutopilotTriageTrack } from "@verqua/shared";
+import {
+  AUTOPILOT_BRIEF_COMPLETED_EVENT,
+  type AutopilotBriefCompletedEventPayload,
+  type AutopilotCompletionSource,
+  type AutopilotTriageTrack,
+} from "@verqua/shared";
 import { RulesError } from "../errors.js";
 import {
   resolveRulesProject,
@@ -845,7 +850,8 @@ export async function resumeAutopilot(
   if (
     row.status === "awaiting_adoption" ||
     row.status === "gate_passed" ||
-    row.status === "model_track_recommended"
+    row.status === "model_track_recommended" ||
+    row.status === "model_brief_created"
   ) {
     return enrichRun(runtime, tenantId, row);
   }
@@ -898,6 +904,155 @@ export async function cancelAutopilotRun(
     current_step: "cancelled",
   });
   return enrichRun(runtime, tenantId, updated);
+}
+
+export interface CompleteAutopilotInput {
+  note?: string;
+  external_ref?: string;
+  actor_id?: string;
+}
+
+export async function completeAutopilotRun(
+  runtime: RulesRuntime,
+  tenantId: string,
+  runId: string,
+  input: CompleteAutopilotInput = {},
+): Promise<AutopilotRunRecord> {
+  const row = await getRunRow(runtime, tenantId, runId);
+  if (!row) throw new RulesError(404, "run_not_found", "Autopilot run not found");
+  if (row.status === "completed") return enrichRun(runtime, tenantId, row);
+  if (row.status !== "model_brief_created") {
+    throw new RulesError(
+      409,
+      "invalid_transition",
+      `Run must be model_brief_created to mark completed (current: ${row.status})`,
+    );
+  }
+  let note: string | null = null;
+  if (input.note !== undefined && input.note !== null) {
+    if (typeof input.note !== "string") {
+      throw new RulesError(422, "invalid_params", "note must be a string");
+    }
+    const trimmed = input.note.trim();
+    if (trimmed.length > 1000) {
+      throw new RulesError(422, "invalid_params", "note exceeds 1000 characters");
+    }
+    note = trimmed || null;
+  }
+  let externalRef: string | null = null;
+  if (input.external_ref !== undefined && input.external_ref !== null) {
+    if (typeof input.external_ref !== "string") {
+      throw new RulesError(422, "invalid_params", "external_ref must be a string");
+    }
+    const trimmed = input.external_ref.trim();
+    if (trimmed.length > 200) {
+      throw new RulesError(422, "invalid_params", "external_ref exceeds 200 characters");
+    }
+    externalRef = trimmed || null;
+  }
+  const now = rulesNowIso(runtime);
+  const actorId = input.actor_id ?? "system";
+  const existingTriage = row.triage_json
+    ? safeJson<Record<string, unknown>>(row.triage_json, {})
+    : {};
+  const source = safeJson<Record<string, unknown>>(row.source_ref_json, {});
+  const clusterContext = isRecord(source.cluster_context) ? source.cluster_context : {};
+  const clusterId =
+    row.source_cluster_id ??
+    (typeof source.cluster_id === "string"
+      ? source.cluster_id
+      : typeof clusterContext.cluster_id === "string"
+        ? clusterContext.cluster_id
+        : null);
+  const track: AutopilotTriageTrack =
+    existingTriage.track === "model" || existingTriage.track === "engineering"
+      ? existingTriage.track
+      : classifyTriageTrack(clusterContext.root_cause_category);
+  const updated = await updateRunRow(runtime, tenantId, runId, {
+    status: "completed",
+    current_step: "completed",
+    triage_json: JSON.stringify({
+      ...existingTriage,
+      decision: "completed",
+      completion_source: "manual",
+      completion_ref: externalRef,
+      completion_note: note,
+      completed_by: actorId,
+      completed_at: now,
+    }),
+  });
+  if (runtime.eventBus && clusterId) {
+    const payload: AutopilotBriefCompletedEventPayload = {
+      run_id: row.id,
+      cluster_id: clusterId,
+      track,
+      completion_source: "manual",
+      completed_by: actorId,
+      completed_at: now,
+      note,
+      external_ref: externalRef,
+    };
+    await runtime.eventBus
+      .publish({
+        type: AUTOPILOT_BRIEF_COMPLETED_EVENT,
+        tenantId,
+        projectId: row.project_id,
+        source: "rules",
+        payload,
+      })
+      .catch(() => undefined);
+  }
+  return enrichRun(runtime, tenantId, updated);
+}
+
+export async function autoCompleteBriefRunsForClusters(
+  runtime: RulesRuntime,
+  tenantId: string,
+  projectId: string | undefined,
+  clusterIds: readonly string[],
+  input: {
+    completion_source: Exclude<AutopilotCompletionSource, "manual">;
+    completion_ref?: string | null;
+    completion_note?: string | null;
+    completed_by?: string | null;
+  },
+): Promise<number> {
+  const uniqueIds = [...new Set(clusterIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) return 0;
+  const placeholders = uniqueIds.map(() => "?").join(", ");
+  const params: unknown[] = [tenantId, ...uniqueIds];
+  let projectClause = "";
+  if (projectId) {
+    projectClause = " AND project_id = ?";
+    params.push(projectId);
+  }
+  const rows = await runtime.db.all<RuleAutopilotRunRow>(
+    `SELECT * FROM rule_autopilot_runs
+     WHERE tenant_id = ? AND kind = 'run' AND status = 'model_brief_created'
+       AND source_cluster_id IN (${placeholders})${projectClause}`,
+    params,
+  );
+  if (rows.length === 0) return 0;
+  const now = rulesNowIso(runtime);
+  for (const row of rows) {
+    const existingTriage = row.triage_json
+      ? safeJson<Record<string, unknown>>(row.triage_json, {})
+      : {};
+    await updateRunRow(runtime, tenantId, row.id, {
+      status: "completed",
+      current_step: "completed",
+      triage_json: JSON.stringify({
+        ...existingTriage,
+        decision: "completed",
+        completion_source: input.completion_source,
+        completion_ref: input.completion_ref ?? null,
+        completion_note: input.completion_note ?? null,
+        completed_by: input.completed_by ?? "system",
+        completed_at: now,
+      }),
+    });
+  }
+  return rows.length;
 }
 
 export interface AdoptAutopilotInput {

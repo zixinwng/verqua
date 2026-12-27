@@ -1,5 +1,9 @@
 import type { VerquaEventEnvelope } from "@verqua/platform";
-import { AUTOPILOT_TRIAGE_BRIEF_EVENT } from "@verqua/shared";
+import {
+  AUTOPILOT_BRIEF_COMPLETED_EVENT,
+  AUTOPILOT_TRIAGE_BRIEF_EVENT,
+  type AutopilotBriefCompletedEventPayload,
+} from "@verqua/shared";
 import type { CaseSeverity, CaseSignalType } from "./db/schema.shared.js";
 import { ingestBadcases } from "./ingest.js";
 import {
@@ -161,8 +165,63 @@ export async function handleAutopilotTriageBrief(
         typeof brief.root_cause_category === "string" ? brief.root_cause_category : null,
       affected_pv: typeof brief.affected_pv === "number" ? brief.affected_pv : null,
       recommended_actions: stringArray(brief.recommended_actions),
+      problem_patterns: stringArray(brief.problem_patterns),
       source: typeof brief.source === "string" ? brief.source : null,
       detail: brief,
+    },
+    createdAt: now,
+  });
+}
+
+export async function handleAutopilotBriefCompleted(
+  runtime: CasesRuntime,
+  event: VerquaEventEnvelope<unknown>,
+): Promise<void> {
+  if (event.type !== AUTOPILOT_BRIEF_COMPLETED_EVENT) return;
+  if (!isRecord(event.payload)) return;
+  const payload = event.payload as unknown as AutopilotBriefCompletedEventPayload;
+  const runId = typeof payload.run_id === "string" ? payload.run_id.trim() : "";
+  const clusterId = typeof payload.cluster_id === "string" ? payload.cluster_id.trim() : "";
+  if (!runId || !clusterId) return;
+  const projectId = event.projectId;
+  const cluster = await runtime.db.get<CaseClusterRow>(
+    projectId
+      ? "SELECT * FROM case_clusters WHERE id = ? AND tenant_id = ? AND project_id = ?"
+      : "SELECT * FROM case_clusters WHERE id = ? AND tenant_id = ?",
+    projectId ? [clusterId, event.tenantId, projectId] : [clusterId, event.tenantId],
+  );
+  if (!cluster) return;
+  const existing = await runtime.db.get<{ id: string }>(
+    `SELECT id FROM case_history_events
+     WHERE tenant_id = ? AND cluster_id = ? AND kind = 'note'
+       AND payload_json LIKE ? AND payload_json LIKE ?
+     LIMIT 1`,
+    [
+      event.tenantId,
+      clusterId,
+      `%"autopilot.brief_completed"%`,
+      `%"run_id":"${runId}"%`,
+    ],
+  );
+  if (existing) return;
+  const now = runtimeNow(runtime);
+  await insertHistory(runtime, {
+    tenantId: event.tenantId,
+    projectId: cluster.project_id,
+    clusterId,
+    actorType: "system",
+    actorId: typeof payload.completed_by === "string" ? payload.completed_by : null,
+    kind: "note",
+    payload: {
+      type: "autopilot.brief_completed",
+      run_id: runId,
+      track: typeof payload.track === "string" ? payload.track : "model",
+      completion_source:
+        typeof payload.completion_source === "string" ? payload.completion_source : "manual",
+      completed_by: typeof payload.completed_by === "string" ? payload.completed_by : null,
+      completed_at: typeof payload.completed_at === "string" ? payload.completed_at : now,
+      note: typeof payload.note === "string" ? payload.note : null,
+      external_ref: typeof payload.external_ref === "string" ? payload.external_ref : null,
     },
     createdAt: now,
   });

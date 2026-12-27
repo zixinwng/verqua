@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElTooltip } from "element-plus";;
+import { ElButton, ElTooltip } from "element-plus";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AutopilotRun } from "../../api/client";
@@ -7,12 +7,12 @@ import { useProjectStore } from "../../stores/project";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime } from "../../utils/format";
 import {
+  autopilotCasesRoutingLink,
   autopilotPipelineStages,
-  autopilotRunClusterId,
+  autopilotRunTrack,
   autopilotRunTitle,
   autopilotStatusLabel,
   autopilotStatusTone,
-  autopilotStepNameLabel,
   autopilotStepStatusLabel,
   isApprovalSubmitted,
 } from "../../utils/autopilot";
@@ -29,10 +29,11 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: "detail", run: AutopilotRun): void;
   (event: "resume", run: AutopilotRun): void;
+  (event: "complete", run: AutopilotRun): void;
   (event: "cancel", run: AutopilotRun): void;
 }>();
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const projectStore = useProjectStore();
 const autopilotAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("autopilot"));
 const autopilotDisabledTip = computed(() =>
@@ -42,13 +43,31 @@ const autopilotDisabledTip = computed(() =>
 );
 
 const title = computed(() => autopilotRunTitle(props.run, props.clusterTitle));
-const clusterId = computed(() => autopilotRunClusterId(props.run));
+const track = computed(() => autopilotRunTrack(props.run));
+const isBriefCreated = computed(() => String(props.run.status) === "model_brief_created");
 const stages = computed(() => autopilotPipelineStages(props.run));
-const statusLabel = computed(() => autopilotStatusLabel(props.run.status, t));
-const statusTone = computed(() => autopilotStatusTone(props.run.status));
+const statusLabel = computed(() => {
+  if (isBriefCreated.value) {
+    return track.value === "engineering"
+      ? t("ux.autopilot.progress.briefCreatedEngineering")
+      : t("ux.autopilot.progress.briefCreatedModel");
+  }
+  return autopilotStatusLabel(props.run.status, t);
+});
+const statusTone = computed(() =>
+  isBriefCreated.value ? "accent" : autopilotStatusTone(props.run.status),
+);
 const approvalSubmitted = computed(
   () => props.approvalSubmitted || isApprovalSubmitted(props.run),
 );
+
+const completionSourceLabel = computed(() => {
+  if (String(props.run.status) !== "completed") return "";
+  const source = props.run.triage?.completion_source;
+  if (!source) return "";
+  const key = `ux.autopilot.progress.completionSources.${source}`;
+  return te(key) ? t(key) : "";
+});
 
 type ProgressKind = "gate" | "approval" | "brief" | "experiment" | "working";
 
@@ -83,11 +102,17 @@ const progress = computed<ProgressView | null>(() => {
     };
   }
   if (status === "model_brief_created") {
-    return {
-      kind: "brief",
-      label: t("ux.autopilot.progress.briefCreated"),
-      hint: t("ux.autopilot.progress.briefHint"),
-    };
+    return track.value === "engineering"
+      ? {
+          kind: "brief",
+          label: t("ux.autopilot.progress.briefCreatedEngineering"),
+          hint: t("ux.autopilot.progress.briefHintEngineering"),
+        }
+      : {
+          kind: "brief",
+          label: t("ux.autopilot.progress.briefCreatedModel"),
+          hint: t("ux.autopilot.progress.briefHintModel"),
+        };
   }
   if (status === "experiment_created") {
     return {
@@ -111,11 +136,13 @@ const releasesLink = computed(() => {
   return typeof link === "string" && link ? link : "/rules/releases";
 });
 
-const casesLink = computed(() => {
-  const fromContext = props.run.decision_context?.links.clusters;
-  if (typeof fromContext === "string" && fromContext) return fromContext;
-  return clusterId.value ? `/cases/clusters/${clusterId.value}` : "/cases/clusters";
-});
+const casesLink = computed(() => autopilotCasesRoutingLink(props.run));
+
+const casesBriefLabel = computed(() =>
+  track.value === "engineering"
+    ? t("ux.autopilot.progress.openCasesBriefEngineering")
+    : t("ux.autopilot.progress.openCasesBriefModel"),
+);
 
 const experimentLink = computed(() => {
   const fromContext = props.run.decision_context?.experiment?.link;
@@ -130,6 +157,15 @@ const errorMessage = computed(() => {
   return typeof stepError === "string" ? stepError : "";
 });
 
+const showResumeButton = computed(
+  () =>
+    !isBriefCreated.value &&
+    props.run.status !== "completed" &&
+    props.run.status !== "cancelled" &&
+    props.run.status !== "dismissed" &&
+    props.run.status !== "experiment_created",
+);
+
 const resumeDisabled = computed(
   () =>
     props.run.status === "completed" ||
@@ -138,7 +174,10 @@ const resumeDisabled = computed(
 );
 
 const cancelDisabled = computed(
-  () => props.run.status === "completed" || props.run.status === "cancelled",
+  () =>
+    props.run.status === "completed" ||
+    props.run.status === "cancelled" ||
+    props.run.status === "dismissed",
 );
 </script>
 
@@ -151,14 +190,24 @@ const cancelDisabled = computed(
     <header class="autopilot-run-card__head">
       <div class="autopilot-run-card__title">
         <strong>{{ title }}</strong>
-        <span class="sl-field__hint autopilot-run-card__mono">
-          {{ run.run_id }} · {{ t("overview.autopilot.colSuggestion") }} {{ run.suggestion_id ?? "—" }}
-        </span>
+        <div class="sl-inline sl-wrap autopilot-run-card__submeta">
+          <StatusBadge
+            :label="t(`overview.autopilot.triage.trackBadge.${track}`)"
+            :tone="track === 'rules' ? 'accent' : 'warning'"
+          />
+          <StatusBadge
+            v-if="completionSourceLabel"
+            :label="completionSourceLabel"
+            tone="success"
+            :data-test="`autopilot-completion-source-${run.run_id}`"
+          />
+          <span v-if="run.ruleset_id || rulesetName" class="sl-field__hint">
+            {{ rulesetName ?? run.ruleset_id ?? t("overview.autopilot.defaultRuleset") }}
+          </span>
+        </div>
       </div>
       <div class="sl-inline sl-wrap">
         <StatusBadge :label="statusLabel" :tone="statusTone" />
-        <StatusBadge :label="autopilotStepNameLabel(run.current_step, t)" tone="info" />
-        <span class="sl-field__hint">{{ rulesetName ?? run.ruleset_id ?? t("overview.autopilot.defaultRuleset") }}</span>
       </div>
     </header>
 
@@ -197,11 +246,20 @@ const cancelDisabled = computed(
       <div v-else-if="progress.kind === 'brief'" class="sl-inline sl-wrap">
         <ElButton
           tag="router-link"
+          type="primary"
           size="small"
           :to="casesLink"
           :data-test="`autopilot-cases-brief-link-${run.run_id}`"
         >
-          {{ t("ux.autopilot.progress.openCasesBrief") }}
+          {{ casesBriefLabel }}
+        </ElButton>
+        <ElButton
+          size="small"
+          :loading="busy"
+          :data-test="`autopilot-complete-${run.run_id}`"
+          @click="emit('complete', run)"
+        >
+          {{ t("ux.autopilot.progress.markComplete") }}
         </ElButton>
       </div>
       <div v-else-if="progress.kind === 'experiment'" class="sl-inline sl-wrap">
@@ -245,6 +303,7 @@ const cancelDisabled = computed(
           {{ t("overview.autopilot.viewDetail") }}
         </ElButton>
         <ElTooltip
+          v-if="showResumeButton"
           :content="autopilotDisabledTip"
           :disabled="autopilotAiEnabled"
           placement="top"
@@ -262,10 +321,11 @@ const cancelDisabled = computed(
           </span>
         </ElTooltip>
         <ElButton
+          v-if="!cancelDisabled"
           size="small"
           type="danger"
+          plain
           :loading="busy"
-          :disabled="cancelDisabled"
           :data-test="`autopilot-cancel-${run.run_id}`"
           @click="emit('cancel', run)"
         >
@@ -299,12 +359,13 @@ const cancelDisabled = computed(
 .autopilot-run-card__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
-.autopilot-run-card__mono {
-  font-family: var(--font-mono);
+.autopilot-run-card__submeta {
+  gap: 6px;
+  align-items: center;
 }
 
 .autopilot-run-card__actions {
@@ -419,6 +480,10 @@ const cancelDisabled = computed(
 .autopilot-stepper__step.is-running {
   border-color: var(--accent-line);
   color: var(--accent-on-tint);
+}
+
+.autopilot-stepper__step.is-running .autopilot-stepper__dot {
+  background: var(--accent);
 }
 
 .autopilot-stepper__step.is-failed {

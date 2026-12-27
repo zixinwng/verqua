@@ -423,6 +423,15 @@ export type StoredRule = {
   source_case_id: string | null;
 };
 
+export type SuggestionClusterContext = {
+  cluster_id: string;
+  title?: string;
+  root_cause_category?: string | null;
+  root_cause_summary?: string | null;
+  affected_pv?: number;
+  case_count?: number;
+};
+
 export type SuggestionRecord = {
   suggestion_id: string;
   source_cluster_id: string | null;
@@ -437,6 +446,7 @@ export type SuggestionRecord = {
   status: string;
   created_by: string;
   created_at: string;
+  cluster_context?: SuggestionClusterContext | null;
 };
 
 export function serializeSuggestion(row: RuleAutopilotRunRow): SuggestionRecord {

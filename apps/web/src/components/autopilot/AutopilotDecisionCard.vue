@@ -1,21 +1,32 @@
 <script setup lang="ts">
-import { ElButton } from "element-plus";;
-import { computed } from "vue";
+import { ElButton } from "element-plus";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AutopilotClusterContext, AutopilotRun } from "../../api/client";
 import SerpDiffPanel from "../rules/SerpDiffPanel.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
-import { formatRulePayload } from "../../utils/ruleFormat";
+import {
+  autopilotCasesRoutingLink,
+  autopilotRunTrack,
+  summarizeSerpDiff,
+} from "../../utils/autopilot";
+import { formatRuleMatchCondition, formatRulePayload } from "../../utils/ruleFormat";
 import { serpQueriesFromSnapshot } from "../../utils/serpDiff";
 
-const props = defineProps<{
-  run: AutopilotRun;
-  clusterTitle?: string;
-  rulesetName?: string;
-  busy?: boolean;
-  highlighted?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    run: AutopilotRun;
+    clusterTitle?: string;
+    rulesetName?: string;
+    busy?: boolean;
+    highlighted?: boolean;
+    previewExpandedDefault?: boolean;
+  }>(),
+  {
+    previewExpandedDefault: false,
+  },
+);
 
 const emit = defineEmits<{
   (event: "adopt", run: AutopilotRun): void;
@@ -26,9 +37,23 @@ const emit = defineEmits<{
   (event: "triage-brief", run: AutopilotRun): void;
   (event: "triage-temporary", run: AutopilotRun): void;
   (event: "detail", run: AutopilotRun): void;
+  (event: "toggle-preview", expanded: boolean): void;
 }>();
 
 const { t } = useI18n();
+
+const previewExpanded = ref(props.previewExpandedDefault);
+watch(
+  () => props.previewExpandedDefault,
+  (next) => {
+    previewExpanded.value = next;
+  },
+);
+
+function togglePreview() {
+  previewExpanded.value = !previewExpanded.value;
+  emit("toggle-preview", previewExpanded.value);
+}
 
 const context = computed<AutopilotClusterContext>(
   () => props.run.cluster_context ?? { cluster_id: "" },
@@ -50,15 +75,7 @@ const rootCause = computed(() => {
   const category = context.value.root_cause_category;
   return typeof category === "string" && category ? category : null;
 });
-const track = computed(() => {
-  const triageTrack = props.run.triage?.track;
-  if (triageTrack === "model" || triageTrack === "engineering" || triageTrack === "rules") {
-    return triageTrack;
-  }
-  if (rootCause.value === "ranking" || rootCause.value === "recall") return "model";
-  if (rootCause.value === "data" || rootCause.value === "frontend") return "engineering";
-  return "rules";
-});
+const track = computed(() => autopilotRunTrack(props.run));
 const guardTrack = computed(
   () =>
     props.run.status === "model_track_recommended" ||
@@ -66,6 +83,7 @@ const guardTrack = computed(
     track.value === "engineering",
 );
 const temporary = computed(() => props.run.triage?.temporary === true);
+const isFallback = computed(() => props.run.suggestion?.provider === "rule-fallback");
 const brief = computed(() => props.run.triage?.brief ?? null);
 const briefSync = computed(() => props.run.triage?.brief_sync ?? null);
 const decisionContext = computed(() => props.run.decision_context ?? null);
@@ -73,18 +91,36 @@ const experimentLink = computed(() => decisionContext.value?.experiment.link ?? 
 const experimentEligible = computed(
   () => decisionContext.value?.experiment.eligible === true && Boolean(experimentLink.value),
 );
+const casesRoutingLink = computed(() => autopilotCasesRoutingLink(props.run));
 const serpQueries = computed(() =>
   serpQueriesFromSnapshot(
     props.run.preview_snapshot,
-    props.run.suggestion?.source_query ?? (typeof props.run.source.query === "string" ? props.run.source.query : ""),
+    props.run.suggestion?.source_query ??
+      (typeof props.run.source.query === "string" ? props.run.source.query : ""),
   ),
 );
+const serpSummary = computed(() => summarizeSerpDiff(serpQueries.value));
+const serpSummaryText = computed(() => {
+  const stats = serpSummary.value;
+  if (stats.queryCount === 0) return "";
+  const key =
+    stats.zeroBeforeCount > 0
+      ? "ux.autopilot.decision.previewSummaryZeroToRecall"
+      : "ux.autopilot.decision.previewSummary";
+  return t(key, {
+    queries: stats.queryCount,
+    after: stats.afterCount,
+    top3: stats.top3ChangedCount,
+  });
+});
+
 const ruleSummaries = computed(() =>
   (props.run.suggestion?.rules ?? []).map((rule) => ({
     index: rule.index,
     type: rule.type,
+    condition: formatRuleMatchCondition(rule.match, t),
     summary: formatRulePayload(rule, t),
-    pattern: `${rule.match?.mode ?? ""}:${rule.match?.pattern ?? ""}`,
+    reason: typeof rule.reason === "string" ? rule.reason.trim() : "",
   })),
 );
 const sandboxLink = computed(() => {
@@ -93,6 +129,25 @@ const sandboxLink = computed(() => {
   if (props.run.ruleset_id) params.set("ruleset_id", props.run.ruleset_id);
   const query = params.toString();
   return query ? `/rules/sandbox?${query}` : "/rules/sandbox";
+});
+
+const maturityLabel = computed(() => {
+  if (props.run.status === "awaiting_adoption") {
+    return t("ux.autopilot.decision.maturity.previewReady");
+  }
+  if (props.run.status === "gate_passed") {
+    return experimentEligible.value
+      ? t("ux.autopilot.decision.maturity.gatePassedExperiment")
+      : t("ux.autopilot.decision.maturity.gatePassedApproval");
+  }
+  if (props.run.status === "model_track_recommended") {
+    return track.value === "engineering"
+      ? t("ux.autopilot.decision.maturity.engineeringRecommended")
+      : t("ux.autopilot.decision.maturity.modelRecommended");
+  }
+  const key = `overview.autopilot.status.${props.run.status}`;
+  const translated = t(key);
+  return translated === key ? props.run.status : translated;
 });
 
 const primaryLabel = computed(() => {
@@ -104,11 +159,31 @@ const primaryLabel = computed(() => {
         ? t("ux.autopilot.decision.createExperiment")
         : t("ux.autopilot.decision.primarySubmitApproval");
     case "model_track_recommended":
-      return t("ux.autopilot.decision.primaryGenerateBrief");
+      return track.value === "engineering"
+        ? t("ux.autopilot.decision.primaryGenerateEngineeringBrief")
+        : t("ux.autopilot.decision.primaryGenerateBrief");
     default:
       return "";
   }
 });
+
+const safetyHint = computed(() => {
+  switch (props.run.status) {
+    case "awaiting_adoption":
+      return t("ux.autopilot.decision.safetyHint.adopt");
+    case "gate_passed":
+      return experimentEligible.value
+        ? t("ux.autopilot.decision.safetyHint.experiment")
+        : t("ux.autopilot.decision.safetyHint.submitApproval");
+    case "model_track_recommended":
+      return track.value === "engineering"
+        ? t("ux.autopilot.decision.safetyHint.engineeringBrief")
+        : t("ux.autopilot.decision.safetyHint.modelBrief");
+    default:
+      return "";
+  }
+});
+
 const primaryTestId = computed(() => {
   switch (props.run.status) {
     case "awaiting_adoption":
@@ -142,12 +217,6 @@ function menuAction(event: MouseEvent, action: () => void) {
   closeMenu(event);
 }
 
-function statusLabel(status: string): string {
-  const key = `overview.autopilot.status.${status}`;
-  const translated = t(key);
-  return translated === key ? status : translated;
-}
-
 function statusTone(status: string): StatusTone {
   if (status === "gate_passed" || status === "awaiting_adoption") return "warning";
   if (status === "model_track_recommended") return "accent";
@@ -170,10 +239,6 @@ function ruleTypeLabel(type: string): string {
   return translated === key ? type : translated;
 }
 
-function trackLabel(value: string): string {
-  return t(`overview.autopilot.triage.tracks.${value}`);
-}
-
 function syncTone(status: string | undefined): StatusTone {
   if (status === "synced") return "success";
   if (status === "failed") return "danger";
@@ -187,33 +252,43 @@ function syncTone(status: string | undefined): StatusTone {
     :class="[`decision-card--${run.status}`, { 'is-highlighted': highlighted }]"
     :data-test="`autopilot-decision-${run.run_id}`"
   >
+    <!-- Layer 1: Problem & Impact -->
     <header class="decision-card__head">
       <div class="decision-card__title">
-        <span class="decision-card__eyebrow">
-          {{ t("overview.autopilot.decision.eyebrow") }}
-          <StatusBadge :label="statusLabel(run.status)" :tone="statusTone(run.status)" />
-        </span>
+        <div class="decision-card__badges-inline">
+          <StatusBadge :label="maturityLabel" :tone="statusTone(run.status)" />
+          <StatusBadge
+            :label="t(`overview.autopilot.triage.trackBadge.${track}`)"
+            :tone="track === 'rules' ? 'accent' : 'warning'"
+          />
+          <StatusBadge v-if="temporary" :label="t('overview.autopilot.triage.temporaryBadge')" tone="warning" />
+          <StatusBadge
+            v-if="isFallback"
+            :label="t('ux.autopilot.decision.fallbackBadge')"
+            tone="neutral"
+          />
+        </div>
         <h3>{{ title }}</h3>
-        <p v-if="context.root_cause_summary" class="sl-card__description">
+        <p v-if="context.root_cause_summary" class="sl-card__description decision-card__summary">
           {{ context.root_cause_summary }}
         </p>
       </div>
-      <div class="decision-card__badges">
-        <StatusBadge
-          :label="t(`overview.autopilot.triage.trackBadge.${track}`)"
-          :tone="track === 'rules' ? 'accent' : 'warning'"
-        />
-        <StatusBadge v-if="temporary" :label="t('overview.autopilot.triage.temporaryBadge')" tone="warning" />
+      <div class="decision-card__head-links">
+        <router-link
+          v-if="clusterId"
+          class="sl-link decision-card__cluster-link"
+          :to="`/cases/clusters/${clusterId}`"
+          :data-test="`autopilot-decision-cluster-link-${run.run_id}`"
+        >
+          {{ t("ux.autopilot.decision.openClusterScene") }}
+        </router-link>
       </div>
     </header>
 
     <div class="decision-card__meta">
-      <span>{{ t("overview.autopilot.decision.affectedPv", { pv: context.affected_pv ?? 0 }) }}</span>
-      <span>{{ t("overview.autopilot.decision.caseCount", { count: context.case_count ?? 0 }) }}</span>
+      <span class="decision-card__metric">{{ t("overview.autopilot.decision.affectedPv", { pv: context.affected_pv ?? 0 }) }}</span>
+      <span class="decision-card__metric">{{ t("overview.autopilot.decision.caseCount", { count: context.case_count ?? 0 }) }}</span>
       <span>{{ t("overview.autopilot.decision.rootCause", { category: rootCauseLabel(rootCause) }) }}</span>
-      <span v-if="context.confidence !== null && context.confidence !== undefined">
-        {{ t("overview.autopilot.decision.confidence", { value: Math.round(Number(context.confidence)) }) }}
-      </span>
       <span v-if="run.ruleset_id">{{ t("overview.autopilot.decision.ruleset", { name: rulesetName ?? run.ruleset_id }) }}</span>
     </div>
 
@@ -243,12 +318,22 @@ function syncTone(status: string | undefined): StatusTone {
       <span>{{ t("overview.autopilot.triage.guard") }}</span>
     </div>
 
+    <!-- Layer 2: Proposed Changes & Progressive Preview -->
     <div v-if="ruleSummaries.length > 0" class="decision-card__rules">
       <span class="sl-field__label">{{ t("overview.autopilot.decision.proposedRules") }}</span>
-      <div v-for="rule in ruleSummaries" :key="rule.index" class="sl-inline sl-wrap">
-        <StatusBadge :label="ruleTypeLabel(rule.type)" tone="info" />
-        <span>{{ rule.summary }}</span>
-        <span class="sl-field__hint">{{ rule.pattern }}</span>
+      <div
+        v-for="rule in ruleSummaries"
+        :key="rule.index"
+        class="decision-card__rule-item"
+      >
+        <div class="sl-inline sl-wrap decision-card__rule-main">
+          <StatusBadge :label="ruleTypeLabel(rule.type)" tone="info" />
+          <span class="decision-card__rule-condition">{{ rule.condition }}</span>
+          <span class="decision-card__rule-action">{{ rule.summary }}</span>
+        </div>
+        <p v-if="rule.reason" class="decision-card__rule-reason">
+          {{ t("ux.autopilot.decision.ruleReasonPrefix") }}{{ rule.reason }}
+        </p>
       </div>
     </div>
 
@@ -257,7 +342,31 @@ function syncTone(status: string | undefined): StatusTone {
       class="decision-card__preview"
       :data-test="`autopilot-decision-preview-${run.run_id}`"
     >
-      <SerpDiffPanel :queries="serpQueries" :title="t('overview.autopilot.decision.previewTitle')" compact />
+      <div
+        class="decision-card__preview-bar"
+        :data-test="`autopilot-preview-summary-${run.run_id}`"
+      >
+        <span class="decision-card__preview-summary">{{ serpSummaryText }}</span>
+        <ElButton
+          text
+          type="primary"
+          size="small"
+          :data-test="`autopilot-preview-toggle-${run.run_id}`"
+          @click="togglePreview"
+        >
+          {{
+            previewExpanded
+              ? t("ux.autopilot.decision.collapsePreview")
+              : t("ux.autopilot.decision.expandPreview")
+          }}
+        </ElButton>
+      </div>
+      <SerpDiffPanel
+        v-if="previewExpanded"
+        :queries="serpQueries"
+        :title="t('overview.autopilot.decision.previewTitle')"
+        compact
+      />
     </div>
 
     <div v-if="brief" class="decision-card__brief" data-test="autopilot-brief-summary">
@@ -275,10 +384,10 @@ function syncTone(status: string | undefined): StatusTone {
         <li v-for="(action, index) in brief.recommended_actions" :key="index">{{ action }}</li>
       </ul>
       <ElButton
+        v-if="clusterId"
         tag="router-link"
         size="small"
-        v-if="clusterId"
-        :to="`/cases/clusters/${clusterId}`"
+        :to="casesRoutingLink"
         :data-test="`autopilot-brief-cluster-link-${run.run_id}`"
       >
         {{ t("overview.autopilot.triage.openCluster") }}
@@ -295,6 +404,7 @@ function syncTone(status: string | undefined): StatusTone {
       />
     </div>
 
+    <!-- Layer 3: Decision CTA + Safety Expectation -->
     <footer class="decision-card__actions">
       <div class="decision-card__action-row">
         <ElButton
@@ -347,26 +457,28 @@ function syncTone(status: string | undefined): StatusTone {
                 <strong>{{ t("ux.autopilot.decision.temporaryRule") }}</strong>
                 <span>{{ t("ux.autopilot.decision.temporaryRuleHint") }}</span>
               </button>
-              <router-link
-                class="decision-card__more-item"
-                role="menuitem"
-                :to="clusterId ? `/rules/models?action=export&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=export'"
-                :data-test="`autopilot-export-dataset-${run.run_id}`"
-                @click="closeMenu"
-              >
-                <strong>{{ t("rankingModels.autopilot.exportClusterDataset") }}</strong>
-                <span>{{ t("rankingModels.autopilot.exportClusterDatasetHint") }}</span>
-              </router-link>
-              <router-link
-                class="decision-card__more-item"
-                role="menuitem"
-                :to="clusterId ? `/rules/models?action=train&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=train'"
-                :data-test="`autopilot-train-model-${run.run_id}`"
-                @click="closeMenu"
-              >
-                <strong>{{ t("rankingModels.autopilot.trainRankingModel") }}</strong>
-                <span>{{ t("rankingModels.autopilot.trainRankingModelHint") }}</span>
-              </router-link>
+              <template v-if="track === 'model'">
+                <router-link
+                  class="decision-card__more-item"
+                  role="menuitem"
+                  :to="clusterId ? `/rules/models?action=export&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=export'"
+                  :data-test="`autopilot-export-dataset-${run.run_id}`"
+                  @click="closeMenu"
+                >
+                  <strong>{{ t("rankingModels.autopilot.exportClusterDataset") }}</strong>
+                  <span>{{ t("rankingModels.autopilot.exportClusterDatasetHint") }}</span>
+                </router-link>
+                <router-link
+                  class="decision-card__more-item"
+                  role="menuitem"
+                  :to="clusterId ? `/rules/models?action=train&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=train'"
+                  :data-test="`autopilot-train-model-${run.run_id}`"
+                  @click="closeMenu"
+                >
+                  <strong>{{ t("rankingModels.autopilot.trainRankingModel") }}</strong>
+                  <span>{{ t("rankingModels.autopilot.trainRankingModelHint") }}</span>
+                </router-link>
+              </template>
             </template>
             <template v-if="run.status === 'gate_passed' && !experimentEligible">
               <router-link
@@ -403,6 +515,13 @@ function syncTone(status: string | undefined): StatusTone {
           </div>
         </details>
       </div>
+      <p
+        v-if="safetyHint"
+        class="decision-card__safety-hint"
+        :data-test="`autopilot-safety-hint-${run.run_id}`"
+      >
+        {{ safetyHint }}
+      </p>
     </footer>
   </article>
 </template>
@@ -439,9 +558,9 @@ function syncTone(status: string | undefined): StatusTone {
 .decision-card__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  flex: 1 1 280px;
+  flex: 1 1 300px;
 }
 
 .decision-card__title h3 {
@@ -452,21 +571,26 @@ function syncTone(status: string | undefined): StatusTone {
   letter-spacing: -0.02em;
 }
 
-.decision-card__eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
+.decision-card__summary {
+  margin: 0;
 }
 
-.decision-card__badges {
+.decision-card__badges-inline {
   display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.decision-card__head-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.decision-card__cluster-link {
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
 .decision-card__meta {
@@ -475,6 +599,11 @@ function syncTone(status: string | undefined): StatusTone {
   gap: 6px 16px;
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.decision-card__metric {
+  font-weight: 600;
+  color: var(--text);
 }
 
 .decision-card__next-step {
@@ -507,12 +636,61 @@ function syncTone(status: string | undefined): StatusTone {
 .decision-card__warnings {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.decision-card__rule-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.decision-card__rule-main {
+  gap: 8px;
+  align-items: center;
+}
+
+.decision-card__rule-condition {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.decision-card__rule-action {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.decision-card__rule-reason {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .decision-card__preview {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+}
+
+.decision-card__preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+}
+
+.decision-card__preview-summary {
+  font-size: 12.5px;
+  color: var(--text-secondary);
 }
 
 .decision-card__brief-actions {
@@ -528,14 +706,23 @@ function syncTone(status: string | undefined): StatusTone {
 .decision-card__actions {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
 
 .decision-card__action-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  align-items: flex-start;
+  align-items: center;
+}
+
+.decision-card__safety-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 
 .decision-card__more {

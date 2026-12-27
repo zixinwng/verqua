@@ -17,6 +17,7 @@ import {
   type RuleSetRow,
   type RulesRuntime,
   type StoredRule,
+  type SuggestionClusterContext,
 } from "../model.js";
 import { addRule, createRuleset, getRulesetRow } from "../rulesets.js";
 import { parseRuleInput, type AuthoringPayload } from "../rules/schemas.js";
@@ -308,6 +309,99 @@ export async function generateSuggestion(
   return serializeSuggestion(row!);
 }
 
+function extractStoredClusterContext(row: RuleAutopilotRunRow): SuggestionClusterContext | null {
+  if (!row.source_cluster_id) return null;
+  const raw = safeJson<Record<string, unknown>>(row.source_ref_json, {});
+  const src = isRecord(raw.cluster_context) ? raw.cluster_context : raw;
+  const hasAny =
+    typeof src.title === "string" ||
+    typeof src.root_cause_category === "string" ||
+    typeof src.root_cause_summary === "string" ||
+    typeof src.affected_pv === "number" ||
+    typeof src.case_count === "number";
+  if (!hasAny) return null;
+  return {
+    cluster_id: row.source_cluster_id,
+    ...(typeof src.title === "string" && src.title.trim() ? { title: src.title.trim() } : {}),
+    ...(typeof src.root_cause_category === "string"
+      ? { root_cause_category: src.root_cause_category }
+      : {}),
+    ...(typeof src.root_cause_summary === "string"
+      ? { root_cause_summary: src.root_cause_summary }
+      : {}),
+    ...(typeof src.affected_pv === "number" && Number.isFinite(src.affected_pv)
+      ? { affected_pv: src.affected_pv }
+      : {}),
+    ...(typeof src.case_count === "number" && Number.isFinite(src.case_count)
+      ? { case_count: src.case_count }
+      : {}),
+  };
+}
+
+function slimClusterContext(
+  clusterId: string,
+  ctx: {
+    title?: string;
+    root_cause_category?: string | null;
+    root_cause_summary?: string | null;
+    affected_pv?: number;
+    case_count?: number;
+  },
+): SuggestionClusterContext {
+  return {
+    cluster_id: clusterId,
+    ...(ctx.title !== undefined ? { title: ctx.title } : {}),
+    ...(ctx.root_cause_category !== undefined
+      ? { root_cause_category: ctx.root_cause_category }
+      : {}),
+    ...(ctx.root_cause_summary !== undefined
+      ? { root_cause_summary: ctx.root_cause_summary }
+      : {}),
+    ...(ctx.affected_pv !== undefined ? { affected_pv: ctx.affected_pv } : {}),
+    ...(ctx.case_count !== undefined ? { case_count: ctx.case_count } : {}),
+  };
+}
+
+async function enrichSuggestionsWithClusterContext(
+  runtime: RulesRuntime,
+  tenantId: string,
+  rows: RuleAutopilotRunRow[],
+) {
+  const cache = new Map<string, SuggestionClusterContext | null>();
+  const getCluster = runtime.autopilotPorts?.getCluster;
+  if (getCluster) {
+    const pairs = new Map<string, { projectId: string; clusterId: string }>();
+    for (const row of rows) {
+      if (!row.source_cluster_id) continue;
+      const key = `${row.project_id}:${row.source_cluster_id}`;
+      if (!pairs.has(key)) {
+        pairs.set(key, { projectId: row.project_id, clusterId: row.source_cluster_id });
+      }
+    }
+    await Promise.all(
+      [...pairs.entries()].map(async ([key, pair]) => {
+        try {
+          const live = await getCluster(tenantId, pair.projectId, pair.clusterId);
+          cache.set(key, live ? slimClusterContext(pair.clusterId, live) : null);
+        } catch {
+          cache.set(key, null);
+        }
+      }),
+    );
+  }
+  return rows.map((row) => {
+    const record = serializeSuggestion(row);
+    if (row.source_cluster_id) {
+      const live = cache.get(`${row.project_id}:${row.source_cluster_id}`) ?? null;
+      const context = live ?? extractStoredClusterContext(row);
+      if (context) {
+        record.cluster_context = context;
+      }
+    }
+    return record;
+  });
+}
+
 export async function getSuggestion(
   runtime: RulesRuntime,
   tenantId: string,
@@ -318,7 +412,8 @@ export async function getSuggestion(
     [suggestionId, tenantId],
   );
   if (!row) throw new RulesError(404, "suggestion_not_found", "Suggestion not found");
-  return serializeSuggestion(row);
+  const [enriched] = await enrichSuggestionsWithClusterContext(runtime, tenantId, [row]);
+  return enriched!;
 }
 
 export async function listSuggestions(
@@ -348,7 +443,7 @@ export async function listSuggestions(
      ORDER BY created_at DESC, id DESC LIMIT ?`,
     params,
   );
-  return rows.map(serializeSuggestion);
+  return enrichSuggestionsWithClusterContext(runtime, tenantId, rows);
 }
 
 export async function acceptSuggestion(

@@ -532,6 +532,13 @@ function formatEventSummary(event: CaseHistoryEvent): string {
   if (payloadType === "cluster.closure_confirmed") {
     return t("cases.governance.events.closureConfirmed");
   }
+  if (payloadType === "autopilot.brief_completed") {
+    const sourceKey =
+      typeof payload.completion_source === "string" ? payload.completion_source : "manual";
+    const sourcePath = `ux.autopilot.progress.completionSources.${sourceKey}`;
+    const sourceLabel = t(sourcePath) === sourcePath ? sourceKey : t(sourcePath);
+    return t("cases.governance.events.autopilotBriefCompleted", { source: sourceLabel });
+  }
   if (event.kind === "transition" && event.to_status) {
     return t("cases.clusterDetail.eventSummaryTransition", { to: statusLabel(event.to_status) });
   }
@@ -571,6 +578,129 @@ function formatEventSummary(event: CaseHistoryEvent): string {
   }
   return eventKindLabel(event.kind);
 }
+
+interface ParsedBriefCard {
+  brief_id: string | null;
+  run_id: string | null;
+  track: string;
+  title: string;
+  summary: string;
+  affected_pv: number | null;
+  source: string | null;
+  problem_patterns: string[];
+  recommended_actions: string[];
+}
+
+function asStringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    : [];
+}
+
+function parseBriefPayload(event: CaseHistoryEvent): ParsedBriefCard | null {
+  if (event.kind !== "brief") return null;
+  const payload =
+    event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
+      ? (event.payload as Record<string, unknown>)
+      : {};
+  const detail =
+    payload.detail && typeof payload.detail === "object" && !Array.isArray(payload.detail)
+      ? (payload.detail as Record<string, unknown>)
+      : {};
+  const trackRaw =
+    typeof payload.track === "string"
+      ? payload.track
+      : typeof detail.track === "string"
+        ? detail.track
+        : "model";
+  const track = trackRaw === "engineering" || trackRaw === "rules" ? trackRaw : "model";
+  const title =
+    typeof payload.title === "string"
+      ? payload.title
+      : typeof detail.title === "string"
+        ? detail.title
+        : cluster.value?.title ?? "";
+  const summary =
+    typeof payload.summary === "string"
+      ? payload.summary
+      : typeof detail.summary === "string"
+        ? detail.summary
+        : "";
+  const affectedPv =
+    typeof payload.affected_pv === "number"
+      ? payload.affected_pv
+      : typeof detail.affected_pv === "number"
+        ? detail.affected_pv
+        : null;
+  const source =
+    typeof payload.source === "string"
+      ? payload.source
+      : typeof detail.source === "string"
+        ? detail.source
+        : null;
+  const problemPatterns = asStringList(
+    Array.isArray(payload.problem_patterns) ? payload.problem_patterns : detail.problem_patterns,
+  );
+  const recommendedActions = asStringList(
+    Array.isArray(payload.recommended_actions)
+      ? payload.recommended_actions
+      : detail.recommended_actions,
+  );
+  return {
+    brief_id:
+      typeof payload.brief_id === "string"
+        ? payload.brief_id
+        : typeof detail.brief_id === "string"
+          ? detail.brief_id
+          : null,
+    run_id:
+      typeof payload.run_id === "string"
+        ? payload.run_id
+        : typeof detail.run_id === "string"
+          ? detail.run_id
+          : null,
+    track,
+    title,
+    summary,
+    affected_pv: affectedPv,
+    source,
+    problem_patterns: problemPatterns,
+    recommended_actions: recommendedActions,
+  };
+}
+
+function briefTrackLabel(track: string): string {
+  const key = `cases.clusterDetail.briefTracks.${track}`;
+  const translated = t(key);
+  return translated === key ? track : translated;
+}
+
+function briefSourceLabel(source: string | null): string {
+  if (source === "llm") return t("cases.clusterDetail.briefCard.sourceLlm");
+  return t("cases.clusterDetail.briefCard.sourceHeuristic");
+}
+
+const syncedAutopilotBrief = computed<ParsedBriefCard | null>(() => {
+  const fromRouting = routing.value?.autopilot_brief;
+  if (fromRouting && (fromRouting.title || fromRouting.summary || fromRouting.recommended_actions?.length)) {
+    return {
+      brief_id: fromRouting.brief_id ?? null,
+      run_id: fromRouting.run_id ?? null,
+      track:
+        fromRouting.track === "engineering" || fromRouting.track === "rules"
+          ? fromRouting.track
+          : "model",
+      title: fromRouting.title ?? cluster.value?.title ?? "",
+      summary: fromRouting.summary ?? "",
+      affected_pv: typeof fromRouting.affected_pv === "number" ? fromRouting.affected_pv : null,
+      source: fromRouting.source ?? null,
+      problem_patterns: asStringList(fromRouting.problem_patterns),
+      recommended_actions: asStringList(fromRouting.recommended_actions),
+    };
+  }
+  const latestBriefEvent = events.value.find((ev) => ev.kind === "brief");
+  return latestBriefEvent ? parseBriefPayload(latestBriefEvent) : null;
+});
 
 /* Owner options */
 const ownerOptions = ref<Array<{ id: string; label: string }>>([]);
@@ -1892,6 +2022,41 @@ onMounted(loadAll);
           </ElButton>
         </div>
 
+        <div
+          v-if="syncedAutopilotBrief"
+          class="brief-card brief-card--synced"
+          data-test="cluster-routing-autopilot-brief"
+        >
+          <div class="brief-card__head">
+            <div class="sl-inline sl-wrap">
+              <strong>{{ t("cases.clusterDetail.briefCard.syncedFromAutopilot") }}</strong>
+              <StatusBadge :label="briefTrackLabel(syncedAutopilotBrief.track)" tone="accent" />
+              <StatusBadge
+                v-if="syncedAutopilotBrief.source"
+                :label="briefSourceLabel(syncedAutopilotBrief.source)"
+                tone="info"
+              />
+            </div>
+            <span v-if="syncedAutopilotBrief.affected_pv !== null" class="sl-field__hint">
+              {{ t("cases.clusterDetail.briefCard.affectedPv", { pv: formatPv(syncedAutopilotBrief.affected_pv) }) }}
+            </span>
+          </div>
+          <p v-if="syncedAutopilotBrief.title" class="brief-card__title">{{ syncedAutopilotBrief.title }}</p>
+          <p v-if="syncedAutopilotBrief.summary" class="brief-card__summary">{{ syncedAutopilotBrief.summary }}</p>
+          <div v-if="syncedAutopilotBrief.problem_patterns.length > 0" class="brief-card__section">
+            <span class="sl-field__label">{{ t("cases.clusterDetail.briefCard.problemPatterns") }}</span>
+            <ul class="brief-card__list">
+              <li v-for="(item, idx) in syncedAutopilotBrief.problem_patterns" :key="idx">{{ item }}</li>
+            </ul>
+          </div>
+          <div v-if="syncedAutopilotBrief.recommended_actions.length > 0" class="brief-card__section">
+            <span class="sl-field__label">{{ t("cases.clusterDetail.briefCard.recommendedActions") }}</span>
+            <ul class="brief-card__list">
+              <li v-for="(item, idx) in syncedAutopilotBrief.recommended_actions" :key="idx">{{ item }}</li>
+            </ul>
+          </div>
+        </div>
+
         <p
           v-if="effectiveTrack === 'pending'"
           class="sl-card__description"
@@ -2426,6 +2591,63 @@ onMounted(loadAll);
               <div class="sl-inline sl-wrap">
                 <StatusBadge :label="eventKindLabel(event.kind)" tone="info" />
                 <span>{{ formatEventSummary(event) }}</span>
+              </div>
+              <div
+                v-if="event.kind === 'brief' && parseBriefPayload(event)"
+                class="brief-card"
+                :data-test="`cluster-event-brief-card-${event.id}`"
+              >
+                <div class="brief-card__head">
+                  <div class="sl-inline sl-wrap">
+                    <strong v-if="parseBriefPayload(event)?.title">{{ parseBriefPayload(event)?.title }}</strong>
+                    <StatusBadge
+                      :label="briefTrackLabel(parseBriefPayload(event)!.track)"
+                      tone="accent"
+                    />
+                    <StatusBadge
+                      v-if="parseBriefPayload(event)?.source"
+                      :label="briefSourceLabel(parseBriefPayload(event)!.source)"
+                      tone="info"
+                    />
+                  </div>
+                  <span
+                    v-if="parseBriefPayload(event)?.affected_pv !== null"
+                    class="sl-field__hint"
+                  >
+                    {{ t("cases.clusterDetail.briefCard.affectedPv", { pv: formatPv(parseBriefPayload(event)!.affected_pv) }) }}
+                  </span>
+                </div>
+                <p v-if="parseBriefPayload(event)?.summary" class="brief-card__summary">
+                  {{ parseBriefPayload(event)?.summary }}
+                </p>
+                <div
+                  v-if="parseBriefPayload(event)!.problem_patterns.length > 0"
+                  class="brief-card__section"
+                >
+                  <span class="sl-field__label">{{ t("cases.clusterDetail.briefCard.problemPatterns") }}</span>
+                  <ul class="brief-card__list">
+                    <li
+                      v-for="(item, idx) in parseBriefPayload(event)!.problem_patterns"
+                      :key="idx"
+                    >
+                      {{ item }}
+                    </li>
+                  </ul>
+                </div>
+                <div
+                  v-if="parseBriefPayload(event)!.recommended_actions.length > 0"
+                  class="brief-card__section"
+                >
+                  <span class="sl-field__label">{{ t("cases.clusterDetail.briefCard.recommendedActions") }}</span>
+                  <ul class="brief-card__list">
+                    <li
+                      v-for="(item, idx) in parseBriefPayload(event)!.recommended_actions"
+                      :key="idx"
+                    >
+                      {{ item }}
+                    </li>
+                  </ul>
+                </div>
               </div>
               <details v-if="event.payload" class="cluster-event-raw">
                 <summary class="sl-field__hint">{{ t("cases.clusterDetail.eventRawJson") }}</summary>
@@ -3012,6 +3234,52 @@ onMounted(loadAll);
 .sl-wrap {
   flex-wrap: wrap;
   gap: 8px;
+}
+.brief-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+.brief-card--synced {
+  background: var(--surface);
+}
+.brief-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.brief-card__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.brief-card__summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.brief-card__section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brief-card__list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
 }
 @media (max-width: 1100px) {
   .cluster-aggregates,

@@ -290,9 +290,9 @@ describe("Autopilot suggestion review and readable runs", () => {
     const runsText = runsTable.text();
     expect(runsText).toContain("主搜核心规则集");
     expect(runsText).toContain("备用规则集");
-    expect(runsText).toContain("校验中");
+    expect(runsText).toContain("规则方案与预览");
     expect(runsText).toContain("校验失败");
-    expect(runsText).toContain("门禁校验");
+    expect(runsText).toContain("离线门禁验证");
     expect(runsText).toContain("等待门禁");
     expect(runsText).not.toContain("rs-1");
 

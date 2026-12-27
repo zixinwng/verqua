@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DomainEventBus, type LlmClient, type PlatformDatabase } from "@verqua/platform";
-import { AUTOPILOT_TRIAGE_BRIEF_EVENT } from "@verqua/shared";
+import {
+  AUTOPILOT_BRIEF_COMPLETED_EVENT,
+  AUTOPILOT_TRIAGE_BRIEF_EVENT,
+  CASES_CLUSTER_CLOSED_EVENT,
+  CASES_ROUTING_TICKET_UPDATED_EVENT,
+  RANKING_TRAINING_JOB_COMPLETED_EVENT,
+} from "@verqua/shared";
 import { RulesService, type AutopilotClusterContext } from "../src/index.js";
 import { APPROVER_ID, OWNER_ID, PROJECT_ID, TENANT_ID, setupRulesDb } from "./helpers.js";
 
@@ -460,5 +466,308 @@ describe("autopilot cockpit backend", () => {
     expect(temporary.suggestion).toMatchObject({ provider: "rule-fallback" });
     const warnings = (temporary.suggestion as { warnings: string[] }).warnings;
     expect(warnings.some((entry) => entry.includes("temporary_mitigation"))).toBe(true);
+  });
+
+  it("supports cancelling, patrol dedupe, safe resume, and manual completion on model_brief_created runs", async () => {
+    const completedEvents: Array<{ type: string; projectId?: string; payload: any }> = [];
+    bus.on(
+      AUTOPILOT_BRIEF_COMPLETED_EVENT,
+      (event) => {
+        completedEvents.push({
+          type: event.type,
+          ...(event.projectId ? { projectId: event.projectId } : {}),
+          payload: event.payload,
+        });
+      },
+      "cases",
+    );
+    const rules = service();
+    const started = await rules.startAutopilot(TENANT_ID, {
+      project_id: PROJECT_ID,
+      source_cluster_id: "clu_ranking",
+      cluster_context: clusters[1] as unknown as Record<string, unknown>,
+      mode: "suggest",
+      actor_id: OWNER_ID,
+    });
+    const briefed = await rules.triageAutopilotRun(TENANT_ID, started.run_id, {
+      action: "generate_brief",
+      actor_id: OWNER_ID,
+    });
+    expect(briefed.status).toBe("model_brief_created");
+
+    // Patrol must skip active model_brief_created run
+    const repatrol = await rules.patrolAutopilot(TENANT_ID, {
+      project_id: PROJECT_ID,
+      cluster_ids: ["clu_ranking"],
+      actor_id: OWNER_ID,
+    });
+    expect(repatrol.summary.created).toBe(0);
+    expect(repatrol.summary.skipped_existing).toBe(1);
+
+    // Resume must be a safe no-op
+    const resumed = await rules.resumeAutopilot(TENANT_ID, briefed.run_id, OWNER_ID);
+    expect(resumed.status).toBe("model_brief_created");
+
+    // Manual complete transitions to completed and publishes event once
+    const completed = await rules.completeAutopilotRun(TENANT_ID, briefed.run_id, {
+      note: "已上线排序模型 v2",
+      external_ref: "rmv_123",
+      actor_id: OWNER_ID,
+    });
+    expect(completed.status).toBe("completed");
+    expect(completed.triage).toMatchObject({
+      completion_source: "manual",
+      completion_ref: "rmv_123",
+      completion_note: "已上线排序模型 v2",
+      completed_by: OWNER_ID,
+    });
+    expect(completedEvents).toHaveLength(1);
+    expect(completedEvents[0]?.projectId).toBe(PROJECT_ID);
+    expect(completedEvents[0]?.payload).toMatchObject({
+      run_id: briefed.run_id,
+      cluster_id: "clu_ranking",
+      completion_source: "manual",
+      external_ref: "rmv_123",
+    });
+
+    // Idempotent repeat
+    const repeat = await rules.completeAutopilotRun(TENANT_ID, briefed.run_id, {
+      note: "duplicate",
+    });
+    expect(repeat.status).toBe("completed");
+    expect(completedEvents).toHaveLength(1);
+
+    // Reject invalid transition from awaiting_adoption
+    const rulesRun = await rules.startAutopilot(TENANT_ID, {
+      project_id: PROJECT_ID,
+      source_cluster_id: "clu_synonym",
+      cluster_context: clusters[0] as unknown as Record<string, unknown>,
+      mode: "suggest",
+      actor_id: OWNER_ID,
+    });
+    await expect(
+      rules.completeAutopilotRun(TENANT_ID, rulesRun.run_id, { actor_id: OWNER_ID }),
+    ).rejects.toMatchObject({ code: "invalid_transition" });
+
+    // Cancel works on model_brief_created
+    const engStarted = await rules.startAutopilot(TENANT_ID, {
+      project_id: PROJECT_ID,
+      source_cluster_id: "clu_engineering",
+      cluster_context: clusters[2] as unknown as Record<string, unknown>,
+      mode: "suggest",
+      actor_id: OWNER_ID,
+    });
+    const engBrief = await rules.triageAutopilotRun(TENANT_ID, engStarted.run_id, {
+      action: "generate_brief",
+      actor_id: OWNER_ID,
+    });
+    const cancelled = await rules.cancelAutopilotRun(TENANT_ID, engBrief.run_id);
+    expect(cancelled.status).toBe("cancelled");
+  });
+
+  it("auto-completes model_brief_created runs on cluster close, ticket resolved, experiment rollout, and ranking job complete", async () => {
+    const rules = service();
+
+    // 1. Cluster closed
+    const r1 = await rules.triageAutopilotRun(
+      TENANT_ID,
+      (
+        await rules.startAutopilot(TENANT_ID, {
+          project_id: PROJECT_ID,
+          source_cluster_id: "clu_ranking",
+          cluster_context: clusters[1] as unknown as Record<string, unknown>,
+          mode: "suggest",
+          actor_id: OWNER_ID,
+        })
+      ).run_id,
+      { action: "generate_brief", actor_id: OWNER_ID },
+    );
+    await bus.publish({
+      type: CASES_CLUSTER_CLOSED_EVENT,
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      source: "cases",
+      payload: {
+        cluster_id: "clu_ranking",
+        project_id: PROJECT_ID,
+        source: "closure_confirmed",
+        note: "verified",
+        closed_by: OWNER_ID,
+        closed_at: "2026-12-27T12:00:00.000Z",
+      },
+    });
+    const r1After = await rules.getAutopilotRun(TENANT_ID, r1.run_id);
+    expect(r1After.status).toBe("completed");
+    expect(r1After.triage).toMatchObject({ completion_source: "cluster_closed" });
+
+    // 2. Ticket updated: in_progress ignored, resolved completes
+    const r2 = await rules.triageAutopilotRun(
+      TENANT_ID,
+      (
+        await rules.startAutopilot(TENANT_ID, {
+          project_id: PROJECT_ID,
+          source_cluster_id: "clu_engineering",
+          cluster_context: clusters[2] as unknown as Record<string, unknown>,
+          mode: "suggest",
+          actor_id: OWNER_ID,
+        })
+      ).run_id,
+      { action: "generate_brief", actor_id: OWNER_ID },
+    );
+    await bus.publish({
+      type: CASES_ROUTING_TICKET_UPDATED_EVENT,
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      source: "cases",
+      payload: {
+        ticket_id: "tkt_1",
+        cluster_id: "clu_engineering",
+        project_id: PROJECT_ID,
+        kind: "data_engineering",
+        status: "in_progress",
+        previous_status: "open",
+        updated_at: "2026-12-27T12:01:00.000Z",
+      },
+    });
+    expect((await rules.getAutopilotRun(TENANT_ID, r2.run_id)).status).toBe("model_brief_created");
+    await bus.publish({
+      type: CASES_ROUTING_TICKET_UPDATED_EVENT,
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      source: "cases",
+      payload: {
+        ticket_id: "tkt_1",
+        cluster_id: "clu_engineering",
+        project_id: PROJECT_ID,
+        kind: "data_engineering",
+        status: "resolved",
+        previous_status: "in_progress",
+        updated_at: "2026-12-27T12:02:00.000Z",
+      },
+    });
+    const r2After = await rules.getAutopilotRun(TENANT_ID, r2.run_id);
+    expect(r2After.status).toBe("completed");
+    expect(r2After.triage).toMatchObject({
+      completion_source: "ticket_resolved",
+      completion_ref: "tkt_1",
+    });
+
+    // 3. Experiment rollout
+    const r3 = await rules.triageAutopilotRun(
+      TENANT_ID,
+      (
+        await rules.startAutopilot(TENANT_ID, {
+          project_id: PROJECT_ID,
+          source_cluster_id: "clu_ranking",
+          cluster_context: clusters[1] as unknown as Record<string, unknown>,
+          mode: "suggest",
+          actor_id: OWNER_ID,
+        })
+      ).run_id,
+      { action: "generate_brief", actor_id: OWNER_ID },
+    );
+    await bus.publish({
+      type: "experiments.concluded",
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      source: "experiments",
+      payload: {
+        experiment_id: "exp_rank_1",
+        decision: "rollout",
+        cluster_ids: ["clu_ranking"],
+      },
+    });
+    const r3After = await rules.getAutopilotRun(TENANT_ID, r3.run_id);
+    expect(r3After.status).toBe("completed");
+    expect(r3After.triage).toMatchObject({
+      completion_source: "experiment_rollout",
+      completion_ref: "exp_rank_1",
+    });
+
+    // 4. Ranking training job completed
+    const r4 = await rules.triageAutopilotRun(
+      TENANT_ID,
+      (
+        await rules.startAutopilot(TENANT_ID, {
+          project_id: PROJECT_ID,
+          source_cluster_id: "clu_ranking",
+          cluster_context: clusters[1] as unknown as Record<string, unknown>,
+          mode: "suggest",
+          actor_id: OWNER_ID,
+        })
+      ).run_id,
+      { action: "generate_brief", actor_id: OWNER_ID },
+    );
+    await bus.publish({
+      type: RANKING_TRAINING_JOB_COMPLETED_EVENT,
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      source: "ranking",
+      payload: {
+        job_id: "rtj_1",
+        model_id: "rm_1",
+        version_id: "rmv_1",
+        version: "v1",
+        project_id: PROJECT_ID,
+        cluster_id: "clu_ranking",
+        completed_at: "2026-12-27T12:03:00.000Z",
+      },
+    });
+    const r4After = await rules.getAutopilotRun(TENANT_ID, r4.run_id);
+    expect(r4After.status).toBe("completed");
+    expect(r4After.triage).toMatchObject({
+      completion_source: "ranking_model_verified",
+      completion_ref: "rmv_1",
+    });
+  });
+
+  it("enriches rule suggestions with lightweight cluster_context via autopilotPorts or stored fallback", async () => {
+    const rules = service();
+    await rules.generateSuggestion(TENANT_ID, {
+      project_id: PROJECT_ID,
+      source_cluster_id: "clu_synonym",
+      query: "降噪耳机",
+      actor_id: OWNER_ID,
+    });
+    const items = await rules.listSuggestions(TENANT_ID, { project_id: PROJECT_ID });
+    expect(items).toHaveLength(1);
+    expect(items[0]?.cluster_context).toMatchObject({
+      cluster_id: "clu_synonym",
+      title: "降噪耳机同义词缺失",
+      root_cause_category: "synonym",
+      root_cause_summary: "缺少双向同义词",
+      affected_pv: 3200,
+      case_count: 2,
+    });
+
+    // Without autopilotPorts, falls back to stored source_ref_json
+    const rulesNoPorts = new RulesService({ db, eventBus: bus });
+    const fallbackItems = await rulesNoPorts.listSuggestions(TENANT_ID, {
+      project_id: PROJECT_ID,
+    });
+    expect(fallbackItems[0]?.cluster_context).toBeUndefined();
+
+    await rulesNoPorts.generateSuggestion(TENANT_ID, {
+      project_id: PROJECT_ID,
+      source_cluster_id: "clu_stored",
+      query: "咖啡机",
+      cluster_context: {
+        title: "咖啡机同义词",
+        root_cause_category: "synonym",
+        root_cause_summary: "别名未召回",
+        affected_pv: 500,
+        case_count: 1,
+      },
+      actor_id: OWNER_ID,
+    });
+    const storedList = await rulesNoPorts.listSuggestions(TENANT_ID, {
+      project_id: PROJECT_ID,
+      source_cluster_id: "clu_stored",
+    });
+    expect(storedList[0]?.cluster_context).toMatchObject({
+      cluster_id: "clu_stored",
+      title: "咖啡机同义词",
+      affected_pv: 500,
+    });
   });
 });

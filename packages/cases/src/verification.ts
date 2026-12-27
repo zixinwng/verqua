@@ -1,4 +1,9 @@
-import type { MetricsReader, QueryMetricsItem } from "@verqua/shared";
+import {
+  CASES_CLUSTER_CLOSED_EVENT,
+  type CasesClusterClosedEventPayload,
+  type MetricsReader,
+  type QueryMetricsItem,
+} from "@verqua/shared";
 import { getCluster, getClusterRow } from "./clustering.js";
 import { CasesError } from "./errors.js";
 import type { CaseAutoDiagnoser } from "./auto-diagnose.js";
@@ -548,6 +553,25 @@ export async function confirmClusterClosure(
     },
     createdAt: now,
   });
+  if (runtime.eventBus) {
+    const payload: CasesClusterClosedEventPayload = {
+      cluster_id: clusterId,
+      project_id: clusterRow.project_id,
+      source: "closure_confirmed",
+      note: note ?? null,
+      closed_by: actor.userId ?? actor.id ?? null,
+      closed_at: now,
+    };
+    await runtime.eventBus
+      .publish({
+        type: CASES_CLUSTER_CLOSED_EVENT,
+        tenantId,
+        projectId: clusterRow.project_id,
+        source: "cases",
+        payload,
+      })
+      .catch(() => undefined);
+  }
   const updated = await getCluster(runtime, tenantId, clusterId);
   const verificationAfter = await getClusterVerification(runtime, tenantId, clusterId, {
     ...(options.metricsReader ? { metricsReader: options.metricsReader } : {}),

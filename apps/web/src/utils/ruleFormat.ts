@@ -104,6 +104,29 @@ function formatAdjustmentTarget(
   return values;
 }
 
+export function formatRuleMatchCondition(
+  match: { mode?: string | null; pattern?: string | null } | null | undefined,
+  translate: (key: string, params?: Record<string, unknown>) => string,
+): string {
+  const mode = typeof match?.mode === "string" ? match.mode.trim() : "";
+  const pattern = typeof match?.pattern === "string" ? match.pattern.trim() : "";
+  if (mode === "any") {
+    return translate("ux.autopilot.matchCondition.any");
+  }
+  if ((mode === "contains" || mode === "exact" || mode === "regex") && pattern) {
+    return translate(`ux.autopilot.matchCondition.${mode}`, { pattern });
+  }
+  if (pattern) {
+    return translate("ux.autopilot.matchCondition.contains", { pattern });
+  }
+  if (mode) {
+    const modeKey = `rules.matchModes.${mode}`;
+    const translated = translate(modeKey);
+    return translated === modeKey ? "—" : translated;
+  }
+  return "—";
+}
+
 export function formatRulePayload(
   rule: FormattableRule,
   translate: (key: string, params?: Record<string, unknown>) => string,

@@ -1,8 +1,9 @@
-import type { AutopilotRun } from "../api/types";
+import type { AutopilotRun, SerpQueryDiff } from "../api/types";
 import type { StatusTone } from "../ui-kit/types";
 import { formatStatusLabel } from "./labels";
 
 export type AutopilotCockpitTab = "pending" | "progress" | "done";
+export type AutopilotTrack = "rules" | "model" | "engineering";
 
 const PENDING_STATUSES = new Set(["awaiting_adoption", "model_track_recommended"]);
 
@@ -15,6 +16,85 @@ const IN_PROGRESS_STATUSES = new Set([
   "waiting_gate",
   "model_brief_created",
 ]);
+
+export function autopilotRunTrack(run: AutopilotRun): AutopilotTrack {
+  const triageTrack = run.triage?.track;
+  if (triageTrack === "model" || triageTrack === "engineering" || triageTrack === "rules") {
+    return triageTrack;
+  }
+  const category = run.cluster_context?.root_cause_category;
+  if (category === "ranking" || category === "recall") return "model";
+  if (category === "data" || category === "frontend") return "engineering";
+  return "rules";
+}
+
+export function autopilotCasesRoutingLink(run: AutopilotRun): string {
+  const fromContext = run.decision_context?.links.clusters;
+  const clusterId = autopilotRunClusterId(run);
+  const raw =
+    typeof fromContext === "string" && fromContext
+      ? fromContext
+      : clusterId
+        ? `/cases/clusters/${clusterId}`
+        : "";
+  if (!raw) return "/cases/clusters";
+  const [path, queryString = ""] = raw.split("?");
+  const params = new URLSearchParams(queryString);
+  params.set("tab", "routing");
+  return `${path}?${params.toString()}`;
+}
+
+export interface SerpDiffSummaryStats {
+  queryCount: number;
+  zeroBeforeCount: number;
+  afterCount: number;
+  top3ChangedCount: number;
+  movedCount: number;
+  firstQuery: string;
+}
+
+export function summarizeSerpDiff(queries: SerpQueryDiff[]): SerpDiffSummaryStats {
+  const first = queries[0];
+  if (!first) {
+    return {
+      queryCount: 0,
+      zeroBeforeCount: 0,
+      afterCount: 0,
+      top3ChangedCount: 0,
+      movedCount: 0,
+      firstQuery: "",
+    };
+  }
+  let zeroBeforeCount = 0;
+  let afterCount = 0;
+  let top3ChangedCount = 0;
+  let movedCount = 0;
+  for (const query of queries) {
+    const beforeItems = query.items.filter((item) => item.before_rank !== null);
+    const afterItems = query.items.filter((item) => item.after_rank !== null);
+    if (beforeItems.length === 0) zeroBeforeCount += 1;
+    afterCount += afterItems.length;
+    for (const item of query.items) {
+      if (item.movement !== "same") {
+        movedCount += 1;
+        if (
+          (item.after_rank !== null && item.after_rank <= 3) ||
+          (item.before_rank !== null && item.before_rank <= 3)
+        ) {
+          top3ChangedCount += 1;
+        }
+      }
+    }
+  }
+  return {
+    queryCount: queries.length,
+    zeroBeforeCount,
+    afterCount,
+    top3ChangedCount,
+    movedCount,
+    firstQuery: first.query,
+  };
+}
 
 export function isApprovalSubmitted(
   run: AutopilotRun,
@@ -147,42 +227,101 @@ function normalizeStageStatus(status: string | undefined): string {
 }
 
 export function autopilotPipelineStages(run: AutopilotRun): AutopilotPipelineStage[] {
+  const status = String(run.status ?? "");
+  const track = autopilotRunTrack(run);
+  const temporary = run.triage?.temporary === true;
+  const cancelledOrDismissed = status === "dismissed" || status === "cancelled";
+
+  if (!temporary && (track === "model" || track === "engineering")) {
+    const prefix = `ux.autopilot.stages.${track}`;
+    const briefSynced =
+      status === "model_brief_created" || status === "completed"
+        ? "succeeded"
+        : cancelledOrDismissed
+          ? "skipped"
+          : "pending";
+    const verify =
+      status === "completed"
+        ? "succeeded"
+        : status === "model_brief_created"
+          ? "running"
+          : cancelledOrDismissed
+            ? "skipped"
+            : "pending";
+    const closed =
+      status === "completed"
+        ? "succeeded"
+        : cancelledOrDismissed
+          ? "skipped"
+          : "pending";
+    return [
+      { key: "triage", labelKey: `${prefix}.diagnose`, status: status === "queued" ? "pending" : "succeeded" },
+      { key: "brief", labelKey: `${prefix}.briefSynced`, status: briefSynced },
+      { key: "verify", labelKey: `${prefix}.verify`, status: verify },
+      { key: "closed", labelKey: `${prefix}.closed`, status: closed },
+    ];
+  }
+
   const stepStatus = (name: string) =>
     normalizeStageStatus(run.steps?.find((step) => step.name === name)?.status);
-  const modelTrack = run.status === "model_track_recommended";
   const terminalSuccess =
-    run.status === "experiment_created" ||
-    run.status === "completed" ||
+    status === "experiment_created" ||
+    status === "completed" ||
     Boolean(run.experiment_id);
-  let diagnose = "succeeded";
-  if (run.status === "queued") diagnose = "pending";
-  if (run.status === "model_track_recommended") diagnose = "succeeded";
-  let generate = modelTrack ? "skipped" : stepStatus("generating");
-  if (
-    !modelTrack &&
-    run.steps?.every((step) => step.status === "pending") &&
-    run.status === "awaiting_adoption"
+  const diagnose = status === "queued" ? "pending" : "succeeded";
+
+  const proposalSteps = ["generating", "validating", "previewing"].map(stepStatus);
+  let proposal = "pending";
+  if (proposalSteps.includes("failed")) {
+    proposal = "failed";
+  } else if (proposalSteps.includes("running")) {
+    proposal = "running";
+  } else if (
+    proposalSteps.includes("succeeded") ||
+    status === "awaiting_adoption" ||
+    status === "version_created" ||
+    status === "waiting_gate" ||
+    status === "gate_passed" ||
+    status === "gate_failed" ||
+    terminalSuccess
   ) {
-    generate = "succeeded";
+    proposal = "succeeded";
+  } else if (cancelledOrDismissed) {
+    proposal = "skipped";
   }
-  let sandbox = modelTrack ? "skipped" : stepStatus("previewing");
-  if (!modelTrack && !run.steps?.some((step) => step.name === "previewing") && generate === "succeeded") {
-    sandbox = "succeeded";
-  }
-  const gate = stepStatus("gate");
+
+  const gateRaw = stepStatus("gate");
+  const gate =
+    status === "waiting_gate"
+      ? "running"
+      : status === "gate_passed" || terminalSuccess
+        ? "succeeded"
+        : status === "gate_failed"
+          ? "failed"
+          : gateRaw;
+
   let approval = "pending";
-  if (run.triage?.approval_submitted_at || run.status === "gate_passed") approval = "running";
+  if (run.triage?.approval_submitted_at || status === "gate_passed") approval = "running";
   if (terminalSuccess) approval = "succeeded";
-  if (run.status === "dismissed" || run.status === "cancelled" || run.status === "model_brief_created") {
-    approval = "skipped";
-  }
-  const experiment = terminalSuccess ? "succeeded" : "pending";
-  return [
-    { key: "diagnose", labelKey: "overview.autopilot.steps.diagnose", status: diagnose },
-    { key: "generate", labelKey: "overview.autopilot.steps.generate", status: generate },
-    { key: "sandbox", labelKey: "overview.autopilot.steps.sandbox", status: sandbox },
-    { key: "gate", labelKey: "overview.autopilot.steps.gate", status: gate },
-    { key: "approval", labelKey: "overview.autopilot.steps.approval", status: approval },
-    { key: "experiment", labelKey: "overview.autopilot.steps.onlineExperiment", status: experiment },
+  if (cancelledOrDismissed) approval = "skipped";
+
+  const stages: AutopilotPipelineStage[] = [
+    { key: "diagnose", labelKey: "ux.autopilot.stages.rules.diagnose", status: diagnose },
+    { key: "proposal", labelKey: "ux.autopilot.stages.rules.proposal", status: proposal },
+    { key: "gate", labelKey: "ux.autopilot.stages.rules.gate", status: gate },
+    { key: "approval", labelKey: "ux.autopilot.stages.rules.approval", status: approval },
   ];
+
+  const showExperiment =
+    Boolean(run.experiment_id) ||
+    status === "experiment_created" ||
+    run.decision_context?.experiment?.eligible === true;
+  if (showExperiment) {
+    stages.push({
+      key: "experiment",
+      labelKey: "ux.autopilot.stages.rules.experiment",
+      status: Boolean(run.experiment_id) || status === "experiment_created" ? "succeeded" : "pending",
+    });
+  }
+  return stages;
 }

@@ -31,8 +31,10 @@ import PageHeader from "../ui-kit/PageHeader.vue";
 import StatusBadge from "../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../ui-kit/types";
 import {
+  autopilotCasesRoutingLink,
   autopilotRunClusterId,
   autopilotRunTitle,
+  autopilotRunTrack,
   autopilotStatusLabel,
   autopilotStatusTone,
   autopilotStepNameLabel,
@@ -108,6 +110,48 @@ const clusterTitleMap = computed<Record<string, string>>(() => {
   }
   return map;
 });
+
+const clusterMap = computed<Record<string, CaseCluster>>(() => {
+  const map: Record<string, CaseCluster> = {};
+  for (const cluster of clustersState.data.value) {
+    map[cluster.cluster_id] = cluster;
+  }
+  return map;
+});
+
+const ONBOARDING_STORAGE_KEY = "verqua.autopilot.onboardingDismissed";
+const SERP_EXPANDED_STORAGE_KEY = "verqua.autopilot.serpPreviewExpanded";
+
+function readStorageFlag(key: string): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeStorageFlag(key: string, value: boolean) {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(key, value ? "1" : "0");
+    }
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
+const onboardingDismissed = ref(readStorageFlag(ONBOARDING_STORAGE_KEY));
+const serpPreviewExpandedDefault = ref(readStorageFlag(SERP_EXPANDED_STORAGE_KEY));
+
+function dismissOnboarding() {
+  onboardingDismissed.value = true;
+  writeStorageFlag(ONBOARDING_STORAGE_KEY, true);
+}
+
+function handleTogglePreview(expanded: boolean) {
+  serpPreviewExpandedDefault.value = expanded;
+  writeStorageFlag(SERP_EXPANDED_STORAGE_KEY, expanded);
+}
 
 const rulesetNameMap = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {};
@@ -529,6 +573,80 @@ async function cancelRun(row: unknown) {
   }
 }
 
+/* ------------------------- Manual complete brief ------------------------- */
+
+const completeVisible = ref(false);
+const completeTarget = ref<AutopilotRun | null>(null);
+const completeNote = ref("");
+const completeExternalRef = ref("");
+const completeSaving = ref(false);
+const completeError = ref("");
+
+function openComplete(run: AutopilotRun) {
+  completeTarget.value = run;
+  completeNote.value = "";
+  completeExternalRef.value = "";
+  completeError.value = "";
+  completeVisible.value = true;
+}
+
+async function confirmComplete() {
+  const target = completeTarget.value;
+  if (!target) return;
+  completeSaving.value = true;
+  completeError.value = "";
+  try {
+    const note = completeNote.value.trim();
+    const externalRef = completeExternalRef.value.trim();
+    const updated = await rulesApi.completeAutopilotRun(target.run_id, {
+      ...(note ? { note } : {}),
+      ...(externalRef ? { external_ref: externalRef } : {}),
+    });
+    ElMessage.success(t("ux.autopilot.progress.completeSucceeded"));
+    completeVisible.value = false;
+    if (updated?.run_id) applyRunUpdate(updated);
+    await runsState.run();
+    activeTab.value = "done";
+    highlightRunId.value = target.run_id;
+    showFeedback({
+      tone: "success",
+      title: t("ux.autopilot.feedback.briefCompletedTitle"),
+      description: t("ux.autopilot.feedback.briefCompletedDescription"),
+      links: [
+        {
+          label: t("ux.autopilot.feedback.openDone"),
+          action: () => {
+            activeTab.value = "done";
+            highlightRunId.value = target.run_id;
+          },
+          testId: "autopilot-feedback-open-done",
+        },
+      ],
+    });
+  } catch {
+    completeError.value = t("ux.autopilot.progress.completeFailed");
+  } finally {
+    completeSaving.value = false;
+  }
+}
+
+function handleCompleteKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    event.preventDefault();
+    void confirmComplete();
+  }
+}
+
+/* ----------------------- Suggestion tech detail dialog ---------------------- */
+
+const suggestionDetailVisible = ref(false);
+const activeSuggestion = ref<RuleSuggestion | null>(null);
+
+function openSuggestionDetail(suggestion: RuleSuggestion) {
+  activeSuggestion.value = suggestion;
+  suggestionDetailVisible.value = true;
+}
+
 /* ---------------------------- Decision actions ---------------------------- */
 
 const adoptVisible = ref(false);
@@ -777,20 +895,30 @@ async function confirmTriage() {
     if (updated?.run_id) applyRunUpdate(updated);
     await runsState.run();
     if (triageAction.value === "generate_brief") {
-      const clusterId = autopilotRunClusterId(updated ?? target);
-      const casesLink =
-        (updated?.decision_context?.links.clusters ??
-          target.decision_context?.links.clusters) ||
-        (clusterId ? `/cases/clusters/${clusterId}` : "/cases/clusters");
+      const targetRun = updated ?? target;
+      const track = autopilotRunTrack(targetRun);
+      const casesLink = autopilotCasesRoutingLink(targetRun);
       activeTab.value = "progress";
       highlightRunId.value = target.run_id;
       showFeedback({
         tone: "success",
-        title: t("ux.autopilot.feedback.modelBriefTitle"),
-        description: t("ux.autopilot.feedback.modelBriefDescription"),
+        title: t(
+          track === "engineering"
+            ? "ux.autopilot.feedback.engineeringBriefTitle"
+            : "ux.autopilot.feedback.modelBriefTitle",
+        ),
+        description: t(
+          track === "engineering"
+            ? "ux.autopilot.feedback.engineeringBriefDescription"
+            : "ux.autopilot.feedback.modelBriefDescription",
+        ),
         links: [
           {
-            label: t("ux.autopilot.feedback.openCases"),
+            label: t(
+              track === "engineering"
+                ? "ux.autopilot.feedback.openCasesEngineering"
+                : "ux.autopilot.feedback.openCasesModel",
+            ),
             to: casesLink,
             testId: "autopilot-feedback-cases-link",
           },
@@ -1078,6 +1206,12 @@ const activeClusterId = computed(() => {
   const sourceId = activeRun.value?.source.cluster_id;
   return typeof sourceId === "string" && sourceId ? sourceId : null;
 });
+const activeCasesRoutingLink = computed(() =>
+  activeRun.value ? autopilotCasesRoutingLink(activeRun.value) : "/cases/clusters",
+);
+const triageTargetIsEngineering = computed(
+  () => Boolean(triageTarget.value && autopilotRunTrack(triageTarget.value) === "engineering"),
+);
 
 async function loadAll() {
   if (!projectStore.loaded) await projectStore.load();
@@ -1246,6 +1380,27 @@ onBeforeUnmount(stopPolling);
             <p class="sl-card__description">{{ t("ux.autopilot.pending.subtitle") }}</p>
           </div>
           <div
+            v-if="!onboardingDismissed"
+            class="autopilot-onboarding"
+            data-test="autopilot-onboarding-bar"
+          >
+            <div class="autopilot-onboarding__steps">
+              <span>{{ t("ux.autopilot.onboarding.step1") }}</span>
+              <span class="autopilot-onboarding__arrow" aria-hidden="true">→</span>
+              <span>{{ t("ux.autopilot.onboarding.step2") }}</span>
+              <span class="autopilot-onboarding__arrow" aria-hidden="true">→</span>
+              <span>{{ t("ux.autopilot.onboarding.step3") }}</span>
+            </div>
+            <ElButton
+              text
+              size="small"
+              data-test="autopilot-onboarding-dismiss"
+              @click="dismissOnboarding"
+            >
+              {{ t("ux.autopilot.onboarding.dismiss") }}
+            </ElButton>
+          </div>
+          <div
             v-if="pendingRuns.length > 0 || pendingSuggestions.length > 0"
             class="autopilot-decision-list"
             data-test="autopilot-decision-stream"
@@ -1257,6 +1412,7 @@ onBeforeUnmount(stopPolling);
               :cluster-title="decisionClusterTitle(run)"
               :ruleset-name="run.ruleset_id ? rulesetName(run.ruleset_id) : undefined"
               :highlighted="highlightRunId === run.run_id"
+              :preview-expanded-default="serpPreviewExpandedDefault"
               @adopt="handleDecisionAction('adopt', $event)"
               @tune="handleDecisionAction('tune', $event)"
               @dismiss="handleDecisionAction('dismiss', $event)"
@@ -1265,11 +1421,17 @@ onBeforeUnmount(stopPolling);
               @triage-brief="handleDecisionAction('triage-brief', $event)"
               @triage-temporary="handleDecisionAction('triage-temporary', $event)"
               @detail="handleDecisionAction('detail', $event)"
+              @toggle-preview="handleTogglePreview"
             />
             <AutopilotSuggestionCard
               v-for="suggestion in pendingSuggestions"
               :key="suggestion.suggestion_id"
               :suggestion="suggestion"
+              :cluster="
+                suggestion.source_cluster_id
+                  ? (clusterMap[suggestion.source_cluster_id] ?? null)
+                  : null
+              "
               :cluster-title="
                 suggestion.source_cluster_id
                   ? clusterTitleMap[suggestion.source_cluster_id]
@@ -1278,6 +1440,7 @@ onBeforeUnmount(stopPolling);
               :ruleset-name="rulesetName(suggestion.ruleset_id)"
               @accept="openAccept"
               @dismiss="openDismiss"
+              @detail="openSuggestionDetail"
             />
           </div>
           <div
@@ -1393,6 +1556,7 @@ onBeforeUnmount(stopPolling);
               :approval-submitted="isRunApprovalSubmitted(run)"
               @detail="openDetail"
               @resume="resumeRun"
+              @complete="openComplete"
               @cancel="cancelRun"
             />
           </div>
@@ -1437,6 +1601,11 @@ onBeforeUnmount(stopPolling);
                 v-for="suggestion in doneSuggestions"
                 :key="suggestion.suggestion_id"
                 :suggestion="suggestion"
+                :cluster="
+                  suggestion.source_cluster_id
+                    ? (clusterMap[suggestion.source_cluster_id] ?? null)
+                    : null
+                "
                 :cluster-title="
                   suggestion.source_cluster_id
                     ? clusterTitleMap[suggestion.source_cluster_id]
@@ -1444,6 +1613,7 @@ onBeforeUnmount(stopPolling);
                 "
                 :ruleset-name="rulesetName(suggestion.ruleset_id)"
                 readonly
+                @detail="openSuggestionDetail"
               />
             </div>
           </div>
@@ -1628,17 +1798,22 @@ onBeforeUnmount(stopPolling);
       v-model="triageVisible"
       :title="
         triageAction === 'generate_brief'
-          ? t('overview.autopilot.triage.briefDialogTitle')
+          ? triageTargetIsEngineering
+            ? t('ux.autopilot.decision.primaryGenerateEngineeringBrief')
+            : t('overview.autopilot.triage.briefDialogTitle')
           : t('overview.autopilot.triage.temporaryDialogTitle')
       "
       width="500px"
+      align-center
       :close-on-click-modal="false"
     >
       <div class="sl-stack" data-test="autopilot-triage-dialog">
         <p class="sl-card__description">
           {{
             triageAction === "generate_brief"
-              ? t("overview.autopilot.triage.briefDialogHint")
+              ? triageTargetIsEngineering
+                ? t("ux.autopilot.decision.safetyHint.engineeringBrief")
+                : t("overview.autopilot.triage.briefDialogHint")
               : t("overview.autopilot.triage.temporaryDialogHint")
           }}
         </p>
@@ -1650,6 +1825,94 @@ onBeforeUnmount(stopPolling);
           {{ t("common.confirm") }}
         </ElButton>
       </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="completeVisible"
+      :title="t('ux.autopilot.progress.completeDialogTitle')"
+      width="500px"
+      align-center
+      :close-on-click-modal="false"
+    >
+      <div
+        class="sl-stack"
+        data-test="autopilot-complete-dialog"
+        @keydown="handleCompleteKeydown"
+      >
+        <p class="sl-card__description">{{ t("ux.autopilot.progress.completeDialogHint") }}</p>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("ux.autopilot.progress.completeNoteLabel") }}</span>
+          <ElInput
+            v-model="completeNote"
+            type="textarea"
+            :rows="3"
+            :placeholder="t('ux.autopilot.progress.completeNotePlaceholder')"
+            data-test="autopilot-complete-note"
+          />
+        </label>
+        <label class="sl-field">
+          <span class="sl-field__label">{{ t("ux.autopilot.progress.completeExternalRefLabel") }}</span>
+          <ElInput
+            v-model="completeExternalRef"
+            :placeholder="t('ux.autopilot.progress.completeExternalRefPlaceholder')"
+            data-test="autopilot-complete-external-ref"
+          />
+        </label>
+        <span class="sl-field__hint">{{ t("ux.autopilot.progress.completeShortcutHint") }}</span>
+        <p v-if="completeError" class="sl-form-error" role="alert" data-test="autopilot-complete-error">
+          {{ completeError }}
+        </p>
+      </div>
+      <template #footer>
+        <ElButton @click="completeVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="completeSaving"
+          data-test="autopilot-complete-confirm"
+          @click="confirmComplete"
+        >
+          {{ t("ux.autopilot.progress.completeConfirm") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="suggestionDetailVisible"
+      :title="t('ux.autopilot.suggestion.techDialogTitle')"
+      width="620px"
+      align-center
+      data-test="autopilot-suggestion-detail-dialog"
+    >
+      <div v-if="activeSuggestion" class="sl-stack" data-test="autopilot-suggestion-detail-body">
+        <div class="autopilot-detail__grid">
+          <div class="autopilot-detail__field">
+            <span class="sl-field__label">{{ t("ux.autopilot.suggestion.idLabel") }}</span>
+            <code>{{ activeSuggestion.suggestion_id }}</code>
+          </div>
+          <div class="autopilot-detail__field">
+            <span class="sl-field__label">{{ t("ux.autopilot.suggestion.provider") }}</span>
+            <span>{{ activeSuggestion.provider ?? "—" }}</span>
+          </div>
+          <div class="autopilot-detail__field">
+            <span class="sl-field__label">{{ t("ux.autopilot.suggestion.model") }}</span>
+            <span>{{ activeSuggestion.model ?? "—" }}</span>
+          </div>
+          <div class="autopilot-detail__field">
+            <span class="sl-field__label">{{ t("ux.autopilot.suggestion.confidence") }}</span>
+            <span>{{ Math.round((activeSuggestion.confidence_max ?? 0) * 100) }}%</span>
+          </div>
+          <div class="autopilot-detail__field">
+            <span class="sl-field__label">{{ t("ux.autopilot.suggestion.created") }}</span>
+            <span>{{ formatTime(activeSuggestion.created_at) }}</span>
+          </div>
+        </div>
+        <AdvancedJsonDisclosure
+          :title="t('ux.autopilot.suggestion.rawJson')"
+          test-id="autopilot-suggestion-raw-json"
+        >
+          <pre class="sl-advanced-json__pre">{{ prettyJson(activeSuggestion) }}</pre>
+        </AdvancedJsonDisclosure>
+      </div>
     </ElDialog>
 
     <ElDialog
@@ -1804,10 +2067,10 @@ onBeforeUnmount(stopPolling);
               </li>
             </ul>
             <ElButton
+              v-if="activeClusterId"
               tag="router-link"
               size="small"
-              v-if="activeClusterId"
-              :to="`/cases/clusters/${activeClusterId}`"
+              :to="activeCasesRoutingLink"
               :data-test="`autopilot-detail-brief-cluster-link-${activeRun.run_id}`"
             >
               {{ t("overview.autopilot.triage.openCluster") }}
@@ -1957,8 +2220,35 @@ onBeforeUnmount(stopPolling);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 14px;
   flex-wrap: wrap;
+  padding: 10px 14px;
+}
+
+.autopilot-onboarding {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+  font-size: 12.5px;
+}
+
+.autopilot-onboarding__steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 500;
+}
+
+.autopilot-onboarding__arrow {
+  opacity: 0.6;
 }
 
 .autopilot-patrol-bar__summary {

@@ -570,9 +570,14 @@ describe("Autopilot cockpit", () => {
     expect(adoptCard.text()).toContain("同义词缺失");
     expect(adoptCard.find('[data-test="autopilot-triage-guard"]').exists()).toBe(false);
     expect(adoptCard.find('[data-test="autopilot-decision-preview-run-adopt"]').exists()).toBe(true);
+    expect(adoptCard.find('[data-test="autopilot-preview-summary-run-adopt"]').exists()).toBe(true);
+    // Collapsed by default, expands on toggle
+    expect(adoptCard.findAll('[data-test="serp-before-item"]').length).toBe(0);
+    await click(wrapper, "autopilot-preview-toggle-run-adopt");
+    await flushPromises();
     expect(adoptCard.findAll('[data-test="serp-before-item"]').length).toBeGreaterThan(0);
     expect(adoptCard.findAll('[data-test="serp-after-item"]').length).toBeGreaterThan(0);
-    expect(adoptCard.find('[data-test="autopilot-adopt-run-adopt"]').text()).toContain("采纳并自动跑门禁");
+    expect(adoptCard.find('[data-test="autopilot-adopt-run-adopt"]').text()).toContain("采纳并验证");
     expect(adoptCard.find('[data-test="autopilot-dismiss-run-adopt"]').exists()).toBe(true);
     expect(adoptCard.find('[data-test="autopilot-more-run-adopt"]').exists()).toBe(true);
     const tuneItem = adoptCard.find('[data-test="autopilot-tune-run-adopt"]');
@@ -889,7 +894,7 @@ describe("Autopilot cockpit", () => {
     await flushPromises();
     expect(triageBodies).toContainEqual({ runId: "run-model", body: { action: "generate_brief" } });
     expect(wrapper.find('[data-test="autopilot-decision-run-model"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="autopilot-run-run-model"]').text()).toContain("建议单已同步");
+    expect(wrapper.find('[data-test="autopilot-run-run-model"]').text()).toContain("已转算法优化单 · 跟进中");
 
     await click(wrapper, "autopilot-detail-run-model");
     await flushPromises();
@@ -900,7 +905,7 @@ describe("Autopilot cockpit", () => {
     expect(brief.text()).toContain("Retrain ranking model");
     expect(
       rootWrapper(wrapper, "autopilot-detail-brief-cluster-link-run-model").attributes("href"),
-    ).toBe("/cases/clusters/clu-rank");
+    ).toBe("/cases/clusters/clu-rank?tab=routing");
     const rawDebug = rootWrapper(wrapper, "autopilot-detail-raw-debug");
     expect(rawDebug.element.tagName).toBe("DETAILS");
     expect(rawDebug.attributes("open")).toBeUndefined();

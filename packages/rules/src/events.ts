@@ -5,7 +5,11 @@ import {
   applyGateCompleted,
 } from "./releases.js";
 import { applyExperimentConcludedToPipeline } from "./pipelines.js";
-import { applyGateToAutopilotRuns, startAutopilot } from "./autopilot/pipeline.js";
+import {
+  applyGateToAutopilotRuns,
+  autoCompleteBriefRunsForClusters,
+  startAutopilot,
+} from "./autopilot/pipeline.js";
 import { isRecord, type RulesRuntime } from "./model.js";
 
 function firstRepresentativeCaseId(payload: Record<string, unknown>): string | undefined {
@@ -129,4 +133,107 @@ export async function handleExperimentConcludedEvent(
 ): Promise<void> {
   await applyExperimentConcluded(runtime, event);
   await applyExperimentConcludedToPipeline(runtime, event);
+  if (isRecord(event.payload) && event.payload.decision === "rollout") {
+    const clusterIds = new Set<string>();
+    if (Array.isArray(event.payload.cluster_ids)) {
+      for (const entry of event.payload.cluster_ids) {
+        if (typeof entry === "string" && entry.trim()) clusterIds.add(entry.trim());
+      }
+    }
+    if (typeof event.payload.cluster_id === "string" && event.payload.cluster_id.trim()) {
+      clusterIds.add(event.payload.cluster_id.trim());
+    }
+    if (clusterIds.size > 0) {
+      const expId =
+        typeof event.payload.experiment_id === "string" ? event.payload.experiment_id : null;
+      await autoCompleteBriefRunsForClusters(
+        runtime,
+        event.tenantId,
+        event.projectId,
+        [...clusterIds],
+        {
+          completion_source: "experiment_rollout",
+          completion_ref: expId,
+          completed_by: "experiments",
+        },
+      );
+    }
+  }
+}
+
+export async function handleCasesClusterClosedEvent(
+  runtime: RulesRuntime,
+  event: VerquaEventEnvelope<unknown>,
+): Promise<number> {
+  if (!isRecord(event.payload)) return 0;
+  const clusterId =
+    typeof event.payload.cluster_id === "string" ? event.payload.cluster_id.trim() : "";
+  if (!clusterId) return 0;
+  return autoCompleteBriefRunsForClusters(
+    runtime,
+    event.tenantId,
+    event.projectId,
+    [clusterId],
+    {
+      completion_source: "cluster_closed",
+      completion_ref: clusterId,
+      completion_note: typeof event.payload.note === "string" ? event.payload.note : null,
+      completed_by: typeof event.payload.closed_by === "string" ? event.payload.closed_by : "cases",
+    },
+  );
+}
+
+export async function handleCasesTicketUpdatedEvent(
+  runtime: RulesRuntime,
+  event: VerquaEventEnvelope<unknown>,
+): Promise<number> {
+  if (!isRecord(event.payload)) return 0;
+  const status = typeof event.payload.status === "string" ? event.payload.status : "";
+  if (status !== "resolved" && status !== "closed") return 0;
+  const clusterId =
+    typeof event.payload.cluster_id === "string" ? event.payload.cluster_id.trim() : "";
+  if (!clusterId) return 0;
+  const ticketId =
+    typeof event.payload.ticket_id === "string" ? event.payload.ticket_id : null;
+  return autoCompleteBriefRunsForClusters(
+    runtime,
+    event.tenantId,
+    event.projectId,
+    [clusterId],
+    {
+      completion_source: "ticket_resolved",
+      completion_ref: ticketId,
+      completed_by:
+        typeof event.payload.updated_by === "string" ? event.payload.updated_by : "cases",
+    },
+  );
+}
+
+export async function handleRankingTrainingJobCompletedEvent(
+  runtime: RulesRuntime,
+  event: VerquaEventEnvelope<unknown>,
+): Promise<number> {
+  if (!isRecord(event.payload)) return 0;
+  const clusterId =
+    typeof event.payload.cluster_id === "string" ? event.payload.cluster_id.trim() : "";
+  if (!clusterId) return 0;
+  const versionId =
+    typeof event.payload.version_id === "string" && event.payload.version_id.trim()
+      ? event.payload.version_id.trim()
+      : null;
+  const jobId =
+    typeof event.payload.job_id === "string" && event.payload.job_id.trim()
+      ? event.payload.job_id.trim()
+      : null;
+  return autoCompleteBriefRunsForClusters(
+    runtime,
+    event.tenantId,
+    event.projectId,
+    [clusterId],
+    {
+      completion_source: "ranking_model_verified",
+      completion_ref: versionId ?? jobId,
+      completed_by: "ranking",
+    },
+  );
 }

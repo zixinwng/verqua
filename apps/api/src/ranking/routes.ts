@@ -1,10 +1,15 @@
 import type { Context, Hono } from "hono";
 import {
+  RANKING_TRAINING_JOB_COMPLETED_EVENT,
+  type RankingTrainingJobCompletedEventPayload,
+} from "@verqua/shared";
+import {
   randomId,
   requireAuth,
   resolveProjectRole,
   resolveTenantProject,
   testRankingEndpointConnection,
+  type DomainEventBus,
   type EncryptionKeyInput,
   type PlatformDatabase,
   type PlatformEnv,
@@ -42,6 +47,7 @@ export interface RankingRoutesDeps {
   db: PlatformDatabase;
   sessionSecret: string;
   encryptionKey: EncryptionKeyInput;
+  eventBus?: DomainEventBus;
   now?: () => Date;
   fetchImpl?: typeof fetch;
   trainerUrl?: string;
@@ -1337,6 +1343,36 @@ export function registerRankingRoutes(
           "SELECT * FROM ranking_model_versions WHERE id = ?",
           [versionId],
         ))!;
+        if (deps.eventBus) {
+          let clusterId: string | null = null;
+          try {
+            const parsedConfig = JSON.parse(row.config_json) as unknown;
+            if (isRecord(parsedConfig) && typeof parsedConfig.cluster_id === "string" && parsedConfig.cluster_id.trim()) {
+              clusterId = parsedConfig.cluster_id.trim();
+            }
+          } catch {
+            clusterId = null;
+          }
+          const payload: RankingTrainingJobCompletedEventPayload = {
+            job_id: row.id,
+            model_id: row.model_id,
+            version_id: versionId,
+            version: versionLabel,
+            project_id: row.project_id,
+            cluster_id: clusterId,
+            ...(isRecord(body.metrics) ? { metrics: body.metrics } : {}),
+            completed_at: at,
+          };
+          await deps.eventBus
+            .publish({
+              type: RANKING_TRAINING_JOB_COMPLETED_EVENT,
+              tenantId: tenant.id,
+              projectId: row.project_id,
+              source: "ranking",
+              payload,
+            })
+            .catch(() => undefined);
+        }
         return c.json({
           item: serializeTrainingJob(updatedJob),
           version: serializeVersion(versionRow),

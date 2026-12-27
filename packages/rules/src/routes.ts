@@ -1210,6 +1210,18 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     return c.json(run);
   });
 
+  app.post("/autopilot/runs/:id/complete", async (c) => {
+    await assertRunEditor(c);
+    const body = await c.req.json().catch(() => ({}));
+    const record = isRecord(body) ? body : {};
+    const run = await service.completeAutopilotRun(tenantIdOf(c), c.req.param("id"), {
+      ...(typeof record.note === "string" ? { note: record.note } : {}),
+      ...(typeof record.external_ref === "string" ? { external_ref: record.external_ref } : {}),
+      actor_id: actorIdOf(c),
+    });
+    return c.json(run);
+  });
+
   app.post("/autopilot/runs/:id/adopt", async (c) => {
     await assertRunEditor(c);
     const body = await readJson(c);
