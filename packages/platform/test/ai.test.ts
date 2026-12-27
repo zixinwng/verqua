@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   createWorkersAiClient,
+  DEFAULT_LLM_MAX_TOKENS,
   encryptSecret,
   extractJsonObject,
   isUsableLlmProvider,
   LlmError,
+  MAX_LLM_MAX_TOKENS,
   resolveLlmClient,
   resolveRuntimeLlmClient,
   resolveTenantDefaultLlmClient,
@@ -208,6 +210,58 @@ describe("LLM provider abstraction", () => {
     const result = await client!.generateStructured({ system: "s", user: "u" });
     expect(result.data).toEqual({ answer: "42" });
     expect(result.provider).toBe("workers_ai");
+  });
+
+  it("uses a reasoning-friendly token budget and clamps it to the hard upper limit", async () => {
+    const budgets: number[] = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { max_tokens: number };
+      budgets.push(body.max_tokens);
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }),
+        { status: 200 },
+      );
+    };
+    const client = resolveLlmClient(
+      {
+        provider: "openai_compatible",
+        baseUrl: "https://llm.example/v1",
+        apiKey: "k",
+      },
+      { fetchImpl },
+    );
+    await client!.generateStructured({ system: "s", user: "u" });
+    await client!.generateStructured({ system: "s", user: "u", maxTokens: 1024 });
+    await client!.generateStructured({ system: "s", user: "u", maxTokens: 99_999 });
+    expect(budgets).toEqual([DEFAULT_LLM_MAX_TOKENS, 1024, MAX_LLM_MAX_TOKENS]);
+    expect(DEFAULT_LLM_MAX_TOKENS).toBeGreaterThanOrEqual(4096);
+  });
+
+  it("reports truncated or empty reasoning responses with finish_reason details", async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "length",
+              message: { content: "", reasoning_content: "reasoning consumed the budget" },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    const client = resolveLlmClient(
+      {
+        provider: "openai_compatible",
+        baseUrl: "https://llm.example/v1",
+        apiKey: "k",
+      },
+      { fetchImpl },
+    );
+    await expect(client!.generateStructured({ system: "s", user: "u" })).rejects.toMatchObject({
+      code: "invalid_response",
+      message: expect.stringContaining("length"),
+    });
   });
 
   it("times out Workers AI bindings and extracts JSON from prose", async () => {

@@ -1,4 +1,9 @@
-import { randomId, resolveRuntimeLlmClient, tryGenerateStructured } from "@verqua/platform";
+import {
+  DEFAULT_LLM_MAX_TOKENS,
+  randomId,
+  resolveRuntimeLlmClient,
+  tryGenerateStructured,
+} from "@verqua/platform";
 import {
   AUTOPILOT_TRIAGE_BRIEF_EVENT,
   type AutopilotTriageBrief,
@@ -191,7 +196,7 @@ export async function triageAutopilotRun(
         representative_queries: queries,
       }),
       temperature: 0.1,
-      maxTokens: 900,
+      maxTokens: DEFAULT_LLM_MAX_TOKENS,
     });
     if (attempt.ok && isRecord(attempt.result.data)) {
       const data = attempt.result.data;

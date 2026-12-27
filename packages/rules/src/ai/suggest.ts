@@ -1,4 +1,5 @@
 import {
+  DEFAULT_LLM_MAX_TOKENS,
   randomId,
   resolveRuntimeLlmClient,
   tryGenerateStructured,
@@ -217,7 +218,7 @@ export async function generateSuggestion(
         source_case_id: input.source_case_id ?? null,
       }),
       temperature: 0.1,
-      maxTokens: 1600,
+      maxTokens: DEFAULT_LLM_MAX_TOKENS,
     });
     if (attempt.ok && isRecord(attempt.result.data) && Array.isArray(attempt.result.data.rules)) {
       const validated = validateCandidateRules(

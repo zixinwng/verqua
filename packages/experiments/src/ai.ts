@@ -206,6 +206,16 @@ export function heuristicPlan(input: PlanInput): ExperimentPlan {
   };
 }
 
+function normalizeNonEmptyStrings(raw: unknown): string[] | null {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed === "" ? [] : [trimmed];
+  }
+  if (!Array.isArray(raw)) return null;
+  if (raw.some((value) => typeof value !== "string")) return null;
+  return raw.map((value) => value.trim()).filter(Boolean);
+}
+
 function normalizeModelPlan(
   raw: unknown,
   metrics?: PlanInputMetric[],
@@ -228,11 +238,14 @@ function normalizeModelPlan(
   ) {
     return null;
   }
-  if (
-    typeof raw.traffic_share !== "number" ||
-    raw.traffic_share < 1 ||
-    raw.traffic_share > 100
-  ) {
+  if (typeof raw.traffic_share !== "number" || !Number.isFinite(raw.traffic_share)) {
+    return null;
+  }
+  const trafficShare =
+    raw.traffic_share > 0 && raw.traffic_share < 1
+      ? Math.round(raw.traffic_share * 100 * 100) / 100
+      : raw.traffic_share;
+  if (trafficShare < 1 || trafficShare > 100) {
     return null;
   }
   if (
@@ -348,9 +361,14 @@ function normalizeModelPlan(
   if (zeroResult === undefined) return null;
 
   let guardrailConfigs: ExperimentGuardrailRule[] = [];
-  if (raw.guardrail_configs !== undefined && raw.guardrail_configs !== null) {
+  const rawGuardrailConfigs = isRecord(raw.guardrail_configs)
+    ? Object.entries(raw.guardrail_configs).map(([key, value]) =>
+        isRecord(value) ? { metric_key: key, ...value } : value,
+      )
+    : raw.guardrail_configs;
+  if (rawGuardrailConfigs !== undefined && rawGuardrailConfigs !== null) {
     try {
-      guardrailConfigs = normalizeGuardrailConfigs(raw.guardrail_configs);
+      guardrailConfigs = normalizeGuardrailConfigs(rawGuardrailConfigs);
     } catch {
       return null;
     }
@@ -380,36 +398,47 @@ function normalizeModelPlan(
       });
     }
   }
-  if (!isRecord(raw.analysis)) return null;
-  const analysis = raw.analysis;
-  if (
-    typeof analysis.alpha !== "number" ||
-    !(analysis.alpha > 0 && analysis.alpha < 1) ||
-    typeof analysis.power !== "number" ||
-    !(analysis.power > 0 && analysis.power < 1) ||
-    typeof analysis.mde_rel !== "number" ||
-    !(analysis.mde_rel > 0 && analysis.mde_rel < 1) ||
-    typeof analysis.variance_reduction !== "string" ||
-    !variance.includes(analysis.variance_reduction as PlanVarianceReduction) ||
-    typeof analysis.multiple_testing !== "string" ||
-    !multiple.includes(analysis.multiple_testing as PlanMultipleTesting)
-  ) {
-    return null;
-  }
-  if (
-    !Array.isArray(raw.rationale) ||
-    raw.rationale.length === 0 ||
-    raw.rationale.some((value) => typeof value !== "string") ||
-    !Array.isArray(raw.risks) ||
-    raw.risks.some((value) => typeof value !== "string")
-  ) {
-    return null;
-  }
+  const rawAnalysis = isRecord(raw.analysis) ? raw.analysis : {};
+  const analysisAlpha =
+    typeof rawAnalysis.alpha === "number" &&
+    Number.isFinite(rawAnalysis.alpha) &&
+    rawAnalysis.alpha > 0 &&
+    rawAnalysis.alpha < 1
+      ? rawAnalysis.alpha
+      : 0.05;
+  const analysisPower =
+    typeof rawAnalysis.power === "number" &&
+    Number.isFinite(rawAnalysis.power) &&
+    rawAnalysis.power > 0 &&
+    rawAnalysis.power < 1
+      ? rawAnalysis.power
+      : 0.8;
+  const analysisMdeRel =
+    typeof rawAnalysis.mde_rel === "number" &&
+    Number.isFinite(rawAnalysis.mde_rel) &&
+    rawAnalysis.mde_rel > 0 &&
+    rawAnalysis.mde_rel < 1
+      ? rawAnalysis.mde_rel
+      : 0.05;
+  const analysisVariance =
+    typeof rawAnalysis.variance_reduction === "string" &&
+    variance.includes(rawAnalysis.variance_reduction as PlanVarianceReduction)
+      ? (rawAnalysis.variance_reduction as PlanVarianceReduction)
+      : "none";
+  const analysisMultiple =
+    typeof rawAnalysis.multiple_testing === "string" &&
+    multiple.includes(rawAnalysis.multiple_testing as PlanMultipleTesting)
+      ? (rawAnalysis.multiple_testing as PlanMultipleTesting)
+      : "holm";
+  const rationale = normalizeNonEmptyStrings(raw.rationale);
+  if (!rationale || rationale.length === 0) return null;
+  const risks = normalizeNonEmptyStrings(raw.risks);
+  if (!risks) return null;
   return {
     name: raw.name.trim(),
     hypothesis: raw.hypothesis.trim(),
     assignment_unit: raw.assignment_unit as PlanAssignmentUnit,
-    traffic_share: raw.traffic_share,
+    traffic_share: trafficShare,
     variants,
     primary_metric_id: primaryMetric,
     secondary_metric_ids: secondaryMetricIds,
@@ -417,14 +446,14 @@ function normalizeModelPlan(
     guardrail_configs: guardrailConfigs,
     guardrail_zero_result_max: zeroResult,
     analysis: {
-      alpha: analysis.alpha,
-      power: analysis.power,
-      mde_rel: analysis.mde_rel,
-      variance_reduction: analysis.variance_reduction as PlanVarianceReduction,
-      multiple_testing: analysis.multiple_testing as PlanMultipleTesting,
+      alpha: analysisAlpha,
+      power: analysisPower,
+      mde_rel: analysisMdeRel,
+      variance_reduction: analysisVariance,
+      multiple_testing: analysisMultiple,
     },
-    rationale: raw.rationale as string[],
-    risks: raw.risks as string[],
+    rationale: rationale.slice(0, 5),
+    risks: risks.slice(0, 5),
   };
 }
 
@@ -458,9 +487,12 @@ export async function planExperiment(
         )}. Also return secondary_metric_ids, guardrail_configs.`
       : "";
   const attempt = await tryGenerateStructured(options.llmClient ?? null, {
-    system:
-      "You plan online search experiments. Return strict JSON with fields: name, hypothesis, assignment_unit, traffic_share, variants (key,name,share,is_control,ruleset_version), primary_metric_id, secondary_metric_ids, guardrail_metric_ids, guardrail_configs, guardrail_zero_result_max, analysis, rationale, risks." +
+    system: [
+      "You plan online search experiments. Reason as needed, then return ONE strict JSON object and nothing else.",
       catalogHint,
+      "Required JSON schema: {\"name\":string,\"hypothesis\":string,\"assignment_unit\":\"user\"|\"session\"|\"query\"|\"request\",\"traffic_share\":number (percentage 1-100, NOT a 0-1 fraction),\"variants\":[{\"key\":string,\"name\":string,\"share\":number (percentage 0-100, all shares sum to 100),\"is_control\":boolean,\"ruleset_version\":string|null}],\"primary_metric_id\":string|null,\"secondary_metric_ids\":string[],\"guardrail_metric_ids\":string[],\"guardrail_configs\":[{\"metric_key\":string,\"operator\":\"max\"|\"min\"|\"relative_drop_max\"|\"relative_rise_max\"|\"anti_siphoning\",\"threshold\":number|null,\"severity\":\"critical\"|\"warning\",\"min_sample_per_arm\":integer}],\"guardrail_zero_result_max\":number|null (0-1),\"analysis\":{\"alpha\":number (0-1),\"power\":number (0-1),\"mde_rel\":number (0-1),\"variance_reduction\":\"none\"|\"cuped\",\"multiple_testing\":\"holm\"|\"bonferroni\"|\"bh\"|\"none\"},\"rationale\":string[] (1-3 concise items),\"risks\":string[] (1-3 concise items)}.",
+      "Variants must contain exactly one control (is_control=true) and at least one treatment. Every metric id must exist in the catalog. Keep rationale/risks items short (<= 120 characters each).",
+    ].join("\n"),
     user: JSON.stringify({
       goal: input.goal,
       ruleset_version: input.rulesetVersion ?? null,
@@ -469,9 +501,19 @@ export async function planExperiment(
     }),
     parse: (value) => value,
   });
-  if (!attempt.ok) return heuristic(mapDegradedReason(attempt.error.code));
+  if (!attempt.ok) {
+    console.warn(
+      `[experiments] plan LLM call failed: ${attempt.error.code}: ${attempt.error.message}`,
+    );
+    return heuristic(mapDegradedReason(attempt.error.code));
+  }
   const normalized = normalizeModelPlan(attempt.result.data, input.metrics);
-  if (!normalized) return heuristic("invalid_output");
+  if (!normalized) {
+    console.warn(
+      `[experiments] plan LLM output failed validation: ${attempt.result.raw.slice(0, 300)}`,
+    );
+    return heuristic("invalid_output");
+  }
   return { source: "llm", degraded: false, plan: normalized };
 }
 
@@ -548,14 +590,20 @@ function normalizeModelInterpretation(raw: unknown): ModelInterpretation | null 
   if (raw.confidence !== "high" && raw.confidence !== "medium" && raw.confidence !== "low") {
     return null;
   }
+  const rawReasons =
+    typeof raw.reasons === "string"
+      ? [raw.reasons]
+      : Array.isArray(raw.reasons)
+        ? raw.reasons
+        : null;
   if (
-    !Array.isArray(raw.reasons) ||
-    raw.reasons.length === 0 ||
-    raw.reasons.length > 4 ||
-    raw.reasons.some((value) => typeof value !== "string" || value.trim() === "")
+    !rawReasons ||
+    rawReasons.length === 0 ||
+    rawReasons.some((value) => typeof value !== "string" || value.trim() === "")
   ) {
     return null;
   }
+  const reasons = rawReasons.slice(0, 4).map((value) => (value as string).trim());
   const variant =
     raw.variant_key === undefined
       ? undefined
@@ -563,14 +611,22 @@ function normalizeModelInterpretation(raw: unknown): ModelInterpretation | null 
         ? raw.variant_key.trim()
         : null;
   if (variant === null) return null;
-  const slices = Array.isArray(raw.slice_highlights)
-    ? raw.slice_highlights.filter((value): value is string => typeof value === "string")
-    : [];
+  const rawSlices =
+    typeof raw.slice_highlights === "string"
+      ? [raw.slice_highlights]
+      : Array.isArray(raw.slice_highlights)
+        ? raw.slice_highlights
+        : [];
+  const slices = rawSlices
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .slice(0, 10);
   return {
     recommendation: raw.recommendation as ConclusionDecision,
     ...(variant === undefined ? {} : { variant_key: variant }),
     confidence: raw.confidence,
-    reasons: raw.reasons as string[],
+    reasons,
     slice_highlights: slices,
   };
 }
@@ -615,7 +671,7 @@ export async function interpretConclusion(
 ): Promise<InterpretationResult> {
   const attempt = await tryGenerateStructured(options.llmClient ?? null, {
     system:
-      "You interpret online experiment conclusions. Return strict JSON with fields: recommendation (rollout|rollback|extend|investigate|investigate_relevance), variant_key, confidence (high|medium|low), reasons (string[]), slice_highlights (string[]).",
+      "You interpret online experiment conclusions. Reason as needed, then return ONE strict JSON object with fields: recommendation (rollout|rollback|extend|investigate|investigate_relevance), variant_key (string|null), confidence (high|medium|low), reasons (1-4 concise strings), slice_highlights (0-3 concise strings).",
     user: JSON.stringify({
       deterministic: input.deterministic,
       guardrail_breached: Boolean(input.guardrailBreached),
@@ -626,10 +682,16 @@ export async function interpretConclusion(
   });
 
   if (!attempt.ok) {
+    console.warn(
+      `[experiments] interpret LLM call failed: ${attempt.error.code}: ${attempt.error.message}`,
+    );
     return deterministicFallback(input, false, mapInterpretDegraded(attempt.error.code));
   }
   const model = normalizeModelInterpretation(attempt.result.data);
   if (!model) {
+    console.warn(
+      `[experiments] interpret LLM output failed validation: ${attempt.result.raw.slice(0, 300)}`,
+    );
     return deterministicFallback(input, true, "invalid_output");
   }
 

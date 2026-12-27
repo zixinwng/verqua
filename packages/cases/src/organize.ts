@@ -1,4 +1,5 @@
 import {
+  DEFAULT_LLM_MAX_TOKENS,
   randomId,
   resolveRuntimeLlmClient,
   tryGenerateStructured,
@@ -267,7 +268,7 @@ export async function organizeCases(
     system,
     user,
     temperature: 0.1,
-    maxTokens: 1500,
+    maxTokens: DEFAULT_LLM_MAX_TOKENS,
     parse: (raw) => parsePlan(raw, caseMap, existingClusters),
   });
   if (!attempt.ok) {

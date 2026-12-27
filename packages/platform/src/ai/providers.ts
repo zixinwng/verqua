@@ -1,10 +1,12 @@
 import { randomId } from "../ids.js";
 import {
   createTimeoutSignal,
+  DEFAULT_LLM_MAX_TOKENS,
   DEFAULT_LLM_TIMEOUT_MS,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_WORKERS_AI_MODEL,
   LlmError,
+  MAX_LLM_MAX_TOKENS,
   parseStructured,
   type LlmClient,
   type LlmStructuredRequest,
@@ -60,9 +62,18 @@ export interface OpenAiCompatibleClientOptions {
 
 interface OpenAiResponseBody {
   choices?: Array<{
-    message?: { content?: string | Array<{ text?: string }> };
+    finish_reason?: string;
+    message?: { content?: string | Array<{ text?: string }>; reasoning_content?: string };
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+function resolveMaxTokens(requested: number | undefined): number {
+  if (requested === undefined) return DEFAULT_LLM_MAX_TOKENS;
+  if (!Number.isFinite(requested)) return DEFAULT_LLM_MAX_TOKENS;
+  const value = Math.trunc(requested);
+  if (value < 1) return DEFAULT_LLM_MAX_TOKENS;
+  return Math.min(value, MAX_LLM_MAX_TOKENS);
 }
 
 function contentOf(body: OpenAiResponseBody): string {
@@ -100,7 +111,7 @@ export function createOpenAiCompatibleClient(
             { role: "user", content: request.user },
           ],
           temperature: request.temperature ?? 0.1,
-          max_tokens: request.maxTokens ?? 1600,
+          max_tokens: resolveMaxTokens(request.maxTokens),
           response_format: { type: "json_object" },
         }),
         signal,
@@ -120,7 +131,13 @@ export function createOpenAiCompatibleClient(
       }
       const content = contentOf(body);
       if (!content) {
-        throw new LlmError("invalid_response", "Upstream response has no message content");
+        const finishReason = body.choices?.[0]?.finish_reason;
+        throw new LlmError(
+          "invalid_response",
+          `Upstream response has no message content${
+            typeof finishReason === "string" ? ` (finish_reason=${finishReason})` : ""
+          }`,
+        );
       }
       const data = parseStructured(content, request.parse);
       return {
@@ -177,7 +194,7 @@ export function createWorkersAiClient(options: WorkersAiClientOptions): LlmClien
           { role: "user", content: request.user },
         ],
         temperature: request.temperature ?? 0.1,
-        max_tokens: request.maxTokens ?? 1600,
+        max_tokens: resolveMaxTokens(request.maxTokens),
         response_format: { type: "json_object" },
       });
       const response = await new Promise<unknown>((resolve, reject) => {

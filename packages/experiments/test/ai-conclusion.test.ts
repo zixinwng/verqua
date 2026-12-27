@@ -79,6 +79,86 @@ describe("experiment AI planning and conclusion interpretation", () => {
     expect(bad.degraded_reason).toBe("invalid_output");
   });
 
+  it("normalizes natural LLM variations instead of falling back", async () => {
+    const naturalPlan = {
+      name: "multi-recall 管线实验",
+      hypothesis: "验证多路召回对 CTR 的提升",
+      assignment_unit: "user",
+      traffic_share: 0.2,
+      variants: [
+        { key: "control", name: "对照组", share: 0.5, is_control: true, ruleset_version: null },
+        { key: "treatment", name: "实验组", share: 0.5, is_control: false, ruleset_version: "v2" },
+      ],
+      primary_metric_id: "metric_cvr",
+      guardrail_metric_ids: ["metric_zero"],
+      guardrail_configs: {
+        metric_zero: {
+          operator: "max",
+          threshold: 0.05,
+          severity: "critical",
+          min_sample_per_arm: 50,
+        },
+      },
+      guardrail_zero_result_max: 0.05,
+      analysis: "Use alpha 0.05, power 0.8, mde 5%",
+      rationale: "多路召回可提升召回覆盖率",
+      risks: "需关注 P95 延迟",
+    };
+    const client = makeFakeLlmClient(() => naturalPlan);
+    const result = await planExperiment(
+      { goal: "测试 multi-recall 管线", rulesetVersion: "v2" },
+      { llmClient: client },
+    );
+    expect(result.source).toBe("llm");
+    expect(result.degraded).toBe(false);
+    expect(result.plan).toMatchObject({
+      traffic_share: 20,
+      rationale: ["多路召回可提升召回覆盖率"],
+      risks: ["需关注 P95 延迟"],
+      analysis: {
+        alpha: 0.05,
+        power: 0.8,
+        mde_rel: 0.05,
+        variance_reduction: "none",
+        multiple_testing: "holm",
+      },
+    });
+    expect(result.plan.variants.map((variant) => variant.share)).toEqual([50, 50]);
+    expect(result.plan.guardrail_configs).toEqual([
+      {
+        metric_key: "metric_zero",
+        operator: "max",
+        threshold: 0.05,
+        severity: "critical",
+        min_sample_per_arm: 50,
+      },
+    ]);
+  });
+
+  it("normalizes natural conclusion interpretations", async () => {
+    const client = makeFakeLlmClient(() => ({
+      recommendation: "rollout",
+      variant_key: "treatment",
+      confidence: "high",
+      reasons: "主指标显著提升",
+      slice_highlights: "treatment",
+    }));
+    const result = await interpretConclusion(
+      {
+        deterministic: { type: "rollout", variant_key: "treatment" },
+        guardrailBreached: false,
+      },
+      { llmClient: client },
+    );
+    expect(result).toMatchObject({
+      source: "llm",
+      degraded: false,
+      recommendation: "rollout",
+      reasons: ["主指标显著提升"],
+      slice_highlights: ["treatment"],
+    });
+  });
+
   it("interprets conclusions deterministically and never lets the LLM overrule guardrails", async () => {
     const deterministic = await interpretConclusion({
       deterministic: {

@@ -1,5 +1,6 @@
 import {
   decryptSecret,
+  DEFAULT_LLM_MAX_TOKENS,
   randomId,
   resolveLlmClient,
   tryGenerateStructured,
@@ -803,7 +804,7 @@ export async function generateAiInsights(
       })),
     }),
     temperature: 0.1,
-    maxTokens: 1200,
+    maxTokens: DEFAULT_LLM_MAX_TOKENS,
   });
   if (attempt.ok && isRecord(attempt.result.data)) {
     const data = attempt.result.data;

@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import {
   checkProjectAiCapability,
+  DEFAULT_LLM_MAX_TOKENS,
   ProjectAdapterError,
   requireAuth,
   resolveRuntimeLlmClient,
@@ -2031,7 +2032,7 @@ async function analyzeWorkbenchWithLlm(
       heuristic,
     }),
     temperature: 0.1,
-    maxTokens: 1200,
+    maxTokens: DEFAULT_LLM_MAX_TOKENS,
     parse: (raw: unknown) => parseLlmDiagnosis(raw, heuristic, query),
   });
   if (!attempt.ok) throw new Error(attempt.error.code);

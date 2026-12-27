@@ -1,4 +1,5 @@
 import {
+  DEFAULT_LLM_MAX_TOKENS,
   randomId,
   resolveRuntimeLlmClient,
   tryGenerateStructured,
@@ -104,7 +105,7 @@ async function proposeWithLlm(
       case_ids: input.caseIds.slice(0, 20),
     }),
     temperature: 0.1,
-    maxTokens: 1024,
+    maxTokens: DEFAULT_LLM_MAX_TOKENS,
     parse: parseLlmAttribution,
   });
   if (attempt.ok) return { result: attempt.result.data };

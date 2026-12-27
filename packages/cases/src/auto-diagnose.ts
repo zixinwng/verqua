@@ -1,4 +1,5 @@
 import {
+  DEFAULT_LLM_MAX_TOKENS,
   resolveRuntimeLlmClient,
   tryGenerateStructured,
   type LlmClient,
@@ -226,7 +227,7 @@ async function analyzeWithLlm(
       metrics: evidence.metrics,
     }),
     temperature: 0.1,
-    maxTokens: 1024,
+    maxTokens: DEFAULT_LLM_MAX_TOKENS,
     parse: parseLlmAnalysis,
   });
   if (!attempt.ok) throw new Error(attempt.error.code);

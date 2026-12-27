@@ -71,7 +71,10 @@ export interface LlmClientDependencies {
   timeoutMs?: number;
 }
 
-export const DEFAULT_LLM_TIMEOUT_MS = 20_000;
+export const DEFAULT_LLM_TIMEOUT_MS = 60_000;
+export const DEFAULT_LLM_MAX_TOKENS = 4096;
+/** Hard upper bound for completion tokens (including reasoning tokens). */
+export const MAX_LLM_MAX_TOKENS = 8192;
 export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
 export const DEFAULT_WORKERS_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 

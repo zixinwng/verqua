@@ -1,5 +1,6 @@
 import {
   createSampledQuerySet,
+  DEFAULT_LLM_MAX_TOKENS,
   resolveRuntimeLlmClient,
   tryGenerateStructured,
   type LlmClient,
@@ -186,7 +187,7 @@ async function expandWithLlm(
       root_cause_category: cluster?.root_cause_category ?? null,
     }),
     temperature: 0.3,
-    maxTokens: 768,
+    maxTokens: DEFAULT_LLM_MAX_TOKENS,
     parse: parseLlmPlan,
   });
   if (!attempt.ok) return { queries: [], error: attempt.error.code };
