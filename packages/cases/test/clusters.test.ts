@@ -140,4 +140,45 @@ describe("cases L2 clustering and L3 attribution", () => {
     expect(result.confidence).toBe(88);
     expect(result.attribution.proposed_by).toBe("agent");
   });
+
+  it("resolves attribution LLM lazily through llmClientResolver", async () => {
+    const llm: LlmClient = {
+      provider: "openai_compatible",
+      model: "lazy-model",
+      async generateStructured<T>(request: { parse?: (value: unknown) => T }) {
+        const raw = {
+          title: "品牌缩写同义词缺失",
+          root_cause_category: "synonym",
+          root_cause_summary: "iphone16pro 未扩展到苹果16 Pro",
+          confidence: 88,
+          evidence_refs: [],
+          recommendation: "建立双向同义词扩展",
+        };
+        return {
+          data: request.parse ? request.parse(raw) : (raw as T),
+          raw: JSON.stringify(raw),
+          provider: "openai_compatible",
+          model: "lazy-model",
+          latencyMs: 5,
+        };
+      },
+    };
+    await seedClusters();
+    let resolvedTenantId = "";
+    const llmService = new CasesService({
+      db,
+      llmClientResolver: async (tenantId) => {
+        resolvedTenantId = tenantId;
+        return llm;
+      },
+    });
+    const clusters = await llmService.listClusters(TENANT_ID);
+    const result = await llmService.attributeCluster(TENANT_ID, clusters[0]!.cluster_id);
+    expect(resolvedTenantId).toBe(TENANT_ID);
+    expect(result.fallback).toBe(false);
+    expect(result.attribution.evidence).toMatchObject({
+      attribution_model: "lazy-model",
+      attribution_provider: "openai_compatible",
+    });
+  });
 });

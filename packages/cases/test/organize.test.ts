@@ -119,4 +119,40 @@ describe("cases AI cluster organization", () => {
     expect(badLlm).toMatchObject({ applied: false, fallback: true, source: "deterministic" });
     expect(badLlm.llm_error).toBeTruthy();
   });
+
+  it("resolves a tenant LLM client lazily through llmClientResolver", async () => {
+    const service = new CasesService({ db });
+    await service.ingestBadcases(TENANT_ID, {
+      project_id: PROJECT_ID,
+      batch_id: "batch_resolver",
+      items: [{ query: "降噪耳机" }, { query: "蓝牙耳机" }],
+    });
+    const rows = await db.all<{ id: string }>(
+      "SELECT id FROM case_items WHERE tenant_id = ? AND batch_id = 'batch_resolver'",
+      [TENANT_ID],
+    );
+    let resolvedTenantId = "";
+    const result = await organizeCases(
+      {
+        db,
+        llmClientResolver: async (tenantId) => {
+          resolvedTenantId = tenantId;
+          return fakeLlm({
+            clusters: [
+              {
+                title: "耳机类目语义归簇",
+                summary: "由租户默认 LLM 归并",
+                case_ids: rows.map((row) => row.id),
+              },
+            ],
+          });
+        },
+      },
+      TENANT_ID,
+      { projectId: PROJECT_ID, batchId: "batch_resolver" },
+    );
+    expect(resolvedTenantId).toBe(TENANT_ID);
+    expect(result).toMatchObject({ applied: true, source: "ai", fallback: false });
+    expect(result.clusters[0]?.title).toBe("耳机类目语义归簇");
+  });
 });

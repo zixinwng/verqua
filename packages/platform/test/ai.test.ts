@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   createWorkersAiClient,
+  encryptSecret,
   extractJsonObject,
+  isUsableLlmProvider,
   LlmError,
   resolveLlmClient,
+  resolveRuntimeLlmClient,
+  resolveTenantDefaultLlmClient,
   tryGenerateStructured,
+  type LlmClient,
 } from "../src/index.js";
+import { createTestDb, seedTenant, TEST_ENCRYPTION_KEY, TENANT_ID } from "./helpers.js";
 
 describe("LLM provider abstraction", () => {
   it("degrades gracefully when unconfigured", async () => {
@@ -220,5 +226,187 @@ describe("LLM provider abstraction", () => {
     });
     expect(extractJsonObject("prefix {\"a\":1} suffix")).toEqual({ a: 1 });
     expect(() => extractJsonObject("no json")).toThrowError(LlmError);
+  });
+});
+
+describe("tenant default LLM resolution", () => {
+  async function createDb() {
+    const db = await createTestDb();
+    await seedTenant(db);
+    return db;
+  }
+
+  async function insertProvider(
+    db: Awaited<ReturnType<typeof createTestDb>>,
+    input: {
+      id?: string;
+      tenantId?: string;
+      kind?: string;
+      baseUrl?: string | null;
+      encryptedApiKey?: string | null;
+      isDefault?: boolean;
+    } = {},
+  ) {
+    const at = "2026-12-15T00:00:00.000Z";
+    await db.run(
+      `INSERT INTO llm_providers
+         (id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.id ?? "llm_test",
+        input.tenantId ?? TENANT_ID,
+        "Tenant Model",
+        input.kind ?? "openai_compatible",
+        input.baseUrl === undefined ? "https://api.example/v1" : input.baseUrl,
+        "tenant-model",
+        input.encryptedApiKey === undefined
+          ? await encryptSecret(TEST_ENCRYPTION_KEY, "sk-tenant")
+          : input.encryptedApiKey,
+        input.isDefault ?? true,
+        at,
+      ],
+    );
+  }
+
+  it("matches the usability rule used by the web console", () => {
+    expect(
+      isUsableLlmProvider({
+        kind: "openai_compatible",
+        base_url: "https://api.example/v1",
+        encrypted_api_key: "enc:v1:key",
+      }),
+    ).toBe(true);
+    expect(
+      isUsableLlmProvider({
+        kind: "openai_compatible",
+        base_url: "   ",
+        encrypted_api_key: "enc:v1:key",
+      }),
+    ).toBe(false);
+    expect(
+      isUsableLlmProvider({
+        kind: "openai_compatible",
+        base_url: "https://api.example/v1",
+        encrypted_api_key: null,
+      }),
+    ).toBe(false);
+    expect(
+      isUsableLlmProvider({
+        kind: "workers_ai",
+        base_url: null,
+        encrypted_api_key: null,
+      }),
+    ).toBe(true);
+  });
+
+  it("resolves only a usable default provider for the matching tenant", async () => {
+    const db = await createDb();
+    await seedTenant(db, { tenantId: "ten_other", ownerId: "usr_other" });
+    expect(await resolveTenantDefaultLlmClient(db, TEST_ENCRYPTION_KEY, TENANT_ID)).toBeNull();
+
+    await insertProvider(db, { id: "llm_non_default", isDefault: false });
+    expect(await resolveTenantDefaultLlmClient(db, TEST_ENCRYPTION_KEY, TENANT_ID)).toBeNull();
+
+    await insertProvider(db, { id: "llm_incomplete", isDefault: true, encryptedApiKey: null });
+    await insertProvider(db, { id: "llm_other_tenant", tenantId: "ten_other" });
+    expect(await resolveTenantDefaultLlmClient(db, TEST_ENCRYPTION_KEY, TENANT_ID)).toBeNull();
+
+    await db.run("DELETE FROM llm_providers WHERE id = ?", ["llm_incomplete"]);
+    expect(await resolveTenantDefaultLlmClient(db, TEST_ENCRYPTION_KEY, TENANT_ID)).toBeNull();
+
+    await insertProvider(db, { id: "llm_default" });
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"ok":true}' } }],
+        }),
+        { status: 200 },
+      );
+    };
+    const client = await resolveTenantDefaultLlmClient(
+      db,
+      TEST_ENCRYPTION_KEY,
+      TENANT_ID,
+      { fetchImpl },
+    );
+    expect(client).not.toBeNull();
+    expect(client!.model).toBe("tenant-model");
+    const result = await client!.generateStructured({ system: "s", user: "u" });
+    expect(result.data).toEqual({ ok: true });
+    expect(calls[0]!.url).toBe("https://api.example/v1/chat/completions");
+    expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe(
+      "Bearer sk-tenant",
+    );
+  });
+
+  it("prefers the tenant resolver, falls back to injected clients and degrades on errors", async () => {
+    const staticClient: LlmClient = {
+      provider: "openai_compatible",
+      model: "static",
+      async generateStructured<T>() {
+        throw new Error("unused");
+      },
+    };
+    const tenantClient: LlmClient = {
+      provider: "openai_compatible",
+      model: "tenant",
+      async generateStructured<T>() {
+        throw new Error("unused");
+      },
+    };
+    let resolverCalls = 0;
+    let resolved: LlmClient | null = tenantClient;
+    const resolver = async () => {
+      resolverCalls += 1;
+      return resolved;
+    };
+    expect(
+      await resolveRuntimeLlmClient(
+        { llmClient: staticClient, llmClientResolver: resolver },
+        TENANT_ID,
+      ),
+    ).toBe(tenantClient);
+    expect(resolverCalls).toBe(1);
+
+    resolved = null;
+    expect(
+      await resolveRuntimeLlmClient(
+        { llmClient: staticClient, llmClientResolver: resolver },
+        TENANT_ID,
+      ),
+    ).toBe(staticClient);
+    expect(resolverCalls).toBe(2);
+
+    expect(
+      await resolveRuntimeLlmClient(
+        { llmClient: null, llmClientResolver: resolver },
+        TENANT_ID,
+      ),
+    ).toBeNull();
+    expect(resolverCalls).toBe(2);
+
+    expect(
+      await resolveRuntimeLlmClient(
+        {
+          llmClientResolver: async () => {
+            throw new Error("db down");
+          },
+        },
+        TENANT_ID,
+      ),
+    ).toBeNull();
+    expect(
+      await resolveRuntimeLlmClient(
+        {
+          llmClient: staticClient,
+          llmClientResolver: async () => {
+            throw new Error("db down");
+          },
+        },
+        TENANT_ID,
+      ),
+    ).toBe(staticClient);
   });
 });

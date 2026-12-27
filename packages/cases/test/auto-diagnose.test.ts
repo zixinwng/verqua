@@ -8,6 +8,7 @@ import {
 } from "../src/index.js";
 import {
   PROJECT_ID,
+  TENANT_ID,
   TEST_SESSION_SECRET,
   ownerToken,
   postJson,
@@ -135,6 +136,34 @@ describe("auto badcase diagnosis", () => {
         connector: { name: "Demo", type: "demo" },
         result_count: 2,
       },
+    });
+  });
+
+  it("resolves the diagnosis LLM lazily through llmClientResolver", async () => {
+    let resolvedTenantId = "";
+    const service = new CasesService({
+      db,
+      llmClientResolver: async (tenantId) => {
+        resolvedTenantId = tenantId;
+        return analysisLlm({
+          title: "降噪耳机 CTR 偏低",
+          description: "租户默认 LLM 生成诊断摘要。",
+          signal_type: "low_ctr",
+          severity: "high",
+          symptom_tags: ["low_ctr"],
+          reasons: ["CTR 偏低"],
+        });
+      },
+    });
+    const result = await service.autoDiagnoseBadcase(
+      { diagnose: async () => evidence() },
+      { tenantId: TENANT_ID, projectKey: PROJECT_ID, query: "降噪耳机" },
+    );
+    expect(resolvedTenantId).toBe(TENANT_ID);
+    expect(result.analysis).toMatchObject({
+      source: "llm",
+      fallback: false,
+      model: "fake-diagnoser",
     });
   });
 

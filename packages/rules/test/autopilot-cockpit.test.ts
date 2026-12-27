@@ -113,6 +113,38 @@ describe("autopilot cockpit backend", () => {
     expect((await rules.getAutopilotSettings(TENANT_ID, PROJECT_ID)).mode).toBe("semi_auto");
   });
 
+  it("resolves the tenant LLM lazily for availability and rule suggestions", async () => {
+    const resolvedTenants: string[] = [];
+    const llm = fakeLlm({
+      rules: [
+        {
+          type: "synonym",
+          match: { mode: "contains", pattern: "降噪耳机" },
+          priority: 90,
+          payload: { direction: "two_way", terms: ["降噪耳机", "主动降噪耳机"] },
+          confidence: 0.92,
+          reason: "同义词",
+        },
+      ],
+    });
+    const rules = service({
+      llmClientResolver: async (tenantId) => {
+        resolvedTenants.push(tenantId);
+        return llm;
+      },
+    });
+    const settings = await rules.getAutopilotSettings(TENANT_ID, PROJECT_ID);
+    expect(settings.llm_available).toBe(true);
+    const suggestion = await rules.generateSuggestion(TENANT_ID, {
+      project_id: PROJECT_ID,
+      query: "降噪耳机",
+    });
+    expect(resolvedTenants).toContain(TENANT_ID);
+    expect(suggestion.provider).toBe("openai_compatible");
+    expect(suggestion.model).toBe("fake-model");
+    expect(suggestion.rules.length).toBeGreaterThan(0);
+  });
+
   it("patrols active clusters in suggest mode, dedupes, and records summary", async () => {
     const rules = service();
     const result = await rules.patrolAutopilot(TENANT_ID, {

@@ -1,6 +1,7 @@
 import {
   type DomainEventBus,
   type LlmClient,
+  type LlmClientResolver,
   type PlatformDatabase,
   randomId,
   resolveTenantProject,
@@ -28,6 +29,7 @@ export interface CasesRuntime {
   db: PlatformDatabase;
   eventBus?: DomainEventBus;
   llmClient?: LlmClient | null;
+  llmClientResolver?: LlmClientResolver;
   now?: () => Date;
 }
 

@@ -16,6 +16,7 @@ import {
 import { resolveProjectConnectorSchema } from "./adapter-resolver.js";
 import { requireAuth, requireRole, requireScope, type PlatformEnv } from "./auth.js";
 import { appendAudit } from "./audit.js";
+import { isUsableLlmProvider } from "./ai/index.js";
 import { openAiCompatibleHeaders } from "./ai/providers.js";
 import {
   decryptSecret,
@@ -138,6 +139,41 @@ function serializeLlmProvider(row: LlmProviderRow) {
     has_api_key: Boolean(row.encrypted_api_key),
     created_at: row.created_at,
   };
+}
+
+async function tenantHasUsableDefaultLlm(
+  db: PlatformDatabase,
+  tenantId: string,
+): Promise<boolean> {
+  const rows = await db.all<LlmProviderRow>(
+    `SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at
+     FROM llm_providers WHERE tenant_id = ? AND is_default = ?`,
+    [tenantId, true],
+  );
+  return rows.some((row) => isUsableLlmProvider(row));
+}
+
+async function ensureTenantUsableDefaultLlm(
+  db: PlatformDatabase,
+  tenantId: string,
+  options: { excludeId?: string } = {},
+): Promise<void> {
+  const rows = await db.all<LlmProviderRow>(
+    `SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at
+     FROM llm_providers WHERE tenant_id = ?
+     ORDER BY created_at ASC, id ASC`,
+    [tenantId],
+  );
+  const usable = rows.filter((row) => isUsableLlmProvider(row));
+  if (usable.some((row) => Boolean(row.is_default))) return;
+  const candidate = usable.find((row) => row.id !== options.excludeId) ?? null;
+  if (!candidate) return;
+  await db.run("UPDATE llm_providers SET is_default = ? WHERE tenant_id = ?", [false, tenantId]);
+  await db.run("UPDATE llm_providers SET is_default = ? WHERE tenant_id = ? AND id = ?", [
+    true,
+    tenantId,
+    candidate.id,
+  ]);
 }
 
 function serializeWebhook(row: OutboundWebhookRow) {
@@ -1474,7 +1510,21 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       typeof body.api_key === "string" && body.api_key.length > 0
         ? await encryptSecret(deps.encryptionKey, body.api_key)
         : null;
-    const isDefault = body.is_default === true;
+    const baseUrl =
+      typeof body.base_url === "string" && body.base_url.length > 0 ? body.base_url : null;
+    const kind = body.kind as LlmProviderKind;
+    let isDefault = body.is_default === true;
+    if (
+      !isDefault &&
+      isUsableLlmProvider({
+        kind,
+        base_url: baseUrl,
+        encrypted_api_key: encryptedApiKey,
+      }) &&
+      !(await tenantHasUsableDefaultLlm(db, tenant.id))
+    ) {
+      isDefault = true;
+    }
     if (isDefault) {
       await db.run("UPDATE llm_providers SET is_default = ? WHERE tenant_id = ?", [
         false,
@@ -1489,10 +1539,8 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
         id,
         tenant.id,
         body.name.trim(),
-        body.kind as LlmProviderKind,
-        typeof body.base_url === "string" && body.base_url.length > 0
-          ? body.base_url
-          : null,
+        kind,
+        baseUrl,
         body.model.trim(),
         encryptedApiKey,
         isDefault,
@@ -1529,6 +1577,9 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     if (!existing) return c.json({ error: "not_found" }, 404);
     const sets: string[] = [];
     const params: unknown[] = [];
+    let nextKind: LlmProviderKind = existing.kind;
+    let nextBaseUrl = existing.base_url;
+    let nextEncryptedApiKey = existing.encrypted_api_key;
     if (body.name !== undefined) {
       if (!isNonEmptyString(body.name)) {
         return c.json({ error: "invalid_request", field: "name" }, 400);
@@ -1543,6 +1594,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       ) {
         return c.json({ error: "invalid_request", field: "kind" }, 400);
       }
+      nextKind = body.kind as LlmProviderKind;
       sets.push("kind = ?");
       params.push(body.kind);
     }
@@ -1550,12 +1602,12 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       if (body.base_url !== null && typeof body.base_url !== "string") {
         return c.json({ error: "invalid_request", field: "base_url" }, 400);
       }
-      sets.push("base_url = ?");
-      params.push(
+      nextBaseUrl =
         typeof body.base_url === "string" && body.base_url.length > 0
           ? body.base_url
-          : null,
-      );
+          : null;
+      sets.push("base_url = ?");
+      params.push(nextBaseUrl);
     }
     if (body.model !== undefined) {
       if (!isNonEmptyString(body.model)) {
@@ -1566,25 +1618,42 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
     }
     if (body.api_key !== undefined) {
       if (body.api_key === null) {
+        nextEncryptedApiKey = null;
         sets.push("encrypted_api_key = ?");
         params.push(null);
       } else if (typeof body.api_key === "string" && body.api_key.length > 0) {
+        nextEncryptedApiKey = await encryptSecret(deps.encryptionKey, body.api_key);
         sets.push("encrypted_api_key = ?");
-        params.push(await encryptSecret(deps.encryptionKey, body.api_key));
+        params.push(nextEncryptedApiKey);
       } else {
         return c.json({ error: "invalid_request", field: "api_key" }, 400);
       }
     }
+    let explicitIsDefault: boolean | undefined;
     if (body.is_default !== undefined) {
-      const isDefault = body.is_default === true;
-      if (isDefault) {
+      explicitIsDefault = body.is_default === true;
+      if (explicitIsDefault) {
         await db.run(
           "UPDATE llm_providers SET is_default = ? WHERE tenant_id = ? AND id != ?",
           [false, tenant.id, id],
         );
       }
       sets.push("is_default = ?");
-      params.push(isDefault);
+      params.push(explicitIsDefault);
+    } else if (
+      isUsableLlmProvider({
+        kind: nextKind,
+        base_url: nextBaseUrl,
+        encrypted_api_key: nextEncryptedApiKey,
+      }) &&
+      !(await tenantHasUsableDefaultLlm(db, tenant.id))
+    ) {
+      await db.run(
+        "UPDATE llm_providers SET is_default = ? WHERE tenant_id = ? AND id != ?",
+        [false, tenant.id, id],
+      );
+      sets.push("is_default = ?");
+      params.push(true);
     }
     if (sets.length === 0) return c.json({ error: "invalid_request" }, 400);
     params.push(id, tenant.id);
@@ -1592,6 +1661,9 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       `UPDATE llm_providers SET ${sets.join(", ")} WHERE id = ? AND tenant_id = ?`,
       params,
     );
+    if (explicitIsDefault === false) {
+      await ensureTenantUsableDefaultLlm(db, tenant.id, { excludeId: id });
+    }
     const updated = await db.get<LlmProviderRow>(
       "SELECT id, tenant_id, name, kind, base_url, model, encrypted_api_key, is_default, created_at FROM llm_providers WHERE id = ?",
       [id],
@@ -1682,6 +1754,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): Hono<PlatformEnv
       [id, tenant.id],
     );
     if (result.changes === 0) return c.json({ error: "not_found" }, 404);
+    await ensureTenantUsableDefaultLlm(db, tenant.id);
     await audit(c, "llm_provider.deleted", "llm_provider", id);
     return c.json({ id, deleted: true });
   });

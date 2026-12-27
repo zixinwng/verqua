@@ -1,5 +1,6 @@
 import {
   createSampledQuerySet,
+  resolveRuntimeLlmClient,
   tryGenerateStructured,
   type LlmClient,
 } from "@verqua/platform";
@@ -496,7 +497,11 @@ export async function discoverSimilarBadcases(
   const llm =
     input.useAi === false
       ? { queries: [], error: "ai_capability_disabled" }
-      : await expandWithLlm(runtime.llmClient ?? null, seeds, cluster);
+      : await expandWithLlm(
+          await resolveRuntimeLlmClient(runtime, tenantId),
+          seeds,
+          cluster,
+        );
   let expansionSource: "llm" | "heuristic" = "llm";
   let fallback = false;
   let llmError = llm.error;

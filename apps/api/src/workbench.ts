@@ -3,9 +3,11 @@ import {
   checkProjectAiCapability,
   ProjectAdapterError,
   requireAuth,
+  resolveRuntimeLlmClient,
   resolveTenantProject,
   tryGenerateStructured,
   type LlmClient,
+  type LlmClientResolver,
   type PlatformDatabase,
   type PlatformEnv,
   type ProjectAdapterResolver,
@@ -40,6 +42,7 @@ interface WorkbenchDeps {
   adapterResolver: ProjectAdapterResolver;
   rulesService: RulesService;
   llmClient?: LlmClient | null;
+  llmClientResolver?: LlmClientResolver;
 }
 
 function safeJson<T>(raw: string | null | undefined, fallback: T): T {
@@ -2464,7 +2467,13 @@ export function registerWorkbenchRoutes(
     let source: "llm" | "heuristic" = "heuristic";
     let fallback = true;
     let llmError: string | undefined;
-    const client = deps.llmClient ?? null;
+    const client = await resolveRuntimeLlmClient(
+      {
+        ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
+        ...(deps.llmClientResolver ? { llmClientResolver: deps.llmClientResolver } : {}),
+      },
+      tenant.id,
+    );
     if (client) {
       try {
         diagnosis = await analyzeWorkbenchWithLlm(client, {

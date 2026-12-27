@@ -166,6 +166,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       db: deps.db,
       ...(deps.eventBus ? { eventBus: deps.eventBus } : {}),
       ...(deps.llmClient ? { llmClient: deps.llmClient } : {}),
+      ...(deps.llmClientResolver ? { llmClientResolver: deps.llmClientResolver } : {}),
       ...(deps.now ? { now: deps.now } : {}),
       ...(deps.adapter ? { adapter: deps.adapter } : {}),
       ...(deps.adapterResolver ? { adapterResolver: deps.adapterResolver } : {}),

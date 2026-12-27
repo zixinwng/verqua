@@ -1,5 +1,6 @@
 import {
   randomId,
+  resolveRuntimeLlmClient,
   tryGenerateStructured,
   type LlmClient,
 } from "@verqua/platform";
@@ -131,9 +132,12 @@ export async function attributeCluster(
   let result: LlmAttribution | undefined;
   let fallback = false;
   let llmError: string | undefined;
+  const llmClient = options.forceRule
+    ? null
+    : await resolveRuntimeLlmClient(runtime, tenantId);
 
   if (!options.forceRule) {
-    const proposed = await proposeWithLlm(runtime.llmClient ?? null, {
+    const proposed = await proposeWithLlm(llmClient, {
       cluster,
       queries,
       symptomTags,
@@ -162,10 +166,10 @@ export async function attributeCluster(
   const attributionId = randomId("att");
   const attributionModel = fallback
     ? "heuristic-rules"
-    : runtime.llmClient?.model ?? null;
+    : llmClient?.model ?? null;
   const attributionProvider = fallback
     ? "heuristic"
-    : runtime.llmClient?.provider ?? "llm";
+    : llmClient?.provider ?? "llm";
   const evidence = {
     case_ids: caseIds,
     queries,

@@ -1,4 +1,8 @@
-import { tryGenerateStructured, type LlmClient } from "@verqua/platform";
+import {
+  resolveRuntimeLlmClient,
+  tryGenerateStructured,
+  type LlmClient,
+} from "@verqua/platform";
 import { queryHash } from "@verqua/shared";
 import type { CaseSeverity, CaseSignalType } from "./db/schema.shared.js";
 import { CasesError } from "./errors.js";
@@ -232,8 +236,9 @@ async function analyzeWithLlm(
 export async function analyzeAutoDiagnosis(
   runtime: CasesRuntime,
   evidence: AutoDiagnosisEvidence,
+  tenantId = "",
 ): Promise<AutoDiagnosisAnalysis> {
-  const client = runtime.llmClient ?? null;
+  const client = await resolveRuntimeLlmClient(runtime, tenantId);
   if (client) {
     try {
       const result = await analyzeWithLlm(client, evidence);
@@ -295,7 +300,7 @@ export async function autoDiagnoseBadcase(
     const message = error instanceof Error ? error.message : "diagnosis failed";
     throw new CasesError(502, "diagnosis_failed", message);
   }
-  const analysis = await analyzeAutoDiagnosis(runtime, evidence);
+  const analysis = await analyzeAutoDiagnosis(runtime, evidence, input.tenantId);
   const metrics = evidence.metrics;
   const affectedPv =
     metrics.known && typeof metrics.pv === "number" && Number.isFinite(metrics.pv)

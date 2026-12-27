@@ -23,6 +23,7 @@ import {
 import { RULES_MIGRATIONS, RulesService, applyRulesMigrations } from "@verqua/rules";
 import { TELEMETRY_MIGRATIONS, TelemetryService, applyTelemetryMigrations } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
+import { createTenantLlmResolver } from "./tenant-llm.js";
 
 /** Unified Verqua database handle (SQLite / D1 / PostgreSQL). */
 export type VerquaDb = PlatformDatabase;
@@ -171,10 +172,16 @@ export async function bootstrapApi(
     encryptionKey: options.encryptionKey,
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
   });
+  const tenantLlmResolver = createTenantLlmResolver({
+    db,
+    encryptionKey: options.encryptionKey,
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+  });
 
   const cases = new CasesService({
     db,
     eventBus: bus,
+    llmClientResolver: tenantLlmResolver,
     ...(options.llmClient !== undefined ? { llmClient: options.llmClient } : {}),
     ...(options.now ? { now: options.now } : {}),
   });
@@ -182,6 +189,7 @@ export async function bootstrapApi(
     db,
     eventBus: bus,
     adapterResolver,
+    llmClientResolver: tenantLlmResolver,
     ...(options.llmClient !== undefined ? { llmClient: options.llmClient } : {}),
     ...(options.now ? { now: options.now } : {}),
   });

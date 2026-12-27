@@ -1,7 +1,7 @@
 import {
   randomId,
+  resolveRuntimeLlmClient,
   tryGenerateStructured,
-  type LlmClient,
 } from "@verqua/platform";
 import { sha256Hex } from "@verqua/shared";
 import type { ClusterSignalBucket } from "./db/schema.shared.js";
@@ -250,7 +250,7 @@ export async function organizeCases(
   );
   const existingClusters = new Map(clusterRows.map((row) => [row.id, row]));
 
-  const client: LlmClient | null = runtime.llmClient ?? null;
+  const client = await resolveRuntimeLlmClient(runtime, tenantId);
   if (input.useAi === false || !client) {
     return normalizeEmpty(
       await deterministicResult(

@@ -474,6 +474,67 @@ describe("platform HTTP routes", () => {
     expect(removed.status).toBe(200);
   });
 
+  it("auto-defaults the first usable LLM provider and promotes a replacement when the default is removed", async () => {
+    const incomplete = await ctx.app.request(
+      "/llm-providers",
+      postJson(
+        {
+          name: "Incomplete",
+          kind: "openai_compatible",
+          base_url: "https://api.example/v1",
+          model: "gpt-4o-mini",
+          is_default: false,
+        },
+        ownerToken,
+      ),
+    );
+    expect(incomplete.status).toBe(201);
+    const incompleteBody = (await incomplete.json()) as {
+      item: { id: string; is_default: boolean };
+    };
+    expect(incompleteBody.item.is_default).toBe(false);
+
+    const completed = await ctx.app.request(
+      `/llm-providers/${incompleteBody.item.id}`,
+      patchJson({ api_key: "sk-first" }, ownerToken),
+    );
+    expect(completed.status).toBe(200);
+    const completedBody = (await completed.json()) as {
+      item: { is_default: boolean };
+    };
+    expect(completedBody.item.is_default).toBe(true);
+
+    const second = await ctx.app.request(
+      "/llm-providers",
+      postJson(
+        {
+          name: "Second",
+          kind: "openai_compatible",
+          base_url: "https://api.example/v1",
+          model: "gpt-4.1-mini",
+          api_key: "sk-second",
+          is_default: false,
+        },
+        ownerToken,
+      ),
+    );
+    expect(second.status).toBe(201);
+    const secondBody = (await second.json()) as {
+      item: { id: string; is_default: boolean };
+    };
+    expect(secondBody.item.is_default).toBe(false);
+
+    const removed = await ctx.app.request(
+      `/llm-providers/${incompleteBody.item.id}`,
+      deleteAuth(ownerToken),
+    );
+    expect(removed.status).toBe(200);
+    const list = (await (
+      await ctx.app.request("/llm-providers", { headers: autorized(ownerToken) })
+    ).json()) as { items: Array<{ id: string; is_default: boolean }> };
+    expect(list.items.find((item) => item.id === secondBody.item.id)?.is_default).toBe(true);
+  });
+
   it("tests LLM provider connectivity with a minimal probe and maps failures", async () => {
     async function createProvider(body: Record<string, unknown>) {
       const response = await ctx.app.request(

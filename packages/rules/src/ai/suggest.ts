@@ -1,4 +1,8 @@
-import { randomId, tryGenerateStructured } from "@verqua/platform";
+import {
+  randomId,
+  resolveRuntimeLlmClient,
+  tryGenerateStructured,
+} from "@verqua/platform";
 import type { MatchMode, RuleType } from "@verqua/shared";
 import { RulesError } from "../errors.js";
 import {
@@ -198,7 +202,7 @@ export async function generateSuggestion(
   let provider = "rule-fallback";
   let model = "deterministic-v1";
 
-  const client = runtime.llmClient ?? null;
+  const client = await resolveRuntimeLlmClient(runtime, tenantId);
   if (input.force_fallback) {
     warnings.push("temporary_mitigation:rule_fallback");
   }

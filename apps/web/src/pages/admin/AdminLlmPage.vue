@@ -27,6 +27,7 @@ import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime } from "../../utils/format";
+import { hasUsableDefaultLlm } from "../../utils/llm";
 import { LLM_PROVIDER_PRESETS } from "./llmProviderPresets";
 
 const { t } = useI18n();
@@ -70,6 +71,10 @@ function applyPreset(value: unknown) {
   formError.value = "";
 }
 
+function shouldDefaultNewProvider(): boolean {
+  return state.loaded.value && !hasUsableDefaultLlm(state.data.value);
+}
+
 function openCreate() {
   editingId.value = null;
   presetId.value = "";
@@ -78,7 +83,7 @@ function openCreate() {
   form.model = "";
   form.base_url = "";
   form.api_key = "";
-  form.is_default = false;
+  form.is_default = shouldDefaultNewProvider();
   formError.value = "";
   dialogVisible.value = true;
 }
@@ -92,7 +97,7 @@ function openEdit(value: unknown) {
   form.model = item.model;
   form.base_url = item.base_url ?? "";
   form.api_key = "";
-  form.is_default = item.is_default;
+  form.is_default = item.is_default || shouldDefaultNewProvider();
   formError.value = "";
   dialogVisible.value = true;
 }

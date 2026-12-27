@@ -2,6 +2,7 @@ import type { Context, Hono } from "hono";
 import {
   requireAuth,
   resolveProjectRole,
+  resolveRuntimeLlmClient,
   resolveTenantProject,
   type ChangeRequestService,
   type PlatformDatabase,
@@ -761,7 +762,9 @@ export async function buildOverviewCommandCenter(
     active_experiments: activeExperiments,
     inbox: { items: inboxItems, total: inboxTotal },
     degraded_sections: degraded,
-    llm_available: Boolean(deps.rulesService.runtime.llmClient),
+    llm_available: Boolean(
+      await resolveRuntimeLlmClient(deps.rulesService.runtime, input.tenantId),
+    ),
   };
 }
 

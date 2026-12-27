@@ -1,4 +1,4 @@
-import { randomId, tryGenerateStructured } from "@verqua/platform";
+import { randomId, resolveRuntimeLlmClient, tryGenerateStructured } from "@verqua/platform";
 import {
   AUTOPILOT_TRIAGE_BRIEF_EVENT,
   type AutopilotTriageBrief,
@@ -177,7 +177,8 @@ export async function triageAutopilotRun(
     let recommendedActions = fallback.recommended_actions;
     let briefSource: "llm" | "heuristic" = "heuristic";
     let model: string | undefined;
-    const attempt = await tryGenerateStructured<unknown>(runtime.llmClient ?? null, {
+    const llmClient = await resolveRuntimeLlmClient(runtime, tenantId);
+    const attempt = await tryGenerateStructured<unknown>(llmClient, {
       system:
         'You are a search quality triage assistant. Return JSON {"summary":string,"problem_patterns":string[],"recommended_actions":string[]} describing why this issue needs model/engineering optimization and what to do next. Rules are temporary mitigation only.',
       user: JSON.stringify({
@@ -287,7 +288,7 @@ export async function triageAutopilotRun(
         },
         ...(briefSource === "heuristic"
           ? {
-              brief_warning: runtime.llmClient
+              brief_warning: llmClient
                 ? attempt.ok
                   ? "llm_degraded:invalid_brief"
                   : `llm_degraded:${attempt.error.code}`

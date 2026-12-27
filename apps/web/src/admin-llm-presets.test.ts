@@ -147,7 +147,63 @@ describe("LLM provider presets", () => {
       model: "kimi-k3.1-pro",
       base_url: "https://api.moonshot.cn/v1",
       api_key: "sk-kimi-secret",
-      is_default: false,
+      is_default: true,
     });
+  });
+
+  it("does not auto-default a new provider when a usable default already exists", async () => {
+    const createdBodies: Array<Record<string, unknown>> = [];
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url === "/api/platform/llm-providers" && method === "POST" && init.body) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        createdBodies.push(body);
+        return {
+          body: {
+            item: {
+              id: "llm-new",
+              name: body.name,
+              kind: body.kind,
+              model: body.model,
+              base_url: body.base_url ?? null,
+              is_default: body.is_default,
+              has_api_key: Boolean(body.api_key),
+              created_at: "2026-12-24T08:00:00.000Z",
+            },
+          },
+        };
+      }
+      if (url === "/api/platform/llm-providers") {
+        return {
+          body: {
+            items: [
+              {
+                id: "llm-existing",
+                name: "Existing Default",
+                kind: "openai_compatible",
+                base_url: "https://api.example.com/v1",
+                model: "existing-model",
+                is_default: true,
+                has_api_key: true,
+                created_at: "2026-12-20T08:00:00.000Z",
+              },
+            ],
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/admin/llm");
+    await wrapper.find('[data-test="llm-create"]').trigger("click");
+    await flushPromises();
+    await selectOption(wrapper, "llm-form-preset", "DeepSeek");
+    await setField(wrapper, "llm-form-api-key", "sk-second-secret");
+    await wrapper.find('[data-test="llm-form-submit"]').trigger("click");
+    await flushPromises();
+
+    expect(createdBodies).toHaveLength(1);
+    expect(createdBodies[0]).toMatchObject({ is_default: false });
   });
 });

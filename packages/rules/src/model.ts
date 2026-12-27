@@ -2,6 +2,7 @@ import {
   resolveTenantProject,
   type DomainEventBus,
   type LlmClient,
+  type LlmClientResolver,
   type PlatformDatabase,
   type ProjectAdapterResolver,
   type ProjectRow,
@@ -66,6 +67,7 @@ export interface RulesRuntime {
   db: PlatformDatabase;
   eventBus?: DomainEventBus;
   llmClient?: LlmClient | null;
+  llmClientResolver?: LlmClientResolver;
   now?: () => Date;
   adapter?: SearchAdapter;
   adapterResolver?: ProjectAdapterResolver;

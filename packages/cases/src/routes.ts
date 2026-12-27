@@ -52,6 +52,7 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
       db: deps.db,
       ...(deps.eventBus ? { eventBus: deps.eventBus } : {}),
       ...(deps.llmClient ? { llmClient: deps.llmClient } : {}),
+      ...(deps.llmClientResolver ? { llmClientResolver: deps.llmClientResolver } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
 

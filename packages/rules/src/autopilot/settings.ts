@@ -1,4 +1,4 @@
-import { randomId } from "@verqua/platform";
+import { randomId, resolveRuntimeLlmClient } from "@verqua/platform";
 import {
   AUTOPILOT_MODES,
   type AutopilotMode,
@@ -43,6 +43,7 @@ function serializeSettings(
   runtime: RulesRuntime,
   projectId: string,
   row: RuleAutopilotSettingsRow | undefined,
+  llmAvailable: boolean,
 ): AutopilotSettingsRecord {
   return {
     project_id: projectId,
@@ -51,7 +52,7 @@ function serializeSettings(
     last_patrol_summary: row?.last_patrol_summary_json
       ? safeJson<Record<string, unknown> | null>(row.last_patrol_summary_json, null)
       : null,
-    llm_available: Boolean(runtime.llmClient),
+    llm_available: llmAvailable,
     updated_at: row?.updated_at ?? null,
   };
 }
@@ -63,7 +64,8 @@ export async function getAutopilotSettings(
 ): Promise<AutopilotSettingsRecord> {
   const project = await resolveRulesProject(runtime.db, tenantId, projectIdOrSlug);
   const row = await settingsRow(runtime, tenantId, project.id);
-  return serializeSettings(runtime, project.id, row);
+  const client = await resolveRuntimeLlmClient(runtime, tenantId);
+  return serializeSettings(runtime, project.id, row, Boolean(client));
 }
 
 export async function updateAutopilotSettings(
@@ -105,7 +107,12 @@ export async function updateAutopilotSettings(
       ],
     );
   }
-  return serializeSettings(runtime, project.id, await settingsRow(runtime, tenantId, project.id));
+  return serializeSettings(
+    runtime,
+    project.id,
+    await settingsRow(runtime, tenantId, project.id),
+    Boolean(await resolveRuntimeLlmClient(runtime, tenantId)),
+  );
 }
 
 export async function recordAutopilotPatrol(
@@ -142,7 +149,12 @@ export async function recordAutopilotPatrol(
       ],
     );
   }
-  return serializeSettings(runtime, projectId, await settingsRow(runtime, tenantId, projectId));
+  return serializeSettings(
+    runtime,
+    projectId,
+    await settingsRow(runtime, tenantId, projectId),
+    Boolean(await resolveRuntimeLlmClient(runtime, tenantId)),
+  );
 }
 
 export async function getAutopilotSettingsRaw(
@@ -151,5 +163,6 @@ export async function getAutopilotSettingsRaw(
   projectId: string,
 ): Promise<AutopilotSettingsRecord> {
   const row = await settingsRow(runtime, tenantId, projectId);
-  return serializeSettings(runtime, projectId, row);
+  const client = await resolveRuntimeLlmClient(runtime, tenantId);
+  return serializeSettings(runtime, projectId, row, Boolean(client));
 }

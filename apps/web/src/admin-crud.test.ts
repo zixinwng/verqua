@@ -233,7 +233,7 @@ describe("Admin full CRUD pages", () => {
       model: "gpt-4o-mini",
       base_url: "https://api.example.com/v1",
       api_key: "sk-test-secret",
-      is_default: false,
+      is_default: true,
     });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/platform/llm-providers",

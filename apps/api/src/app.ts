@@ -31,6 +31,7 @@ import { getDemoCatalog } from "@verqua/demo-search";
 import { TelemetryService, createTelemetryRoutes } from "@verqua/telemetry";
 import { createGateReplayResolver } from "./gate-replay.js";
 import { createEvalComparisonReplay } from "./eval-comparison-replay.js";
+import { createTenantLlmResolver } from "./tenant-llm.js";
 import { createCaseAutoDiagnoser } from "./auto-diagnosis.js";
 import { buildPipelineOverview } from "./pipeline-overview.js";
 import { registerOverviewRoutes } from "./overview-command-center.js";
@@ -116,15 +117,22 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     encryptionKey: deps.encryptionKey,
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
   });
+  const tenantLlmResolver = createTenantLlmResolver({
+    db: deps.db,
+    encryptionKey: deps.encryptionKey,
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+  });
 
   const casesService =
     deps.services?.cases ??
     new CasesService({
       db: deps.db,
       eventBus: bus,
+      llmClientResolver: tenantLlmResolver,
       ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
+  casesService.runtime.llmClientResolver ??= tenantLlmResolver;
 
   const toClusterContext = async (
     tenantId: string,
@@ -222,9 +230,11 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
       eventBus: bus,
       adapterResolver,
       autopilotPorts,
+      llmClientResolver: tenantLlmResolver,
       ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
+  rulesService.runtime.llmClientResolver ??= tenantLlmResolver;
   if (deps.services?.rules) {
     rulesService.runtime.autopilotPorts = autopilotPorts;
   }
@@ -910,6 +920,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.now ? { now: deps.now } : {}),
     adapterResolver,
     rulesService,
+    llmClientResolver: tenantLlmResolver,
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });
 
