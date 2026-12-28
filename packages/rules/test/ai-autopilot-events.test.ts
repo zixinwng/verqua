@@ -46,6 +46,8 @@ describe("rules AI cockpit and autopilot orchestration", () => {
     });
     expect(suggestion.provider).toBe("rule-fallback");
     expect(suggestion.status).toBe("ready");
+    expect(suggestion.origin).toBe("sandbox_manual");
+    expect(suggestion.enqueue_autopilot).toBe(false);
     expect(suggestion.source_cluster_id).toBe("clu_01");
     expect(suggestion.rules.length).toBeGreaterThan(0);
     expect(suggestion.rules[0]!.type).toBe("synonym");
@@ -130,6 +132,8 @@ describe("rules AI cockpit and autopilot orchestration", () => {
     expect(suggestions).toHaveLength(1);
     expect(suggestions[0]!.source_query).toBe("iphone16pro");
     expect(suggestions[0]!.status).toBe("ready");
+    expect(suggestions[0]!.origin).toBe("autopilot");
+    expect(suggestions[0]!.enqueue_autopilot).toBe(true);
     expect(suggestions[0]!.rules[0]!.type).toBe("synonym");
   });
 

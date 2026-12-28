@@ -40,6 +40,7 @@ import {
   autopilotStepNameLabel,
   autopilotStepStatusLabel,
   classifyAutopilotRun,
+  classifySuggestionOrigin,
   isApprovalSubmitted,
   isGateOrApprovalProgress,
   type AutopilotCockpitTab,
@@ -247,11 +248,36 @@ const progressRuns = computed(() =>
 const doneRuns = computed(() =>
   runsState.data.value.filter((run) => runBucket(run) === "done"),
 );
+const pendingRunSuggestionIds = computed(
+  () =>
+    new Set(
+      pendingRuns.value
+        .map((run) => run.suggestion_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+);
 const pendingSuggestions = computed(() =>
-  suggestionsState.data.value.filter((suggestion) => isPendingSuggestion(suggestion)),
+  suggestionsState.data.value.filter(
+    (suggestion) =>
+      isPendingSuggestion(suggestion) &&
+      !pendingRunSuggestionIds.value.has(suggestion.suggestion_id) &&
+      classifySuggestionOrigin(suggestion) === "autopilot",
+  ),
+);
+const legacyPendingSuggestions = computed(() =>
+  suggestionsState.data.value.filter(
+    (suggestion) =>
+      isPendingSuggestion(suggestion) &&
+      !pendingRunSuggestionIds.value.has(suggestion.suggestion_id) &&
+      classifySuggestionOrigin(suggestion) === "legacy",
+  ),
 );
 const doneSuggestions = computed(() =>
-  suggestionsState.data.value.filter((suggestion) => !isPendingSuggestion(suggestion)),
+  suggestionsState.data.value.filter(
+    (suggestion) =>
+      !isPendingSuggestion(suggestion) &&
+      classifySuggestionOrigin(suggestion) !== "excluded",
+  ),
 );
 const pendingCount = computed(
   () => pendingRuns.value.length + pendingSuggestions.value.length,
@@ -289,6 +315,12 @@ function isRunApprovalSubmitted(run: AutopilotRun): boolean {
 
 const defaultClusterId =
   typeof route.query.cluster_id === "string" ? route.query.cluster_id : "";
+const defaultQuery =
+  typeof route.query.query === "string" ? route.query.query : "";
+const defaultRulesetId =
+  typeof route.query.ruleset_id === "string" ? route.query.ruleset_id : "";
+const autoOpenStart = route.query.action === "start";
+const didAutoOpenStart = ref(false);
 
 const startVisible = ref(false);
 const starting = ref(false);
@@ -486,9 +518,9 @@ async function scanAll() {
 }
 
 function openStart() {
-  startForm.rulesetId = "";
+  startForm.rulesetId = defaultRulesetId;
   startForm.clusterId = defaultClusterId;
-  startForm.query = "";
+  startForm.query = defaultQuery;
   startForm.requestGate = true;
   startError.value = "";
   startVisible.value = true;
@@ -1232,6 +1264,15 @@ async function loadAll() {
     loadSettings(),
   ]);
   syncPolling();
+  if (
+    !didAutoOpenStart.value &&
+    autoOpenStart &&
+    (defaultClusterId || defaultQuery) &&
+    autopilotAiEnabled.value
+  ) {
+    didAutoOpenStart.value = true;
+    openStart();
+  }
 }
 
 watch(
@@ -1537,6 +1578,50 @@ onBeforeUnmount(stopPolling);
               </section>
             </div>
           </div>
+
+          <details
+            v-if="legacyPendingSuggestions.length > 0"
+            class="sl-card autopilot-legacy-details"
+            data-test="autopilot-legacy-suggestions"
+          >
+            <summary
+              class="autopilot-legacy-details__summary"
+              data-test="autopilot-legacy-suggestions-toggle"
+            >
+              <span>
+                {{
+                  t("ux.autopilot.pending.legacyDraftsSummary", {
+                    count: legacyPendingSuggestions.length,
+                  })
+                }}
+              </span>
+              <span class="sl-field__hint">
+                {{ t("ux.autopilot.pending.legacyDraftsHint") }}
+              </span>
+            </summary>
+            <div class="autopilot-decision-list autopilot-legacy-details__list">
+              <AutopilotSuggestionCard
+                v-for="suggestion in legacyPendingSuggestions"
+                :key="suggestion.suggestion_id"
+                :suggestion="suggestion"
+                :cluster="
+                  suggestion.source_cluster_id
+                    ? (clusterMap[suggestion.source_cluster_id] ?? null)
+                    : null
+                "
+                :cluster-title="
+                  suggestion.source_cluster_id
+                    ? clusterTitleMap[suggestion.source_cluster_id]
+                    : undefined
+                "
+                :ruleset-name="rulesetName(suggestion.ruleset_id)"
+                legacy
+                @accept="openAccept"
+                @dismiss="openDismiss"
+                @detail="openSuggestionDetail"
+              />
+            </div>
+          </details>
         </section>
 
         <section
@@ -1621,6 +1706,7 @@ onBeforeUnmount(stopPolling);
                     : undefined
                 "
                 :ruleset-name="rulesetName(suggestion.ruleset_id)"
+                :legacy="classifySuggestionOrigin(suggestion) === 'legacy'"
                 readonly
                 @detail="openSuggestionDetail"
               />
@@ -1668,6 +1754,14 @@ onBeforeUnmount(stopPolling);
             :placeholder="t('overview.autopilot.formClusterPlaceholder')"
           >
             <ElOption value="" :label="t('overview.autopilot.formClusterPlaceholder')" />
+            <ElOption
+              v-if="
+                startForm.clusterId &&
+                !clustersState.data.value.some((cluster) => cluster.cluster_id === startForm.clusterId)
+              "
+              :value="startForm.clusterId"
+              :label="startForm.clusterId"
+            />
             <ElOption v-for="cluster in clustersState.data.value" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title + ' (' + cluster.cluster_id + ')'" />
           </ElSelect>
         </label>
@@ -2510,6 +2604,23 @@ onBeforeUnmount(stopPolling);
 
 .autopilot-detail__debug-body {
   gap: 8px;
+}
+
+.autopilot-legacy-details {
+  padding: 12px 16px;
+}
+
+.autopilot-legacy-details__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.autopilot-legacy-details__list {
+  margin-top: 12px;
 }
 
 @media (max-width: 720px) {

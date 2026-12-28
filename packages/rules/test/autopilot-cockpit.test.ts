@@ -770,4 +770,93 @@ describe("autopilot cockpit backend", () => {
       affected_pv: 500,
     });
   });
+
+  it("tracks suggestion origin and isolates manual drafts from autopilot queues", async () => {
+    const rules = service();
+    // Direct manual call defaults to sandbox_manual / enqueue_autopilot: false
+    const manual = await rules.generateSuggestion(TENANT_ID, {
+      project_id: PROJECT_ID,
+      query: "手工草稿词",
+      actor_id: OWNER_ID,
+    });
+    expect(manual.origin).toBe("sandbox_manual");
+    expect(manual.enqueue_autopilot).toBe(false);
+
+    // Explicit enqueue sets autopilot origin
+    const enqueued = await rules.generateSuggestion(TENANT_ID, {
+      project_id: PROJECT_ID,
+      query: "显式入队词",
+      enqueue_autopilot: true,
+      actor_id: OWNER_ID,
+    });
+    expect(enqueued.origin).toBe("autopilot");
+    expect(enqueued.enqueue_autopilot).toBe(true);
+
+    // startAutopilot creates an autopilot-origin suggestion
+    const run = await rules.startAutopilot(TENANT_ID, {
+      project_id: PROJECT_ID,
+      source_cluster_id: "clu_synonym",
+      query: "降噪耳机",
+      mode: "suggest",
+      actor_id: OWNER_ID,
+    });
+    expect(run.suggestion_id).toBeTruthy();
+    const runSug = await rules.getSuggestion(TENANT_ID, run.suggestion_id!);
+    expect(runSug.origin).toBe("autopilot");
+    expect(runSug.enqueue_autopilot).toBe(true);
+
+    // Legacy DB row without origin/enqueue_autopilot in source_ref_json
+    const now = "2026-12-20T00:00:00.000Z";
+    await db.run(
+      `INSERT INTO rule_autopilot_runs (
+         id, tenant_id, project_id, kind, source_query, provider, model, confidence_max,
+         status, rules_json, warnings_json, current_step, steps_json, source_ref_json,
+         created_by, created_at, updated_at
+       ) VALUES (?, ?, ?, 'suggestion', ?, 'rule-fallback', 'deterministic-v1', 0.5,
+         'ready', '[]', '[]', 'queued', '[]', '{}', ?, ?, ?)`,
+      ["sug_legacy_row", TENANT_ID, PROJECT_ID, "历史遗留词", OWNER_ID, now, now],
+    );
+    const legacy = await rules.getSuggestion(TENANT_ID, "sug_legacy_row");
+    expect(legacy.origin).toBe("legacy_suggestion");
+    expect(legacy.enqueue_autopilot).toBe(false);
+
+    const autopilotOnly = await rules.listSuggestions(TENANT_ID, {
+      project_id: PROJECT_ID,
+      origin: "autopilot",
+      enqueue_autopilot: true,
+    });
+    expect(autopilotOnly.map((item) => item.suggestion_id).sort()).toEqual(
+      [enqueued.suggestion_id, run.suggestion_id!].sort(),
+    );
+
+    const legacyOnly = await rules.listSuggestions(TENANT_ID, {
+      project_id: PROJECT_ID,
+      origin: "legacy_suggestion",
+    });
+    expect(legacyOnly.map((item) => item.suggestion_id)).toEqual(["sug_legacy_row"]);
+
+    const manualOnly = await rules.listSuggestions(TENANT_ID, {
+      project_id: PROJECT_ID,
+      origin: "sandbox_manual",
+      enqueue_autopilot: false,
+    });
+    expect(manualOnly.map((item) => item.suggestion_id)).toEqual([manual.suggestion_id]);
+
+    // Triage temporary rule also marks suggestion as autopilot / enqueue_autopilot: true
+    const modelRun = await rules.startAutopilot(TENANT_ID, {
+      project_id: PROJECT_ID,
+      source_cluster_id: "clu_ranking",
+      query: "机械键盘",
+      mode: "suggest",
+      actor_id: OWNER_ID,
+    });
+    const triaged = await rules.triageAutopilotRun(TENANT_ID, modelRun.run_id, {
+      action: "temporary_rule",
+      actor_id: OWNER_ID,
+    });
+    expect(triaged.suggestion_id).toBeTruthy();
+    const tempSug = await rules.getSuggestion(TENANT_ID, triaged.suggestion_id!);
+    expect(tempSug.origin).toBe("autopilot");
+    expect(tempSug.enqueue_autopilot).toBe(true);
+  });
 });

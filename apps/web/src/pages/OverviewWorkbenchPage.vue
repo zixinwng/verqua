@@ -2,7 +2,7 @@
 import { ElMessage, ElSelect, ElOption, ElInput, ElButton } from "element-plus";;;;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRoute } from "vue-router";
 import { casesApi } from "../api/client";
 import {
   fetchWorkbenchDiagnosis,
@@ -25,11 +25,20 @@ import { serpQueriesFromWorkbench } from "../utils/serpDiff";
 import { buildWorkbenchRuleDetails } from "../utils/workbenchRules";
 
 const { t, te } = useI18n();
+const route = useRoute();
 const projectStore = useProjectStore();
 const diagnosisAiEnabled = computed(() => projectStore.isAiCapabilityEnabled("diagnosis"));
 const masterAiDisabled = computed(() => !projectStore.activeProjectAiCapabilities.enabled);
 
-const query = ref("");
+const query = ref(typeof route.query.query === "string" ? route.query.query : "");
+watch(
+  () => route.query.query,
+  (next) => {
+    if (typeof next === "string" && next !== query.value) {
+      query.value = next;
+    }
+  },
+);
 const env = ref<"primary" | "staging">("primary");
 const baselinePipelineSelection = ref("");
 const baselineRulesetSelection = ref("");
@@ -229,6 +238,13 @@ const sandboxLink = computed(() => ({
   path: "/rules/sandbox",
   query: { query: diagnosis.value?.query ?? query.value },
 }));
+const autopilotLink = computed(() => {
+  const q = (diagnosis.value?.query ?? query.value).trim();
+  return {
+    path: "/overview/autopilot",
+    query: q ? { query: q, action: "start" } : {},
+  };
+});
 
 const serpQueries = computed(() =>
   diagnosis.value
@@ -649,6 +665,9 @@ onMounted(() => {
           </ElButton>
           <ElButton tag="router-link" :to="sandboxLink" data-test="workbench-go-sandbox">
             {{ t("workbench.goSandbox") }}
+          </ElButton>
+          <ElButton tag="router-link" :to="autopilotLink" data-test="workbench-go-autopilot">
+            {{ t("workbench.goAutopilot") }}
           </ElButton>
         </div>
       </section>

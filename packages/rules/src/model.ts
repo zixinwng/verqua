@@ -432,6 +432,8 @@ export type SuggestionClusterContext = {
   case_count?: number;
 };
 
+export type SuggestionOrigin = "autopilot" | "sandbox_manual" | "legacy_suggestion";
+
 export type SuggestionRecord = {
   suggestion_id: string;
   source_cluster_id: string | null;
@@ -444,12 +446,33 @@ export type SuggestionRecord = {
   warnings: string[];
   confidence_max: number;
   status: string;
+  origin: SuggestionOrigin;
+  enqueue_autopilot: boolean;
   created_by: string;
   created_at: string;
   cluster_context?: SuggestionClusterContext | null;
 };
 
+export function extractSuggestionOriginMeta(row: RuleAutopilotRunRow): {
+  origin: SuggestionOrigin;
+  enqueue_autopilot: boolean;
+} {
+  const raw = safeJson<Record<string, unknown>>(row.source_ref_json, {});
+  const origin: SuggestionOrigin =
+    raw.origin === "autopilot"
+      ? "autopilot"
+      : raw.origin === "sandbox_manual"
+        ? "sandbox_manual"
+        : "legacy_suggestion";
+  const enqueue_autopilot =
+    typeof raw.enqueue_autopilot === "boolean"
+      ? raw.enqueue_autopilot
+      : origin === "autopilot";
+  return { origin, enqueue_autopilot };
+}
+
 export function serializeSuggestion(row: RuleAutopilotRunRow): SuggestionRecord {
+  const { origin, enqueue_autopilot } = extractSuggestionOriginMeta(row);
   return {
     suggestion_id: row.id,
     source_cluster_id: row.source_cluster_id,
@@ -462,6 +485,8 @@ export function serializeSuggestion(row: RuleAutopilotRunRow): SuggestionRecord 
     warnings: safeJson<string[]>(row.warnings_json, []),
     confidence_max: Number(row.confidence_max ?? 0),
     status: row.status,
+    origin,
+    enqueue_autopilot,
     created_by: row.created_by,
     created_at: row.created_at,
   };

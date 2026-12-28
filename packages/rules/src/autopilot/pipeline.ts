@@ -830,6 +830,8 @@ export async function startAutopilot(
       actor_id: actorId,
       force_fallback: input.force_fallback === true || temporary,
       temporary,
+      origin: "autopilot",
+      enqueue_autopilot: true,
     });
     suggestionId = suggestionRecord.suggestion_id;
   } else {

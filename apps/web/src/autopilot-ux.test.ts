@@ -110,6 +110,8 @@ function suggestionFixture(overrides: Record<string, unknown> = {}) {
     warnings: [],
     confidence_max: 0.9,
     status: "ready",
+    origin: "autopilot",
+    enqueue_autopilot: true,
     created_by: "u1",
     created_at: "2026-12-15T08:00:00.000Z",
     ...overrides,
@@ -773,6 +775,101 @@ describe("Autopilot walkthrough UX", () => {
     expect(wrapper.find('[data-test="autopilot-completion-source-run-eng-brief"]').text()).toContain(
       "已手动标记完成",
     );
+    wrapper.unmount();
+  });
+
+  it("isolates legacy suggestions in a collapsed section, hides unqueued manual drafts, shows rule confidence, and prefills manual start from route query", async () => {
+    const runs = [
+      runFixture({
+        run_id: "run-conf",
+        suggestion_id: "sug-run-conf",
+        suggestion: suggestionFixture({
+          suggestion_id: "sug-run-conf",
+          rules: [
+            {
+              index: 0,
+              type: "synonym",
+              match: { mode: "exact", pattern: "降噪耳机" },
+              priority: 10,
+              payload: { terms: ["降噪耳机", "主动降噪耳机"], direction: "two_way" },
+              confidence: 0.55,
+              needs_review: true,
+              reason: "低置信度需复核",
+              source_case_id: null,
+            },
+          ],
+        }),
+      }),
+    ];
+    const suggestions = [
+      // Linked to pending run-conf -> deduplicated from standalone list
+      suggestionFixture({ suggestion_id: "sug-run-conf", status: "ready" }),
+      // Enqueued standalone autopilot suggestion -> in main pending queue
+      suggestionFixture({
+        suggestion_id: "sug-enqueued",
+        status: "ready",
+        origin: "autopilot",
+        enqueue_autopilot: true,
+      }),
+      // Legacy suggestion without origin -> isolated in collapsed section
+      suggestionFixture({
+        suggestion_id: "sug-legacy",
+        status: "ready",
+        origin: undefined,
+        enqueue_autopilot: undefined,
+        source_query: "历史遗留词",
+      }),
+      // Manual sandbox draft -> excluded from autopilot queue & legacy drafts
+      suggestionFixture({
+        suggestion_id: "sug-manual",
+        status: "ready",
+        origin: "sandbox_manual",
+        enqueue_autopilot: false,
+        source_query: "手工草稿词",
+      }),
+    ];
+    installAutopilotMock({ runs, suggestions });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(
+      ctx,
+      "/overview/autopilot?query=%E8%93%9D%E7%89%99%E8%80%B3%E6%9C%BA&action=start",
+    );
+    await flushPromises();
+
+    // Only run-conf + sug-enqueued count as pending (legacy & manual excluded from counter)
+    expect(wrapper.find('[data-test="autopilot-tab-count-pending"]').text()).toBe("(2)");
+    const stream = wrapper.find('[data-test="autopilot-decision-stream"]');
+    expect(stream.find('[data-test="autopilot-decision-run-conf"]').exists()).toBe(true);
+    expect(stream.find('[data-test="autopilot-suggestion-card-sug-enqueued"]').exists()).toBe(true);
+    expect(stream.find('[data-test="autopilot-suggestion-card-sug-run-conf"]').exists()).toBe(false);
+    expect(stream.find('[data-test="autopilot-suggestion-card-sug-legacy"]').exists()).toBe(false);
+    expect(stream.find('[data-test="autopilot-suggestion-card-sug-manual"]').exists()).toBe(false);
+
+    // Per-rule confidence badges (low confidence warning on decision card, high confidence on suggestion card)
+    expect(wrapper.find('[data-test="autopilot-rule-confidence-run-conf-0"]').text()).toContain("55%");
+    expect(wrapper.find('[data-test="autopilot-rule-confidence-run-conf-0"]').text()).toContain("低置信度");
+    expect(wrapper.find('[data-test="autopilot-suggestion-confidence-sug-enqueued-0"]').text()).toContain("90%");
+
+    // Legacy draft section is collapsed by default and holds sug-legacy (not sug-manual)
+    const legacyDetails = wrapper.find('[data-test="autopilot-legacy-suggestions"]');
+    expect(legacyDetails.exists()).toBe(true);
+    expect(legacyDetails.element.tagName).toBe("DETAILS");
+    expect(legacyDetails.attributes("open")).toBeUndefined();
+    expect(legacyDetails.find('[data-test="autopilot-legacy-suggestions-toggle"]').text()).toContain("1");
+    expect(legacyDetails.find('[data-test="autopilot-suggestion-card-sug-legacy"]').exists()).toBe(true);
+    expect(legacyDetails.find('[data-test="autopilot-suggestion-legacy-badge"]').text()).toContain("历史草稿");
+    expect(legacyDetails.find('[data-test="autopilot-suggestion-card-sug-manual"]').exists()).toBe(false);
+
+    // Query param action=start auto-opens dialog prefilled with query
+    const startDialog = resolveElement(wrapper, "autopilot-start-dialog");
+    expect(startDialog).not.toBeNull();
+    const queryEl = resolveElement(wrapper, "autopilot-form-query");
+    expect(queryEl).not.toBeNull();
+    const queryInput =
+      queryEl!.tagName === "INPUT"
+        ? (queryEl as HTMLInputElement)
+        : (queryEl!.querySelector("input") as HTMLInputElement);
+    expect(queryInput.value).toBe("蓝牙耳机");
     wrapper.unmount();
   });
 });

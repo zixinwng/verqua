@@ -64,6 +64,8 @@ export default {
     guideCases: "Scan new issues in Cases",
     guideRepatrol: "Run global patrol again",
     guideRepatrolHint: "Scan active issue clusters in the current project and generate new proposals.",
+    legacyDraftsSummary: "Legacy drafts ({count} untriaged suggestions, collapsed by default)",
+    legacyDraftsHint: "Older manual or untriaged rule drafts are isolated from the main decision stream; expand to adopt, preview, or dismiss.",
   },
   decision: {
     primaryAdopt: "Adopt & verify",
@@ -131,6 +133,7 @@ export default {
     techDialogTitle: "Rule suggestion technical details",
     rawJson: "Raw suggestion JSON",
     warningsTitle: "Warnings",
+    legacyBadge: "Legacy draft",
   },
   progress: {
     title: "In Progress",

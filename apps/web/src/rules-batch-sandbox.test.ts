@@ -342,8 +342,7 @@ describe("RulesSandboxPage batch replay and structured diff", () => {
     const wrapper = await mountAt(ctx, "/rules/sandbox?cluster_id=clu_1");
     await flushPromises();
     expect(wrapper.find("h1").text()).toBe("沙箱测试");
-    await wrapper.find("#tab-replay").trigger("click");
-    await flushPromises();
+    expect(wrapper.find('[data-test="sandbox-tabs"]').exists()).toBe(false);
 
     expect(controlValue(wrapper, 'sandbox-replay-mode')).toBe("cluster");
     expect(wrapper.find('[data-test="sandbox-batch-auto-hint"]').text()).toContain("2");
@@ -410,8 +409,6 @@ describe("RulesSandboxPage batch replay and structured diff", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/rules/sandbox?query_set_id=qset_1");
     await flushPromises();
-    await wrapper.find("#tab-replay").trigger("click");
-    await flushPromises();
     expect(controlValue(wrapper, 'sandbox-replay-mode')).toBe("query_set");
     expect(wrapper.find('[data-test="sandbox-batch-query-set"]').exists()).toBe(true);
     await click(wrapper, "sandbox-batch-run");
@@ -444,23 +441,26 @@ describe("RulesSandboxPage batch replay and structured diff", () => {
 });
 
 describe("RulesSandboxPage release handoff CTA", () => {
-  it("adopts rules, replays, and hands off release draft + gate with context", async () => {
+  const SANDBOX_RULESETS = [
+    {
+      id: "rs-1",
+      slug: "main",
+      name: "主搜核心规则集",
+      kind: "main",
+      lifecycle_status: "active",
+      active_ruleset_version: "rp-main-v1",
+      next_seq: 2,
+      created_at: "2026-12-24T00:00:00.000Z",
+      updated_at: "2026-12-24T00:00:00.000Z",
+    },
+  ];
+
+  it("replays and hands off release draft + gate with context", async () => {
     let handoffBody: Record<string, unknown> | null = null;
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/rules/ai/suggestions" && method === "POST") {
-        return { body: suggestionFixture(), status: 201 };
-      }
-      if (url === "/api/rules/ai/suggestions/sug-1/accept" && method === "POST") {
-        return {
-          body: {
-            suggestion_id: "sug-1",
-            ruleset_id: "rs-1",
-            accepted_rule_ids: ["rul-new"],
-            rules: [],
-            duplicate: false,
-          },
-        };
+      if (url.startsWith("/api/rules/rulesets") && method === "GET") {
+        return { body: { items: SANDBOX_RULESETS } };
       }
       if (url === "/api/rules/sandbox/preview" && method === "POST") {
         return { body: previewFixture() };
@@ -482,12 +482,7 @@ describe("RulesSandboxPage release handoff CTA", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/rules/sandbox?cluster_id=clu_1");
     await flushPromises();
-    await click(wrapper, "sandbox-ai-generate");
-    await flushPromises();
-    await click(wrapper, "sandbox-accept");
-    await flushPromises();
-    expect(wrapper.find('[data-test="sandbox-go-replay"]').exists()).toBe(true);
-    await click(wrapper, "sandbox-go-replay");
+    await setControlValue(wrapper, "sandbox-replay-mode", "single");
     await flushPromises();
 
     const handoffButton = wrapper.find('[data-test="sandbox-release-handoff"]');
@@ -522,19 +517,8 @@ describe("RulesSandboxPage release handoff CTA", () => {
     let handoffCalled = false;
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/rules/ai/suggestions" && method === "POST") {
-        return { body: suggestionFixture(), status: 201 };
-      }
-      if (url === "/api/rules/ai/suggestions/sug-1/accept" && method === "POST") {
-        return {
-          body: {
-            suggestion_id: "sug-1",
-            ruleset_id: "rs-1",
-            accepted_rule_ids: ["rul-new"],
-            rules: [],
-            duplicate: false,
-          },
-        };
+      if (url.startsWith("/api/rules/rulesets") && method === "GET") {
+        return { body: { items: SANDBOX_RULESETS } };
       }
       if (url === "/api/rules/sandbox/preview" && method === "POST") {
         return {
@@ -562,11 +546,7 @@ describe("RulesSandboxPage release handoff CTA", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/rules/sandbox?cluster_id=clu_1");
     await flushPromises();
-    await click(wrapper, "sandbox-ai-generate");
-    await flushPromises();
-    await click(wrapper, "sandbox-accept");
-    await flushPromises();
-    await click(wrapper, "sandbox-go-replay");
+    await setControlValue(wrapper, "sandbox-replay-mode", "single");
     await flushPromises();
     await field(wrapper, "sandbox-query").setValue("耳机");
     await click(wrapper, "sandbox-run");
@@ -579,19 +559,8 @@ describe("RulesSandboxPage release handoff CTA", () => {
   it("shows a localized error when handoff request fails", async () => {
     installFetchMock((url, init) => {
       const method = init.method ?? "GET";
-      if (url === "/api/rules/ai/suggestions" && method === "POST") {
-        return { body: suggestionFixture(), status: 201 };
-      }
-      if (url === "/api/rules/ai/suggestions/sug-1/accept" && method === "POST") {
-        return {
-          body: {
-            suggestion_id: "sug-1",
-            ruleset_id: "rs-1",
-            accepted_rule_ids: ["rul-new"],
-            rules: [],
-            duplicate: false,
-          },
-        };
+      if (url.startsWith("/api/rules/rulesets") && method === "GET") {
+        return { body: { items: SANDBOX_RULESETS } };
       }
       if (url === "/api/rules/sandbox/preview" && method === "POST") {
         return { body: previewFixture() };
@@ -604,11 +573,7 @@ describe("RulesSandboxPage release handoff CTA", () => {
     const ctx = createTestApp();
     const wrapper = await mountAt(ctx, "/rules/sandbox?cluster_id=clu_1");
     await flushPromises();
-    await click(wrapper, "sandbox-ai-generate");
-    await flushPromises();
-    await click(wrapper, "sandbox-accept");
-    await flushPromises();
-    await click(wrapper, "sandbox-go-replay");
+    await setControlValue(wrapper, "sandbox-replay-mode", "single");
     await flushPromises();
     await field(wrapper, "sandbox-query").setValue("耳机");
     await click(wrapper, "sandbox-run");
@@ -680,8 +645,8 @@ describe("RulesSandboxPage release handoff CTA", () => {
     );
     await flushPromises();
 
-    // Replay tab is active immediately (not AI tab)
-    expect(wrapper.find("#tab-replay").attributes("aria-selected")).toBe("true");
+    // Replay workbench opens directly without AI tab wrapper
+    expect(wrapper.find('[data-test="sandbox-tabs"]').exists()).toBe(false);
     expect(controlValue(wrapper, "sandbox-replay-mode")).toBe("cluster");
     expect(controlValue(wrapper, "sandbox-ruleset-mode")).toBe("json");
     expect(batchBody).not.toBeNull();

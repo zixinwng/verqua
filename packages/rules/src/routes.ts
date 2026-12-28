@@ -1030,18 +1030,36 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       ...(typeof body.idempotency_key === "string"
         ? { idempotency_key: body.idempotency_key }
         : {}),
+      ...(body.origin === "autopilot" || body.origin === "sandbox_manual"
+        ? { origin: body.origin }
+        : {}),
+      ...(typeof body.enqueue_autopilot === "boolean"
+        ? { enqueue_autopilot: body.enqueue_autopilot }
+        : {}),
       actor_id: actorIdOf(c),
     });
     return c.json(suggestion, 201);
   });
 
   app.get("/ai/suggestions", async (c) => {
+    const originParam = c.req.query("origin");
+    const enqueueParam = c.req.query("enqueue_autopilot");
+    const origin =
+      originParam === "autopilot" ||
+      originParam === "sandbox_manual" ||
+      originParam === "legacy_suggestion"
+        ? originParam
+        : undefined;
+    const enqueueAutopilot =
+      enqueueParam === "true" ? true : enqueueParam === "false" ? false : undefined;
     const items = await service.listSuggestions(tenantIdOf(c), {
       ...(c.req.query("project_id") ? { project_id: c.req.query("project_id")! } : {}),
       ...(c.req.query("source_cluster_id")
         ? { source_cluster_id: c.req.query("source_cluster_id")! }
         : {}),
       ...(c.req.query("status") ? { status: c.req.query("status")! } : {}),
+      ...(origin !== undefined ? { origin } : {}),
+      ...(enqueueAutopilot !== undefined ? { enqueue_autopilot: enqueueAutopilot } : {}),
     });
     return c.json({ items });
   });

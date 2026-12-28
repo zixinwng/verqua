@@ -183,13 +183,27 @@ describe("approval inbox BFF API", () => {
         [seeded.tenantId, project.id, at, at],
       );
 
-      // P2 Autopilot decision + pending suggestion
+      // P2 Autopilot decision + legacy pending suggestion + unqueued manual draft (excluded)
       await api.db.run(
         `INSERT INTO rule_autopilot_runs (
-           id, tenant_id, project_id, kind, status, source_cluster_id, created_by, created_at, updated_at
-         ) VALUES ('apr_1', ?, ?, 'run', 'awaiting_adoption', 'clu_noise', 'ai', ?, ?),
-                  ('aps_1', ?, ?, 'suggestion', 'pending', 'clu_noise', 'ai', ?, ?)`,
-        [seeded.tenantId, project.id, at, at, seeded.tenantId, project.id, earlier, earlier],
+           id, tenant_id, project_id, kind, status, source_cluster_id, source_ref_json, created_by, created_at, updated_at
+         ) VALUES ('apr_1', ?, ?, 'run', 'awaiting_adoption', 'clu_noise', '{}', 'ai', ?, ?),
+                  ('aps_1', ?, ?, 'suggestion', 'pending', 'clu_noise', '{}', 'ai', ?, ?),
+                  ('aps_manual', ?, ?, 'suggestion', 'pending', 'clu_noise', '{"origin":"sandbox_manual","enqueue_autopilot":false}', 'user', ?, ?)`,
+        [
+          seeded.tenantId,
+          project.id,
+          at,
+          at,
+          seeded.tenantId,
+          project.id,
+          earlier,
+          earlier,
+          seeded.tenantId,
+          project.id,
+          earlier,
+          earlier,
+        ],
       );
 
       // Summary via /api and /v1

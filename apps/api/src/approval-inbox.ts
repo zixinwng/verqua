@@ -673,6 +673,9 @@ export async function buildApprovalInbox(
               ? sourceRef.cluster_id
               : null);
         const isSuggestion = row.kind === "suggestion";
+        if (isSuggestion && sourceRef.enqueue_autopilot === false) {
+          continue;
+        }
         const isPending = isSuggestion
           ? !["accepted", "dismissed", "failed"].includes(row.status)
           : ["awaiting_adoption", "gate_passed", "model_track_recommended"].includes(row.status);

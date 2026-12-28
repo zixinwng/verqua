@@ -8,13 +8,20 @@ import type { StatusTone } from "../../ui-kit/types";
 import { formatRuleMatchCondition, formatRulePayload } from "../../utils/ruleFormat";
 import { autopilotStatusLabel, autopilotStatusTone } from "../../utils/autopilot";
 
-const props = defineProps<{
-  suggestion: RuleSuggestion;
-  cluster?: CaseCluster | null;
-  clusterTitle?: string;
-  rulesetName?: string;
-  readonly?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    suggestion: RuleSuggestion;
+    cluster?: CaseCluster | null;
+    clusterTitle?: string;
+    rulesetName?: string;
+    readonly?: boolean;
+    legacy?: boolean;
+  }>(),
+  {
+    readonly: false,
+    legacy: false,
+  },
+);
 
 const emit = defineEmits<{
   (event: "accept", suggestion: RuleSuggestion): void;
@@ -102,13 +109,23 @@ function warningLabel(warning: string): string {
 }
 
 const ruleSummaries = computed(() =>
-  (props.suggestion.rules ?? []).map((rule) => ({
-    index: rule.index,
-    label: ruleTypeLabel(rule.type),
-    condition: formatRuleMatchCondition(rule.match, t),
-    summary: formatRulePayload(rule, t),
-    reason: typeof rule.reason === "string" ? rule.reason.trim() : "",
-  })),
+  (props.suggestion.rules ?? []).map((rule) => {
+    const confidence =
+      typeof rule.confidence === "number" && Number.isFinite(rule.confidence)
+        ? rule.confidence
+        : null;
+    const lowConfidence =
+      confidence !== null ? Boolean(rule.needs_review) || confidence < 0.7 : false;
+    return {
+      index: rule.index,
+      label: ruleTypeLabel(rule.type),
+      condition: formatRuleMatchCondition(rule.match, t),
+      summary: formatRulePayload(rule, t),
+      reason: typeof rule.reason === "string" ? rule.reason.trim() : "",
+      confidence,
+      lowConfidence,
+    };
+  }),
 );
 
 const isPending = computed(() => {
@@ -139,6 +156,12 @@ const statusTone = computed<StatusTone>(() => {
       <div class="autopilot-suggestion-card__title">
         <div class="autopilot-suggestion-card__badges">
           <StatusBadge :label="statusLabel" :tone="statusTone" />
+          <StatusBadge
+            v-if="legacy"
+            :label="t('ux.autopilot.suggestion.legacyBadge')"
+            tone="neutral"
+            data-test="autopilot-suggestion-legacy-badge"
+          />
           <StatusBadge
             v-if="isFallback"
             :label="t('ux.autopilot.decision.fallbackBadge')"
@@ -186,6 +209,12 @@ const statusTone = computed<StatusTone>(() => {
       >
         <div class="sl-inline sl-wrap autopilot-suggestion-card__rule-main">
           <StatusBadge :label="rule.label" tone="info" />
+          <StatusBadge
+            v-if="rule.confidence !== null"
+            :label="`${Math.round(rule.confidence * 100)}%${rule.lowConfidence ? ` · ${t('rules.sandbox.lowConfidence')}` : ''}`"
+            :tone="rule.lowConfidence ? 'warning' : 'success'"
+            :data-test="`autopilot-suggestion-confidence-${suggestion.suggestion_id}-${rule.index}`"
+          />
           <span class="autopilot-suggestion-card__rule-condition">{{ rule.condition }}</span>
           <span class="autopilot-suggestion-card__rule-action">{{ rule.summary }}</span>
         </div>

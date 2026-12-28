@@ -341,6 +341,8 @@ export async function triageAutopilotRun(
     actor_id: actorId,
     force_fallback: true,
     temporary: true,
+    origin: "autopilot",
+    enqueue_autopilot: true,
   });
   const now = rulesNowIso(runtime);
   const updatedSource: Record<string, unknown> = {
