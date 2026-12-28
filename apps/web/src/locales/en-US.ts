@@ -6177,9 +6177,9 @@ export default {
     },
     eval: {
       fitTitle: "Personalization Fit (0-2)",
-      fit0: "0 - Low fit",
-      fit1: "1 - Partial fit",
-      fit2: "2 - Strong fit",
+      fit0: "Low fit",
+      fit1: "Partial fit",
+      fit2: "Strong fit",
       personaCohortLabel: "Cohort",
       priceBandLabel: "Price Band",
       brandLabel: "Brand Preferences",

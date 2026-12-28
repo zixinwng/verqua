@@ -6174,9 +6174,9 @@ export default {
     },
     eval: {
       fitTitle: "个性化契合分（0–2）",
-      fit0: "0 · 不符合偏好",
-      fit1: "1 · 部分契合",
-      fit2: "2 · 高度契合",
+      fit0: "不符合偏好",
+      fit1: "部分契合",
+      fit2: "高度契合",
       personaCohortLabel: "人群分群",
       priceBandLabel: "价格带",
       brandLabel: "品牌偏好",

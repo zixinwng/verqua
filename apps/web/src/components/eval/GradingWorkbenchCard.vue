@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { ElButton, ElInput, ElRadioButton, ElRadioGroup, ElTag } from "element-plus";
+import { ElButton, ElInput, ElTag } from "element-plus";
 import type { EvalProductSnapshot, SymptomTagsConfig } from "../../api/client";
 
 const props = withDefaults(
@@ -100,8 +100,20 @@ function toggleTag(key: string) {
   }
 }
 
+const fitOptions = computed(() =>
+  [0, 1, 2].map((value) => ({
+    value,
+    label: t(`personalization.eval.fit${value}`),
+  })),
+);
+
 function selectGrade(grade: number) {
   selectedGrade.value = grade;
+  validationError.value = "";
+}
+
+function selectFit(fit: number) {
+  selectedFit.value = fit;
   validationError.value = "";
 }
 
@@ -229,38 +241,58 @@ onBeforeUnmount(() => {
             {{ props.persona.profile.price_band.min ?? "-" }}~{{ props.persona.profile.price_band.max ?? "-" }}
           </span>
         </div>
-        <div class="gwc-fit-row">
-          <span class="gwc-section-label">{{ t("personalization.eval.fitTitle") }}</span>
-          <ElRadioGroup v-model="selectedFit" data-test="personalization-fit-radio">
-            <ElRadioButton :value="0">{{ t("personalization.eval.fit0") }}</ElRadioButton>
-            <ElRadioButton :value="1">{{ t("personalization.eval.fit1") }}</ElRadioButton>
-            <ElRadioButton :value="2">{{ t("personalization.eval.fit2") }}</ElRadioButton>
-          </ElRadioGroup>
-        </div>
-      </div>
-      <div class="gwc-grade-head">
-        <span class="gwc-section-label">{{ t("eval.workbench.gradeTitle") }}</span>
-        <span class="gwc-shortcut-hint">
-          {{ t("eval.workbench.shortcutHint", { max: gradeOptions.length - 1 }) }}
-        </span>
       </div>
 
-      <div class="gwc-grade-buttons">
-        <button
-          v-for="opt in gradeOptions"
-          :key="opt.value"
-          type="button"
-          class="gwc-grade-btn"
-          :class="{
-            'is-active': selectedGrade === opt.value,
-            [`is-grade-${opt.value}`]: true,
-          }"
-          :data-test="`gwc-grade-btn-${opt.value}`"
-          @click="selectGrade(opt.value)"
+      <div class="gwc-block">
+        <div class="gwc-grade-head">
+          <span class="gwc-section-label">{{ t("eval.workbench.gradeTitle") }}</span>
+          <span class="gwc-shortcut-hint">
+            {{ t("eval.workbench.shortcutHint", { max: gradeOptions.length - 1 }) }}
+          </span>
+        </div>
+        <div class="gwc-grade-buttons">
+          <button
+            v-for="opt in gradeOptions"
+            :key="opt.value"
+            type="button"
+            class="gwc-grade-btn"
+            :class="{
+              'is-active': selectedGrade === opt.value,
+              [`is-grade-${opt.value}`]: true,
+            }"
+            :data-test="`gwc-grade-btn-${opt.value}`"
+            @click="selectGrade(opt.value)"
+          >
+            <span class="gwc-grade-num">{{ opt.value }}</span>
+            <span class="gwc-grade-label">{{ opt.label }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="props.persona" class="gwc-block" data-test="personalization-fit-block">
+        <div class="gwc-grade-head">
+          <span class="gwc-section-label">{{ t("personalization.eval.fitTitle") }}</span>
+        </div>
+        <div
+          class="gwc-grade-buttons gwc-fit-buttons"
+          role="radiogroup"
+          data-test="personalization-fit-radio"
         >
-          <span class="gwc-grade-num">{{ opt.value }}</span>
-          <span class="gwc-grade-label">{{ opt.label }}</span>
-        </button>
+          <button
+            v-for="opt in fitOptions"
+            :key="opt.value"
+            type="button"
+            role="radio"
+            class="gwc-grade-btn gwc-fit-btn"
+            :class="{ 'is-active': selectedFit === opt.value }"
+            :aria-checked="selectedFit === opt.value"
+            :data-test="`gwc-fit-btn-${opt.value}`"
+            @click="selectFit(opt.value)"
+          >
+            <span class="gwc-grade-num">{{ opt.value }}</span>
+            <span class="gwc-grade-label">{{ opt.label }}</span>
+          </button>
+        </div>
       </div>
 
       <div v-if="availableSymptomTags.length > 0" class="gwc-block">
@@ -406,6 +438,36 @@ onBeforeUnmount(() => {
 }
 .gwc-mono {
   font-family: var(--font-mono);
+}
+.gwc-persona-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+.gwc-persona-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text);
+}
+.gwc-persona-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.gwc-persona-prefs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gwc-fit-buttons {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .gwc-grade-head {
   display: flex;

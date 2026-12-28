@@ -51,11 +51,16 @@ describe("personalization eval and badcase UI", () => {
     });
     expect(personaWrapper.find('[data-test="persona-card"]').exists()).toBe(true);
     expect(personaWrapper.find('[data-test="personalization-fit-radio"]').exists()).toBe(true);
+    const personaCard = personaWrapper.find('[data-test="persona-card"]');
+    expect(personaCard.find('[data-test="personalization-fit-radio"]').exists()).toBe(false);
+    expect(personaWrapper.find('[data-test="gwc-fit-btn-1"]').classes()).toContain("is-active");
+    await personaWrapper.find('[data-test="gwc-fit-btn-0"]').trigger("click");
+    expect(personaWrapper.find('[data-test="gwc-fit-btn-0"]').classes()).toContain("is-active");
     await personaWrapper.find('[data-test="gwc-grade-btn-3"]').trigger("click");
     await personaWrapper.find('[data-test="gwc-submit-btn"]').trigger("click");
     const emitted = personaWrapper.emitted("submit") as Array<[Record<string, unknown>]>;
     expect(emitted.length).toBe(1);
-    expect(emitted[0]![0]).toMatchObject({ grade: 3, personalization_fit: 1 });
+    expect(emitted[0]![0]).toMatchObject({ grade: 3, personalization_fit: 0 });
     personaWrapper.unmount();
 
     const normalWrapper = mount(GradingWorkbenchCard, {
