@@ -1,6 +1,6 @@
 # 商品级可视曝光 CTR（Item Viewable CTR）产品与技术备忘录
 
-> **状态**：备忘 / 待排期（Backlog Memo）  
+> **状态**：已实现底座（2026-12-28，待业务端接入可视曝光埋点；见文末「落地记录」）
 > **日期**：2026-12-28  
 > **适用范围**：`packages/sdk`、`packages/telemetry`、`packages/cases`、`packages/rules`（排序模型特征）、`packages/experiments`（指标文案澄清）
 
@@ -55,3 +55,13 @@
 
 - 属于**可选增强能力（Opt-in）**，不阻塞当前核心主链路；
 - 建议在业务端接入 `@verqua/sdk` 可视曝光上报后，结合 **Auto-LTR 特征升级** 或 **搜索个性化 Phase 2/3** 一并立项实施。
+
+---
+
+## 6. 落地记录（2026-12-28）
+
+- **实验文案澄清**：`unit_scope="exposure"` 展示为「单次搜索（PV）」，`unit` 展示为「用户级（分流单元）」（zh-CN / en-US 同步）。
+- **SDK**：新增 `createViewableImpressionTracker`（`IntersectionObserver`，默认可见面积 ≥50% 且连续停留 ≥300ms，按 `(trace_id, item_id)` 去重；强制校验 `trace_id`/`query_hash`（或 `query`）/`item_id`/`rank`/`unit_id`）及 `VerquaTelemetryClient.trackImpression()`。
+- **Telemetry**：新增增量迁移 `0003_tel_item_daily_stats`（SQLite/D1 + PostgreSQL 双库等价），`POST /v1/telemetry/events` 在写入 `impression`/`click`/`conversion` 时增量维护商品级与 query-item 级日聚合；新增 `queryItemMetrics` / `loadItemCtrFeatures` 与 `GET /v1/telemetry/metrics/items`（支持 `days`/`from`/`to`/`item_id`/`query_hash`/`include_query_items`/`prior_ctr`/`prior_strength`，缺失返回 `known:false` 且不补零）。CTR 采用贝叶斯平滑 `(weightedClicks + m·prior)/(weightedImpressions + m)` 与位次逆倾向权重 `rank^0.7`（默认先验强度 50，先验均值取窗口内大盘加权 CTR）。
+- **排序特征**：实际排序数据集构建位于 `apps/api/src/ranking/datasets.ts`（非 `packages/rules`），数据集导出（JSONL / Parquet `features_json`）自动补齐 `ctr_7d`、`ctr_30d`、`query_item_ctr` 至 `features`（已有遥测 prop 在统计可用时由计算值覆盖）。
+- **Cases 占坑品诊断**：`MetricsReader` 契约新增可选 `getItemMetrics`；问题簇详情（`ClusterDto.occupying_items` / `occupying_items_known` / `occupying_item_thresholds`）列出平均位次 ≤3、可视曝光 ≥500 且点击率 <1% 的 Top 占坑商品，并在控制台「概览与归因」展示；缺失指标时 `occupying_items_known=false` 且不补零。

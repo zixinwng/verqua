@@ -39,6 +39,7 @@ const SNAPSHOT_TABLES = [
   "tel_events",
   "tel_query_metrics_hourly",
   "tel_query_metrics_daily",
+  "tel_item_daily_stats",
   "tel_metrics_sources",
   "tel_metrics_sync_runs",
   "eval_project_configs",
@@ -205,6 +206,7 @@ describe("Demo v2 rich idempotent seed", () => {
       expect(await count(api.db, "tel_metrics_sync_runs", tenantId)).toBe(5);
       expect(await count(api.db, "tel_query_metrics_daily", tenantId)).toBe(392);
       expect(await count(api.db, "tel_query_metrics_hourly", tenantId)).toBe(480);
+      expect(await count(api.db, "tel_item_daily_stats", tenantId)).toBeGreaterThan(0);
       const telEvents = await count(api.db, "tel_events", tenantId);
       expect(telEvents).toBeGreaterThanOrEqual(3600);
       expect(telEvents).toBeLessThanOrEqual(4800);

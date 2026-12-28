@@ -336,6 +336,22 @@ export class VerquaTelemetryClient {
     await this.track({ ...input, event_name: "search" });
   }
 
+  /**
+   * Convenience helper for item-level viewable impressions (Item Viewable CTR).
+   * Callers must provide `trace_id`, `query_hash`, `item_id` and `rank`; use
+   * `createViewableImpressionTracker` for IntersectionObserver-driven capture.
+   */
+  async trackImpression(
+    input: Omit<TelemetryEventInput, "event_name"> & {
+      trace_id: string;
+      query_hash: string;
+      item_id: string;
+      rank: number;
+    },
+  ): Promise<void> {
+    await this.track({ ...input, event_name: "impression" });
+  }
+
   /** AI Answer telemetry helpers (AA-05). */
   async trackAiAnswerImpression(input: Omit<TelemetryEventInput, "event_name">): Promise<void> {
     await this.track({ ...input, event_name: "ai_answer_impression" });

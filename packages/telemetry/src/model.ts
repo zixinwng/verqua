@@ -95,6 +95,26 @@ export interface TelQueryMetricsRow {
   updated_at: string;
 }
 
+export interface TelItemDailyStatsRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  env: string;
+  item_id: string;
+  /** Empty string denotes the item-level aggregate across all queries. */
+  query_hash: string;
+  bucket_start: string;
+  source: string;
+  viewable_impressions: number;
+  clicks: number;
+  conversions: number;
+  rank_sum: number;
+  rank_count: number;
+  impression_weight: number;
+  click_weight: number;
+  updated_at: string;
+}
+
 export interface TelMetricsSourceRow {
   id: string;
   tenant_id: string;

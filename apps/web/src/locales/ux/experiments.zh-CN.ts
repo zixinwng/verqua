@@ -157,9 +157,9 @@ export default {
       composite: "复合型",
     },
     unitScopes: {
-      exposure: "曝光 / 请求",
+      exposure: "单次搜索（PV）",
       session: "会话",
-      unit: "用户 / 分流单元",
+      unit: "用户级（分流单元）",
     },
     directions: {
       higher_is_better: "越高越好",

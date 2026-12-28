@@ -148,6 +148,19 @@ export default {
     lowScoreRate: "Low-score rate",
     lowScoreCount: "Low-score item count",
     topkAvg: "TopK average score",
+    occupyingTitle: "Occupying item diagnostics (high viewable exposure, very low clicks)",
+    occupyingHint:
+      "In this window: avg rank ≤ {maxRank}, viewable impressions ≥ {minImpressions}, CTR < {maxCtr}",
+    occupyingNone:
+      "No high-viewable-exposure, very-low-CTR occupying items match the thresholds in this window",
+    occupyingUnknown:
+      "No item-level viewable metrics yet; missing data is not zero-filled",
+    occupyingColItem: "Item ID",
+    occupyingColQuery: "Query",
+    occupyingColImpressions: "Viewable impressions",
+    occupyingColClicks: "Clicks",
+    occupyingColCtr: "CTR",
+    occupyingColRank: "Avg rank",
     provenanceTitle: "End-to-end provenance",
     provenanceSource: "Source and experiment ownership",
     provenancePipeline: "Active pipeline version",

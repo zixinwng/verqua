@@ -83,6 +83,39 @@ await telemetry.flush(); // In browsers, wire telemetry.flushOnHide()
 - `event_id` is idempotent: retries increment `duplicates` without double-counting.
 - Fail-open bounded queue with automatic retries and optional `sampleRate`.
 
+### Item-Level Viewable Impressions (Item Viewable CTR)
+
+Reuse the `impression` event for truly viewable item cards. The SDK ships an `IntersectionObserver`-based tracker that reports at most one impression per `(trace_id, item_id)` pair after the card has been visible for at least 300ms and ≥50% in view:
+
+```ts
+import {
+  createTelemetryClient,
+  createViewableImpressionTracker,
+} from "@verqua/sdk";
+
+const telemetry = createTelemetryClient({ baseUrl, ingestKey });
+const tracker = createViewableImpressionTracker({
+  telemetry,
+  threshold: 0.5, // visible area ratio
+  dwellMs: 300, // continuous visibility before reporting
+  unitId: "user_42",
+});
+
+for (const [rank, item] of serp.items.entries()) {
+  const el = document.querySelector(`[data-sku="${item.item_id}"]`)!;
+  tracker.observe({
+    element: el,
+    traceId: serp.trace_id,
+    query: "noise cancelling headphones",
+    itemId: item.item_id,
+    rank: rank + 1,
+  });
+}
+// On route/unmount: tracker.disconnect(); telemetry.flushOnHide();
+```
+
+Every impression carries `trace_id`, `query_hash` (derived from `query` if omitted), `item_id`, `rank`, and `unit_id`. The telemetry ingest aggregates `tel_item_daily_stats` with Bayesian-smoothed, rank-IPW item CTR; query it via `GET /v1/telemetry/metrics/items?project_id=...&days=7` (supports `item_id`, `query_hash`, `include_query_items`, `prior_ctr`, `prior_strength`).
+
 ### Query Metrics with Provenance
 
 ```bash

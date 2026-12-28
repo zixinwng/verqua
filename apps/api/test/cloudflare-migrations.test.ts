@@ -34,6 +34,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       "platform:0002_search_api_keys",
       "telemetry:0001_init",
       "telemetry:0002_tel_events_perf_indexes",
+      "telemetry:0003_tel_item_daily_stats",
       "eval:0001_init",
       "cases:0001_init",
       "rules:0001_init",
@@ -54,7 +55,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       const ledger = await db.all<{ id: string }>(
         `SELECT "id" FROM "${MIGRATIONS_TABLE}" ORDER BY "id"`,
       );
-      expect(ledger).toHaveLength(9);
+      expect(ledger).toHaveLength(10);
 
       const second = buildCloudflareMigrationPlan(
         ALL_PACKAGE_MIGRATIONS,
@@ -68,7 +69,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       expect(second.needsLedgerTable).toBe(false);
       expect(second.pendingStepIds).toEqual([]);
       expect(second.adoptedBaselineIds).toEqual([]);
-      expect(second.skippedStepIds).toHaveLength(9);
+      expect(second.skippedStepIds).toHaveLength(10);
     } finally {
       await db.close();
     }
@@ -122,6 +123,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       expect(plan.pendingStepIds).toEqual([
         "platform:0002_search_api_keys",
         "telemetry:0002_tel_events_perf_indexes",
+        "telemetry:0003_tel_item_daily_stats",
         "experiments:0002_exp_events_experiment_occurred_idx",
       ]);
       expect(plan.statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS "tenants"'))).toBe(false);
@@ -165,6 +167,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
     expect(plan.pendingStepIds).toEqual([
       "platform:0002_search_api_keys",
       "telemetry:0002_tel_events_perf_indexes",
+      "telemetry:0003_tel_item_daily_stats",
       "experiments:0002_exp_events_experiment_occurred_idx",
     ]);
     expect(plan.statements.some((s) => s.includes('ALTER TABLE "projects"'))).toBe(false);

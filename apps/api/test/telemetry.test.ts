@@ -74,6 +74,7 @@ describe("telemetry API integration", () => {
           "tel_metrics_sync_runs",
           "tel_query_metrics_daily",
           "tel_query_metrics_hourly",
+          "tel_item_daily_stats",
           "change_requests",
         ].sort(),
       );
@@ -319,6 +320,135 @@ describe("telemetry API integration", () => {
           "telemetry.source.synced",
         ]),
       );
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("exposes item-level viewable CTR metrics with provenance and query-item scope", async () => {
+    const api = await createApi({
+      sqlite: ":memory:",
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+    });
+    try {
+      const seeded = await seedTenant(api.db);
+      const token = seeded.token;
+      const { project } = await setupProject(api, token);
+      const keyRes = await api.app.request(
+        "/v1/telemetry/ingest-keys",
+        postJson({ project_id: project.id, name: "viewability sdk" }, token),
+      );
+      expect(keyRes.status).toBe(201);
+      const key = ((await keyRes.json()) as { key: string }).key;
+      const now = new Date();
+      const occurredAt = new Date(now.getTime() - 30_000).toISOString();
+      const otherAt = new Date(now.getTime() - 20_000).toISOString();
+      const ingestRes = await api.app.request(
+        "/v1/telemetry/events",
+        postJson(
+          {
+            events: [
+              {
+                event_id: "ev_item_search",
+                event_name: "search",
+                occurred_at: occurredAt,
+                unit_id: "u1",
+                query: "降噪耳机",
+                result_count: 10,
+              },
+              {
+                event_id: "ev_item_imp_1",
+                event_name: "impression",
+                occurred_at: occurredAt,
+                unit_id: "u1",
+                query: "降噪耳机",
+                trace_id: "tr_1",
+                rank: 2,
+                item_id: "sku_1",
+              },
+              {
+                event_id: "ev_item_imp_2",
+                event_name: "impression",
+                occurred_at: otherAt,
+                unit_id: "u2",
+                query: "降噪耳机",
+                trace_id: "tr_2",
+                rank: 1,
+                item_id: "sku_1",
+              },
+              {
+                event_id: "ev_item_click",
+                event_name: "click",
+                occurred_at: occurredAt,
+                unit_id: "u1",
+                query: "降噪耳机",
+                trace_id: "tr_1",
+                rank: 2,
+                item_id: "sku_1",
+              },
+            ],
+          },
+          undefined,
+          { "x-verqua-ingest-key": key },
+        ),
+      );
+      expect(ingestRes.status).toBe(200);
+      expect(await ingestRes.json()).toMatchObject({ accepted: 4, invalid: 0 });
+
+      const itemsRes = await api.app.request(
+        `/api/telemetry/metrics/items?project_id=${project.id}&item_id=sku_1,missing_item&days=7`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      expect(itemsRes.status).toBe(200);
+      const body = (await itemsRes.json()) as {
+        granularity: string;
+        prior_ctr: number;
+        prior_strength: number;
+        items: Array<Record<string, unknown>>;
+      };
+      expect(body.granularity).toBe("day");
+      expect(body.prior_strength).toBe(50);
+      const sku = body.items.find((item) => item.item_id === "sku_1");
+      expect(sku).toMatchObject({
+        query_hash: null,
+        known: true,
+        viewable_impressions: 2,
+        clicks: 1,
+        conversions: 0,
+        avg_rank: 1.5,
+        raw_ctr: 0.5,
+        sources: ["embedded"],
+      });
+      expect(typeof sku?.ctr).toBe("number");
+      expect(typeof sku?.ipw_ctr).toBe("number");
+      expect(body.items.find((item) => item.item_id === "missing_item")).toMatchObject({
+        known: false,
+        viewable_impressions: null,
+        ctr: null,
+      });
+
+      const queryItemRes = await api.app.request(
+        `/api/telemetry/metrics/items?project_id=${project.id}&query_hash=${queryHash("降噪耳机")}&days=7`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      expect(queryItemRes.status).toBe(200);
+      const queryBody = (await queryItemRes.json()) as {
+        items: Array<Record<string, unknown>>;
+      };
+      expect(queryBody.items).toHaveLength(1);
+      expect(queryBody.items[0]).toMatchObject({
+        item_id: "sku_1",
+        query_hash: queryHash("降噪耳机"),
+        viewable_impressions: 2,
+        clicks: 1,
+      });
+
+      const badDays = await api.app.request(
+        `/api/telemetry/metrics/items?project_id=${project.id}&days=0`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      expect(badDays.status).toBe(400);
     } finally {
       await api.close();
     }

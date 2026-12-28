@@ -7,6 +7,8 @@ import type {
   PlatformDatabase,
 } from "@verqua/platform";
 import type {
+  ItemMetricsInput,
+  ItemMetricsResult,
   MetricGranularity,
   ProjectMetricsSummaryResult,
   ProjectMetricsWindowInput,
@@ -23,6 +25,7 @@ import {
   revokeIngestKey,
 } from "./keys.js";
 import { queryQueryMetrics } from "./metrics.js";
+import { queryItemMetrics } from "./item-metrics.js";
 import {
   getAiAnswerResolutionMetrics,
   type AiAnswerResolutionInput,
@@ -133,6 +136,10 @@ export class TelemetryService {
 
   getQueryMetrics(input: QueryMetricsInput): Promise<QueryMetricsResult> {
     return queryQueryMetrics(this.runtime, input);
+  }
+
+  getItemMetrics(input: ItemMetricsInput): Promise<ItemMetricsResult> {
+    return queryItemMetrics(this.runtime, input);
   }
 
   getAiAnswerResolutionMetrics(

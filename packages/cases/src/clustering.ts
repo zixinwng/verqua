@@ -112,6 +112,9 @@ function clusterExtrasForDto(
     provenance: extras.provenance,
     attribution_meta: extras.attribution_meta,
     metrics_window: window,
+    occupying_items: extras.occupying_items,
+    occupying_items_known: extras.occupying_items_known,
+    occupying_item_thresholds: extras.occupying_item_thresholds,
   };
 }
 

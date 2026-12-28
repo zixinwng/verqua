@@ -171,9 +171,9 @@ export default {
       composite: "Composite",
     },
     unitScopes: {
-      exposure: "Exposure / request",
+      exposure: "Single search (PV)",
       session: "Session",
-      unit: "User / assignment unit",
+      unit: "User-level (assignment unit)",
     },
     directions: {
       higher_is_better: "Higher is better",

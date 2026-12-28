@@ -58,11 +58,15 @@ const revokeVisible = ref(false);
 const revokeTarget = ref<IngestKeyDto | null>(null);
 const revoking = ref(false);
 
+const telemetryBaseUrl = computed(() =>
+  typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8790",
+);
+
 const sdkSnippet = computed(
   () => `import { createTelemetryClient } from "@verqua/sdk";
 
 const telemetry = createTelemetryClient({
-  baseUrl: "${typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8790"}",
+  baseUrl: "${telemetryBaseUrl.value}",
   ingestKey: "${oneTimeKey.value}",
 });
 
@@ -73,6 +77,79 @@ await telemetry.track({
   result_count: 10,
 });`,
 );
+
+const guideIngestKey = computed(() => oneTimeKey.value || "vtk_your_ingest_key");
+
+const guideBasicSnippet = computed(
+  () => `import { createTelemetryClient } from "@verqua/sdk";
+
+const telemetry = createTelemetryClient({
+  baseUrl: "${telemetryBaseUrl.value}",
+  ingestKey: "${guideIngestKey.value}",
+});
+
+await telemetry.track({
+  event_name: "search",
+  unit_id: "user-123",
+  query: "wireless earbuds",
+  result_count: 10,
+});`,
+);
+
+const guideViewabilitySnippet = computed(
+  () => `import {
+  createTelemetryClient,
+  createViewableImpressionTracker,
+} from "@verqua/sdk";
+
+const telemetry = createTelemetryClient({
+  baseUrl: "${telemetryBaseUrl.value}",
+  ingestKey: "${guideIngestKey.value}",
+});
+
+const tracker = createViewableImpressionTracker({
+  telemetry,
+  threshold: 0.5, // visible area >= 50%
+  dwellMs: 300, // continuous visibility >= 300ms
+  unitId: "user-123",
+});
+
+for (const [index, item] of serp.items.entries()) {
+  tracker.observe({
+    element: document.querySelector(\`[data-sku="\${item.item_id}"]\`)!,
+    traceId: serp.trace_id,
+    query: "wireless earbuds",
+    itemId: item.item_id,
+    rank: index + 1,
+  });
+}
+// Deduped per (trace_id, item_id). On unmount/navigation:
+// tracker.disconnect();
+// telemetry.flushOnHide();`,
+);
+
+const guideMetricsSnippet = computed(
+  () => `curl -s "${telemetryBaseUrl.value}/v1/telemetry/metrics/items?project_id=<your_project_id>&days=7" \\
+  -H "authorization: Bearer <your_session_token>"`,
+);
+
+function copyGuideSnippet(kind: "basic" | "viewability" | "metrics") {
+  const snippet =
+    kind === "basic"
+      ? guideBasicSnippet.value
+      : kind === "viewability"
+        ? guideViewabilitySnippet.value
+        : guideMetricsSnippet.value;
+  void copyTextToClipboard(snippet).then((ok) => {
+    if (ok) ElMessage.success(t("common.copied"));
+    else ElMessage.error(t("admin.telemetry.guide.copyFailed"));
+  });
+}
+
+function openGuideFromOneTime() {
+  oneTimeVisible.value = false;
+  activeTab.value = "guide";
+}
 
 function openKeyCreate() {
   keyName.value = "";
@@ -948,6 +1025,65 @@ onMounted(async () => {
           </section>
         </div>
       </ElTabPane>
+
+      <ElTabPane :label="t('admin.telemetry.tabs.guide')" name="guide">
+        <div class="sl-stack" data-test="telemetry-guide-tab">
+          <section class="sl-card sl-stack">
+            <h2 class="sl-card__title">{{ t("admin.telemetry.guide.title") }}</h2>
+            <p class="sl-card__description">{{ t("admin.telemetry.guide.description") }}</p>
+            <span class="sl-field__hint">{{ t("admin.telemetry.guide.docHint") }}</span>
+          </section>
+          <section class="sl-card sl-stack" data-test="telemetry-guide-basic">
+            <div class="sl-inline st-3">
+              <h3 class="sl-card__title">{{ t("admin.telemetry.guide.basicTitle") }}</h3>
+              <ElButton
+                size="small"
+                data-test="telemetry-guide-copy-basic"
+                @click="copyGuideSnippet('basic')"
+              >
+                {{ t("admin.telemetry.guide.copyAction") }}
+              </ElButton>
+            </div>
+            <p class="sl-field__hint">{{ t("admin.telemetry.guide.basicHint") }}</p>
+            <pre class="sl-textarea st-12" data-test="telemetry-guide-basic-snippet">{{
+              guideBasicSnippet
+            }}</pre>
+          </section>
+          <section class="sl-card sl-stack" data-test="telemetry-guide-viewability">
+            <div class="sl-inline st-3">
+              <h3 class="sl-card__title">{{ t("admin.telemetry.guide.viewabilityTitle") }}</h3>
+              <ElButton
+                size="small"
+                data-test="telemetry-guide-copy-viewability"
+                @click="copyGuideSnippet('viewability')"
+              >
+                {{ t("admin.telemetry.guide.copyAction") }}
+              </ElButton>
+            </div>
+            <p class="sl-field__hint">{{ t("admin.telemetry.guide.viewabilityHint") }}</p>
+            <pre
+              class="sl-textarea st-12"
+              data-test="telemetry-guide-viewability-snippet"
+            >{{ guideViewabilitySnippet }}</pre>
+          </section>
+          <section class="sl-card sl-stack" data-test="telemetry-guide-metrics">
+            <div class="sl-inline st-3">
+              <h3 class="sl-card__title">{{ t("admin.telemetry.guide.metricsTitle") }}</h3>
+              <ElButton
+                size="small"
+                data-test="telemetry-guide-copy-metrics"
+                @click="copyGuideSnippet('metrics')"
+              >
+                {{ t("admin.telemetry.guide.copyAction") }}
+              </ElButton>
+            </div>
+            <p class="sl-field__hint">{{ t("admin.telemetry.guide.metricsHint") }}</p>
+            <pre class="sl-textarea st-12" data-test="telemetry-guide-metrics-snippet">{{
+              guideMetricsSnippet
+            }}</pre>
+          </section>
+        </div>
+      </ElTabPane>
     </ElTabs>
 
     <ElDialog
@@ -1017,6 +1153,9 @@ onMounted(async () => {
         </div>
       </div>
       <template #footer>
+        <ElButton data-test="telemetry-key-open-guide" @click="openGuideFromOneTime">
+          {{ t("admin.telemetry.guide.openGuideAction") }}
+        </ElButton>
         <ElButton data-test="telemetry-key-one-time-close" @click="oneTimeVisible = false">
           {{ t("admin.telemetry.keys.oneTimeCloseAction") }}
         </ElButton>

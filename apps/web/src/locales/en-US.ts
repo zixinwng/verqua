@@ -4668,6 +4668,26 @@ export default {
         keys: "Ingest keys",
         sources: "External pull sources",
         metrics: "Query metrics explorer",
+        guide: "Tracking integration guide",
+      },
+      guide: {
+        title: "Tracking integration guide",
+        description:
+          "Use {'@'}verqua/sdk to report search, click, conversion and item-level viewable impression (Item Viewable CTR) events.",
+        docHint:
+          "Full integration docs live in docs/guides/connectors-and-sdk.md and packages/sdk/README.md.",
+        basicTitle: "1. Basic event tracking",
+        basicHint:
+          "After creating an ingest key, use createTelemetryClient to report search / click / conversion / zero_result events.",
+        viewabilityTitle: "2. Item-level viewable CTR",
+        viewabilityHint:
+          "Track item cards with IntersectionObserver: report impression after >=50% visible area for >=300ms continuously; dedupe by (trace_id, item_id) and include trace_id / query_hash / item_id / rank / unit_id.",
+        metricsTitle: "3. Query item-level metrics",
+        metricsHint:
+          "Read Bayesian-smoothed, rank-IPW item CTR via /v1/telemetry/metrics/items; missing data returns known:false and is never zero-filled.",
+        copyAction: "Copy code",
+        copyFailed: "Copy failed. Please select and copy the text manually.",
+        openGuideAction: "View tracking integration guide",
       },
       noProject: "Please select a search project at the top first",
       keys: {

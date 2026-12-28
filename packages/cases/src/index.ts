@@ -26,6 +26,7 @@ export * from "./offline-metrics.js";
 export * from "./provenance.js";
 export * from "./stage.js";
 export * from "./cluster-insights.js";
+export * from "./item-diagnostics.js";
 export * from "./case-insights.js";
 export * from "./query-expansion.js";
 export * from "./service.js";
