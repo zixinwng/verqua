@@ -115,13 +115,23 @@ const serpSummaryText = computed(() => {
 });
 
 const ruleSummaries = computed(() =>
-  (props.run.suggestion?.rules ?? []).map((rule) => ({
-    index: rule.index,
-    type: rule.type,
-    condition: formatRuleMatchCondition(rule.match, t),
-    summary: formatRulePayload(rule, t),
-    reason: typeof rule.reason === "string" ? rule.reason.trim() : "",
-  })),
+  (props.run.suggestion?.rules ?? []).map((rule) => {
+    const confidence =
+      typeof rule.confidence === "number" && Number.isFinite(rule.confidence)
+        ? rule.confidence
+        : null;
+    const lowConfidence =
+      confidence !== null ? Boolean(rule.needs_review) || confidence < 0.7 : false;
+    return {
+      index: rule.index,
+      type: rule.type,
+      condition: formatRuleMatchCondition(rule.match, t),
+      summary: formatRulePayload(rule, t),
+      reason: typeof rule.reason === "string" ? rule.reason.trim() : "",
+      confidence,
+      lowConfidence,
+    };
+  }),
 );
 const sandboxLink = computed(() => {
   const params = new URLSearchParams();
@@ -331,6 +341,12 @@ function syncTone(status: string | undefined): StatusTone {
       >
         <div class="sl-inline sl-wrap decision-card__rule-main">
           <StatusBadge :label="ruleTypeLabel(rule.type)" tone="info" />
+          <StatusBadge
+            v-if="rule.confidence !== null"
+            :label="`${Math.round(rule.confidence * 100)}%${rule.lowConfidence ? ` · ${t('rules.sandbox.lowConfidence')}` : ''}`"
+            :tone="rule.lowConfidence ? 'warning' : 'success'"
+            :data-test="`autopilot-rule-confidence-${run.run_id}-${rule.index}`"
+          />
           <span class="decision-card__rule-condition">{{ rule.condition }}</span>
           <span class="decision-card__rule-action">{{ rule.summary }}</span>
         </div>

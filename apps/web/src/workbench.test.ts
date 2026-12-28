@@ -444,6 +444,7 @@ describe("query workbench page", () => {
     const wrapper = await mountAt(ctx, "/overview/workbench");
     expect(wrapper.find('[data-test="workbench-page"]').exists()).toBe(true);
     expect(wrapper.find("h1").text()).toBe("Query 诊断");
+    expect(wrapper.text()).toContain("单搜索词全景排查 · 任意版本 A/B 对比");
 
     await wrapper.find('[data-test="workbench-query"]').setValue("蓝牙耳机");
     await wrapper.find('[data-test="workbench-run"]').trigger("click");
@@ -473,9 +474,24 @@ describe("query workbench page", () => {
       project_id: "proj_demo_main",
       items: [expect.objectContaining({ query: "蓝牙耳机" })],
     });
-    expect(wrapper.find('[data-test="workbench-go-sandbox"]').attributes("href")).toContain(
-      "/rules/sandbox?query=",
-    );
+    const goSandbox = wrapper.find('[data-test="workbench-go-sandbox"]');
+    expect(goSandbox.attributes("href")).toContain("/rules/sandbox?query=");
+    expect(goSandbox.text()).toContain("前往沙箱回归验证");
+    const goAutopilot = wrapper.find('[data-test="workbench-go-autopilot"]');
+    expect(goAutopilot.exists()).toBe(true);
+    expect(goAutopilot.text()).toContain("发起 AI 修复");
+    expect(goAutopilot.attributes("href")).toContain("/overview/autopilot");
+    expect(goAutopilot.attributes("href")).toContain("action=start");
+  });
+
+  it("prefills query from ?query= route param when navigating from sandbox", async () => {
+    installFetchMock((url) => defaultMockHandler(url));
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/overview/workbench?query=%E9%99%8D%E5%99%AA%E8%80%B3%E6%9C%BA");
+    await flushPromises();
+    const input = wrapper.find('[data-test="workbench-query"]');
+    const el = input.element.tagName === "INPUT" ? input.element : input.find("input").element;
+    expect((el as HTMLInputElement).value).toBe("降噪耳机");
   });
 
   it("shows validation error when diagnosis is run without a query", async () => {

@@ -2015,7 +2015,13 @@ export const rulesApi = {
     });
   },
   async listAiSuggestions(
-    query: { project_id?: string; source_cluster_id?: string; status?: string } = {},
+    query: {
+      project_id?: string;
+      source_cluster_id?: string;
+      status?: string;
+      origin?: string;
+      enqueue_autopilot?: boolean;
+    } = {},
   ) {
     return unwrapItems<RuleSuggestion>(await apiRequest("/api/rules/ai/suggestions", { query }));
   },

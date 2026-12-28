@@ -1,9 +1,22 @@
-import type { AutopilotRun, SerpQueryDiff } from "../api/types";
+import type { AutopilotRun, RuleSuggestion, SerpQueryDiff } from "../api/types";
 import type { StatusTone } from "../ui-kit/types";
 import { formatStatusLabel } from "./labels";
 
 export type AutopilotCockpitTab = "pending" | "progress" | "done";
 export type AutopilotTrack = "rules" | "model" | "engineering";
+export type SuggestionQueueBucket = "autopilot" | "legacy" | "excluded";
+
+export function classifySuggestionOrigin(
+  suggestion: Pick<RuleSuggestion, "origin" | "enqueue_autopilot">,
+): SuggestionQueueBucket {
+  if (suggestion.enqueue_autopilot === true) return "autopilot";
+  if (suggestion.enqueue_autopilot === false) {
+    return suggestion.origin === "legacy_suggestion" ? "legacy" : "excluded";
+  }
+  if (suggestion.origin === "autopilot") return "autopilot";
+  if (suggestion.origin === "sandbox_manual") return "excluded";
+  return "legacy";
+}
 
 const PENDING_STATUSES = new Set(["awaiting_adoption", "model_track_recommended"]);
 

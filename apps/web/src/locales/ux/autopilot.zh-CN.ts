@@ -64,6 +64,8 @@ export default {
     guideCases: "前往 Cases 扫描新问题",
     guideRepatrol: "一键重新巡检",
     guideRepatrolHint: "扫描当前项目的活跃问题簇，生成新的待决策方案",
+    legacyDraftsSummary: "历史草稿（{count} 条未分流建议，默认折叠）",
+    legacyDraftsHint: "早期手工或未分流生成的规则草稿已与主决策流隔离，仍可展开采纳、预览或忽略。",
   },
   decision: {
     primaryAdopt: "采纳并验证",
@@ -131,6 +133,7 @@ export default {
     techDialogTitle: "规则建议技术详情",
     rawJson: "原始建议 JSON",
     warningsTitle: "注意事项",
+    legacyBadge: "历史草稿",
   },
   progress: {
     title: "推进中",

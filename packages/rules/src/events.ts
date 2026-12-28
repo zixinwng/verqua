@@ -72,6 +72,8 @@ export async function handleClusterHandoff(
     anomalies,
     idempotency_key: `handoff:${clusterId}:${event.id}`,
     actor_id: typeof payload.triggered_by === "string" ? payload.triggered_by : "system",
+    origin: "autopilot",
+    enqueue_autopilot: true,
   });
   try {
     await startAutopilot(runtime, event.tenantId, {

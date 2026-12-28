@@ -77,6 +77,8 @@ function suggestionFixture(overrides: Record<string, unknown> = {}) {
     warnings: [],
     confidence_max: 0.9,
     status: "ready",
+    origin: "autopilot",
+    enqueue_autopilot: true,
     created_by: "u1",
     created_at: "2026-12-15T08:00:00.000Z",
     ...overrides,

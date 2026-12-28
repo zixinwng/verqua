@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs, ElInput } from "element-plus";;;;
+import { ElAlert, ElButton, ElMessage, ElOption, ElSelect, ElInput } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
@@ -12,7 +12,6 @@ import {
   type PipelineProfile,
   type QuerySet,
   type RuleSet,
-  type RuleSuggestion,
   type SandboxBatchPreviewResult,
   type SandboxBatchQueryDiff,
   type SandboxPreviewResult,
@@ -22,7 +21,6 @@ import {
 import { rankingApi, type RankingEndpoint } from "../../api/ranking";
 import { useProjectStore } from "../../stores/project";
 import { useAsyncData } from "../../composables/useAsyncData";
-import AiInsightCard from "../../ui-kit/AiInsightCard.vue";
 import type {
   PipelineStageDefinition,
   PipelineStageKind,
@@ -57,19 +55,10 @@ const routeOverlayRulesetId =
   typeof route.query.overlay_ruleset_id === "string" ? route.query.overlay_ruleset_id : "";
 const routeMainRulesetVersion =
   typeof route.query.main_ruleset_version === "string" ? route.query.main_ruleset_version : "";
-const routeTab =
-  route.query.tab === "replay" || route.query.tab === "ai" ? route.query.tab : null;
 const routeSuggestionId =
   typeof route.query.suggestion_id === "string" ? route.query.suggestion_id : "";
 const routeQuery = typeof route.query.query === "string" ? route.query.query : "";
 
-const activeTab = ref<"replay" | "ai">(routeTab ?? (routeClusterId ? "ai" : "replay"));
-watch(
-  () => route.query.tab,
-  (next) => {
-    if (next === "replay" || next === "ai") activeTab.value = next;
-  },
-);
 const sandboxEnv = ref<"primary" | "staging">("primary");
 const replayMode = ref<"single" | "cluster" | "query_set">(
   routeClusterId ? "cluster" : routeQuerySetId ? "query_set" : "single",
@@ -154,20 +143,6 @@ const expandedBatchIndexes = ref<number[]>([]);
 const handoffLoading = ref(false);
 const handoffError = ref("");
 const handoffResult = ref<SandboxReleaseResult | null>(null);
-
-// AI rule suggestion state (secondary tab)
-const aiClusterId = ref(routeClusterId);
-const aiQuery = ref("");
-const aiDescription = ref("");
-const aiRulesetId = ref("");
-const generating = ref(false);
-const aiError = ref("");
-const suggestion = ref<RuleSuggestion | null>(null);
-const selectedIndexes = ref<number[]>([]);
-const lowConfidenceConfirm = ref(false);
-const accepting = ref(false);
-const dismissing = ref(false);
-const acceptedRulesetId = ref("");
 
 interface PreviewItem {
   item_id?: unknown;
@@ -319,8 +294,6 @@ async function loadBase() {
   ) {
     selectedRankingEndpointSlug.value = "";
   }
-  const first = rulesetsState.data.value[0]?.id ?? "";
-  if (!aiRulesetId.value && first) aiRulesetId.value = first;
   if (!userSelectedRulesetMode.value && routeRulesetId) {
     const matched = rulesetsState.data.value.find((rs) => rs.id === routeRulesetId);
     if (matched?.kind === "overlay") {
@@ -856,6 +829,25 @@ function batchWarnings(diff: SandboxBatchQueryDiff) {
   return warnings;
 }
 
+const handoffRulesetId = computed(() => {
+  if (rulesetMode.value === "main_overlay") return selectedOverlayRulesetId.value;
+  if (rulesetMode.value === "main") return mainRuleset.value?.id || routeRulesetId || "";
+  return "";
+});
+const autopilotLink = computed(() => {
+  const query: Record<string, string> = {};
+  const clusterId = replayMode.value === "cluster" ? batchClusterId.value : routeClusterId;
+  if (clusterId) query.cluster_id = clusterId;
+  if (liveQuery.value.trim()) query.query = liveQuery.value.trim();
+  const rulesetId = handoffRulesetId.value || routeRulesetId;
+  if (rulesetId) query.ruleset_id = rulesetId;
+  if (query.cluster_id || query.query) query.action = "start";
+  return { path: "/overview/autopilot", query };
+});
+const workbenchLink = computed(() => ({
+  path: "/overview/workbench",
+  query: liveQuery.value.trim() ? { query: liveQuery.value.trim() } : {},
+}));
 const replayCompleted = computed(() => Boolean(previewResult.value || batchResult.value));
 const activeConflicts = computed(() => {
   if (replayMode.value === "single") return previewResult.value?.conflicts;
@@ -866,13 +858,13 @@ const blockingConflict = computed(
 );
 const canSubmitHandoff = computed(
   () =>
-    Boolean(acceptedRulesetId.value) &&
+    Boolean(handoffRulesetId.value) &&
     replayCompleted.value &&
     !blockingConflict.value &&
     !handoffLoading.value,
 );
 const handoffBlockedMessage = computed(() => {
-  if (!acceptedRulesetId.value) return t("rules.sandbox.handoff.needsAdopt");
+  if (!handoffRulesetId.value) return t("rules.sandbox.handoff.needsAdopt");
   if (!replayCompleted.value) return t("rules.sandbox.handoff.noReplay");
   if (blockingConflict.value) return t("rules.sandbox.handoff.blockingConflict");
   return "";
@@ -903,7 +895,7 @@ const handoffSuccessText = computed(() => {
 
 async function submitHandoff() {
   handoffError.value = "";
-  const rulesetId = acceptedRulesetId.value;
+  const rulesetId = handoffRulesetId.value;
   if (!rulesetId) {
     handoffError.value = t("rules.sandbox.handoff.needsAdopt");
     return;
@@ -935,8 +927,8 @@ async function submitHandoff() {
     if (batchClusterId.value) body.cluster_id = batchClusterId.value;
   } else if (replayMode.value === "query_set") {
     if (batchQuerySetId.value) body.query_set_id = batchQuerySetId.value;
-  } else if (aiClusterId.value || routeClusterId) {
-    body.cluster_id = aiClusterId.value || routeClusterId;
+  } else if (batchClusterId.value || routeClusterId) {
+    body.cluster_id = batchClusterId.value || routeClusterId;
   } else if (routeQuerySetId) {
     body.query_set_id = routeQuerySetId;
   } else if (previewedQuery.value) {
@@ -1022,125 +1014,6 @@ function stageStatusTone(status: string): StatusTone {
   return "success";
 }
 
-// AI Rule Suggestion handlers
-function isLowConfidence(confidence: number, needsReview: boolean): boolean {
-  return needsReview || confidence < 0.7;
-}
-
-const hasLowConfidenceSuggestion = computed(() => {
-  const current = suggestion.value;
-  if (!current) return false;
-  if (current.confidence_max < 0.7) return true;
-  return current.rules.some((rule) => isLowConfidence(rule.confidence, rule.needs_review));
-});
-
-async function generateSuggestion() {
-  aiError.value = "";
-  acceptedRulesetId.value = "";
-  if (!aiClusterId.value && !aiQuery.value.trim() && !aiDescription.value.trim()) {
-    aiError.value = t("rules.sandbox.contextRequired");
-    return;
-  }
-  generating.value = true;
-  try {
-    const body: Record<string, unknown> = {
-      ...(projectStore.activeProjectId ? { project_id: projectStore.activeProjectId } : {}),
-    };
-    if (aiClusterId.value) body.source_cluster_id = aiClusterId.value;
-    if (aiQuery.value.trim()) body.query = aiQuery.value.trim();
-    else if (aiDescription.value.trim()) body.query = aiDescription.value.trim();
-    if (aiDescription.value.trim()) body.anomalies = [aiDescription.value.trim()];
-    if (aiRulesetId.value) body.ruleset_id = aiRulesetId.value;
-    const result = await rulesApi.generateSuggestion(body);
-    suggestion.value = result;
-    selectedIndexes.value = result.rules.map((rule) => rule.index);
-    lowConfidenceConfirm.value = false;
-    ElMessage.success(t("rules.sandbox.generationDone"));
-  } catch {
-    aiError.value = t("rules.sandbox.generationFailed");
-  } finally {
-    generating.value = false;
-  }
-}
-
-function toggleRule(index: number, checked?: boolean) {
-  const next = checked ?? !selectedIndexes.value.includes(index);
-  if (next) {
-    if (!selectedIndexes.value.includes(index)) selectedIndexes.value = [...selectedIndexes.value, index];
-  } else {
-    selectedIndexes.value = selectedIndexes.value.filter((entry) => entry !== index);
-  }
-}
-
-async function acceptSelected() {
-  aiError.value = "";
-  const current = suggestion.value;
-  if (!current) return;
-  if (selectedIndexes.value.length === 0) {
-    aiError.value = t("rules.sandbox.noRulesSelected");
-    return;
-  }
-  if (hasLowConfidenceSuggestion.value && !lowConfidenceConfirm.value) {
-    aiError.value = t("rules.sandbox.lowConfidenceRequired");
-    return;
-  }
-  accepting.value = true;
-  try {
-    const targetRulesetId = aiRulesetId.value || current.ruleset_id || undefined;
-    const result = await rulesApi.acceptAiSuggestion(current.suggestion_id, {
-      ...(targetRulesetId ? { ruleset_id: targetRulesetId } : {}),
-      accepted_indexes: [...selectedIndexes.value].sort((a, b) => a - b),
-    });
-    acceptedRulesetId.value = result.ruleset_id || targetRulesetId || "";
-    replayMode.value = "single";
-    ElMessage.success(
-      result.duplicate
-        ? t("rules.sandbox.acceptDuplicate")
-        : t("rules.sandbox.acceptDone", {
-            count: result.accepted_rule_ids.length || selectedIndexes.value.length,
-          }),
-    );
-  } catch {
-    aiError.value = t("rules.sandbox.acceptFailed");
-  } finally {
-    accepting.value = false;
-  }
-}
-
-function jumpToReplayWithAccepted() {
-  if (acceptedRulesetId.value) {
-    const matched = rulesetsState.data.value.find((rs) => rs.id === acceptedRulesetId.value);
-    if (matched?.kind === "overlay") {
-      rulesetMode.value = "main_overlay";
-      selectedOverlayRulesetId.value = matched.id;
-    } else {
-      rulesetMode.value = "main";
-    }
-    userSelectedRulesetMode.value = true;
-  }
-  if (suggestion.value?.source_query) {
-    liveQuery.value = suggestion.value.source_query;
-  }
-  replayMode.value = "single";
-  activeTab.value = "replay";
-}
-
-async function dismissSelected() {
-  aiError.value = "";
-  const current = suggestion.value;
-  if (!current) return;
-  dismissing.value = true;
-  try {
-    const updated = await rulesApi.dismissAiSuggestion(current.suggestion_id);
-    suggestion.value = { ...current, ...updated, status: updated?.status ?? "dismissed" };
-    ElMessage.success(t("rules.sandbox.dismissed"));
-  } catch {
-    aiError.value = t("rules.sandbox.dismissFailed");
-  } finally {
-    dismissing.value = false;
-  }
-}
-
 watch(
   () => projectStore.activeProjectId,
   () => {
@@ -1151,7 +1024,7 @@ watch(
 );
 
 async function preloadSuggestionForReplay() {
-  if (!routeSuggestionId || activeTab.value !== "replay") return;
+  if (!routeSuggestionId) return;
   try {
     const sug = await rulesApi.getAiSuggestion(routeSuggestionId);
     if (!sug?.rules?.length) return;
@@ -1192,12 +1065,18 @@ onMounted(async () => {
       :eyebrow="t('nav.top.governance')"
       :title="t('rules.ia.sandboxTitle')"
       :subtitle="t('rules.ia.sandboxSubtitle')"
-    />
+    >
+      <template #actions>
+        <div class="sl-inline sl-wrap sandbox-autopilot-guide" data-test="sandbox-autopilot-guide">
+          <span class="sl-field__hint">{{ t("rules.sandbox.autopilotGuideHint") }}</span>
+          <RouterLink class="sl-link" :to="autopilotLink" data-test="sandbox-go-autopilot">
+            {{ t("rules.sandbox.goAutopilotLink") }}
+          </RouterLink>
+        </div>
+      </template>
+    </PageHeader>
 
-    <ElTabs v-model="activeTab" data-test="sandbox-tabs">
-      <!-- Primary Tab: Pipeline Replay Workbench -->
-      <ElTabPane :label="t('rules.ia.sandboxTabReplay')" name="replay">
-        <div class="sl-workspace sl-workspace--split" data-test="sandbox-workspace">
+    <div class="sl-workspace sl-workspace--split" data-test="sandbox-workspace">
           <section class="sl-card sl-stack" data-test="sandbox-live-section">
             <div class="sl-section-head">
               <div>
@@ -1359,6 +1238,12 @@ onMounted(async () => {
                 >
                   {{ previewing ? t("rules.sandbox.previewing") : t("rules.sandbox.previewAction") }}
                 </ElButton>
+              </div>
+              <div class="sl-inline sl-wrap sandbox-workbench-hint" data-test="sandbox-go-workbench-hint">
+                <span class="sl-field__hint">{{ t("rules.sandbox.workbenchCrossHint") }}</span>
+                <RouterLink class="sl-link" :to="workbenchLink" data-test="sandbox-go-workbench">
+                  {{ t("rules.sandbox.goWorkbenchLink") }}
+                </RouterLink>
               </div>
             </template>
 
@@ -1671,7 +1556,7 @@ onMounted(async () => {
             </p>
 
             <div
-              v-if="acceptedRulesetId"
+              v-if="handoffRulesetId"
               class="sl-card sl-stack"
               data-test="sandbox-handoff-section"
             >
@@ -1716,149 +1601,7 @@ onMounted(async () => {
               </div>
             </div>
           </section>
-        </div>
-      </ElTabPane>
-
-      <!-- Secondary Tab: AI Rule Suggestion -->
-      <ElTabPane :label="t('rules.ia.sandboxTabAi')" name="ai">
-        <section class="sl-card sl-stack" data-test="sandbox-ai-section">
-          <div>
-            <h2 class="sl-card__title">{{ t("rules.sandbox.aiTitle") }}</h2>
-            <p class="sl-card__description">{{ t("rules.sandbox.aiSubtitle") }}</p>
-          </div>
-          <div class="sl-form-grid">
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.sandbox.clusterLabel") }}</span>
-              <ElSelect
-                v-model="aiClusterId"
-                data-test="sandbox-ai-cluster"
-                :empty-values="[undefined, null]"
-                :placeholder="t('rules.sandbox.clusterPlaceholder')"
-              >
-                <ElOption value="" :label="t('rules.sandbox.clusterPlaceholder')" />
-                <ElOption v-if="
-                    routeClusterId &&
-                    !clustersState.data.value.some((cluster) => cluster.cluster_id === routeClusterId)
-                  " :value="routeClusterId" :label="routeClusterId" />
-                <ElOption v-for="cluster in clustersState.data.value" :key="cluster.cluster_id" :value="cluster.cluster_id" :label="cluster.title + ' (' + cluster.cluster_id + ')'" />
-              </ElSelect>
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.sandbox.rulesetTargetLabel") }}</span>
-              <ElSelect
-                v-model="aiRulesetId"
-                data-test="sandbox-ai-ruleset"
-                :empty-values="[undefined, null]"
-                :placeholder="t('rules.sandbox.rulesetTargetPlaceholder')"
-              >
-                <ElOption value="" :label="t('rules.sandbox.rulesetTargetPlaceholder')" />
-                <ElOption v-for="ruleset in rulesetsState.data.value" :key="ruleset.id" :value="ruleset.id" :label="ruleset.name + ' (' + ruleset.slug + ')'" />
-              </ElSelect>
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.sandbox.queryLabel") }}</span>
-              <ElInput v-model="aiQuery" data-test="sandbox-ai-query" />
-            </label>
-            <label class="sl-field">
-              <span class="sl-field__label">{{ t("rules.sandbox.descriptionLabel") }}</span>
-              <ElInput v-model="aiDescription" data-test="sandbox-ai-description" />
-            </label>
-          </div>
-          <div class="sl-inline">
-            <ElButton
-              type="primary"
-              :loading="generating"
-              data-test="sandbox-ai-generate"
-              @click="generateSuggestion"
-            >
-              {{ generating ? t("rules.sandbox.generating") : t("rules.sandbox.generateAction") }}
-            </ElButton>
-          </div>
-          <p v-if="aiError" class="sl-form-error" role="alert" data-test="sandbox-ai-error">
-            {{ aiError }}
-          </p>
-
-          <div v-if="suggestion" data-test="sandbox-suggestion-card">
-            <AiInsightCard
-              :title="t('rules.sandbox.suggestionsTitle')"
-              :summary="
-                t('rules.sandbox.suggestionSummary', {
-                  query: suggestion.source_query || t('rules.sandbox.suggestionSourceQueryEmpty'),
-                  count: suggestion.rules.length,
-                })
-              "
-              :degradation-patterns="suggestion.warnings"
-              :source="suggestion.provider === 'rule-fallback' ? 'heuristic' : suggestion.provider"
-            >
-              <div class="sl-stack">
-                <div
-                  v-for="rule in suggestion.rules"
-                  :key="rule.index"
-                  class="sl-card sl-stack"
-                  :data-test="`sandbox-suggestion-rule-${rule.index}`"
-                >
-                  <div class="sl-inline sl-wrap">
-                    <label class="sl-inline">
-                      <input
-                        type="checkbox"
-                        :checked="selectedIndexes.includes(rule.index)"
-                        :data-test="`sandbox-suggestion-rule-check-${rule.index}`"
-                        @change="toggleRule(rule.index, ($event.target as HTMLInputElement).checked)"
-                      />
-                      <span>{{ t("rules.sandbox.ruleSelectLabel") }}</span>
-                    </label>
-                    <strong>{{ ruleTypeLabel(rule.type) }}</strong>
-                    <StatusBadge
-                      :label="`${Math.round(rule.confidence * 100)}%${isLowConfidence(rule.confidence, rule.needs_review) ? ` · ${t('rules.sandbox.lowConfidence')}` : ''}`"
-                      :tone="isLowConfidence(rule.confidence, rule.needs_review) ? 'warning' : 'success'"
-                    />
-                  </div>
-                  <div class="sl-field__hint">
-                    {{ t("rules.ia.sandboxRuleMatchLabel") }}{{ matchModeLabel(rule.match.mode) }} · {{ rule.match.pattern || "*" }}
-                  </div>
-                  <div>{{ formatRulePayload(rule, (key, params) => t(key, params ?? {})) }}</div>
-                  <div v-if="rule.reason" class="sl-field__hint">
-                    {{ t("rules.ia.sandboxRuleReasonLabel") }}{{ rule.reason }}
-                  </div>
-                </div>
-                <label v-if="hasLowConfidenceSuggestion" class="sl-inline">
-                  <input
-                    v-model="lowConfidenceConfirm"
-                    type="checkbox"
-                    data-test="sandbox-low-confidence-confirm"
-                  />
-                  <span>{{ t("rules.sandbox.lowConfidenceConfirm") }}</span>
-                </label>
-                <div class="sl-inline sl-wrap">
-                  <ElButton
-                    type="primary"
-                    :loading="accepting"
-                    data-test="sandbox-accept"
-                    @click="acceptSelected"
-                  >
-                    {{ t("rules.sandbox.acceptSelected") }}
-                  </ElButton>
-                  <ElButton
-                    v-if="acceptedRulesetId"
-                    data-test="sandbox-go-replay"
-                    @click="jumpToReplayWithAccepted"
-                  >
-                    {{ t("rules.ia.sandboxGoReplay") }}
-                  </ElButton>
-                  <ElButton
-                    :loading="dismissing"
-                    data-test="sandbox-dismiss"
-                    @click="dismissSelected"
-                  >
-                    {{ t("rules.sandbox.dismiss") }}
-                  </ElButton>
-                </div>
-              </div>
-            </AiInsightCard>
-          </div>
-        </section>
-      </ElTabPane>
-    </ElTabs>
+    </div>
   </div>
 </template>
 
@@ -1866,5 +1609,11 @@ onMounted(async () => {
 .sl-wrap {
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.sandbox-autopilot-guide,
+.sandbox-workbench-hint {
+  align-items: center;
+  gap: 6px;
 }
 </style>

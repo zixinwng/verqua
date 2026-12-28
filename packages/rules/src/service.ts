@@ -15,6 +15,7 @@ import type {
   RuleReleaseRow,
   RulesRuntime,
   RuleSetRow,
+  SuggestionOrigin,
 } from "./model.js";
 import {
   acceptSuggestion,
@@ -367,7 +368,14 @@ export class RulesService {
 
   listSuggestions(
     tenantId: string,
-    filters?: { project_id?: string; source_cluster_id?: string; status?: string; limit?: number },
+    filters?: {
+      project_id?: string;
+      source_cluster_id?: string;
+      status?: string;
+      origin?: SuggestionOrigin;
+      enqueue_autopilot?: boolean;
+      limit?: number;
+    },
   ) {
     return listSuggestions(this.runtime, tenantId, filters);
   }

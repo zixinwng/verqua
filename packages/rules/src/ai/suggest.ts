@@ -7,6 +7,7 @@ import {
 import type { MatchMode, RuleType } from "@verqua/shared";
 import { RulesError } from "../errors.js";
 import {
+  extractSuggestionOriginMeta,
   isRecord,
   resolveRulesProject,
   rulesNowIso,
@@ -18,6 +19,7 @@ import {
   type RulesRuntime,
   type StoredRule,
   type SuggestionClusterContext,
+  type SuggestionOrigin,
 } from "../model.js";
 import { addRule, createRuleset, getRulesetRow } from "../rulesets.js";
 import { parseRuleInput, type AuthoringPayload } from "../rules/schemas.js";
@@ -41,6 +43,8 @@ export interface GenerateSuggestionInput {
   actor_id?: string;
   force_fallback?: boolean;
   temporary?: boolean;
+  origin?: "autopilot" | "sandbox_manual";
+  enqueue_autopilot?: boolean;
 }
 
 function extractRepresentativeQuery(clusterContext?: Record<string, unknown>): string | undefined {
@@ -274,6 +278,14 @@ export async function generateSuggestion(
       })()
     : randomId("sug");
   const confidenceMax = rules.reduce((max, rule) => Math.max(max, rule.confidence), 0);
+  const enqueueAutopilot = input.enqueue_autopilot === true;
+  const origin: "autopilot" | "sandbox_manual" =
+    input.origin ?? (enqueueAutopilot ? "autopilot" : "sandbox_manual");
+  const sourceRefPayload = {
+    ...(input.cluster_context ? { cluster_context: input.cluster_context } : {}),
+    origin,
+    enqueue_autopilot: enqueueAutopilot,
+  };
   await runtime.db.run(
     `INSERT INTO rule_autopilot_runs (
        id, tenant_id, project_id, kind, ruleset_id, suggestion_id, source_cluster_id, source_case_id,
@@ -295,7 +307,7 @@ export async function generateSuggestion(
       confidenceMax,
       JSON.stringify(rules),
       JSON.stringify(warnings),
-      JSON.stringify(input.cluster_context ?? {}),
+      JSON.stringify(sourceRefPayload),
       input.idempotency_key ?? null,
       input.actor_id ?? "system",
       now,
@@ -419,7 +431,14 @@ export async function getSuggestion(
 export async function listSuggestions(
   runtime: RulesRuntime,
   tenantId: string,
-  filters: { project_id?: string; source_cluster_id?: string; status?: string; limit?: number } = {},
+  filters: {
+    project_id?: string;
+    source_cluster_id?: string;
+    status?: string;
+    origin?: SuggestionOrigin;
+    enqueue_autopilot?: boolean;
+    limit?: number;
+  } = {},
 ) {
   const clauses = ["tenant_id = ?", "kind = 'suggestion'"];
   const params: unknown[] = [tenantId];
@@ -436,13 +455,31 @@ export async function listSuggestions(
     params.push(filters.status);
   }
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
-  params.push(limit);
-  const rows = await runtime.db.all<RuleAutopilotRunRow>(
+  const hasOriginFilter =
+    filters.origin !== undefined || typeof filters.enqueue_autopilot === "boolean";
+  const fetchLimit = hasOriginFilter ? Math.min(Math.max(limit * 4, 200), 1000) : limit;
+  params.push(fetchLimit);
+  const rawRows = await runtime.db.all<RuleAutopilotRunRow>(
     `SELECT * FROM rule_autopilot_runs
      WHERE ${clauses.join(" AND ")}
      ORDER BY created_at DESC, id DESC LIMIT ?`,
     params,
   );
+  const rows = hasOriginFilter
+    ? rawRows
+        .filter((row) => {
+          const meta = extractSuggestionOriginMeta(row);
+          if (filters.origin !== undefined && meta.origin !== filters.origin) return false;
+          if (
+            typeof filters.enqueue_autopilot === "boolean" &&
+            meta.enqueue_autopilot !== filters.enqueue_autopilot
+          ) {
+            return false;
+          }
+          return true;
+        })
+        .slice(0, limit)
+    : rawRows;
   return enrichSuggestionsWithClusterContext(runtime, tenantId, rows);
 }
 

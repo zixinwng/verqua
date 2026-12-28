@@ -2492,6 +2492,8 @@ export interface RuleSuggestion {
   warnings: string[];
   confidence_max: number;
   status: string;
+  origin?: "autopilot" | "sandbox_manual" | "legacy_suggestion";
+  enqueue_autopilot?: boolean;
   created_by: string;
   created_at: string;
   cluster_context?: {

@@ -780,7 +780,7 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     let dismissCalled = false;
     let previewBody: Record<string, unknown> | null = null;
 
-    const fetchMock = installFetchMock((url, init) => {
+    installFetchMock((url, init) => {
       const method = init.method ?? "GET";
       if (url.startsWith("/api/rules/rulesets") && method === "GET") {
         return {
@@ -962,54 +962,34 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     await flushPromises();
     expect(wrapper.find("h1").text()).toBe("沙箱测试");
 
-    // Route query cluster_id is preselected.
-    expect(controlValue(wrapper, "sandbox-ai-cluster")).toBe("clu-1");
+    // AI Rule Suggestion tab is retired and replaced by a guidance link to Autopilot.
+    expect(wrapper.find('[data-test="sandbox-tabs"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="sandbox-ai-section"]').exists()).toBe(false);
+    const autopilotLink = wrapper.find('[data-test="sandbox-go-autopilot"]');
+    expect(autopilotLink.exists()).toBe(true);
+    expect(autopilotLink.attributes("href")).toContain("/overview/autopilot");
+    expect(autopilotLink.attributes("href")).toContain("cluster_id=clu-1");
+    expect(autopilotLink.attributes("href")).toContain("action=start");
+    expect(controlValue(wrapper, "sandbox-replay-mode")).toBe("cluster");
+    expect(controlValue(wrapper, "sandbox-batch-cluster")).toBe("clu-1");
 
-    await click(wrapper, "sandbox-ai-generate");
-    await flushPromises();
-    expect(generateBody).toMatchObject({ source_cluster_id: "clu-1", ruleset_id: "rs-1" });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/rules/ai/suggestions",
-      expect.objectContaining({ method: "POST" }),
-    );
-    expect(wrapper.find('[data-test="sandbox-suggestion-card"]').exists()).toBe(true);
-    const suggestionText = wrapper.find('[data-test="sandbox-suggestion-card"]').text();
-    expect(suggestionText).toContain("同义词");
-    expect(suggestionText).toContain("90%");
-    expect(suggestionText).toContain("40%");
-    expect(suggestionText).toContain("低置信度");
-
-    // Low-confidence suggestions require explicit confirmation before accepting.
-    await click(wrapper, "sandbox-accept");
-    await flushPromises();
-    expect(acceptBody).toBeNull();
-    expect(globalText(wrapper)).toContain("人工复核");
-
-    await setField(wrapper, "sandbox-low-confidence-confirm", true);
-    await click(wrapper, "sandbox-accept");
-    await flushPromises();
-    expect(acceptBody).toMatchObject({
-      ruleset_id: "rs-1",
-      accepted_indexes: [0, 1],
-    });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/rules/ai/suggestions/sug-1/accept",
-      expect.objectContaining({ method: "POST" }),
-    );
-    expect(dismissCalled).toBe(false);
-
-    // Live sandbox preview with DiffPanel + readable conflicts.
-    const replayTab = wrapper.find("#tab-replay");
-    if (replayTab.exists()) {
-      await replayTab.trigger("click");
-      await flushPromises();
-    }
-    await setField(wrapper, "sandbox-ruleset-mode", "override");
+    // Switch to single-query replay mode: cross-link to Query Diagnosis appears.
+    await setField(wrapper, "sandbox-replay-mode", "single");
     await flushPromises();
     await setField(wrapper, "sandbox-query", "降噪耳机");
     await setField(wrapper, "sandbox-top-k", "5");
+    const workbenchLink = wrapper.find('[data-test="sandbox-go-workbench"]');
+    expect(workbenchLink.exists()).toBe(true);
+    expect(workbenchLink.attributes("href")).toContain("/overview/workbench");
+    expect(workbenchLink.attributes("href")).toContain("query=");
+
+    await setField(wrapper, "sandbox-ruleset-mode", "main");
+    await flushPromises();
     await click(wrapper, "sandbox-run");
     await flushPromises();
+    expect(generateBody).toBeNull();
+    expect(acceptBody).toBeNull();
+    expect(dismissCalled).toBe(false);
     expect(previewBody).toMatchObject({
       query: "降噪耳机",
       top_k: 5,
