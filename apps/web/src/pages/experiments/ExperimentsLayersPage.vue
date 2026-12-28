@@ -361,7 +361,7 @@ onMounted(async () => {
   height: 10px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--surface-muted);
+  background: var(--surface);
   border: 1px solid var(--line);
 }
 
@@ -371,10 +371,10 @@ onMounted(async () => {
 }
 
 .experiment-occupancy-bar__segment--occupied {
-  background: var(--warning, #f59e0b);
+  background: var(--accent-fill);
 }
 
 .experiment-occupancy-bar__segment--free {
-  background: var(--success, #10b981);
+  background: var(--surface);
 }
 </style>

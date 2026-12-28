@@ -3011,10 +3011,10 @@ onMounted(async () => {
 }
 
 .experiment-occupancy-bar__segment--occupied {
-  background: var(--warning, #f59e0b);
+  background: var(--accent-fill);
 }
 
 .experiment-occupancy-bar__segment--free {
-  background: var(--success, #10b981);
+  background: var(--surface);
 }
 </style>
