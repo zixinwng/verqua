@@ -125,10 +125,13 @@ const ruleSummaries = computed(() =>
 );
 const sandboxLink = computed(() => {
   const params = new URLSearchParams();
+  params.set("tab", "replay");
   if (clusterId.value) params.set("cluster_id", clusterId.value);
   if (props.run.ruleset_id) params.set("ruleset_id", props.run.ruleset_id);
-  const query = params.toString();
-  return query ? `/rules/sandbox?${query}` : "/rules/sandbox";
+  if (props.run.suggestion_id && props.run.status === "awaiting_adoption") {
+    params.set("suggestion_id", props.run.suggestion_id);
+  }
+  return `/rules/sandbox?${params.toString()}`;
 });
 
 const maturityLabel = computed(() => {

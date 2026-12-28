@@ -33,13 +33,46 @@ export function registerEvalEventHandlers(
         : isRecord(payload.gate)
           ? payload.gate
           : payload;
-      const result = await createGateRun(
-        deps.db,
-        { ...deps, bus },
-        { tenantId: event.tenantId, projectId },
-        request,
-      );
-      if (!result.ok) {
+      const sourceRef = isRecord(request.source_ref)
+        ? request.source_ref
+        : isRecord(payload.source_ref)
+          ? payload.source_ref
+          : undefined;
+      const rulesetVersion =
+        typeof payload.ruleset_version === "string" && payload.ruleset_version !== ""
+          ? payload.ruleset_version
+          : sourceRef && typeof sourceRef.ruleset_version === "string"
+            ? sourceRef.ruleset_version
+            : undefined;
+      try {
+        const result = await createGateRun(
+          deps.db,
+          { ...deps, bus },
+          { tenantId: event.tenantId, projectId },
+          request,
+        );
+        if (!result.ok) {
+          await bus.publish({
+            type: "eval.gate.completed",
+            tenantId: event.tenantId,
+            projectId,
+            source: "eval",
+            payload: {
+              gate_run_id: null,
+              round_id: null,
+              ...(rulesetVersion ? { ruleset_version: rulesetVersion } : {}),
+              ...(sourceRef ? { source_ref: sourceRef } : {}),
+              status: "failed",
+              verdict: "inconclusive",
+              error_code: result.error,
+              ...(result.detail ? { error_message: result.detail } : {}),
+              failed_checks: ["gate_request_failed"],
+              regressed_queries: [],
+            },
+          });
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
         await bus.publish({
           type: "eval.gate.completed",
           tenantId: event.tenantId,
@@ -48,10 +81,13 @@ export function registerEvalEventHandlers(
           payload: {
             gate_run_id: null,
             round_id: null,
+            ...(rulesetVersion ? { ruleset_version: rulesetVersion } : {}),
+            ...(sourceRef ? { source_ref: sourceRef } : {}),
             status: "failed",
             verdict: "inconclusive",
-            error_code: result.error,
-            failed_checks: ["gate_request_failed"],
+            error_code: "gate_execution_error",
+            error_message: message,
+            failed_checks: ["gate_execution_error"],
             regressed_queries: [],
           },
         });

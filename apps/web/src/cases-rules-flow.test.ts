@@ -1477,8 +1477,11 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     const wrapper = await mountAt(ctx, "/overview/autopilot?cluster_id=clu-1");
     await flushPromises();
     expect(wrapper.find('[data-test="autopilot-page"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain("run-1");
-    expect(wrapper.text()).toContain("sug-auto-1");
+    expect(wrapper.find('[data-test="autopilot-run-run-1"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="autopilot-run-run-2"]').exists()).toBe(true);
+    // Technical IDs are hidden from card headers and shown in the detail dialog
+    expect(wrapper.find('[data-test="autopilot-run-run-1"]').text()).not.toContain("run-1");
+    expect(wrapper.find('[data-test="autopilot-run-run-1"]').text()).not.toContain("sug-auto-1");
 
     await click(wrapper, "autopilot-start");
     await flushPromises();

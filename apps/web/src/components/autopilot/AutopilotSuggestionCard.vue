@@ -73,14 +73,17 @@ const clusterLink = computed(() =>
 
 const sandboxLink = computed(() => {
   const params = new URLSearchParams();
+  params.set("tab", "replay");
+  params.set("suggestion_id", props.suggestion.suggestion_id);
   if (props.suggestion.source_cluster_id) {
     params.set("cluster_id", props.suggestion.source_cluster_id);
+  } else if (props.suggestion.source_query) {
+    params.set("query", props.suggestion.source_query);
   }
   if (props.suggestion.ruleset_id) {
     params.set("ruleset_id", props.suggestion.ruleset_id);
   }
-  const qs = params.toString();
-  return qs ? `/rules/sandbox?${qs}` : "/rules/sandbox";
+  return `/rules/sandbox?${params.toString()}`;
 });
 
 function ruleTypeLabel(type: string): string {

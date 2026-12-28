@@ -57,9 +57,19 @@ const routeOverlayRulesetId =
   typeof route.query.overlay_ruleset_id === "string" ? route.query.overlay_ruleset_id : "";
 const routeMainRulesetVersion =
   typeof route.query.main_ruleset_version === "string" ? route.query.main_ruleset_version : "";
+const routeTab =
+  route.query.tab === "replay" || route.query.tab === "ai" ? route.query.tab : null;
+const routeSuggestionId =
+  typeof route.query.suggestion_id === "string" ? route.query.suggestion_id : "";
 const routeQuery = typeof route.query.query === "string" ? route.query.query : "";
 
-const activeTab = ref<"replay" | "ai">(routeClusterId ? "ai" : "replay");
+const activeTab = ref<"replay" | "ai">(routeTab ?? (routeClusterId ? "ai" : "replay"));
+watch(
+  () => route.query.tab,
+  (next) => {
+    if (next === "replay" || next === "ai") activeTab.value = next;
+  },
+);
 const sandboxEnv = ref<"primary" | "staging">("primary");
 const replayMode = ref<"single" | "cluster" | "query_set">(
   routeClusterId ? "cluster" : routeQuerySetId ? "query_set" : "single",
@@ -1140,9 +1150,39 @@ watch(
   },
 );
 
+async function preloadSuggestionForReplay() {
+  if (!routeSuggestionId || activeTab.value !== "replay") return;
+  try {
+    const sug = await rulesApi.getAiSuggestion(routeSuggestionId);
+    if (!sug?.rules?.length) return;
+    const candidateRules = sug.rules.map((rule) => ({
+      type: rule.type,
+      match: rule.match,
+      priority: rule.priority,
+      payload: rule.payload,
+      enabled: true,
+    }));
+    rulesJsonText.value = JSON.stringify(candidateRules, null, 2);
+    rulesetMode.value = "json";
+    userSelectedRulesetMode.value = true;
+    if (!liveQuery.value && sug.source_query) {
+      liveQuery.value = sug.source_query;
+    }
+    if (replayMode.value === "cluster" && batchClusterId.value) {
+      await runBatchPreview();
+    } else if (liveQuery.value.trim()) {
+      replayMode.value = "single";
+      await runPreview();
+    }
+  } catch {
+    // Degrade gracefully when suggestion cannot be loaded.
+  }
+}
+
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.load();
   await loadBase();
+  await preloadSuggestionForReplay();
 });
 </script>
 

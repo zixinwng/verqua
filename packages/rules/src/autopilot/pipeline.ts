@@ -586,7 +586,53 @@ export async function advanceAutopilotRun(
           return serializeRun(row);
         }
         if (!row.ruleset_version) throw new Error("ruleset_version is missing");
-        await requestGate(runtime, tenantId, row.ruleset_version, actorId);
+        const clusterId =
+          typeof sourceRef.cluster_id === "string" ? sourceRef.cluster_id : row.source_cluster_id;
+        const querySetId =
+          typeof sourceRef.query_set_id === "string" && sourceRef.query_set_id.trim() !== ""
+            ? sourceRef.query_set_id.trim()
+            : isRecord(sourceRef.cluster_context) &&
+                typeof sourceRef.cluster_context.query_set_id === "string" &&
+                sourceRef.cluster_context.query_set_id.trim() !== ""
+              ? sourceRef.cluster_context.query_set_id.trim()
+              : undefined;
+        const gateEnv = sourceRef.env === "staging" ? "staging" : "primary";
+        const fallbackQuery =
+          row.source_query ??
+          (typeof sourceRef.query === "string" ? sourceRef.query : undefined) ??
+          "";
+        const gateQueries = previewQueriesForRun(sourceRef, row, fallbackQuery);
+        const gateRequest: Record<string, unknown> = {
+          idempotency_key: `autopilot-gate-${row.id}-${row.ruleset_version}`,
+          mode: "fast_llm",
+          env: gateEnv,
+          top_k: 10,
+          source_ref: {
+            system: "rulepilot",
+            ruleset_id: row.ruleset_id ?? "",
+            ruleset_version: row.ruleset_version,
+            ...(clusterId ? { cluster_ids: [clusterId] } : {}),
+            ...(querySetId ? { query_set_id: querySetId } : {}),
+          },
+          ...(querySetId
+            ? { query_set_id: querySetId }
+            : {
+                queries: gateQueries.map((query) => ({
+                  query,
+                  role: "target",
+                  baseline_items: [],
+                  candidate_items: [],
+                })),
+              }),
+        };
+        await requestGate(runtime, tenantId, row.ruleset_version, actorId, {
+          projectId: row.project_id,
+          gateRequest,
+        });
+        const afterGate = await getRunRow(runtime, tenantId, runId);
+        if (afterGate && afterGate.status !== "waiting_gate") {
+          return serializeRun(afterGate);
+        }
         const waiting = await updateRunRow(runtime, tenantId, runId, {
           status: "waiting_gate",
           current_step: "gate",
@@ -1516,6 +1562,7 @@ export async function applyGateToAutopilotRuns(
   version: string,
   verdict: string,
   gateRunId: string,
+  errorInfo?: { code?: string; message?: string },
 ): Promise<number> {
   const rows = await runtime.db.all<RuleAutopilotRunRow>(
     `SELECT * FROM rule_autopilot_runs
@@ -1551,17 +1598,25 @@ export async function applyGateToAutopilotRuns(
           ? { triage_json: mergeTriage(row, triagePatch) }
           : {}),
       });
-    } else if (verdict === "fail") {
+    } else if (verdict === "fail" || verdict === "inconclusive") {
+      const code =
+        errorInfo?.code ||
+        (verdict === "inconclusive" ? "gate_inconclusive" : "gate_failed");
+      const message =
+        errorInfo?.message ||
+        (verdict === "inconclusive"
+          ? "Offline gate could not reach a verdict"
+          : "Offline gate failed");
       steps = finishStep(steps, "gate", "failed", now, {
-        errorCode: "gate_failed",
-        errorMessage: "Offline gate failed",
+        errorCode: code,
+        errorMessage: message,
       });
       await updateRunRow(runtime, tenantId, row.id, {
         status: "gate_failed",
         current_step: "gate",
         steps_json: JSON.stringify(steps),
-        gate_run_id: gateRunId,
-        error_json: JSON.stringify({ code: "gate_failed", message: "Offline gate failed" }),
+        gate_run_id: gateRunId || row.gate_run_id,
+        error_json: JSON.stringify({ code, message }),
       });
     } else {
       await updateRunRow(runtime, tenantId, row.id, { gate_run_id: gateRunId });

@@ -733,7 +733,7 @@ describe("Autopilot walkthrough UX", () => {
       "/cases/clusters/clu-syn",
     );
     expect(sugCard.find('[data-test="autopilot-suggestion-sandbox-link-sug-rich"]').attributes("href")).toBe(
-      "/rules/sandbox?cluster_id=clu-syn&ruleset_id=rs-1",
+      "/rules/sandbox?tab=replay&suggestion_id=sug-rich&cluster_id=clu-syn&ruleset_id=rs-1",
     );
     expect(sugCard.text()).not.toContain("sug-rich");
 

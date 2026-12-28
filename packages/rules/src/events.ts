@@ -116,12 +116,24 @@ export async function handleEvalGateCompleted(
   if (version && result.verdict) {
     const gateRunId =
       typeof event.payload.gate_run_id === "string" ? event.payload.gate_run_id : "";
+    const errorCode =
+      typeof event.payload.error_code === "string" ? event.payload.error_code : undefined;
+    const errorMessage =
+      typeof event.payload.error_message === "string" ? event.payload.error_message : undefined;
+    const errorInfo =
+      errorCode || errorMessage
+        ? {
+            ...(errorCode ? { code: errorCode } : {}),
+            ...(errorMessage ? { message: errorMessage } : {}),
+          }
+        : undefined;
     await applyGateToAutopilotRuns(
       runtime,
       event.tenantId,
       version,
       result.verdict,
       gateRunId,
+      errorInfo,
     );
   }
   return result;

@@ -213,7 +213,7 @@ async function confirmDismiss() {
           {{ t("ux.inbox.autopilot.openCluster") }}
         </RouterLink>
         <RouterLink
-          :to="clusterId ? `/rules/sandbox?cluster_id=${encodeURIComponent(clusterId)}` : '/rules/sandbox'"
+          :to="clusterId ? `/rules/sandbox?tab=replay&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/sandbox?tab=replay'"
           data-test="inbox-autopilot-open-sandbox"
         >
           {{ t("ux.inbox.actions.openSandbox") }}

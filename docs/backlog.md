@@ -2,8 +2,8 @@
 
 > **文档目的**：沉淀尚未进入开发排期的中长期演进需求，明确优先级、稳定性门禁与拆解粒度，避免需求爆炸与单次 Agent 实施复杂度失控。
 > **基准提交**：`eaaaeb3`（`chore(ranking,assistant): add ranking MCP tool labels, compact projections, and locale guards`）
-> **更新日期**：2026-12-26
-> **当前状态**：暂无待排期 Backlog；原 P1/P2 需求均已完成并归档至 [`archive/`](./archive/README.md)。
+> **更新日期**：2026-12-28
+> **当前状态**：原 P1/P2 需求均已完成并归档至 [`archive/`](./archive/README.md)；新增 P3 备忘项（商品级可视曝光 CTR）待后续按需立项。
 > **执行方式**：仅在满足对应启动门禁后，按本地 OpenSpec 流程（`openspec/` 已加入 `.gitignore`，仅本地保留：`propose → apply → archive`）逐个小变更立项实施；未立项前不修改业务代码。
 
 ---
@@ -24,6 +24,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **P1** | 已完成并归档 | **开放式搜索补全（Search Autocomplete）接入与治理** | **低**（独立低延迟端点，零侵入主搜 `/v1/search`） | 双轨：内置轻量前缀/拼音/热度词库 **+** 接管外部 HTTP 补全服务 | 现有排序模型与首页助手收尾稳定后，即可作为首个增量试金石立项 | [archive/open-search-autocomplete-requirements.md](./archive/open-search-autocomplete-requirements.md) |
 | **P2** | 已完成并归档 | **开放式搜索顶部 AI 回答（Search AI Answer）全链路治理** | **高**（横跨网关、触发、多源 RAG、Prompt 版本、5 维评估、会话解决率埋点、坏例归因与 A/B 实验） | 双轨 & 开放数据源：不限于 SERP，支持外部知识库/FAQ/工具源 **+** 接管外部 RAG/问答服务；默认 **Opt-in 可选** | 现有核心闭环稳定 **且** 搜索补全验证完成、可观测性底座就绪后，分 4 个 Change 渐进推进 | [archive/open-search-ai-answer-requirements.md](./archive/open-search-ai-answer-requirements.md) |
+| **P3** | 备忘待排期 | **商品级可视曝光 CTR（Item Viewable CTR）采集与诊断** | **低**（复用 `tel_events` 的 `impression` 事件，不替代实验主指标 Search PV-CTR） | 可选增强（Opt-in）：SDK `IntersectionObserver` 可视曝光采集 + 商品特征/占坑品诊断 | 业务端接入可视曝光埋点后，随 Auto-LTR 特征升级或搜索个性化阶段立项 | [item-level-viewable-ctr-memo.md](./item-level-viewable-ctr-memo.md) |
 
 ---
 

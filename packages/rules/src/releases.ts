@@ -285,6 +285,34 @@ export async function requestGate(
   let eventId: string | undefined;
   if (runtime.eventBus) {
     const gateProjectId = row.project_id;
+    const defaultQueries = [
+      ...new Set(
+        (compiled?.rules ?? [])
+          .map((rule) => (typeof rule.match?.pattern === "string" ? rule.match.pattern.trim() : ""))
+          .filter((pattern) => pattern !== "" && pattern !== "*"),
+      ),
+    ];
+    const fallbackGateRequest: Record<string, unknown> | undefined =
+      options.gateRequest ??
+      (defaultQueries.length > 0
+        ? {
+            idempotency_key: `release-gate-${row.ruleset_version}`,
+            mode: "fast_llm",
+            env: "primary",
+            top_k: 10,
+            source_ref: {
+              system: "rulepilot",
+              ruleset_id: row.ruleset_id,
+              ruleset_version: row.ruleset_version,
+            },
+            queries: defaultQueries.map((query) => ({
+              query,
+              role: "target",
+              baseline_items: [],
+              candidate_items: [],
+            })),
+          }
+        : undefined);
     const result = await runtime.eventBus.publish({
       type: "rules.gate.requested",
       tenantId,
@@ -307,7 +335,7 @@ export async function requestGate(
         })) ?? [],
         requested_by: actorId,
         project_id: gateProjectId,
-        ...(options.gateRequest ? { request: options.gateRequest } : {}),
+        ...(fallbackGateRequest ? { request: fallbackGateRequest } : {}),
       },
     });
     eventId = result.event.id;

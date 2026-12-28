@@ -618,4 +618,84 @@ describe("RulesSandboxPage release handoff CTA", () => {
     expect(wrapper.find('[data-test="sandbox-release-error"]').text()).toContain("失败");
     expect(wrapper.find('[data-test="sandbox-release-result"]').exists()).toBe(false);
   });
+
+  it("opens directly on the replay tab, loads suggestion rules as JSON, and auto-triggers batch preview when tab=replay and suggestion_id are provided", async () => {
+    let batchBody: Record<string, unknown> | null = null;
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url.startsWith("/api/rules/rulesets") && method === "GET") {
+        return { body: { items: RULESETS } };
+      }
+      if (url.startsWith("/api/rules/pipeline/profiles") && method === "GET") {
+        return { body: { items: [] } };
+      }
+      if (url.startsWith("/api/cases/clusters") && method === "GET") {
+        return { body: { items: CLUSTERS } };
+      }
+      if (url.startsWith("/api/platform/query-sets") && method === "GET") {
+        return { body: { items: [] } };
+      }
+      if (url === "/api/rules/ai/suggestions/sug_1" && method === "GET") {
+        return {
+          body: {
+            suggestion_id: "sug_1",
+            source_cluster_id: "clu_1",
+            source_case_id: null,
+            source_query: "降噪耳机",
+            ruleset_id: "rs-1",
+            provider: "llm",
+            model: "test-model",
+            rules: [
+              {
+                index: 0,
+                type: "synonym",
+                match: { mode: "contains", pattern: "降噪耳机" },
+                priority: 100,
+                payload: { direction: "two_way", terms: ["降噪耳机", "ANC"] },
+                confidence: 0.9,
+                needs_review: false,
+                reason: "同义词缺失",
+                source_case_id: null,
+              },
+            ],
+            warnings: [],
+            confidence_max: 0.9,
+            status: "ready",
+            created_by: "u1",
+            created_at: "2026-12-28T00:00:00.000Z",
+          },
+        };
+      }
+      if (url === "/api/rules/sandbox/batch-preview" && method === "POST" && init.body) {
+        batchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return { body: batchFixture() };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(
+      ctx,
+      "/rules/sandbox?tab=replay&cluster_id=clu_1&suggestion_id=sug_1",
+    );
+    await flushPromises();
+
+    // Replay tab is active immediately (not AI tab)
+    expect(wrapper.find("#tab-replay").attributes("aria-selected")).toBe("true");
+    expect(controlValue(wrapper, "sandbox-replay-mode")).toBe("cluster");
+    expect(controlValue(wrapper, "sandbox-ruleset-mode")).toBe("json");
+    expect(batchBody).not.toBeNull();
+    expect(batchBody).toMatchObject({
+      cluster_id: "clu_1",
+      rules: [
+        {
+          type: "synonym",
+          match: { mode: "contains", pattern: "降噪耳机" },
+          priority: 100,
+          payload: { direction: "two_way", terms: ["降噪耳机", "ANC"] },
+          enabled: true,
+        },
+      ],
+    });
+  });
 });
