@@ -296,24 +296,24 @@ onMounted(async () => {
         >
           {{ layerError }}
         </p>
-        <div class="sl-toolbar">
-          <ElButton
-            type="primary"
-            :loading="layerCreating"
-            data-test="experiment-layer-submit"
-            @click="createLayer"
-          >
-            {{
-              layerCreating
-                ? t("experiments.list.layerCreating")
-                : t("experiments.list.layerCreateAction")
-            }}
-          </ElButton>
-          <ElButton data-test="experiment-layer-cancel" @click="createDialogVisible = false">
-            {{ t("common.cancel") }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton data-test="experiment-layer-cancel" @click="createDialogVisible = false">
+          {{ t("common.cancel") }}
+        </ElButton>
+        <ElButton
+          type="primary"
+          :loading="layerCreating"
+          data-test="experiment-layer-submit"
+          @click="createLayer"
+        >
+          {{
+            layerCreating
+              ? t("experiments.list.layerCreating")
+              : t("experiments.list.layerCreateAction")
+          }}
+        </ElButton>
+      </template>
     </ElDialog>
   </div>
 </template>

@@ -770,7 +770,13 @@ These standards are enforced by `apps/web/src/ui-kit` primitives, locale parity 
   - Selects: `ElSelect` + `ElOption` (never native `<select>`; `value=""` real options pair with `:empty-values="[undefined, null]"` and every `ElSelect` declares a semantic bilingual `:placeholder`).
   - Text inputs: `ElInput` / `ElInputNumber` (no `AppInput` or business `<input class="sl-input">`).
   - Buttons: `ElButton` (no `AppButton` or `.sl-button` buttons; use `RouterLink` or `ElButton tag="router-link"` for navigation).
+  - Switches: `ElSwitch` (no `AppSwitch` or custom checkbox-hack switches).
   - Segmented controls: `ElRadioGroup` + `ElRadioButton` (never `.sl-segmented`).
+- Dialog footer & inline form-row buttons:
+  - Every form/confirm/wizard `ElDialog` places its footer actions inside `<template #footer>` at default `md` (36px) height in `[Cancel] [Prev?] [Primary / Danger]` order.
+  - Inline repeatable form-row remove actions use `size="small" type="danger" plain` (or `link`), never solid `type="danger"`.
+- Table row overflow menus (`RowActionsMenu`):
+  - Only render `<RowActionsMenu>` when ≥ 2 actions are simultaneously available for a row. Single available actions MUST render directly as an inline `<ElButton size="small">` inside `.sl-table-actions`.
 - Two canonical control heights: default 36px (`--control-md`, forms and dialogs) and compact `size="small"` 28px (`--control-sm`, filter bars, table-inline controls and card toolbars). Segmented radio groups match the same 36px / 28px outer heights. Never mix 28px and 36px controls in the same toolbar row.
 - Multi-column `.sl-form-grid` uses `align-items: start` with `.sl-field__label` at `line-height: 1.4` so field hints flow downward without shifting sibling labels. Use `.sl-form-grid__action` only for a trailing inline button column. Column modifiers are `.sl-form-grid--two` / `.sl-form-grid--three` (never redefine `.sl-grid--2` / `.sl-grid--3`).
 - List filter bars render through `ui-kit/FilterBar.vue` as a borderless, shadowless toolbar (`margin-bottom: var(--space-3)`): `#primary` holds at most one main-dimension `ElRadioGroup size="small"`, the default slot holds compact `size="small"` secondary filters at `gap: var(--space-2)` with wrapping, and `#actions` right-aligns auxiliary actions plus the automatic `data-test="filter-reset"` button when `appliedCount > 0`.

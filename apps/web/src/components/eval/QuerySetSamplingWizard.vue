@@ -583,8 +583,8 @@ async function submit() {
     </div>
 
     <template #footer>
-      <ElButton v-if="step > 0" @click="step -= 1">{{ t("common.prev") }}</ElButton>
       <ElButton @click="emit('update:modelValue', false)">{{ t("common.cancel") }}</ElButton>
+      <ElButton v-if="step > 0" @click="step -= 1">{{ t("common.prev") }}</ElButton>
       <ElButton v-if="step < 3" type="primary" :disabled="!canGoNext" data-test="sampling-next-btn" @click="nextStep">
         {{ t("common.next") }}
       </ElButton>

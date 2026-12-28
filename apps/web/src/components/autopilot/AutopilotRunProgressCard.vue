@@ -408,7 +408,13 @@ const cancelDisabled = computed(
   width: 40%;
   border-radius: inherit;
   background: var(--accent);
-  animation: autopilot-progress-slide 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .autopilot-progress__bar.is-indeterminate,
+  .autopilot-progress__bar {
+    animation: autopilot-progress-slide 1.4s ease-in-out infinite;
+  }
 }
 
 .autopilot-progress--approval .autopilot-progress__bar,

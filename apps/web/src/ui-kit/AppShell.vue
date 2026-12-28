@@ -50,7 +50,36 @@ const emit = defineEmits<{
 }>();
 
 const drawerOpen = ref(false);
+const drawerRef = ref<HTMLDialogElement | null>(null);
 const sectionOverrides = reactive<Record<string, boolean>>({});
+
+function openDrawer() {
+  drawerOpen.value = true;
+  const dialog = drawerRef.value;
+  if (!dialog) return;
+  if (typeof dialog.showModal === "function") {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+  }
+}
+
+function closeDrawer() {
+  drawerOpen.value = false;
+  const dialog = drawerRef.value;
+  if (!dialog) return;
+  if (typeof dialog.close === "function") {
+    if (dialog.open) dialog.close();
+  } else {
+    dialog.removeAttribute("open");
+  }
+}
+
+function onDrawerBackdropClick(event: MouseEvent) {
+  if (event.target === drawerRef.value) {
+    closeDrawer();
+  }
+}
 
 const mainInnerClass = computed(() => [
   "sl-main__inner",
@@ -92,20 +121,20 @@ function toggleSection(section: NavSection): void {
 }
 
 function handleNavigate(to: string) {
-  drawerOpen.value = false;
+  closeDrawer();
   emit("navigate", to);
 }
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key === "Escape" && drawerOpen.value) {
-    drawerOpen.value = false;
+    closeDrawer();
   }
 }
 
 watch(
   () => props.activePath,
   () => {
-    drawerOpen.value = false;
+    closeDrawer();
   },
 );
 
@@ -134,7 +163,7 @@ onBeforeUnmount(() => {
           :aria-expanded="drawerOpen"
           aria-controls="sl-nav-drawer"
           data-test="nav-drawer-toggle"
-          @click="drawerOpen = true"
+          @click="openDrawer"
         >
           <svg
             width="18"
@@ -228,30 +257,31 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <main id="sl-main-content" class="sl-main">
+      <main id="sl-main-content" class="sl-main" tabindex="-1">
         <div :class="mainInnerClass">
           <slot />
         </div>
       </main>
     </div>
 
-    <div
-      v-if="drawerOpen && !props.hideSidebar"
+    <dialog
+      v-if="!props.hideSidebar"
+      ref="drawerRef"
       id="sl-nav-drawer"
-      class="sl-drawer-backdrop"
-      role="dialog"
-      aria-modal="true"
+      class="sl-drawer-dialog"
       :aria-label="props.navAriaLabel"
-      @click.self="drawerOpen = false"
+      @cancel.prevent="closeDrawer"
+      @click="onDrawerBackdropClick"
     >
-      <div class="sl-drawer">
+      <div v-if="drawerOpen" class="sl-drawer">
         <div class="sl-drawer__header">
           <slot name="brand" />
           <button
             type="button"
             class="sl-drawer__close"
+            autofocus
             :aria-label="props.closeMenuAriaLabel"
-            @click="drawerOpen = false"
+            @click="closeDrawer"
           >
             ✕
           </button>
@@ -311,6 +341,6 @@ onBeforeUnmount(() => {
           </slot>
         </div>
       </div>
-    </div>
+    </dialog>
   </div>
 </template>

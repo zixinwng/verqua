@@ -164,7 +164,7 @@ const paramSummaryEntries = computed<Array<{ key: string; value: string }>>(() =
 
 <style scoped>
 .assistant-approval-card {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-muted);
   padding: 12px 14px;
@@ -183,7 +183,7 @@ const paramSummaryEntries = computed<Array<{ key: string; value: string }>>(() =
 .assistant-approval-card__title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .assistant-approval-card__meta,
@@ -208,7 +208,7 @@ const paramSummaryEntries = computed<Array<{ key: string; value: string }>>(() =
 
 .assistant-approval-card__params dd {
   margin: 0;
-  color: var(--text-primary);
+  color: var(--text);
   word-break: break-word;
 }
 
@@ -219,7 +219,7 @@ const paramSummaryEntries = computed<Array<{ key: string; value: string }>>(() =
 }
 
 .assistant-tool-step {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
   background: var(--surface);
@@ -238,6 +238,6 @@ const paramSummaryEntries = computed<Array<{ key: string; value: string }>>(() =
 
 .assistant-tool-step__name {
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--text);
 }
 </style>

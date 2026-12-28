@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { ElAlert, ElButton, ElMessage } from "element-plus";
 import type { UIMessage } from "ai";
 import { isReportContent, renderSafeMarkdown } from "../../utils/markdown";
+import { copyTextToClipboard } from "../../utils/clipboard";
 import AssistantProcessGroup, { type ProcessGroupItem } from "./AssistantProcessGroup.vue";
 import AssistantToolStepCard, { type ToolPartLike } from "./AssistantToolStepCard.vue";
 
@@ -195,10 +196,10 @@ function handleMarkdownClick(event: MouseEvent) {
 }
 
 async function copyMarkdown(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
+  const ok = await copyTextToClipboard(text);
+  if (ok) {
     ElMessage.success(t("common.copied"));
-  } catch {
+  } else {
     ElMessage.error(t("common.operationFailed"));
   }
 }
@@ -362,8 +363,8 @@ function exportMarkdown(text: string, messageId: string) {
 
 .assistant-message__user-text {
   background: var(--surface-muted);
-  border: 1px solid var(--border);
-  color: var(--text-primary);
+  border: 1px solid var(--line);
+  color: var(--text);
   padding: 10px 14px;
   border-radius: var(--radius-md);
   white-space: pre-wrap;
@@ -375,7 +376,7 @@ function exportMarkdown(text: string, messageId: string) {
 .assistant-markdown {
   font-size: 14px;
   line-height: 1.65;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .assistant-markdown :deep(table) {
@@ -387,7 +388,7 @@ function exportMarkdown(text: string, messageId: string) {
 
 .assistant-markdown :deep(th),
 .assistant-markdown :deep(td) {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   padding: 6px 10px;
   text-align: left;
 }
@@ -404,7 +405,7 @@ function exportMarkdown(text: string, messageId: string) {
 
 .assistant-markdown :deep(pre) {
   background: var(--surface-muted);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   padding: 10px 12px;
   overflow-x: auto;
@@ -443,7 +444,12 @@ function exportMarkdown(text: string, messageId: string) {
   height: 7px;
   border-radius: 999px;
   background: var(--accent);
-  animation: assistant-wait-pulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-streaming-indicator__dot {
+    animation: assistant-wait-pulse 1.4s ease-in-out infinite;
+  }
 }
 
 @keyframes assistant-wait-pulse {

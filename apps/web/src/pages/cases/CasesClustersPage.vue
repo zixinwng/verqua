@@ -379,7 +379,7 @@ function openMergeDialog() {
     ElMessage.warning(t("cases.clusters.selectAtLeastTwo"));
     return;
   }
-  const sorted = [...selectedRows.value].sort((a, b) => displayPv(b) - displayPv(a));
+  const sorted = selectedRows.value.toSorted((a, b) => displayPv(b) - displayPv(a));
   mergeTargetId.value = sorted[0]?.cluster_id ?? selectedRows.value[0]!.cluster_id;
   mergeVisible.value = true;
 }

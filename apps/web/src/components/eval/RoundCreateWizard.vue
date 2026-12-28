@@ -1401,7 +1401,7 @@ async function submit() {
   border-radius: var(--radius-sm);
   border: 1px solid var(--warning);
   background: var(--warning-soft);
-  color: var(--warning-deep);
+  color: var(--warning-on-tint);
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -1513,7 +1513,7 @@ async function submit() {
   border-radius: var(--radius-sm);
   border: 1px solid var(--warning);
   background: var(--warning-soft);
-  color: var(--warning-deep);
+  color: var(--warning-on-tint);
   font-size: 12.5px;
   line-height: 1.5;
 }

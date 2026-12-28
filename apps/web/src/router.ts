@@ -1,7 +1,9 @@
+import { watch } from "vue";
 import {
   createRouter,
   createWebHistory,
   type NavigationGuard,
+  type RouteLocationNormalized,
   type Router,
   type RouterHistory,
   type RouteRecordRaw,
@@ -13,56 +15,6 @@ import { useAuthStore } from "./stores/auth";
 import { useProjectStore } from "./stores/project";
 import { useTenantStore } from "./stores/tenant";
 import AppLayout from "./layout/AppLayout.vue";
-import LandingPage from "./pages/LandingPage.vue";
-import LoginPage from "./pages/LoginPage.vue";
-import AssistantHomePage from "./pages/AssistantHomePage.vue";
-import OverviewPage from "./pages/OverviewPage.vue";
-import OverviewWorkbenchPage from "./pages/OverviewWorkbenchPage.vue";
-import AutopilotPage from "./pages/AutopilotPage.vue";
-import InboxPage from "./pages/InboxPage.vue";
-import EvalSettingsPage from "./pages/eval/EvalSettingsPage.vue";
-import EvalRoundsPage from "./pages/eval/EvalRoundsPage.vue";
-import EvalRoundDetailPage from "./pages/eval/EvalRoundDetailPage.vue";
-import EvalTasksPage from "./pages/eval/EvalTasksPage.vue";
-import EvalArbitrationPage from "./pages/eval/EvalArbitrationPage.vue";
-import EvalExamPage from "./pages/eval/EvalExamPage.vue";
-import EvalGatesPage from "./pages/eval/EvalGatesPage.vue";
-import EvalGateDetailPage from "./pages/eval/EvalGateDetailPage.vue";
-import EvalQuerySetsPage from "./pages/eval/EvalQuerySetsPage.vue";
-import EvalCalibrationPage from "./pages/eval/EvalCalibrationPage.vue";
-import CasesOverviewPage from "./pages/cases/CasesOverviewPage.vue";
-import CasesClustersPage from "./pages/cases/CasesClustersPage.vue";
-import CasesClusterDetailPage from "./pages/cases/CasesClusterDetailPage.vue";
-import CasesItemsPage from "./pages/cases/CasesItemsPage.vue";
-import RulesRulesetsPage from "./pages/rules/RulesRulesetsPage.vue";
-import RulesRulesetDetailPage from "./pages/rules/RulesRulesetDetailPage.vue";
-import RulesRankingModelsPage from "./pages/rules/RulesRankingModelsPage.vue";
-import RulesRankingModelDetailPage from "./pages/rules/RulesRankingModelDetailPage.vue";
-import RulesSuggestPage from "./pages/rules/RulesSuggestPage.vue";
-import RulesQueryUnderstandingPage from "./pages/rules/RulesQueryUnderstandingPage.vue";
-import RulesAiAnswersPage from "./pages/rules/RulesAiAnswersPage.vue";
-import RulesStrategyOverviewPage from "./pages/rules/RulesStrategyOverviewPage.vue";
-import RulesPipelinesPage from "./pages/rules/RulesPipelinesPage.vue";
-import RulesPipelineDetailPage from "./pages/rules/RulesPipelineDetailPage.vue";
-import RulesSandboxPage from "./pages/rules/RulesSandboxPage.vue";
-import RulesBlocklistPage from "./pages/rules/RulesBlocklistPage.vue";
-import RulesReleasesPage from "./pages/rules/RulesReleasesPage.vue";
-import ExperimentsListPage from "./pages/experiments/ExperimentsListPage.vue";
-import ExperimentsLayersPage from "./pages/experiments/ExperimentsLayersPage.vue";
-import ExperimentsDetailPage from "./pages/experiments/ExperimentsDetailPage.vue";
-import ExperimentsGuardrailsPage from "./pages/experiments/ExperimentsGuardrailsPage.vue";
-import ExperimentsMetricsPage from "./pages/experiments/ExperimentsMetricsPage.vue";
-import AdminOrganizationPage from "./pages/admin/AdminOrganizationPage.vue";
-import AdminProjectsPage from "./pages/admin/AdminProjectsPage.vue";
-import AdminConnectorsPage from "./pages/admin/AdminConnectorsPage.vue";
-import AdminLlmPage from "./pages/admin/AdminLlmPage.vue";
-import AdminTokensPage from "./pages/admin/AdminTokensPage.vue";
-import AdminWebhooksPage from "./pages/admin/AdminWebhooksPage.vue";
-import AdminAuditPage from "./pages/admin/AdminAuditPage.vue";
-import AdminTelemetryPage from "./pages/admin/AdminTelemetryPage.vue";
-import AdminMembersPage from "./pages/admin/AdminMembersPage.vue";
-import AdminGatewaysPage from "./pages/admin/AdminGatewaysPage.vue";
-import NotFoundPage from "./pages/NotFoundPage.vue";
 
 declare module "vue-router" {
   interface RouteMeta {
@@ -71,119 +23,151 @@ declare module "vue-router" {
     layout?: boolean;
     admin?: boolean;
     requiresArbitration?: boolean;
+    titleKey?: string;
   }
 }
 
 export function buildRoutes(): RouteRecordRaw[] {
   return [
-    { path: "/", name: "landing", component: LandingPage, meta: { public: true } },
-    { path: "/login", name: "login", component: LoginPage, meta: { public: true } },
+    {
+      path: "/",
+      name: "landing",
+      component: () => import("./pages/LandingPage.vue"),
+      meta: { public: true },
+    },
+    {
+      path: "/login",
+      name: "login",
+      component: () => import("./pages/LoginPage.vue"),
+      meta: { public: true, titleKey: "login.title" },
+    },
     {
       path: "/",
       component: AppLayout,
       children: [
-        { path: "assistant", name: "assistant", component: AssistantHomePage },
+        {
+          path: "assistant",
+          name: "assistant",
+          component: () => import("./pages/AssistantHomePage.vue"),
+          meta: { titleKey: "nav.sidebar.overview.assistant" },
+        },
         {
           path: "assistant/:conversationId",
           name: "assistant-conversation",
-          component: AssistantHomePage,
+          component: () => import("./pages/AssistantHomePage.vue"),
+          meta: { titleKey: "nav.sidebar.overview.assistant" },
         },
-        { path: "overview", name: "overview", component: OverviewPage },
-        { path: "inbox", name: "inbox", component: InboxPage },
+        {
+          path: "overview",
+          name: "overview",
+          component: () => import("./pages/OverviewPage.vue"),
+          meta: { titleKey: "nav.sidebar.overview.health" },
+        },
+        {
+          path: "inbox",
+          name: "inbox",
+          component: () => import("./pages/InboxPage.vue"),
+          meta: { titleKey: "ux.inbox.bell.label" },
+        },
         {
           path: "overview/workbench",
           name: "overview-workbench",
-          component: OverviewWorkbenchPage,
+          component: () => import("./pages/OverviewWorkbenchPage.vue"),
+          meta: { titleKey: "nav.sidebar.overview.workbench" },
         },
         {
           path: "overview/autopilot",
           name: "overview-autopilot",
-          component: AutopilotPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/AutopilotPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.overview.autopilot" },
         },
         {
           path: "eval/settings",
           name: "eval-settings",
-          component: EvalSettingsPage,
-          meta: { module: "eval" },
+          component: () => import("./pages/eval/EvalSettingsPage.vue"),
+          meta: { module: "eval", titleKey: "nav.sidebar.eval.settings" },
         },
         {
           path: "eval/rounds",
           name: "eval-rounds",
-          component: EvalRoundsPage,
-          meta: { module: "eval" },
+          component: () => import("./pages/eval/EvalRoundsPage.vue"),
+          meta: { module: "eval", titleKey: "nav.sidebar.eval.rounds" },
         },
         {
           path: "eval/rounds/:id",
           name: "eval-round-detail",
-          component: EvalRoundDetailPage,
-          meta: { module: "eval" },
+          component: () => import("./pages/eval/EvalRoundDetailPage.vue"),
+          meta: { module: "eval", titleKey: "nav.sidebar.eval.rounds" },
         },
         {
           path: "eval/tasks",
           name: "eval-tasks",
-          component: EvalTasksPage,
-          meta: { module: "eval" },
+          component: () => import("./pages/eval/EvalTasksPage.vue"),
+          meta: { module: "eval", titleKey: "nav.sidebar.eval.tasks" },
         },
         {
           path: "eval/arbitration",
           name: "eval-arbitration",
-          component: EvalArbitrationPage,
-          meta: { module: "eval", requiresArbitration: true },
+          component: () => import("./pages/eval/EvalArbitrationPage.vue"),
+          meta: {
+            module: "eval",
+            requiresArbitration: true,
+            titleKey: "nav.sidebar.eval.arbitration",
+          },
         },
         {
           path: "eval/exam",
           name: "eval-exam",
-          component: EvalExamPage,
-          meta: { module: "eval" },
+          component: () => import("./pages/eval/EvalExamPage.vue"),
+          meta: { module: "eval", titleKey: "nav.sidebar.eval.tasks" },
         },
         {
           path: "eval/query-sets",
           name: "eval-query-sets",
-          component: EvalQuerySetsPage,
-          meta: { module: "eval" },
+          component: () => import("./pages/eval/EvalQuerySetsPage.vue"),
+          meta: { module: "eval", titleKey: "nav.sidebar.eval.querySets" },
         },
         {
           path: "eval/calibration",
           name: "eval-calibration",
-          component: EvalCalibrationPage,
-          meta: { module: "eval" },
+          component: () => import("./pages/eval/EvalCalibrationPage.vue"),
+          meta: { module: "eval", titleKey: "nav.sidebar.eval.calibration" },
         },
         {
           path: "eval/gates",
           name: "eval-gates",
-          component: EvalGatesPage,
-          meta: { module: "eval" },
+          component: () => import("./pages/eval/EvalGatesPage.vue"),
+          meta: { module: "eval", titleKey: "nav.sidebar.eval.gates" },
         },
         {
           path: "eval/gates/:id",
           name: "eval-gate-detail",
-          component: EvalGateDetailPage,
-          meta: { module: "eval" },
+          component: () => import("./pages/eval/EvalGateDetailPage.vue"),
+          meta: { module: "eval", titleKey: "nav.sidebar.eval.gates" },
         },
         {
           path: "cases/overview",
           name: "cases-overview",
-          component: CasesOverviewPage,
-          meta: { module: "cases" },
+          component: () => import("./pages/cases/CasesOverviewPage.vue"),
+          meta: { module: "cases", titleKey: "nav.sidebar.cases.overview" },
         },
         {
           path: "cases/clusters",
           name: "cases-clusters",
-          component: CasesClustersPage,
-          meta: { module: "cases" },
+          component: () => import("./pages/cases/CasesClustersPage.vue"),
+          meta: { module: "cases", titleKey: "ux.cases.nav.clusters" },
         },
         {
           path: "cases/clusters/:id",
           name: "cases-cluster-detail",
-          component: CasesClusterDetailPage,
-          meta: { module: "cases" },
+          component: () => import("./pages/cases/CasesClusterDetailPage.vue"),
+          meta: { module: "cases", titleKey: "ux.cases.nav.clusters" },
         },
         {
           path: "cases/items",
           name: "cases-items",
-          component: CasesItemsPage,
-          meta: { module: "cases" },
+          component: () => import("./pages/cases/CasesItemsPage.vue"),
+          meta: { module: "cases", titleKey: "ux.cases.nav.items" },
         },
         {
           path: "cases/governance",
@@ -211,50 +195,50 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "rules/rulesets",
           name: "rules-rulesets",
-          component: RulesRulesetsPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesRulesetsPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.rulesets" },
         },
         {
           path: "rules/rulesets/:id",
           name: "rules-ruleset-detail",
-          component: RulesRulesetDetailPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesRulesetDetailPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.rulesets" },
         },
         {
           path: "rules/models",
           name: "rules-models",
-          component: RulesRankingModelsPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesRankingModelsPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.models" },
         },
         {
           path: "rules/models/:id",
           name: "rules-model-detail",
-          component: RulesRankingModelDetailPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesRankingModelDetailPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.models" },
         },
         {
           path: "rules/suggest",
           name: "rules-suggest",
-          component: RulesSuggestPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesSuggestPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.suggest" },
         },
         {
           path: "rules/query-understanding",
           name: "rules-query-understanding",
-          component: RulesQueryUnderstandingPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesQueryUnderstandingPage.vue"),
+          meta: { module: "rules", titleKey: "qu.navLabel" },
         },
         {
           path: "rules/ai-answers",
           name: "rules-ai-answers",
-          component: RulesAiAnswersPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesAiAnswersPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.aiAnswers" },
         },
         {
           path: "rules/overview",
           name: "rules-overview",
-          component: RulesStrategyOverviewPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesStrategyOverviewPage.vue"),
+          meta: { module: "rules", titleKey: "ux.rules.nav.overview" },
         },
         {
           path: "rules/pipeline",
@@ -265,50 +249,50 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "rules/pipelines",
           name: "rules-pipelines",
-          component: RulesPipelinesPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesPipelinesPage.vue"),
+          meta: { module: "rules", titleKey: "ux.rules.nav.pipelines" },
         },
         {
           path: "rules/pipelines/:id",
           name: "rules-pipeline-detail",
-          component: RulesPipelineDetailPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesPipelineDetailPage.vue"),
+          meta: { module: "rules", titleKey: "ux.rules.nav.pipelines" },
         },
         {
           path: "rules/sandbox",
           name: "rules-sandbox",
-          component: RulesSandboxPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesSandboxPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.sandbox" },
         },
         {
           path: "rules/blocklist",
           name: "rules-blocklist",
-          component: RulesBlocklistPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesBlocklistPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.blocklist" },
         },
         {
           path: "rules/releases",
           name: "rules-releases",
-          component: RulesReleasesPage,
-          meta: { module: "rules" },
+          component: () => import("./pages/rules/RulesReleasesPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.releases" },
         },
         {
           path: "experiments/list",
           name: "experiments-list",
-          component: ExperimentsListPage,
-          meta: { module: "experiments" },
+          component: () => import("./pages/experiments/ExperimentsListPage.vue"),
+          meta: { module: "experiments", titleKey: "nav.sidebar.experiments.list" },
         },
         {
           path: "experiments/metrics",
           name: "experiments-metrics",
-          component: ExperimentsMetricsPage,
-          meta: { module: "experiments" },
+          component: () => import("./pages/experiments/ExperimentsMetricsPage.vue"),
+          meta: { module: "experiments", titleKey: "ux.experiments.nav.center" },
         },
         {
           path: "experiments/layers",
           name: "experiments-layers",
-          component: ExperimentsLayersPage,
-          meta: { module: "experiments" },
+          component: () => import("./pages/experiments/ExperimentsLayersPage.vue"),
+          meta: { module: "experiments", titleKey: "nav.sidebar.experiments.layers" },
         },
         {
           path: "experiments/new",
@@ -322,20 +306,20 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "experiments/guardrails",
           name: "experiments-guardrails",
-          component: ExperimentsGuardrailsPage,
-          meta: { module: "experiments" },
+          component: () => import("./pages/experiments/ExperimentsGuardrailsPage.vue"),
+          meta: { module: "experiments", titleKey: "nav.sidebar.experiments.guardrails" },
         },
         {
           path: "experiments/:id",
           name: "experiments-detail",
-          component: ExperimentsDetailPage,
-          meta: { module: "experiments" },
+          component: () => import("./pages/experiments/ExperimentsDetailPage.vue"),
+          meta: { module: "experiments", titleKey: "nav.sidebar.experiments.list" },
         },
         {
           path: "admin/organization",
           name: "admin-organization",
-          component: AdminOrganizationPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminOrganizationPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.organization" },
         },
         {
           path: "admin/modules",
@@ -345,50 +329,50 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "admin/projects",
           name: "admin-projects",
-          component: AdminProjectsPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminProjectsPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.projects" },
         },
         {
           path: "admin/members",
           name: "admin-members",
-          component: AdminMembersPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminMembersPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.members" },
         },
         {
           path: "admin/connectors",
           name: "admin-connectors",
-          component: AdminConnectorsPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminConnectorsPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.connectors" },
         },
         {
           path: "admin/gateways",
           name: "admin-gateways",
-          component: AdminGatewaysPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminGatewaysPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.gateways" },
         },
         {
           path: "admin/llm",
           name: "admin-llm",
-          component: AdminLlmPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminLlmPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.llm" },
         },
         {
           path: "admin/tokens",
           name: "admin-tokens",
-          component: AdminTokensPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminTokensPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.tokens" },
         },
         {
           path: "admin/webhooks",
           name: "admin-webhooks",
-          component: AdminWebhooksPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminWebhooksPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.webhooks" },
         },
         {
           path: "admin/audit",
           name: "admin-audit",
-          component: AdminAuditPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminAuditPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.audit" },
         },
         {
           path: "admin/approvals",
@@ -401,8 +385,8 @@ export function buildRoutes(): RouteRecordRaw[] {
         {
           path: "admin/telemetry",
           name: "admin-telemetry",
-          component: AdminTelemetryPage,
-          meta: { admin: true },
+          component: () => import("./pages/admin/AdminTelemetryPage.vue"),
+          meta: { admin: true, titleKey: "nav.sidebar.admin.telemetry" },
         },
         {
           path: "module-disabled/:module",
@@ -411,8 +395,29 @@ export function buildRoutes(): RouteRecordRaw[] {
         },
       ],
     },
-    { path: "/:pathMatch(.*)*", component: NotFoundPage },
+    {
+      path: "/:pathMatch(.*)*",
+      component: () => import("./pages/NotFoundPage.vue"),
+      meta: { titleKey: "notFound.title" },
+    },
   ];
+}
+
+export function syncDocumentTitle(to: RouteLocationNormalized): void {
+  if (typeof document === "undefined") return;
+  const brand = i18n.global.t("layout.brand");
+  const titleKey = typeof to.meta.titleKey === "string" ? to.meta.titleKey : "";
+  if (titleKey) {
+    const label = i18n.global.t(titleKey);
+    if (label && label !== titleKey) {
+      document.title = `${label} · ${brand}`;
+      return;
+    }
+  }
+  const isEn = String(i18n.global.locale.value).startsWith("en");
+  document.title = isEn
+    ? `${brand} · Unified Search Quality Platform`
+    : `${brand} · 一体化搜索质量平台`;
 }
 
 export function createRequireAuthGuard(): NavigationGuard {
@@ -471,6 +476,9 @@ export function installGuards(router: Router): void {
   router.beforeEach(createRequireAuthGuard());
   router.beforeEach(createArbitrationGuard());
   router.beforeEach(createAdminGuard());
+  router.afterEach((to) => {
+    syncDocumentTitle(to);
+  });
 }
 
 export function createVerquaRouter(history: RouterHistory = createWebHistory()): Router {
@@ -522,3 +530,10 @@ export function localizedModuleLabel(module: string): string {
 }
 
 export const router = createVerquaRouter();
+
+watch(
+  () => i18n.global.locale.value,
+  () => {
+    syncDocumentTitle(router.currentRoute.value);
+  },
+);

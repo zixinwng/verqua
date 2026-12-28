@@ -796,7 +796,7 @@ const visibleSymptomRows = computed(() => {
 }
 .settings-unsaved {
   font-size: 12px;
-  color: var(--warning-deep);
+  color: var(--warning-on-tint);
   background: var(--warning-soft);
   border-radius: var(--radius-full);
   padding: 2px 10px;

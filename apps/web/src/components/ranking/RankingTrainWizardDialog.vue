@@ -14,6 +14,7 @@ import {
 } from "element-plus";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { copyTextToClipboard } from "../../utils/clipboard";
 import {
   rankingApi,
   type RankingDatasetStats,
@@ -95,10 +96,10 @@ watch(
 );
 
 async function copyTrainerCommand() {
-  try {
-    await navigator.clipboard.writeText(TRAINER_DOCKER_COMMAND);
+  const ok = await copyTextToClipboard(TRAINER_DOCKER_COMMAND);
+  if (ok) {
     ElMessage.success(t("rankingModels.actions.copied"));
-  } catch {
+  } else {
     ElMessage.info(TRAINER_DOCKER_COMMAND);
   }
 }
@@ -419,7 +420,7 @@ async function submitTraining() {
 .feature-chip {
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   background: var(--surface-muted);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -439,7 +440,7 @@ async function submitTraining() {
 .command-code {
   padding: 2px 8px;
   border-radius: 6px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   background: var(--surface-muted);
   font-family: var(--font-mono);
   font-size: 12px;

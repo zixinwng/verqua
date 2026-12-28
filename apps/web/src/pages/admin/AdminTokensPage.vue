@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { copyTextToClipboard } from "../../utils/clipboard";
 import {
   ElAlert,
   ElButton,
@@ -111,10 +112,10 @@ async function save() {
 }
 
 async function copyToken() {
-  try {
-    await navigator.clipboard.writeText(oneTimeToken.value);
+  const ok = await copyTextToClipboard(oneTimeToken.value);
+  if (ok) {
     ElMessage.success(t("common.copied"));
-  } catch {
+  } else {
     ElMessage.error(t("admin.tokens.copyFailed"));
   }
 }

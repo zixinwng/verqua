@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElDialog, ElDropdownItem, ElMessage, ElTable, ElTableColumn, ElTag } from "element-plus";
+import { ElAlert, ElButton, ElDialog, ElMessage, ElTable, ElTableColumn, ElTag } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -16,7 +16,6 @@ import AppSkeleton from "../../ui-kit/AppSkeleton.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
-import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
 
@@ -238,8 +237,7 @@ function resolveItemGrade(
   };
   const votes = judgments
     .filter((j) => j.item_row_id === itemRowId && j.source !== "resample")
-    .slice()
-    .sort(
+    .toSorted(
       (a, b) =>
         (priority[b.source] ?? 0) - (priority[a.source] ?? 0) ||
         (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0),
@@ -255,8 +253,7 @@ function diffItems(detail: EvalRoundDetail | null, query: EvalGateRegressedQuery
   if (!match) return [];
   const judgments = detail.judgments ?? [];
   return match.items
-    .slice()
-    .sort((a, b) => a.rank - b.rank)
+    .toSorted((a, b) => a.rank - b.rank)
     .map((item) => ({
       id: item.id,
       rank: item.rank,
@@ -832,16 +829,14 @@ onBeforeUnmount(stopPolling);
                 >
                   {{ t("eval.gates.pushRegressedAction") }}
                 </ElButton>
-                <RowActionsMenu :test-id="`gate-regressed-more-${row.query_id}`">
-                  <ElDropdownItem divided>
-                    <RouterLink
-                      :to="sandboxLink(row.query)"
-                      :data-test="`gate-sandbox-link-${row.query_id}`"
-                    >
-                      {{ t("eval.gates.openSandboxAction") }}
-                    </RouterLink>
-                  </ElDropdownItem>
-                </RowActionsMenu>
+                <ElButton
+                  size="small"
+                  tag="router-link"
+                  :to="sandboxLink(row.query)"
+                  :data-test="`gate-sandbox-link-${row.query_id}`"
+                >
+                  {{ t("eval.gates.openSandboxAction") }}
+                </ElButton>
               </div>
             </template>
           </ElTableColumn>

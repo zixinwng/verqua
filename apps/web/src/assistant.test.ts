@@ -457,4 +457,43 @@ describe("home AI assistant and project AI capability UI", () => {
     });
     expect(approvalWrapper.find('[data-test="assistant-incomplete-notice"]').exists()).toBe(false);
   });
+
+  it("does not submit chat message when pressing Enter during IME composition", async () => {
+    const fetchMock = installFetchMock((url) => {
+      if (url.startsWith("/api/platform/llm-providers")) {
+        return {
+          body: {
+            items: [
+              {
+                id: "llm_1",
+                name: "Default",
+                kind: "openai_compatible",
+                base_url: "https://api.example.com/v1",
+                model: "gpt-4o-mini",
+                is_default: true,
+                has_api_key: true,
+              },
+            ],
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/assistant");
+    await flushPromises();
+
+    const textarea = wrapper.find('[data-test="assistant-input"]');
+    await textarea.setValue("搜索质量诊断");
+    await textarea.trigger("keydown", { key: "Enter", isComposing: true });
+    await textarea.trigger("keydown", { key: "Enter", keyCode: 229 });
+    await flushPromises();
+
+    const chatCalls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes("/api/platform/assistant/chat"),
+    );
+    expect(chatCalls).toHaveLength(0);
+    expect((textarea.element as HTMLTextAreaElement).value).toBe("搜索质量诊断");
+  });
 });

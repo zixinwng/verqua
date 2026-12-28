@@ -544,6 +544,7 @@ const resolvedAfterLabel = computed(
             :data-highlighted="itemHighlighted(item) ? 'true' : undefined"
             :data-item-id="item.item_id"
             data-test="serp-before-item"
+            role="button"
             tabindex="0"
             @mouseenter="hoveredItemId = item.item_id"
             @mouseleave="hoveredItemId = null"
@@ -551,6 +552,8 @@ const resolvedAfterLabel = computed(
             @blur="hoveredItemId = null"
             @click="toggleItem(item.item_id)"
             @keydown.enter.prevent="toggleItem(item.item_id)"
+            @keydown.space.prevent
+            @keyup.space="toggleItem(item.item_id)"
             @keydown.escape="pinnedItemId = null"
           >
             <span class="serp-diff-row__rank">{{ item.before_rank !== null ? `#${item.before_rank}` : "—" }}</span>
@@ -593,6 +596,7 @@ const resolvedAfterLabel = computed(
             :data-highlighted="itemHighlighted(item) ? 'true' : undefined"
             :data-item-id="item.item_id"
             data-test="serp-after-item"
+            role="button"
             tabindex="0"
             @mouseenter="hoveredItemId = item.item_id"
             @mouseleave="hoveredItemId = null"
@@ -600,6 +604,8 @@ const resolvedAfterLabel = computed(
             @blur="hoveredItemId = null"
             @click="toggleItem(item.item_id)"
             @keydown.enter.prevent="toggleItem(item.item_id)"
+            @keydown.space.prevent
+            @keyup.space="toggleItem(item.item_id)"
             @keydown.escape="pinnedItemId = null"
           >
             <span class="serp-diff-row__rank">{{ item.after_rank !== null ? `#${item.after_rank}` : "—" }}</span>
@@ -724,6 +730,7 @@ const resolvedAfterLabel = computed(
           :data-highlighted="itemHighlighted(item) ? 'true' : undefined"
           :data-item-id="item.item_id"
           data-test="serp-blocked-item"
+          role="button"
           tabindex="0"
           @mouseenter="hoveredItemId = item.item_id"
           @mouseleave="hoveredItemId = null"
@@ -731,6 +738,8 @@ const resolvedAfterLabel = computed(
           @blur="hoveredItemId = null"
           @click="toggleItem(item.item_id)"
           @keydown.enter.prevent="toggleItem(item.item_id)"
+          @keydown.space.prevent
+          @keyup.space="toggleItem(item.item_id)"
         >
           <span class="serp-diff-row__rank">{{ item.before_rank !== null ? `#${item.before_rank}` : "—" }}</span>
           <span class="serp-diff-row__main">

@@ -23,6 +23,7 @@ import {
 import { resolveLandingPath } from "../router";
 import { useAuthStore } from "../stores/auth";
 import { useTenantStore } from "../stores/tenant";
+import { copyTextToClipboard } from "../utils/clipboard";
 import BrandMark from "../ui-kit/BrandMark.vue";
 
 const DEMO_EMAIL = "admin@verqua.dev";
@@ -102,6 +103,7 @@ const activeSelfHostTab = ref<SelfHostTab>("docker");
 const enteringDemo = ref(false);
 const errorText = ref("");
 const copied = ref(false);
+let copyTimer: number | undefined;
 
 const activeSnippet = computed(() => SELF_HOST_SNIPPETS[activeSelfHostTab.value]);
 const themeAriaLabel = computed(() =>
@@ -160,29 +162,18 @@ function goConsole() {
 }
 
 async function copySnippet() {
-  const text = activeSnippet.value;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.setAttribute("readonly", "true");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
-    }
-    copied.value = true;
-    ElMessage.success(t("landing.selfHost.copiedToast"));
-    window.setTimeout(() => {
-      copied.value = false;
-    }, 1800);
-  } catch {
+  const ok = await copyTextToClipboard(activeSnippet.value);
+  if (!ok) {
     ElMessage.error(t("landing.selfHost.copyFailedToast"));
+    return;
   }
+  copied.value = true;
+  ElMessage.success(t("landing.selfHost.copiedToast"));
+  if (copyTimer !== undefined) window.clearTimeout(copyTimer);
+  copyTimer = window.setTimeout(() => {
+    copied.value = false;
+    copyTimer = undefined;
+  }, 1800);
 }
 </script>
 

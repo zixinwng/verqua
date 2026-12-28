@@ -71,7 +71,7 @@ const evalAssistDisabledTip = computed(() =>
 const detail = ref<EvalRoundDetail | null>(null);
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
   { label: t("eval.rounds.title"), to: "/eval/rounds" },
-  { label: detail.value?.round.name ?? t("eval.roundDetail.title") },
+  { label: detail.value?.round?.name ?? t("eval.roundDetail.title") },
 ]);
 const judgments = ref<EvalJudgment[]>([]);
 const loadError = ref("");
@@ -427,8 +427,7 @@ const filteredQueryHitRows = computed(() => {
     .map((query) => {
       const trace = queryTracesMap.value[query.id] ?? null;
       const items = query.items
-        .slice()
-        .sort((a, b) => a.rank - b.rank)
+        .toSorted((a, b) => a.rank - b.rank)
         .map((item) => {
           const itemTrace = parseItemTrace(item);
           return {
@@ -633,8 +632,7 @@ const comparisonRows = computed(() => {
   if (!detail.value) return [];
   return detail.value.queries.map((query) => {
     const currentGrades = query.items
-      .slice()
-      .sort((left, right) => left.rank - right.rank)
+      .toSorted((left, right) => left.rank - right.rank)
       .map((item) => resolveItemJudgment(item.id, judgments.value).grade ?? 0);
     const baselineQuery =
       baselineDetail.value?.queries.find(
@@ -642,8 +640,7 @@ const comparisonRows = computed(() => {
       ) ?? null;
     const baselineGrades = baselineQuery
       ? baselineQuery.items
-          .slice()
-          .sort((left, right) => left.rank - right.rank)
+          .toSorted((left, right) => left.rank - right.rank)
           .map((item) => resolveItemJudgment(item.id, baselineJudgments.value).grade ?? 0)
       : [];
     const average = (grades: number[]): number | null =>
@@ -727,8 +724,7 @@ function findBaselineQuery(query: QueryWithItems): QueryWithItems | null {
 function formatSerpSide(query: QueryWithItems | null, itemJudgments: EvalJudgment[]): string {
   if (!query || query.items.length === 0) return "—";
   return query.items
-    .slice()
-    .sort((left, right) => left.rank - right.rank)
+    .toSorted((left, right) => left.rank - right.rank)
     .map((item) => {
       const resolved = resolveItemJudgment(item.id, itemJudgments);
       return `${item.rank}. ${item.title} [${t("eval.roundDetail.drilldown.grade")}: ${
@@ -1268,11 +1264,11 @@ onBeforeUnmount(stopPolling);
     <PageHeader
       :eyebrow="t('nav.top.evaluation')"
       :breadcrumbs="breadcrumbs"
-      :title="detail?.round.name ?? t('eval.roundDetail.title')"
-      :subtitle="detail ? `${detail.round.id} · ${modeLabel(detail.round.mode)}` : ''"
+      :title="detail?.round?.name ?? t('eval.roundDetail.title')"
+      :subtitle="detail?.round ? `${detail.round.id} · ${modeLabel(detail.round.mode)}` : ''"
       @navigate="router.push"
     >
-      <template v-if="detail" #meta>
+      <template v-if="detail?.round" #meta>
         <div class="sl-inline">
           <StatusBadge :label="statusLabel(detail.round.status)" :tone="statusTone(detail.round.status)" />
           <StatusBadge :label="modeLabel(detail.round.mode)" tone="accent" />

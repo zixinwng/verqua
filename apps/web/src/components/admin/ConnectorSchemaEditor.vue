@@ -281,7 +281,7 @@ async function executeDryRun() {
             data-test="connector-schema-search-weight"
             @update:model-value="updateWeight($index, $event)"
           />
-          <span v-else style="color: var(--text-tertiary); font-size: 12px">—</span>
+          <span v-else style="color: var(--text-faint); font-size: 12px">—</span>
         </template>
       </ElTableColumn>
       <ElTableColumn :label="t('connectorSchema.colFlags')" width="170">
@@ -416,13 +416,16 @@ async function executeDryRun() {
           </ElTabs>
         </template>
       </div>
+      <template #footer>
+        <ElButton @click="dryRunOpen = false">{{ t("common.close") }}</ElButton>
+      </template>
     </ElDialog>
   </section>
 </template>
 
 <style scoped>
 .schema-editor {
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 12px;
   background: var(--surface-muted);
@@ -437,7 +440,7 @@ async function executeDryRun() {
 .schema-editor__title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
 }
 .schema-editor__hint,
 .schema-editor__empty {
@@ -469,10 +472,10 @@ async function executeDryRun() {
   gap: 10px;
 }
 .dryrun-item {
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 10px;
-  background: var(--surface-default);
+  background: var(--surface);
 }
 .dryrun-item__title {
   font-size: 13px;

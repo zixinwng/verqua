@@ -19,7 +19,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.5;
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
@@ -38,22 +38,30 @@ textarea {
   color: var(--text);
 }
 
-.sl-skip-link {
+.sl-skip-link:where(:not(:focus-within, :active)) {
   position: absolute;
-  left: -9999px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.sl-skip-link:focus-visible {
+  position: fixed;
+  left: 12px;
   top: 8px;
   z-index: 100;
   padding: 8px 14px;
   border-radius: var(--radius-sm);
   background: var(--accent-fill);
   color: var(--on-accent);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   text-decoration: none;
-}
-
-.sl-skip-link:focus {
-  left: 12px;
 }
 
 /* ── AppShell ─────────────────────────────────────────────────────────────── */
@@ -382,7 +390,31 @@ textarea {
   max-width: none;
 }
 
-/* Mobile Drawer */
+/* Mobile Drawer (native <dialog>) */
+.sl-drawer-dialog {
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  overscroll-behavior: contain;
+}
+
+.sl-drawer-dialog[open] {
+  display: flex;
+}
+
+.sl-drawer-dialog::backdrop {
+  background: var(--overlay);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 .sl-drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -611,7 +643,7 @@ textarea {
 .sl-page-header__title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 24px;
+  font-size: 1.5rem;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.03em;
@@ -621,7 +653,7 @@ textarea {
 .sl-page-header__subtitle {
   margin: 0;
   max-width: 72ch;
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   line-height: 1.55;
   color: var(--text-muted);
 }
@@ -783,14 +815,14 @@ textarea {
 
 .sl-sr-only {
   position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
   width: 1px;
   height: 1px;
-  padding: 0;
   margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
+  padding: 0;
   border: 0;
+  white-space: nowrap;
 }
 
 @keyframes sl-skeleton-shimmer {
@@ -817,14 +849,13 @@ textarea {
   align-items: center;
   align-self: flex-start;
   gap: 5px;
-  height: 22px;
   min-height: 22px;
-  padding: 0 8px;
+  padding: 2px 8px;
   border-radius: var(--radius-full);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.2;
   white-space: nowrap;
   background: var(--surface-raised);
   color: var(--text-muted);
@@ -976,5 +1007,16 @@ textarea {
 
   .sl-filter-bar__actions {
     margin-left: 0;
+  }
+}
+
+/* ── Forced Colors Mode (High Contrast) focus fallback ──────────────────── */
+@media (forced-colors: active) {
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible,
+  .el-button:focus-visible,
+  .el-input__wrapper.is-focus,
+  .el-select__wrapper.is-focused {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }

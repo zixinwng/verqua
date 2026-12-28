@@ -2,6 +2,7 @@
 import { ElAlert, ElButton, ElMessage, ElProgress, ElTabPane, ElTable, ElTableColumn, ElTabs } from "element-plus";;
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { copyTextToClipboard } from "../../utils/clipboard";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   rankingApi,
@@ -300,10 +301,10 @@ function pipelineStatusTone(status?: string): StatusTone {
 }
 
 async function copyCommand(command: string) {
-  try {
-    await navigator.clipboard.writeText(command);
+  const ok = await copyTextToClipboard(command);
+  if (ok) {
     ElMessage.success(t("rankingModels.actions.copied"));
-  } catch {
+  } else {
     ElMessage.info(command);
   }
 }
@@ -810,7 +811,7 @@ async function copyCommand(command: string) {
 .command-code {
   padding: 2px 8px;
   border-radius: 6px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   background: var(--surface-muted);
   font-family: var(--font-mono);
   font-size: 12px;

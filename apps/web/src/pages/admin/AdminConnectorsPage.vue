@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, toRaw } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   ElButton,
   ElDialog,
-  ElDropdownItem,
   ElForm,
   ElFormItem,
   ElInput,
@@ -23,7 +22,6 @@ import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
-import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 
 const { t } = useI18n();
@@ -73,7 +71,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function cloneRecord(value: Record<string, unknown>): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  return structuredClone(toRaw(value));
 }
 
 function firstString(...values: unknown[]): string {
@@ -215,7 +213,7 @@ function applyConfigToStructured(
     if (type === "elasticsearch" || type === "opensearch") {
       structured.index = typeof config.index === "string" ? config.index : "";
       schemaMappings.value = Array.isArray(config.schema)
-        ? JSON.parse(JSON.stringify(config.schema))
+        ? structuredClone(toRaw(config.schema))
         : [];
     } else {
       schemaMappings.value = [];
@@ -679,15 +677,15 @@ onMounted(state.run);
             >
               {{ t("admin.connectors.editAction") }}
             </ElButton>
-            <RowActionsMenu :test-id="`connector-more-${row.id}`">
-              <ElDropdownItem
-                class="is-danger"
-                :data-test="`connector-delete-${row.id}`"
-                @click="removeConnector(row)"
-              >
-                {{ t("admin.connectors.deleteAction") }}
-              </ElDropdownItem>
-            </RowActionsMenu>
+            <ElButton
+              size="small"
+              type="danger"
+              plain
+              :data-test="`connector-delete-${row.id}`"
+              @click="removeConnector(row)"
+            >
+              {{ t("admin.connectors.deleteAction") }}
+            </ElButton>
           </div>
         </template>
       </ElTableColumn>

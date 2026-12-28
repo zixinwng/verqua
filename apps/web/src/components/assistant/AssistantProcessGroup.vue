@@ -64,7 +64,7 @@ const failedCount = computed(
 );
 
 const runningToolItem = computed(() =>
-  [...toolItems.value].reverse().find((item) => isToolRunning(item.part)),
+  toolItems.value.findLast((item) => isToolRunning(item.part)),
 );
 
 const isActive = computed(
@@ -173,7 +173,7 @@ function handleToggle(event: Event) {
 
 <style scoped>
 .assistant-process-group {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-muted);
   overflow: hidden;
@@ -218,7 +218,12 @@ function handleToggle(event: Event) {
 
 .assistant-process-group__dot.is-running {
   background: var(--accent);
-  animation: assistant-pulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-process-group__dot.is-running {
+    animation: assistant-pulse 1.4s ease-in-out infinite;
+  }
 }
 
 @keyframes assistant-pulse {
@@ -233,7 +238,7 @@ function handleToggle(event: Event) {
 
 .assistant-process-group__title {
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--text);
   white-space: nowrap;
 }
 
@@ -259,7 +264,7 @@ function handleToggle(event: Event) {
 }
 
 .assistant-process-group__body {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -268,7 +273,7 @@ function handleToggle(event: Event) {
 }
 
 .assistant-reasoning-block {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
   padding: 8px 10px;

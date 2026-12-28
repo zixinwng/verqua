@@ -355,7 +355,7 @@ onMounted(() => {
   font-size: 11px;
   padding: 2px 6px;
   border-radius: var(--radius-sm);
-  background: var(--surface-canvas);
+  background: var(--bg);
   color: var(--text-secondary);
 }
 

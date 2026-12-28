@@ -862,7 +862,7 @@ interface MetricComparisonRow {
 const metricComparisonRows = computed<MetricComparisonRow[]>(() => {
   const items = report.value?.metrics ?? [];
   const order: Record<string, number> = { primary: 0, secondary: 1, guardrail: 2 };
-  const sorted = [...items].sort(
+  const sorted = items.toSorted(
     (left, right) => (order[left.role] ?? 9) - (order[right.role] ?? 9),
   );
   return sorted.flatMap((metric) => {
@@ -3427,22 +3427,22 @@ onMounted(() => {
         <p v-if="conclusionError" class="sl-form-error" role="alert" data-test="conclusion-error">
           {{ conclusionError }}
         </p>
-        <div class="sl-inline st-17">
-          <ElButton @click="conclusionVisible = false">{{ t("common.cancel") }}</ElButton>
-          <ElButton
-            type="primary"
-            :loading="concluding"
-            data-test="conclusion-submit"
-            @click="submitConclusion"
-          >
-            {{
-              concluding
-                ? t("experiments.detail.conclusionSubmitting")
-                : t("experiments.detail.conclusionSubmit")
-            }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="conclusionVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="concluding"
+          data-test="conclusion-submit"
+          @click="submitConclusion"
+        >
+          {{
+            concluding
+              ? t("experiments.detail.conclusionSubmitting")
+              : t("experiments.detail.conclusionSubmit")
+          }}
+        </ElButton>
+      </template>
     </ElDialog>
 
     <ElDialog
@@ -3468,18 +3468,18 @@ onMounted(() => {
         <p v-if="pauseError" class="sl-form-error" role="alert" data-test="pause-error">
           {{ pauseError }}
         </p>
-        <div class="sl-inline st-17">
-          <ElButton @click="pauseDialogVisible = false">{{ t("common.cancel") }}</ElButton>
-          <ElButton
-            type="primary"
-            :loading="pausing"
-            data-test="pause-confirm"
-            @click="submitPause"
-          >
-            {{ t("common.confirm") }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="pauseDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="pausing"
+          data-test="pause-confirm"
+          @click="submitPause"
+        >
+          {{ t("common.confirm") }}
+        </ElButton>
+      </template>
     </ElDialog>
 
     <ElDialog
@@ -3505,18 +3505,18 @@ onMounted(() => {
         <p v-if="resumeError" class="sl-form-error" role="alert" data-test="resume-error">
           {{ resumeError }}
         </p>
-        <div class="sl-inline st-17">
-          <ElButton @click="resumeDialogVisible = false">{{ t("common.cancel") }}</ElButton>
-          <ElButton
-            type="primary"
-            :loading="resuming"
-            data-test="resume-confirm"
-            @click="submitResume"
-          >
-            {{ t("common.confirm") }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="resumeDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="resuming"
+          data-test="resume-confirm"
+          @click="submitResume"
+        >
+          {{ t("common.confirm") }}
+        </ElButton>
+      </template>
     </ElDialog>
 
     <ElDialog
@@ -3566,18 +3566,18 @@ onMounted(() => {
         <p v-if="rampError" class="sl-form-error" role="alert" data-test="ramp-error">
           {{ rampError }}
         </p>
-        <div class="sl-inline st-17">
-          <ElButton @click="rampDialogVisible = false">{{ t("common.cancel") }}</ElButton>
-          <ElButton
-            type="primary"
-            :loading="rampSubmitting"
-            data-test="ramp-confirm"
-            @click="submitRamp"
-          >
-            {{ t("common.confirm") }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="rampDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="rampSubmitting"
+          data-test="ramp-confirm"
+          @click="submitRamp"
+        >
+          {{ t("common.confirm") }}
+        </ElButton>
+      </template>
     </ElDialog>
   </div>
 </template>

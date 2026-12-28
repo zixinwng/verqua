@@ -119,25 +119,48 @@ function goHome() {
           </div>
 
           <div class="login-form__fields">
-            <div class="sl-field">
+            <label class="sl-field" for="login-email">
               <span class="sl-field__label">{{ t('login.email') }}</span>
-              <ElInput v-model="email" type="email" name="email" autocomplete="username" :placeholder="t('login.emailPlaceholder')" data-test="login-email" />
-            </div>
-            <div class="sl-field">
+              <ElInput
+                id="login-email"
+                v-model="email"
+                type="email"
+                name="email"
+                required
+                spellcheck="false"
+                enterkeyhint="next"
+                autocomplete="username"
+                :placeholder="t('login.emailPlaceholder')"
+                data-test="login-email"
+              />
+            </label>
+            <label class="sl-field" for="login-password">
               <span class="sl-field__label">{{ t('login.password') }}</span>
               <ElInput
+                id="login-password"
                 v-model="password"
                 type="password"
                 name="password"
+                required
+                show-password
+                enterkeyhint="done"
                 autocomplete="current-password"
                 :placeholder="t('login.passwordPlaceholder')"
                 data-test="login-password"
               />
-            </div>
-            <div class="sl-field">
+            </label>
+            <label class="sl-field" for="login-tenant">
               <span class="sl-field__label">{{ t('login.tenantField') }}</span>
-              <ElInput v-model="tenantSlug" name="tenant_slug" :placeholder="t('login.tenantPlaceholder')" data-test="login-tenant" />
-            </div>
+              <ElInput
+                id="login-tenant"
+                v-model="tenantSlug"
+                name="tenant_slug"
+                spellcheck="false"
+                enterkeyhint="done"
+                :placeholder="t('login.tenantPlaceholder')"
+                data-test="login-tenant"
+              />
+            </label>
           </div>
 
           <p
