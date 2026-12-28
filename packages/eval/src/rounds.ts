@@ -8,6 +8,9 @@ import {
 } from "@verqua/platform";
 import { sha256Hex } from "@verqua/shared";
 import { EvalError } from "./errors.js";
+import { createPersonaRound, type PersonaSerpExecutor } from "./persona-rounds.js";
+import { listEvalPersonas, type EvalPersona } from "./personas.js";
+import { computePersonalizationMetrics, type PersonalizationMetrics } from "./personalization-metrics.js";
 import { summarizeAiAnswerRound } from "./ai-answer-eval.js";
 import { productFingerprint, queryHash } from "./fingerprint.js";
 import { findLowScoreQueries } from "./low-score.js";
@@ -55,6 +58,7 @@ export interface EvalItemRow {
   round_id: string;
   query_id: string;
   item_id: string;
+  persona_id: string;
   title: string;
   category: string | null;
   image_url: string | null;
@@ -73,6 +77,7 @@ export interface EvalJudgmentRow {
   item_row_id: string;
   source: JudgmentSource;
   grade: number;
+  personalization_fit?: number | null;
   reason: string | null;
   confidence: number | null;
   symptom_tags: string;
@@ -89,6 +94,7 @@ export interface EvalJudgment {
   item_row_id: string;
   source: JudgmentSource;
   grade: number;
+  personalization_fit?: number | null;
   reason: string | null;
   confidence: number | null;
   symptom_tags: string[];
@@ -185,6 +191,9 @@ export interface EvalRoundDetail {
   query_traces?: Record<string, EvalQueryTrace>;
   matched_rules_summary?: EvalMatchedRuleSummary[];
   ai_answer_summary?: Awaited<ReturnType<typeof summarizeAiAnswerRound>> | null;
+  eval_mode?: "query" | "persona";
+  personas?: EvalPersona[];
+  personalization_metrics?: PersonalizationMetrics;
 }
 
 export interface RoundInputItem {
@@ -197,6 +206,7 @@ export interface RoundInputItem {
   rank: number;
   score?: number | null;
   matched_rules?: EvalRuleHit[];
+  personalization_meta?: Record<string, unknown>;
 }
 
 export interface RoundInputQuery {
@@ -275,6 +285,8 @@ export interface CreateRoundInput {
   comparison_target?: EvalComparisonTarget | null;
   config?: Record<string, unknown>;
   status?: EvalRoundStatus;
+  eval_mode?: "query" | "persona";
+  persona_ids?: string[];
   queries: Array<RoundInputQuery | string>;
 }
 
@@ -298,12 +310,25 @@ export interface SubmitJudgmentInput {
   annotatorId?: string | null;
   confidence?: number | null;
   llmConfigId?: string | null;
+  personalizationFit?: number | null;
   now?: Date;
 }
 
 export interface CompleteRoundDeps {
   bus?: DomainEventBus;
   now?: () => Date;
+}
+
+function safeJsonObject(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 export function serializeJudgment(row: EvalJudgmentRow): EvalJudgment {
@@ -340,7 +365,7 @@ export async function getRound(
     [round.project_id],
   );
   const items = await db.all<EvalItemRow>(
-    `SELECT id, tenant_id, round_id, query_id, item_id, title, category, image_url, price, attrs, rank, fingerprint, created_at
+    `SELECT id, tenant_id, round_id, query_id, item_id, persona_id, title, category, image_url, price, attrs, rank, fingerprint, created_at
      FROM eval_items WHERE round_id = ? ORDER BY query_id ASC, rank ASC, id ASC`,
     [roundId],
   );
@@ -391,12 +416,32 @@ export async function getRound(
     round.eval_target === "ai_answer"
       ? await summarizeAiAnswerRound(db, tenantId, roundId).catch(() => null)
       : null;
+  const parsedRoundConfig = safeJsonObject(round.config);
+  const isPersonaRound = parsedRoundConfig.eval_mode === "persona";
+  const roundPersonas = isPersonaRound
+    ? (await listEvalPersonas(db, tenantId, round.project_id).catch(() => [])).filter(
+        (p) =>
+          !Array.isArray(parsedRoundConfig.persona_ids) ||
+          (parsedRoundConfig.persona_ids as unknown[]).includes(p.id),
+      )
+    : [];
   return {
     round,
     queries: visibleQueries.map((query) => ({
       ...query,
       items: itemsByQuery.get(query.id) ?? [],
     })),
+    ...(isPersonaRound
+      ? {
+          eval_mode: "persona" as const,
+          personas: roundPersonas,
+          personalization_metrics: computePersonalizationMetrics({
+            items,
+            judgments,
+            personas: roundPersonas,
+          }),
+        }
+      : {}),
     judgments,
     ...(comparison ? { comparison } : {}),
     ...(aiAnswerSummary ? { ai_answer_summary: aiAnswerSummary } : {}),
@@ -414,7 +459,7 @@ export async function listRoundJudgments(
   const round = await getRoundRow(db, tenantId, roundId);
   if (!round) return [];
   const rows = await db.all<EvalJudgmentRow>(
-    `SELECT id, tenant_id, round_id, query_id, item_row_id, source, grade, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at
+    `SELECT id, tenant_id, round_id, query_id, item_row_id, source, grade, personalization_fit, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at
      FROM eval_judgments WHERE round_id = ? ORDER BY created_at ASC, id ASC`,
     [roundId],
   );
@@ -476,6 +521,7 @@ export async function insertRoundItems(
     queryId: string;
     project: EvalProject;
     items: RoundInputItem[];
+    personaId?: string;
     now?: string;
   },
 ): Promise<EvalItemRow[]> {
@@ -513,13 +559,21 @@ export async function insertRoundItems(
       attrs: originalAttrs,
       item_id: item.item_id,
     });
-    const attrs = attachEvalTraceToAttrs(item.attrs, originalAttrs, item);
+    const tracedAttrs = attachEvalTraceToAttrs(item.attrs, originalAttrs, item);
+    const attrs =
+      item.personalization_meta && Object.keys(item.personalization_meta).length > 0
+        ? JSON.stringify({
+            ...safeJsonObject(tracedAttrs),
+            _personalization: item.personalization_meta,
+          })
+        : tracedAttrs;
     const row: EvalItemRow = {
       id: randomId("evi"),
       tenant_id: input.tenantId,
       round_id: input.roundId,
       query_id: input.queryId,
       item_id: item.item_id,
+      persona_id: input.personaId ?? "",
       title: item.title,
       category: item.category ?? null,
       image_url: item.image_url ?? null,
@@ -531,14 +585,15 @@ export async function insertRoundItems(
     };
     await db.run(
       `INSERT INTO eval_items
-        (id, tenant_id, round_id, query_id, item_id, title, category, image_url, price, attrs, rank, fingerprint, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, tenant_id, round_id, query_id, item_id, persona_id, title, category, image_url, price, attrs, rank, fingerprint, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         row.id,
         row.tenant_id,
         row.round_id,
         row.query_id,
         row.item_id,
+        row.persona_id,
         row.title,
         row.category,
         row.image_url,
@@ -841,6 +896,7 @@ export async function createRound(
     adapterResolver?: ProjectAdapterResolver;
     comparisonReplay?: EvalComparisonReplay;
     liveTargetResolver?: EvalLiveTargetResolver;
+    personaSerpExecutor?: PersonaSerpExecutor;
   } = {},
 ): Promise<
   EvalRoundDetail & {
@@ -850,6 +906,18 @@ export async function createRound(
 > {
   const projectRow = await getProject(db, tenantId, projectId);
   if (!projectRow) throw new EvalError(404, "not_found");
+  if (input.eval_mode === "persona" || input.config?.eval_mode === "persona") {
+    const created = await createPersonaRound(db, tenantId, projectRow.id, input, {
+      adapterResolver: deps.adapterResolver,
+      ...(deps.personaSerpExecutor ? { personaSerpExecutor: deps.personaSerpExecutor } : {}),
+      ensureQuery,
+      insertRoundItems,
+      submitJudgment,
+    });
+    const detail = await getRound(db, tenantId, created.roundId);
+    if (!detail) throw new EvalError(500, "internal_error", "persona round detail missing");
+    return detail as never;
+  }
   if (typeof input.name !== "string" || input.name.trim() === "") {
     throw new EvalError(400, "invalid_request", "name is required");
   }
@@ -1397,6 +1465,17 @@ export async function submitJudgment(
     tags = validated.tags;
   }
 
+  if (
+    input.personalizationFit !== undefined &&
+    input.personalizationFit !== null &&
+    (typeof input.personalizationFit !== "number" ||
+      !Number.isInteger(input.personalizationFit) ||
+      input.personalizationFit < 0 ||
+      input.personalizationFit > 2)
+  ) {
+    throw new EvalError(400, "invalid_personalization_fit", "personalization_fit must be an integer between 0 and 2");
+  }
+
   const row: EvalJudgmentRow = {
     id: randomId("evj"),
     tenant_id: input.tenantId,
@@ -1405,6 +1484,7 @@ export async function submitJudgment(
     item_row_id: item.id,
     source,
     grade: input.grade,
+    personalization_fit: input.personalizationFit ?? null,
     reason,
     confidence: input.confidence ?? null,
     symptom_tags: JSON.stringify(tags),
@@ -1414,8 +1494,8 @@ export async function submitJudgment(
   };
   await db.run(
     `INSERT INTO eval_judgments
-      (id, tenant_id, round_id, query_id, item_row_id, source, grade, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, tenant_id, round_id, query_id, item_row_id, source, grade, personalization_fit, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.tenant_id,
@@ -1424,6 +1504,7 @@ export async function submitJudgment(
       row.item_row_id,
       row.source,
       row.grade,
+      row.personalization_fit ?? null,
       row.reason,
       row.confidence,
       row.symptom_tags,
@@ -1463,7 +1544,7 @@ export async function resolveItemVotes(
   itemRowId: string,
 ): Promise<ItemResolution> {
   const rows = await db.all<EvalJudgmentRow>(
-    `SELECT id, tenant_id, round_id, query_id, item_row_id, source, grade, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at
+    `SELECT id, tenant_id, round_id, query_id, item_row_id, source, grade, personalization_fit, reason, confidence, symptom_tags, annotator_id, llm_config_id, created_at
      FROM eval_judgments WHERE round_id = ? AND item_row_id = ? ORDER BY created_at ASC, id ASC`,
     [roundId, itemRowId],
   );

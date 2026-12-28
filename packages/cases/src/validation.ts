@@ -30,6 +30,9 @@ export interface IngestItemInput {
   ruleset_version?: string;
   round_id?: string;
   snapshot_items?: Array<Record<string, unknown>>;
+  user_context_snapshot?: Record<string, unknown>;
+  user_context?: Record<string, unknown>;
+  personalization_trace?: Array<Record<string, unknown>>;
   metadata?: Record<string, unknown>;
 }
 
@@ -183,6 +186,17 @@ export function validateIngestItem(
     }
   }
 
+  if (raw.user_context_snapshot !== undefined && raw.user_context_snapshot !== null && !isRecord(raw.user_context_snapshot)) {
+    issues.push("user_context_snapshot must be an object");
+  }
+  if (raw.user_context !== undefined && raw.user_context !== null && !isRecord(raw.user_context)) {
+    issues.push("user_context must be an object");
+  }
+  if (raw.personalization_trace !== undefined && raw.personalization_trace !== null) {
+    if (!Array.isArray(raw.personalization_trace) || !raw.personalization_trace.every((e) => isRecord(e))) {
+      issues.push("personalization_trace must be an array of objects");
+    }
+  }
   if (issues.length > 0) return { issues };
 
   const item: IngestItemInput = {
@@ -204,6 +218,9 @@ export function validateIngestItem(
     metadata = { ...(metadata ?? {}), trace_id: traceId };
   }
   if (snapshotItems !== undefined) item.snapshot_items = snapshotItems;
+  if (isRecord(raw.user_context_snapshot)) item.user_context_snapshot = raw.user_context_snapshot;
+  if (isRecord(raw.user_context)) item.user_context = raw.user_context;
+  if (Array.isArray(raw.personalization_trace)) item.personalization_trace = raw.personalization_trace as Array<Record<string, unknown>>;
   if (metadata !== undefined) item.metadata = metadata;
   return { item, issues: [] };
 }

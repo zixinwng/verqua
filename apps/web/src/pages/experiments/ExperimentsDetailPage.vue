@@ -115,6 +115,29 @@ const trendMetric = ref<TrendMetric>("ctr");
 const trendGranularity = ref<"day" | "hour">("day");
 const trendLoading = ref(false);
 const sliceDimension = ref<"query_bucket" | "ai_answer_state" | "qu_state">("query_bucket");
+const persSliceDimension = ref<"user_maturity" | "profile_coverage" | "query_intent">("user_maturity");
+const persSliceRows = computed(() => {
+  const slices = report.value?.personalization_slices;
+  if (!slices) return [];
+  return slices[persSliceDimension.value] ?? [];
+});
+function persSegmentLabel(segment: string): string {
+  const map: Record<string, string> = {
+    cold_start: "segColdStart",
+    warm: "segWarm",
+    active: "segActive",
+    profile_hit: "segProfileHit",
+    profile_miss: "segProfileMiss",
+    profile_fallback: "segProfileFallback",
+    broad: "segBroad",
+    specific: "segSpecific",
+  };
+  const key = map[segment];
+  return key ? t(`personalization.eval.${key}`) : segment;
+}
+function fmtSlicePct(value: number | null): string {
+  return value === null || value === undefined ? "—" : `${(value * 100).toFixed(2)}%`;
+}
 
 const pauseDialogVisible = ref(false);
 const pauseReason = ref("");
@@ -2839,6 +2862,58 @@ onMounted(() => {
                 </text>
               </svg>
             </template>
+          </section>
+
+          <section class="sl-card sl-stack" data-test="personalization-slices-panel">
+            <div class="sl-section-head">
+              <h3 class="sl-card__title">{{ t("personalization.eval.sliceSectionTitle") }}</h3>
+              <ElSelect
+                v-model="persSliceDimension"
+                :placeholder="t('personalization.eval.sliceSectionTitle')"
+                style="width: 220px"
+                data-test="pers-slice-dim-select"
+              >
+                <ElOption :label="t('personalization.eval.sliceDimUserMaturity')" value="user_maturity" />
+                <ElOption :label="t('personalization.eval.sliceDimProfileCoverage')" value="profile_coverage" />
+                <ElOption :label="t('personalization.eval.sliceDimQueryIntent')" value="query_intent" />
+              </ElSelect>
+            </div>
+            <ElTable
+              v-if="persSliceRows.length > 0"
+              :data="persSliceRows"
+              data-test="pers-slice-table"
+            >
+              <ElTableColumn :label="t('personalization.eval.colSegment')" min-width="130">
+                <template #default="{ row }">{{ persSegmentLabel(row.segment) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('personalization.eval.colVariant')" prop="variant_key" min-width="110" />
+              <ElTableColumn :label="t('personalization.eval.colCtr')" min-width="100">
+                <template #default="{ row }">{{ fmtSlicePct(row.ctr) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('personalization.eval.colCvr')" min-width="100">
+                <template #default="{ row }">{{ fmtSlicePct(row.cvr) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('personalization.eval.colGmv')" min-width="100">
+                <template #default="{ row }">{{ row.gmv_per_exposure === null ? "—" : Number(row.gmv_per_exposure).toFixed(2) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('personalization.eval.colZeroRate')" min-width="100">
+                <template #default="{ row }">{{ fmtSlicePct(row.zero_result_rate) }}</template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('personalization.eval.colWelchP')" min-width="120">
+                <template #default="{ row }">
+                  {{ row.vs_control?.ctr?.p_value !== null && row.vs_control?.ctr?.p_value !== undefined ? row.vs_control.ctr.p_value.toFixed(4) : "—" }}
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="t('personalization.eval.colCi95')" min-width="160">
+                <template #default="{ row }">
+                  <span v-if="row.vs_control?.ctr?.ci95_low !== null && row.vs_control?.ctr?.ci95_low !== undefined && row.vs_control?.ctr?.ci95_high !== null && row.vs_control?.ctr?.ci95_high !== undefined">
+                    [{{ row.vs_control.ctr.ci95_low.toFixed(4) }}, {{ row.vs_control.ctr.ci95_high.toFixed(4) }}]
+                  </span>
+                  <span v-else>—</span>
+                </template>
+              </ElTableColumn>
+            </ElTable>
+            <p v-else class="sl-field__hint">{{ t("personalization.eval.sliceEmptyHint") }}</p>
           </section>
 
           <section class="sl-card sl-stack" data-test="experiment-segment-section">

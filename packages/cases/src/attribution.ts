@@ -33,7 +33,7 @@ const VALID_ROOT_CAUSES = new Set<string>(CLUSTER_ROOT_CAUSE_CATEGORIES);
 
 const SYSTEM_PROMPT = [
   "你是电商搜索共性问题簇的根因归纳助手。给定同一问题簇内的代表性 Query、现象标签与理由，请归纳共性技术根因。",
-  "root_cause_category 只能是以下七个之一：tokenization、synonym、recall、ranking、data、frontend、other。",
+  "搜索场景 root_cause_category 可选：tokenization、synonym、recall、ranking、data、frontend、other、personalization_overfit（过度个性化导致低相关商品被提权）、cold_start_degradation（新客冷启或画像缺失降级异常）。",
   '只输出 JSON：{"title":"簇标题","root_cause_category":"tokenization|synonym|recall|ranking|data|frontend|other","root_cause_summary":"共性根因摘要","confidence":0到100整数,"evidence_refs":["case:<id>"],"recommendation":"修复建议"}。',
 ].join("\n");
 

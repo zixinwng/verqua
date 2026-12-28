@@ -23,11 +23,13 @@ import {
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
+  personaEvalApi,
   personalizationApi,
   rulesApi,
   type PersonalizationConfigV1,
   type PersonalizationMode,
   type PersonalizationPresetName,
+  type EvalPersonaDto,
   type PipelineProfile,
   type ProfileMergeMode,
   type ProfileProviderBody,
@@ -45,7 +47,7 @@ const { t } = useI18n();
 const projectStore = useProjectStore();
 const projectId = computed(() => projectStore.activeProjectId ?? "");
 
-const activeTab = ref<"access" | "profiles">("access");
+const activeTab = ref<"access" | "personas" | "profiles">("access");
 const loading = ref(false);
 const saving = ref(false);
 const loadError = ref("");
@@ -265,6 +267,168 @@ async function confirmDeleteProvider() {
   }
 }
 
+/* ------------------------------ Persona Library ------------------------------ */
+
+const personas = ref<EvalPersonaDto[]>([]);
+const personaDialogOpen = ref(false);
+const editingPersona = ref<EvalPersonaDto | null>(null);
+const personaSaving = ref(false);
+const generatingPersonas = ref(false);
+const samplingPersonas = ref(false);
+const sampleCohort = ref("");
+const deletePersonaTarget = ref<EvalPersonaDto | null>(null);
+const personaForm = reactive({
+  name: "",
+  description: "",
+  cohort: "active",
+  brandsText: "",
+  categoriesText: "",
+  priceMin: undefined as number | undefined,
+  priceMax: undefined as number | undefined,
+  priceMedian: undefined as number | undefined,
+});
+
+function parseListText(raw: string, weight = 1): Array<{ key: string; weight: number }> {
+  return [...new Set(raw.split(/[,，\n]/u).map((s) => s.trim()).filter(Boolean))].map((key) => ({ key, weight }));
+}
+
+function joinKeys(list: Array<{ key: string; weight: number }> | undefined): string {
+  return (list ?? []).map((x) => x.key).join(", ");
+}
+
+function openCreatePersonaDialog() {
+  editingPersona.value = null;
+  personaForm.name = "";
+  personaForm.description = "";
+  personaForm.cohort = "active";
+  personaForm.brandsText = "";
+  personaForm.categoriesText = "";
+  personaForm.priceMin = undefined;
+  personaForm.priceMax = undefined;
+  personaForm.priceMedian = undefined;
+  personaDialogOpen.value = true;
+}
+
+function openEditPersonaDialog(row: EvalPersonaDto) {
+  editingPersona.value = row;
+  personaForm.name = row.name;
+  personaForm.description = row.description ?? "";
+  personaForm.cohort = row.cohort || "active";
+  personaForm.brandsText = joinKeys(row.profile?.preferred_brands);
+  personaForm.categoriesText = joinKeys(row.profile?.preferred_categories);
+  personaForm.priceMin = row.profile?.price_band?.min;
+  personaForm.priceMax = row.profile?.price_band?.max;
+  personaForm.priceMedian = row.profile?.price_band?.median;
+  personaDialogOpen.value = true;
+}
+
+async function savePersonaForm() {
+  if (!projectId.value || !personaForm.name.trim()) return;
+  personaSaving.value = true;
+  try {
+    const preferredBrands = parseListText(personaForm.brandsText, 1);
+    const preferredCategories = parseListText(personaForm.categoriesText, 0.8);
+    const hasBand = personaForm.priceMin !== undefined || personaForm.priceMax !== undefined || personaForm.priceMedian !== undefined;
+    const profile = {
+      source: "request_inline" as const,
+      preferred_brands: preferredBrands,
+      preferred_categories: preferredCategories,
+      tags: [],
+      ...(hasBand
+        ? {
+            price_band: {
+              ...(personaForm.priceMin !== undefined ? { min: personaForm.priceMin } : {}),
+              ...(personaForm.priceMax !== undefined ? { max: personaForm.priceMax } : {}),
+              ...(personaForm.priceMedian !== undefined ? { median: personaForm.priceMedian } : {}),
+            },
+          }
+        : {}),
+    };
+    if (editingPersona.value) {
+      await personaEvalApi.updatePersona(editingPersona.value.id, {
+        name: personaForm.name.trim(),
+        description: personaForm.description.trim() || null,
+        cohort: personaForm.cohort,
+        profile,
+      });
+      ElMessage.success(t("personalization.library.updateOk"));
+    } else {
+      await personaEvalApi.createPersona(projectId.value, {
+        name: personaForm.name.trim(),
+        description: personaForm.description.trim() || null,
+        cohort: personaForm.cohort,
+        profile,
+        source: "manual",
+      });
+      ElMessage.success(t("personalization.library.createOk"));
+    }
+    personaDialogOpen.value = false;
+    personas.value = await personaEvalApi.listPersonas(projectId.value);
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  } finally {
+    personaSaving.value = false;
+  }
+}
+
+async function generatePersonas() {
+  if (!projectId.value) return;
+  generatingPersonas.value = true;
+  try {
+    const res = await personaEvalApi.generatePersonas(projectId.value, 8);
+    personas.value = await personaEvalApi.listPersonas(projectId.value);
+    ElMessage.success(t("personalization.library.generateOk", { count: res?.items?.length ?? personas.value.length }));
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  } finally {
+    generatingPersonas.value = false;
+  }
+}
+
+async function samplePersonasFromTelemetry() {
+  if (!projectId.value) return;
+  samplingPersonas.value = true;
+  try {
+    const res = await personaEvalApi.samplePersonas(projectId.value, {
+      limit: 6,
+      ...(sampleCohort.value ? { cohort: sampleCohort.value } : {}),
+    });
+    personas.value = await personaEvalApi.listPersonas(projectId.value);
+    const count = res?.count ?? res?.items?.length ?? 0;
+    if (count > 0) ElMessage.success(t("personalization.library.sampleOk", { count }));
+    else ElMessage.info(t("personalization.library.sampleEmpty"));
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  } finally {
+    samplingPersonas.value = false;
+  }
+}
+
+async function confirmDeletePersona() {
+  if (!projectId.value || !deletePersonaTarget.value) return;
+  try {
+    await personaEvalApi.deletePersona(deletePersonaTarget.value.id);
+    personas.value = await personaEvalApi.listPersonas(projectId.value);
+    ElMessage.success(t("personalization.library.deleteOk"));
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  } finally {
+    deletePersonaTarget.value = null;
+  }
+}
+
+function personaPrefSummary(row: EvalPersonaDto): string {
+  const brands = (row.profile?.preferred_brands ?? []).slice(0, 3).map((b) => b.key).join(", ");
+  const cats = (row.profile?.preferred_categories ?? []).slice(0, 2).map((c) => c.key).join(", ");
+  return [brands, cats].filter(Boolean).join(" · ") || t("personalization.emptyValue");
+}
+
+function personaSourceLabel(source: EvalPersonaDto["source"]): string {
+  if (source === "ai_generated") return t("personalization.library.sourceAi");
+  if (source === "telemetry_sampled") return t("personalization.library.sourceSampled");
+  return t("personalization.library.sourceManual");
+}
+
 /* ------------------------------ Apply to draft ------------------------------ */
 
 const applyDialogOpen = ref(false);
@@ -363,6 +527,7 @@ async function loadAll() {
       personalizationApi.listProviders(projectId.value),
       rulesApi.listPipelineProfiles({ project_id: projectId.value }).catch(() => [] as PipelineProfile[]),
     ]);
+    personas.value = await personaEvalApi.listPersonas(projectId.value).catch(() => []);
     applySettingsToForm(settingsRes?.item);
     providers.value = Array.isArray(providerList) ? providerList : [];
     pipelineProfiles.value = Array.isArray(pipelines) ? pipelines : [];
@@ -641,6 +806,65 @@ onMounted(() => {
         </section>
       </ElTabPane>
 
+      <ElTabPane :label="t('personalization.tabs.personas')" name="personas">
+        <section class="pers-panel" data-test="persona-library-panel">
+          <div class="pers-panel__head">
+            <h2 class="pers-panel__title">{{ t("personalization.library.title") }}</h2>
+            <div class="sl-inline sl-wrap">
+              <ElButton type="primary" :loading="generatingPersonas" data-test="generate-personas-btn" @click="generatePersonas">
+                {{ t("personalization.library.generateAi") }}
+              </ElButton>
+              <ElSelect
+                v-model="sampleCohort"
+                clearable
+                :placeholder="t('personalization.library.sampleCohortAll')"
+                class="pers-select"
+                data-test="sample-cohort-select"
+              >
+                <ElOption :label="t('personalization.library.sampleCohortAll')" value="" />
+                <ElOption :label="t('personalization.library.cohortCold')" value="cold_start" />
+                <ElOption :label="t('personalization.library.cohortWarm')" value="warm" />
+                <ElOption :label="t('personalization.library.cohortActive')" value="active" />
+              </ElSelect>
+              <ElButton :loading="samplingPersonas" data-test="sample-personas-btn" @click="samplePersonasFromTelemetry">
+                {{ t("personalization.library.sampleTelemetry") }}
+              </ElButton>
+              <ElButton data-test="new-persona-btn" @click="openCreatePersonaDialog">
+                {{ t("personalization.library.newPersona") }}
+              </ElButton>
+            </div>
+          </div>
+
+          <ElTable v-if="personas.length > 0" :data="personas" data-test="personas-table">
+            <ElTableColumn prop="name" :label="t('personalization.library.nameLabel')" min-width="160" />
+            <ElTableColumn :label="t('personalization.library.cohortLabel')" width="120">
+              <template #default="{ row }">{{ (row as EvalPersonaDto).cohort }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('personalization.library.sourceLabel')" width="130">
+              <template #default="{ row }">
+                <ElTag size="small" effect="plain">{{ personaSourceLabel((row as EvalPersonaDto).source) }}</ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('personalization.library.prefSummaryLabel')" min-width="220">
+              <template #default="{ row }">{{ personaPrefSummary(row as EvalPersonaDto) }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('personalization.library.actionsLabel')" width="170" fixed="right">
+              <template #default="{ row }">
+                <div class="sl-table-actions">
+                  <ElButton size="small" :data-test="`edit-persona-${(row as EvalPersonaDto).id}`" @click="openEditPersonaDialog(row as EvalPersonaDto)">
+                    {{ t("personalization.library.editBtn") }}
+                  </ElButton>
+                  <ElButton size="small" type="danger" plain :data-test="`delete-persona-${(row as EvalPersonaDto).id}`" @click="deletePersonaTarget = row as EvalPersonaDto">
+                    {{ t("personalization.library.deleteBtn") }}
+                  </ElButton>
+                </div>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+          <EmptyState v-else :title="t('personalization.library.emptyText')" test-id="personas-empty" />
+        </section>
+      </ElTabPane>
+
       <ElTabPane :label="t('personalization.tabs.profiles')" name="profiles">
         <section class="pers-panel" aria-labelledby="pers-stats-heading">
           <div class="pers-panel__head">
@@ -708,6 +932,65 @@ onMounted(() => {
         </section>
       </ElTabPane>
     </ElTabs>
+
+    <ElDialog
+      v-model="personaDialogOpen"
+      :title="editingPersona ? t('personalization.library.dialogEdit') : t('personalization.library.dialogCreate')"
+      width="560px"
+      data-test="persona-edit-dialog"
+    >
+      <ElForm label-position="top">
+        <ElFormItem :label="t('personalization.library.nameLabel')" required>
+          <ElInput v-model="personaForm.name" :placeholder="t('personalization.library.namePlaceholder')" data-test="persona-name-input" />
+        </ElFormItem>
+        <ElFormItem :label="t('personalization.library.cohortLabel')">
+          <ElRadioGroup v-model="personaForm.cohort" data-test="persona-cohort-radio">
+            <ElRadioButton value="cold_start">{{ t("personalization.library.cohortCold") }}</ElRadioButton>
+            <ElRadioButton value="warm">{{ t("personalization.library.cohortWarm") }}</ElRadioButton>
+            <ElRadioButton value="active">{{ t("personalization.library.cohortActive") }}</ElRadioButton>
+          </ElRadioGroup>
+        </ElFormItem>
+        <ElFormItem :label="t('personalization.library.brandsLabel')">
+          <ElInput v-model="personaForm.brandsText" :placeholder="t('personalization.library.brandsPlaceholder')" data-test="persona-brands-input" />
+        </ElFormItem>
+        <ElFormItem :label="t('personalization.library.categoriesLabel')">
+          <ElInput v-model="personaForm.categoriesText" :placeholder="t('personalization.library.categoriesPlaceholder')" data-test="persona-categories-input" />
+        </ElFormItem>
+        <div class="pers-form-grid-2">
+          <ElFormItem :label="t('personalization.library.priceMinLabel')">
+            <ElInputNumber v-model="personaForm.priceMin" :min="0" controls-position="right" data-test="persona-price-min" />
+          </ElFormItem>
+          <ElFormItem :label="t('personalization.library.priceMaxLabel')">
+            <ElInputNumber v-model="personaForm.priceMax" :min="0" controls-position="right" data-test="persona-price-max" />
+          </ElFormItem>
+        </div>
+        <ElFormItem :label="t('personalization.library.descLabel')">
+          <ElInput v-model="personaForm.description" type="textarea" :rows="2" data-test="persona-desc-input" />
+        </ElFormItem>
+      </ElForm>
+      <template #footer>
+        <ElButton @click="personaDialogOpen = false">{{ t("personalization.library.cancel") }}</ElButton>
+        <ElButton type="primary" :loading="personaSaving" data-test="persona-dialog-save" @click="savePersonaForm">
+          {{ t("personalization.library.save") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      :model-value="deletePersonaTarget !== null"
+      :title="t('personalization.library.deleteConfirmTitle')"
+      width="420px"
+      data-test="persona-delete-dialog"
+      @update:model-value="deletePersonaTarget = null"
+    >
+      <p>{{ t("personalization.library.deleteConfirmText", { name: deletePersonaTarget?.name ?? "" }) }}</p>
+      <template #footer>
+        <ElButton @click="deletePersonaTarget = null">{{ t("personalization.library.cancel") }}</ElButton>
+        <ElButton type="danger" data-test="persona-delete-confirm" @click="confirmDeletePersona">
+          {{ t("personalization.library.deleteBtn") }}
+        </ElButton>
+      </template>
+    </ElDialog>
 
     <ElDialog
       :model-value="providerDialogOpen"

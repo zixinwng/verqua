@@ -67,7 +67,7 @@ const SIGNALS = [
   "mixed",
   "policy_risk",
 ] as const;
-const ROOT_CAUSES = ["tokenization", "synonym", "recall", "ranking", "data", "frontend", "other"] as const;
+const ROOT_CAUSES = ["tokenization", "synonym", "recall", "ranking", "data", "frontend", "other", "personalization_overfit", "cold_start_degradation"] as const;
 const SORTS = ["affected_pv_desc", "updated_at_desc", "affected_pv_asc"] as const;
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 const WINDOW_PRESETS = [7, 14, 30, 90] as const;

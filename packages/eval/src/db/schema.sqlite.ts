@@ -88,6 +88,7 @@ export const evalItems = sqliteTable(
     roundId: text("round_id").notNull(),
     queryId: text("query_id").notNull(),
     itemId: text("item_id").notNull(),
+    personaId: text("persona_id").notNull().default(""),
     title: text("title").notNull(),
     category: text("category"),
     imageUrl: text("image_url"),
@@ -98,10 +99,11 @@ export const evalItems = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [
-    uniqueIndex("eval_items_round_query_item_unique").on(
+    uniqueIndex("eval_items_round_query_persona_unique").on(
       t.roundId,
       t.queryId,
       t.itemId,
+      t.personaId,
     ),
     index("eval_items_round_id_idx").on(t.roundId),
   ],
@@ -117,6 +119,7 @@ export const evalJudgments = sqliteTable(
     itemRowId: text("item_row_id").notNull(),
     source: text("source").notNull().default("human"),
     grade: integer("grade").notNull(),
+    personalizationFit: integer("personalization_fit"),
     reason: text("reason"),
     confidence: real("confidence"),
     symptomTags: text("symptom_tags").notNull().default("[]"),
@@ -404,5 +407,28 @@ export const evalAiAnswerScores = sqliteTable(
   (t) => [
     index("eval_ai_answer_scores_round_id_idx").on(t.roundId),
     index("eval_ai_answer_scores_item_id_idx").on(t.answerItemId),
+  ],
+);
+
+export const evalPersonas = sqliteTable(
+  "eval_personas",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    cohort: text("cohort").notNull().default("active"),
+    profileJson: text("profile_json").notNull().default("{}"),
+    realtimeEventsJson: text("realtime_events_json").notNull().default("[]"),
+    source: text("source").notNull().default("manual"),
+    userIdHash: text("user_id_hash"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("eval_personas_tenant_project_idx").on(t.tenantId, t.projectId),
+    index("eval_personas_project_cohort_idx").on(t.projectId, t.cohort),
+    index("eval_personas_project_source_idx").on(t.projectId, t.source),
   ],
 );

@@ -162,6 +162,11 @@ import type {
   ProfileProviderBody,
   UserProfileStatsDto,
   PersonalizationCompareResult,
+  EvalPersonaDto,
+  PersonalizationMetricsDto,
+  PersonalizationSlicesWeb,
+  PersonalizationSliceWebRow,
+  UserProfileV1,
 } from "./types";
 
 export * from "./types";
@@ -824,6 +829,8 @@ export interface UpdateEvalProjectConfigBody {
 
 export interface CreateEvalRoundBody {
   name: string;
+  eval_mode?: "query" | "persona";
+  persona_ids?: string[];
   mode?: string;
   source_mode?: "connector" | "manual";
   env?: "primary" | "staging";
@@ -1038,6 +1045,7 @@ export const evalApi = {
     annotator_id?: string | null;
     confidence?: number | null;
     llm_config_id?: string | null;
+    personalization_fit?: number | null;
   }) {
     return apiRequest<EvalJudgment>("/api/eval/judgments", { method: "POST", body });
   },
@@ -1169,7 +1177,7 @@ export const evalApi = {
   },
   submitRatingTask(
     assignmentId: string,
-    body: { grade: number; reason?: string | null; symptom_tags?: string[] },
+    body: { grade: number; reason?: string | null; symptom_tags?: string[]; personalization_fit?: number | null },
   ) {
     return apiRequest<{ recorded: boolean; kind?: string; circuit_breaker?: unknown }>(
       `/api/eval/tasks/${seg(assignmentId)}/submit`,
@@ -2674,6 +2682,66 @@ export const personalizationApi = {
     return apiRequest<PersonalizationCompareResult>(
       "/api/rules/sandbox/personalization-compare",
       { method: "POST", body },
+    );
+  },
+};
+
+export const personaEvalApi = {
+  listPersonas(projectId: string, query: { source?: string; cohort?: string } = {}) {
+    return apiRequest<{ items: EvalPersonaDto[] }>(
+      `/api/eval/projects/${seg(projectId)}/personas`,
+      { query },
+    ).then((res) => (Array.isArray(res?.items) ? res.items : []));
+  },
+  createPersona(
+    projectId: string,
+    body: {
+      name: string;
+      description?: string | null;
+      cohort?: string;
+      profile?: Partial<UserProfileV1>;
+      source?: "manual" | "ai_generated" | "telemetry_sampled";
+    },
+  ) {
+    return apiRequest<{ item: EvalPersonaDto }>(`/api/eval/projects/${seg(projectId)}/personas`, {
+      method: "POST",
+      body,
+    });
+  },
+  updatePersona(
+    personaId: string,
+    body: Partial<Pick<EvalPersonaDto, "name" | "description" | "cohort" | "profile">>,
+  ) {
+    return apiRequest<{ item: EvalPersonaDto }>(`/api/eval/personas/${seg(personaId)}`, {
+      method: "PATCH",
+      body,
+    });
+  },
+  deletePersona(personaId: string) {
+    return apiRequest<{ deleted: boolean }>(`/api/eval/personas/${seg(personaId)}`, {
+      method: "DELETE",
+    });
+  },
+  generatePersonas(projectId: string, count = 8) {
+    return apiRequest<{ items: EvalPersonaDto[] }>(
+      `/api/eval/projects/${seg(projectId)}/personas/generate`,
+      { method: "POST", body: { count } },
+    );
+  },
+  samplePersonas(projectId: string, opts: { cohort?: string; limit?: number } = {}) {
+    return apiRequest<{ items: EvalPersonaDto[]; count: number; known?: boolean }>(
+      `/api/eval/projects/${seg(projectId)}/personas/sample`,
+      { method: "POST", body: opts },
+    );
+  },
+  getPersonalizationMetrics(roundId: string) {
+    return apiRequest<PersonalizationMetricsDto>(
+      `/api/eval/rounds/${seg(roundId)}/personalization-metrics`,
+    );
+  },
+  getPersonalizationGuardrailTemplate() {
+    return apiRequest<{ items: Array<Record<string, unknown>> }>(
+      "/api/experiments/metrics/guardrail-templates/personalization",
     );
   },
 };

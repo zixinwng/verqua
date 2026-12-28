@@ -612,6 +612,9 @@ export interface EvalMatchedRuleSummary {
 
 export interface EvalRoundDetail {
   round: EvalRound;
+  eval_mode?: "query" | "persona";
+  personas?: EvalPersonaDto[];
+  personalization_metrics?: PersonalizationMetricsDto;
   queries: Array<EvalQuery & { items: EvalItem[] }>;
   judgments?: EvalJudgment[];
   comparison?: EvalRoundComparison | null;
@@ -676,6 +679,7 @@ export interface EvalJudgment {
   item_row_id: string;
   source: "human" | "arbitration" | "llm" | "reused" | "resample";
   grade: number;
+  personalization_fit?: number | null;
   reason: string | null;
   confidence: number | null;
   symptom_tags: string[];
@@ -957,7 +961,9 @@ export interface CaseItem {
   linked_ruleset_version: string | null;
   linked_experiment_id: string | null;
   created_at: string;
-  updated_at: string;
+  updated_at: string;  user_context_snapshot?: Record<string, unknown> | null;
+  personalization_trace?: Array<Record<string, unknown>> | null;
+
 }
 
 export interface CaseAttribution {
@@ -3301,6 +3307,7 @@ export interface ExperimentReport {
   metrics?: ExperimentMetricResult[];
   guardrail_results?: ExperimentGuardrailResult[];
   diagnostic_slices?: DiagnosticSlicesResult;
+  personalization_slices?: PersonalizationSlicesWeb;
   variants: Array<{
     variant_key: string;
     is_control: boolean;
@@ -3761,6 +3768,8 @@ export interface EvalRatingTask {
   query: { text: string };
   product: EvalProductSnapshot;
   grading: { levels: number };
+  persona_id?: string;
+  persona?: EvalPersonaDto | null;
 }
 
 export interface EvalRatingTaskResponse {
@@ -4297,4 +4306,66 @@ export interface PersonalizationCompareResult {
   query: string;
   baseline_key: string;
   columns: PersonalizationCompareColumn[];
+}
+
+export interface EvalPersonaDto {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  description: string | null;
+  cohort: string;
+  profile: UserProfileV1;
+  realtime_events: UserRealtimeEventV1[];
+  source: "ai_generated" | "telemetry_sampled" | "manual";
+  user_id_hash: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PersonalizationMetricsDto {
+  source: string;
+  known: boolean;
+  updated_at: string | null;
+  pair_count: number;
+  ndcg_personalized_at_10: number | null;
+  relevance_floor_violation_rate: number | null;
+  inter_persona_diversity: number | null;
+  cold_start_parity: number | null;
+}
+
+export interface WebSliceSignificance {
+  p_value: number;
+  ci95_low: number | null;
+  ci95_high: number | null;
+  significant: boolean;
+  diff: number;
+  relative_lift: number | null;
+}
+
+export interface PersonalizationSliceWebRow {
+  dimension: "user_maturity" | "profile_coverage" | "query_intent";
+  segment: string;
+  variant_key: string;
+  is_control: boolean;
+  exposures: number;
+  clicks: number;
+  conversions: number;
+  gmv: number;
+  zero_results: number;
+  ctr: number | null;
+  cvr: number | null;
+  gmv_per_exposure: number | null;
+  zero_result_rate: number | null;
+  vs_control: {
+    ctr: WebSliceSignificance | null;
+    cvr: WebSliceSignificance | null;
+    gmv: WebSliceSignificance | null;
+  };
+}
+
+export interface PersonalizationSlicesWeb {
+  user_maturity: PersonalizationSliceWebRow[];
+  profile_coverage: PersonalizationSliceWebRow[];
+  query_intent: PersonalizationSliceWebRow[];
 }

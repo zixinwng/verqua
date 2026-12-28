@@ -32,6 +32,8 @@ const CATEGORY_RECOMMENDATIONS: Record<ClusterRootCauseCategory, string> = {
   trigger_mismatch: "调整触发策略（屏蔽词、放行词、意图门控或证据阈值）",
   prompt_defect: "强化 System Prompt 逐句引文约束与拒答指令，带入沙箱验证",
   model_capability_gap: "在沙箱对比更高阶模型或外部专有 RAG 服务",
+  personalization_overfit: "调高相关性底线 min_base_score_ratio 至 >=0.6，并将对应类目或精准词的 blend_weight 下调约 30%（如 0.35 降至 0.24），在沙箱与离线门禁验证相关性后走轻量规则护栏发布",
+  cold_start_degradation: "路由至工程与模型排查画像拉取超时、画像缺失降级与冷启保护失效链路，附带冷启分群 CTR/CVR 与画像降级率证据",
 };
 
 function containsAny(text: string, keywords: readonly string[]): boolean {

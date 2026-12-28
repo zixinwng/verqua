@@ -139,6 +139,7 @@ async function handleSubmit(payload: {
   grade: number;
   reason: string;
   symptom_tags: string[];
+  personalization_fit?: number;
 }) {
   if (!currentTask.value) return;
   submitting.value = true;
@@ -399,6 +400,7 @@ onMounted(async () => {
         <GradingWorkbenchCard
           :query-text="currentTask.query.text"
           :product="currentTask.product"
+          :persona="currentTask.persona ?? null"
           :grading-levels="currentTask.grading.levels"
           :symptom-tags-config="projectConfig?.symptom_tags_config ?? null"
           :submitting="submitting"

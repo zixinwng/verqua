@@ -37,7 +37,9 @@ describe("Cloudflare D1 incremental migration planner", () => {
       "telemetry:0002_tel_events_perf_indexes",
       "telemetry:0003_tel_user_profiles",
       "eval:0001_init",
+      "eval:0002_eval_personas",
       "cases:0001_init",
+      "cases:0002_personalization_badcase",
       "rules:0001_init",
       "experiments:0001_init",
       "experiments:0002_exp_events_experiment_occurred_idx",
@@ -56,7 +58,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       const ledger = await db.all<{ id: string }>(
         `SELECT "id" FROM "${MIGRATIONS_TABLE}" ORDER BY "id"`,
       );
-      expect(ledger).toHaveLength(11);
+      expect(ledger).toHaveLength(13);
 
       const second = buildCloudflareMigrationPlan(
         ALL_PACKAGE_MIGRATIONS,
@@ -70,7 +72,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       expect(second.needsLedgerTable).toBe(false);
       expect(second.pendingStepIds).toEqual([]);
       expect(second.adoptedBaselineIds).toEqual([]);
-      expect(second.skippedStepIds).toHaveLength(11);
+      expect(second.skippedStepIds).toHaveLength(13);
     } finally {
       await db.close();
     }
@@ -100,7 +102,12 @@ describe("Cloudflare D1 incremental migration planner", () => {
         appliedIds: new Set(),
         existingTables,
       });
-      expect(alterTables).toEqual(["projects"]);
+      expect(alterTables).toEqual([
+        "case_items",
+        "eval_items",
+        "eval_judgments",
+        "projects",
+      ]);
 
       const plan = buildCloudflareMigrationPlan(
         ALL_PACKAGE_MIGRATIONS,
@@ -126,6 +133,8 @@ describe("Cloudflare D1 incremental migration planner", () => {
         "platform:0003_personalization",
         "telemetry:0002_tel_events_perf_indexes",
         "telemetry:0003_tel_user_profiles",
+        "eval:0002_eval_personas",
+        "cases:0002_personalization_badcase",
         "experiments:0002_exp_events_experiment_occurred_idx",
       ]);
       expect(plan.statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS "tenants"'))).toBe(false);
@@ -174,6 +183,8 @@ describe("Cloudflare D1 incremental migration planner", () => {
       "platform:0003_personalization",
       "telemetry:0002_tel_events_perf_indexes",
       "telemetry:0003_tel_user_profiles",
+      "eval:0002_eval_personas",
+      "cases:0002_personalization_badcase",
       "experiments:0002_exp_events_experiment_occurred_idx",
     ]);
     expect(plan.statements.some((s) => s.includes('ALTER TABLE "projects"'))).toBe(false);

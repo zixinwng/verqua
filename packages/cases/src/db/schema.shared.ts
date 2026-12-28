@@ -65,6 +65,8 @@ export const CLUSTER_ROOT_CAUSE_CATEGORIES = [
   "trigger_mismatch",
   "prompt_defect",
   "model_capability_gap",
+  "personalization_overfit",
+  "cold_start_degradation",
 ] as const;
 export type ClusterRootCauseCategory =
   (typeof CLUSTER_ROOT_CAUSE_CATEGORIES)[number];

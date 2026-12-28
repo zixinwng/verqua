@@ -1,3 +1,4 @@
+import { computeRoundPersonalizationMetrics } from "../personalization-metrics.js";
 import type { DomainEventBus, PlatformDatabase } from "@verqua/platform";
 import { parseSymptomTagList } from "../symptom-tags.js";
 import { evaluateGateVerdict, ndcgAtK, type GateSideData } from "./engine.js";

@@ -16,6 +16,15 @@ import {
 } from "@verqua/platform";
 import type { MetricsReader } from "@verqua/shared";
 import { EvalError } from "./errors.js";
+import {
+  createEvalPersona,
+  deleteEvalPersona,
+  generatePersonaDrafts,
+  getEvalPersona,
+  listEvalPersonas,
+  updateEvalPersona,
+} from "./personas.js";
+import type { UserProfileV1 } from "@verqua/shared";
 import { registerEvalEventHandlers } from "./events.js";
 import {
   createGateRun,
@@ -31,6 +40,8 @@ import {
   type ResolveClusterQueries,
 } from "./telemetry-query-sets.js";
 import { promptFingerprint } from "./judge-prompt.js";
+import { computeRoundPersonalizationMetrics } from "./personalization-metrics.js";
+import type { PersonaSerpExecutor } from "./persona-rounds.js";
 import { queryHash } from "./fingerprint.js";
 import {
   countRoundProgress,
@@ -146,6 +157,13 @@ export interface EvalRoutesDeps extends GateDeps {
   ) => Promise<{ pushed: number; cluster_ids: string[] }>;
   /** Auto-register the rules.gate.requested consumer when true. */
   registerEvents?: boolean;
+  /** Injected port to sample de-identified profiles from telemetry `tel_user_profiles`. */
+  sampleTelemetryProfiles?: (
+    tenantId: string,
+    projectId: string,
+    opts: { cohort?: string; limit?: number },
+  ) => Promise<Array<{ profile: UserProfileV1; cohort: string; user_id_hash?: string }>>;
+  personaSerpExecutor?: PersonaSerpExecutor;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -548,6 +566,14 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
               }
             : {}),
           ...(isRecord(body.config) ? { config: body.config } : {}),
+          ...(body.eval_mode === "persona"
+            ? {
+                eval_mode: "persona" as const,
+                persona_ids: Array.isArray(body.persona_ids)
+                  ? body.persona_ids.filter((x): x is string => typeof x === "string")
+                  : [],
+              }
+            : {}),
           ...(typeof body.status === "string"
             ? { status: body.status as EvalRoundRow["status"] }
             : {}),
@@ -559,6 +585,7 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
           adapterResolver: deps.adapterResolver,
           ...(deps.comparisonReplay ? { comparisonReplay: deps.comparisonReplay } : {}),
           ...(deps.liveTargetResolver ? { liveTargetResolver: deps.liveTargetResolver } : {}),
+          ...(deps.personaSerpExecutor ? { personaSerpExecutor: deps.personaSerpExecutor } : {}),
         },
       );
       return c.json(detail, 201);
@@ -936,6 +963,205 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
     return c.json({ pushed: selected.length, cluster_ids: clusterIds });
   });
 
+  /* --------------------------- Test Persona Library --------------------------- */
+
+  const resolveProjectRoleForActor = async (c: Context, projectId: string): Promise<string | null> => {
+    const actor = c.get("auth");
+    if (actor.type === "token") return "project_admin";
+    const tenant = c.get("tenant");
+    return resolveProjectRole(
+      deps.db,
+      tenant.id,
+      projectId,
+      actor.userId ?? actor.id,
+      actor.role ?? null,
+    );
+  };
+
+  const canWritePersonas = (role: string | null): boolean =>
+    role === "project_admin" || role === "editor" || role === "owner" || role === "admin";
+
+  app.get("/projects/:id/personas", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const role = await resolveProjectRoleForActor(c, project.id);
+    if (!role) return c.json({ error: "forbidden" }, 403);
+    const items = await listEvalPersonas(deps.db, tenant.id, project.id, {
+      ...(c.req.query("source") ? { source: c.req.query("source") } : {}),
+      ...(c.req.query("cohort") ? { cohort: c.req.query("cohort") } : {}),
+    });
+    return c.json({ items });
+  });
+
+  app.post("/projects/:id/personas", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const role = await resolveProjectRoleForActor(c, project.id);
+    if (!canWritePersonas(role)) return c.json({ error: "forbidden" }, 403);
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const item = await createEvalPersona(
+        deps.db,
+        tenant.id,
+        project.id,
+        {
+          name: body.name,
+          description: body.description,
+          cohort: body.cohort,
+          profile: body.profile,
+          realtime_events: body.realtime_events,
+          source: body.source,
+          user_id_hash: body.user_id_hash,
+        },
+        deps.now ? deps.now() : new Date(),
+      );
+      return c.json({ item }, 201);
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/projects/:id/personas/generate", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const role = await resolveProjectRoleForActor(c, project.id);
+    if (!canWritePersonas(role)) return c.json({ error: "forbidden" }, 403);
+    const body = (await readJson(c)) ?? {};
+    try {
+      const resolved = await resolveEvalLlmClient(deps.db, tenant.id, {
+        llmClient: deps.llmClient,
+        ...(deps.encryptionKey ? { encryptionKey: deps.encryptionKey } : {}),
+      });
+      const catRows = await deps.db.all<{ category: string }>(
+        `SELECT DISTINCT category FROM eval_queries WHERE project_id = ? AND category IS NOT NULL AND category != '' LIMIT 10`,
+        [project.id],
+      ).catch(() => [] as Array<{ category: string }>);
+      const hotRows = await deps.db.all<{ text: string }>(
+        `SELECT text FROM eval_queries WHERE project_id = ? ORDER BY created_at DESC LIMIT 20`,
+        [project.id],
+      ).catch(() => [] as Array<{ text: string }>);
+      const drafts = await generatePersonaDrafts(
+        { categories: catRows.map((r) => r.category), hotQueries: hotRows.map((r) => r.text) },
+        {
+          count: typeof body.count === "number" ? body.count : 8,
+          llmClient: resolved.source === "llm" ? resolved.client : null,
+        },
+      );
+      const now = deps.now ? deps.now() : new Date();
+      const items = [];
+      for (const draft of drafts) {
+        const item = await createEvalPersona(
+          deps.db,
+          tenant.id,
+          project.id,
+          {
+            name: draft.name,
+            description: draft.description,
+            cohort: draft.cohort,
+            profile: draft.profile,
+            realtime_events: draft.realtime_events,
+            source: "ai_generated",
+          },
+          now,
+        );
+        items.push(item);
+      }
+      return c.json({ items });
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.post("/projects/:id/personas/sample", async (c) => {
+    const tenant = c.get("tenant");
+    const project = await getProject(deps.db, tenant.id, c.req.param("id"));
+    if (!project) return c.json({ error: "project_not_found" }, 404);
+    const role = await resolveProjectRoleForActor(c, project.id);
+    if (!canWritePersonas(role)) return c.json({ error: "forbidden" }, 403);
+    const body = (await readJson(c)) ?? {};
+    if (!deps.sampleTelemetryProfiles) {
+      return c.json({ items: [], count: 0, known: false });
+    }
+    const opts: { cohort?: string; limit?: number } = {
+      limit: typeof body.limit === "number" ? Math.min(50, Math.max(1, Math.trunc(body.limit))) : 5,
+      ...(typeof body.cohort === "string" && body.cohort.trim() ? { cohort: body.cohort.trim() } : {}),
+    };
+    const sampled = await deps.sampleTelemetryProfiles(tenant.id, project.id, opts);
+    const now = deps.now ? deps.now() : new Date();
+    const items = [];
+    for (const entry of sampled) {
+      const name =
+        (typeof (body.name_prefix) === "string" ? String(body.name_prefix) : "遥测抽样画像") +
+        `-${items.length + 1}`;
+      const item = await createEvalPersona(
+        deps.db,
+        tenant.id,
+        project.id,
+        {
+          name,
+          description: `从脱敏遥测画像抽样（${entry.cohort}）`,
+          cohort: entry.cohort,
+          profile: entry.profile,
+          user_id_hash: entry.user_id_hash ?? null,
+          source: "telemetry_sampled",
+        },
+        now,
+      );
+      items.push(item);
+    }
+    return c.json({ items, count: items.length, known: items.length > 0 });
+  });
+
+  app.patch("/personas/:personaId", async (c) => {
+    const tenant = c.get("tenant");
+    const existing = await getEvalPersona(deps.db, tenant.id, c.req.param("personaId"));
+    if (!existing) return c.json({ error: "not_found" }, 404);
+    const role = await resolveProjectRoleForActor(c, existing.project_id);
+    if (!canWritePersonas(role)) return c.json({ error: "forbidden" }, 403);
+    const body = await readJson(c);
+    if (!body) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const item = await updateEvalPersona(
+        deps.db,
+        tenant.id,
+        existing.id,
+        {
+          name: body.name,
+          description: body.description,
+          cohort: body.cohort,
+          profile: body.profile,
+          realtime_events: body.realtime_events,
+          user_id_hash: body.user_id_hash,
+        },
+        deps.now ? deps.now() : new Date(),
+      );
+      return c.json({ item });
+    } catch (error) {
+      return handleEvalError(c, error);
+    }
+  });
+
+  app.delete("/personas/:personaId", async (c) => {
+    const tenant = c.get("tenant");
+    const existing = await getEvalPersona(deps.db, tenant.id, c.req.param("personaId"));
+    if (!existing) return c.json({ error: "not_found" }, 404);
+    const role = await resolveProjectRoleForActor(c, existing.project_id);
+    if (!canWritePersonas(role)) return c.json({ error: "forbidden" }, 403);
+    await deleteEvalPersona(deps.db, tenant.id, existing.id);
+    return c.json({ deleted: true });
+  });
+
+  app.get("/rounds/:id/personalization-metrics", async (c) => {
+    const tenant = c.get("tenant");
+    const round = await getRoundRow(deps.db, tenant.id, c.req.param("id"));
+    if (!round) return c.json({ error: "not_found" }, 404);
+    return c.json(await computeRoundPersonalizationMetrics(deps.db, round.id));
+  });
+
   app.post("/judgments", async (c) => {
     const tenant = c.get("tenant");
     const body = await readJson(c);
@@ -961,6 +1187,9 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
             : actor.userId ?? null,
         confidence: typeof body.confidence === "number" ? body.confidence : null,
         llmConfigId: typeof body.llm_config_id === "string" ? body.llm_config_id : null,
+        ...(body.personalization_fit !== undefined
+          ? { personalizationFit: body.personalization_fit as number | null }
+          : {}),
         ...(deps.now ? { now: deps.now() } : {}),
       });
       return c.json(judgment, 201);
@@ -1554,6 +1783,9 @@ export function createEvalRoutes(deps: EvalRoutesDeps): Hono<PlatformEnv> {
           grade: body.grade as number,
           reason: typeof body.reason === "string" ? body.reason : null,
           symptomTags: body.symptom_tags ?? body.symptomTags,
+          ...(body.personalization_fit !== undefined
+            ? { personalizationFit: body.personalization_fit as number | null }
+            : {}),
           ...(deps.now ? { now: deps.now() } : {}),
         }),
       );

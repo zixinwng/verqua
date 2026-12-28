@@ -270,7 +270,10 @@ export function trackForRootCause(
   switch (category) {
     case "synonym":
     case "tokenization":
+    case "personalization_overfit":
       return "rules";
+    case "cold_start_degradation":
+      return "model";
     case "ranking":
     case "recall":
       return "model";

@@ -32,6 +32,7 @@ import DiffPanel from "../../ui-kit/DiffPanel.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import EmptyState from "../../ui-kit/EmptyState.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import WorkflowGuide from "../../ui-kit/WorkflowGuide.vue";
 import type {
@@ -67,6 +68,11 @@ const evalAssistDisabledTip = computed(() =>
         capability: t("admin.projects.form.aiEvalAssist"),
       }),
 );
+
+function fmtPersMetric(value: number | null | undefined, percent = false): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return percent ? `${(value * 100).toFixed(1)}%` : value.toFixed(4);
+}
 
 const detail = ref<EvalRoundDetail | null>(null);
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
@@ -1382,6 +1388,32 @@ onBeforeUnmount(stopPolling);
         </div>
       </template>
     </PageHeader>
+    <section v-if="detail?.personalization_metrics" class="sl-card" data-test="personalization-metrics-panel">
+      <h3 class="sl-card__title">{{ t("personalization.eval.metricsTitle") }}</h3>
+      <EmptyState
+        v-if="!detail.personalization_metrics.known"
+        :title="t('personalization.eval.metricsKnownFalse')"
+        test-id="personalization-metrics-empty"
+      />
+      <div v-else class="pers-metrics-row">
+        <div class="pers-metric-cell">
+          <span class="sl-field__hint">{{ t("personalization.eval.metricNdcg") }}</span>
+          <strong data-test="metric-ndcg-pers">{{ fmtPersMetric(detail.personalization_metrics.ndcg_personalized_at_10) }}</strong>
+        </div>
+        <div class="pers-metric-cell">
+          <span class="sl-field__hint">{{ t("personalization.eval.metricFloor") }}</span>
+          <strong data-test="metric-floor-rate">{{ fmtPersMetric(detail.personalization_metrics.relevance_floor_violation_rate, true) }}</strong>
+        </div>
+        <div class="pers-metric-cell">
+          <span class="sl-field__hint">{{ t("personalization.eval.metricDiversity") }}</span>
+          <strong data-test="metric-diversity">{{ fmtPersMetric(detail.personalization_metrics.inter_persona_diversity) }}</strong>
+        </div>
+        <div class="pers-metric-cell">
+          <span class="sl-field__hint">{{ t("personalization.eval.metricColdParity") }}</span>
+          <strong data-test="metric-cold-parity">{{ fmtPersMetric(detail.personalization_metrics.cold_start_parity) }}</strong>
+        </div>
+      </div>
+    </section>
 
     <ErrorState
       v-if="loadError"
@@ -2934,5 +2966,19 @@ onBeforeUnmount(stopPolling);
 .qc-reason-input {
   flex: 1 1 auto;
   min-width: 140px;
+}
+</style>
+
+<style scoped>
+.pers-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.pers-metric-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 </style>

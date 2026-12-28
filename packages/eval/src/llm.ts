@@ -18,6 +18,7 @@ import {
   type ResolvedJudgePrompt,
 } from "./judge-prompt.js";
 import { getRoundRow, submitJudgment, type EvalItemRow, type EvalJudgment } from "./rounds.js";
+import { listEvalPersonas } from "./personas.js";
 import {
   filterLlmSymptomTags,
   parseSymptomTagsConfig,
@@ -44,6 +45,7 @@ export interface LlmAnnotationResult {
   reason: string;
   confidence: number | null;
   symptom_tags: string[];
+  personalization_fit?: number | null;
 }
 
 export interface AnnotateItemInput {
@@ -58,6 +60,7 @@ export interface AnnotateItemInput {
   levels: number;
   symptomTagsConfig?: SymptomTagsConfig;
   systemPrompt?: string;
+  persona?: { name: string; cohort?: string; profile?: unknown } | null;
 }
 
 export interface CascadeAnnotationResult extends LlmAnnotationResult {
@@ -112,9 +115,14 @@ export async function annotateItem(
     item: input.item,
     grading_levels: input.levels,
     symptom_tags: input.symptomTagsConfig?.tags.map((tag) => tag.key) ?? [],
+    ...(input.persona ? { persona: input.persona } : {}),
   });
+  const baseSystemPrompt = input.systemPrompt ?? buildSystemPrompt(input.levels);
+  const systemPrompt = input.persona
+    ? `${baseSystemPrompt}\n\nThis item is evaluated for a specific user persona card. In addition to relevance grade, also return personalization_fit between 0 and 2 (integer: 0 = poor fit to persona preferences/price band, 1 = moderate fit, 2 = strong fit while relevant) in the same JSON object.`
+    : baseSystemPrompt;
   const result = await client.generateStructured<unknown>({
-    system: input.systemPrompt ?? buildSystemPrompt(input.levels),
+    system: systemPrompt,
     user,
     parse: (value) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -148,11 +156,17 @@ export async function annotateItem(
       ? parsed.symptom_tags.filter((tag): tag is string => typeof tag === "string")
       : [];
   }
+  const rawFit = parsed.personalization_fit;
+  const fit =
+    typeof rawFit === "number" && Number.isFinite(rawFit)
+      ? Math.min(2, Math.max(0, Math.round(rawFit)))
+      : null;
   return {
     grade,
     reason: typeof parsed.reason === "string" ? parsed.reason : "",
     confidence,
     symptom_tags: symptomTags,
+    ...(input.persona ? { personalization_fit: fit } : {}),
   };
 }
 
@@ -189,6 +203,9 @@ export async function cascadeAnnotateItem(
     reason: second.reason || first.reason,
     confidence: second.confidence ?? first.confidence,
     symptom_tags: [...new Set([...first.symptom_tags, ...second.symptom_tags])],
+    ...(first.personalization_fit !== undefined || second.personalization_fit !== undefined
+      ? { personalization_fit: second.personalization_fit ?? first.personalization_fit ?? null }
+      : {}),
     escalated: true,
     votes: [first, second],
   };
@@ -473,11 +490,16 @@ export async function preannotateRound(
     preferLocked: true,
   });
   const items = await db.all<EvalItemRow & { query_text: string }>(
-    `SELECT i.id, i.tenant_id, i.round_id, i.query_id, i.item_id, i.title, i.category, i.image_url, i.price, i.attrs, i.rank, i.fingerprint, i.created_at, q.text AS query_text
+    `SELECT i.id, i.tenant_id, i.round_id, i.query_id, i.item_id, i.persona_id, i.title, i.category, i.image_url, i.price, i.attrs, i.rank, i.fingerprint, i.created_at, q.text AS query_text
      FROM eval_items i INNER JOIN eval_queries q ON q.id = i.query_id
      WHERE i.round_id = ? ORDER BY i.rank ASC, i.id ASC`,
     [input.roundId],
   );
+  const personaMap = new Map<string, { name: string; cohort?: string; profile: import("@verqua/shared").UserProfileV1 }>();
+  if (items.some((it) => Boolean(it.persona_id))) {
+    const personas = await listEvalPersonas(db, input.tenantId, project.id).catch(() => []);
+    for (const p of personas) personaMap.set(p.id, { name: p.name, cohort: p.cohort, profile: p.profile });
+  }
   const judgments: EvalJudgment[] = [];
   for (const item of items) {
     const existing = await db.get<{ id: string }>(
@@ -499,6 +521,9 @@ export async function preannotateRound(
         },
         levels: project.grading_levels,
         symptomTagsConfig: parseSymptomTagsConfig(project.symptom_tags_config),
+        ...(item.persona_id && personaMap.get(item.persona_id)
+          ? { persona: personaMap.get(item.persona_id)! }
+          : {}),
       },
       {
         confidenceThreshold: input.confidenceThreshold ?? 0.8,
@@ -515,6 +540,7 @@ export async function preannotateRound(
       reason: annotation.reason,
       confidence: annotation.confidence,
       symptomTags: annotation.symptom_tags,
+      ...(annotation.personalization_fit !== undefined ? { personalizationFit: annotation.personalization_fit } : {}),
       llmConfigId: input.llmConfigId ?? null,
       ...(input.now ? { now: input.now } : {}),
     });

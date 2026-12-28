@@ -658,6 +658,7 @@ async function createRoundFromExistingId(
     round_id: string;
     query_id: string;
     item_id: string;
+    persona_id: string;
     title: string;
     category: string | null;
     image_url: string | null;
@@ -667,7 +668,7 @@ async function createRoundFromExistingId(
     fingerprint: string;
     created_at: string;
   }>(
-    `SELECT id, tenant_id, round_id, query_id, item_id, title, category, image_url, price, attrs, rank, fingerprint, created_at
+    `SELECT id, tenant_id, round_id, query_id, item_id, persona_id, title, category, image_url, price, attrs, rank, fingerprint, created_at
      FROM eval_items WHERE round_id = ? ORDER BY query_id ASC, rank ASC, id ASC`,
     [roundId],
   );

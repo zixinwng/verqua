@@ -114,3 +114,57 @@ Each executed personalization stage trace includes:
 - Tab 内置画像状态: profile totals, non-cold-start share, cohort ratios, last aggregation time, TTL setting and manual cleanup.
 
 All endpoints exist under both `/v1/personalization/...` and `/api/personalization/...` (except rules delivery under `/v1/rules/delivery/personalization/...`).
+
+## 7. Test Persona Library (`eval_personas`, Change 2)
+
+Project-scoped personas live in `eval_personas` and are managed under **个性化配置 → 测试画像库** (or API `/v1/eval/projects/:projectId/personas` and `/api/eval/...`):
+
+- `GET` / `POST /projects/:id/personas`, `PATCH` / `DELETE /personas/:personaId`: manual CRUD with PII-stripped profiles and weights clamped to `[0,1]`. Reads require project membership; writes require editor/project_admin.
+- `POST /projects/:id/personas/generate`: generates 5–10 typical personas (`source: "ai_generated"`). Uses a real configured LLM when available, otherwise deterministic archetype templates (always works with zero LLM configuration).
+- `POST /projects/:id/personas/sample`: samples de-identified user profiles from `tel_user_profiles` (optionally filtered by `cohort`) via an injected port (`source: "telemetry_sampled"`). Returns empty `items` with `count: 0` when no profiles exist.
+
+## 8. `Query × Persona` offline evaluation and dual scoring
+
+Create a round with `eval_mode: "persona"` and `persona_ids` (via round creation wizard **评测维度 → 个性化评估（Query × Persona）** or API):
+
+- Pairs each selected Persona with each query and fetches SERPs via project preview (default active pipeline + Persona `user_context`), or connector adapter with Persona `user_context`.
+- `eval_items.persona_id` (`NOT NULL DEFAULT ''`) plus unique index `(round_id, query_id, item_id, persona_id)` allows the same SKU under multiple personas without collisions; non-persona rounds use `persona_id = ''` with unchanged uniqueness.
+- Items store `_personalization.base_rank` and reason breakdown inside `attrs` after fingerprint computation, so cross-persona fingerprints match normal items and gold relevance reuse (`grade`) never copies another persona's `personalization_fit`.
+
+### Dual dimensions
+
+- **Relevance**: existing `grade` (`0..grading_levels-1`, default `0–3`) — hard relevance floor.
+- **Personalization fit**: `personalization_fit` integer `0..2` (nullable) on `eval_judgments` — stored by human judgment (`POST /judgments` or workbench task submit with `personalization_fit`), arbitration, and LLM pre-annotation (`preannotateRound` injects Persona card and fit instructions only for persona items; non-persona locked prompt hashes and output shapes are unchanged).
+
+### Four offline metrics and gate thresholds
+
+Round detail (`getRound` for persona rounds) and `GET /eval/rounds/:id/personalization-metrics` return `personalization_metrics` with provenance (`source`, `known`, `updated_at`) and `null` (never zero-filled) for insufficient dimensions:
+
+| Metric | Definition |
+| --- | --- |
+| `ndcg_personalized_at_10` | Mean NDCG@10 using joint gain `(2^rel - 1) * (1 + 0.25 * fit)` for `rel > 0` |
+| `relevance_floor_violation_rate` | Share of judged Top-5 slots with relevance `grade <= 1` |
+| `inter_persona_diversity` | Mean pairwise Top-10 difference rate `1 - overlap/min(10, maxLen)` across personas per query (null when <2 personas) |
+| `cold_start_parity` | Cold-start Persona relevance NDCG@10 minus baseline order (from stored `base_rank`) relevance NDCG@10 (signed delta) |
+
+Gate `thresholds` accept optional `max_relevance_floor_violation_rate` (hard block even when generic NDCG passes), `min_inter_persona_diversity`, and `max_cold_start_parity_drop` (`cold_start_parity < -threshold` fails). Failed checks are named after the threshold keys.
+
+## 9. Online experiment personalization slices and guardrails (Change 2)
+
+`computeExperimentReport` includes `personalization_slices` with three dimensions (`user_maturity` = `cold_start`/`warm`/`active`, `profile_coverage` = `profile_hit`/`profile_miss`/`profile_fallback`, `query_intent` = `broad`/`specific`). Each row exposes CTR, CVR, GMV mean, zero-result rate and `vs_control` Welch t-test `p_value` and `ci95_low`/`ci95_high` computed from per-unit observations. Clicks/conversions inherit exposure `profile_status`/`cohort`/`query` via `trace_id`; cohorts fall back to `tel_user_profiles` hashed `unit_id` lookup. Gateway runtime adds `profile_status`/`cohort` to exposure event `props` when personalization ran.
+
+Personalization guardrail metrics (auto-seeded for all projects, pass binding validation):
+
+- `profile_fallback_rate` (`max` 0.02 default): share of profile-status-reported exposures in `timeout_fallback`.
+- `cold_start_ctr_drop` / `cold_start_cvr_drop` (`relative_drop_max` 0.03 default): evaluate cold-start bucket rate vs control and **breach only when drop exceeds threshold AND two-proportion z-test `p < alpha`**; cold sub-bucket exposure must meet `min_sample_per_arm`.
+- `top20_exposure_concentration` (`relative_rise_max` 0.2 default): relative rise of Top-20 item impression share vs control.
+
+Ready-to-apply rules: `GET /v1/experiments/metrics/guardrail-templates/personalization` (or `/api`). Breaches flow into existing `guardrail_results`, `exp_alerts` and `guardrail_auto_pause`.
+
+## 10. Badcase snapshots, replay and personalization root causes (Change 2)
+
+`case_items` adds nullable `user_context_snapshot_json` and `personalization_trace_json`, exposed on `CaseDto` as `user_context_snapshot` and `personalization_trace`. Ingest items may include `user_context` or `user_context_snapshot` and `personalization_trace`: snapshots are sanitized to hashed `user_id_hash` + `cohort` + non-PII `profile` + bounded `realtime_events`, and trace entries are whitelisted to score/rank deltas and reason strings (never raw `user_id`, email or phone).
+
+Badcase detail shows de-identified persona tags and rank-delta highlights, with **在沙箱按此画像复现** navigating to `/rules/sandbox?persona_context=...`. Sandbox pre-fills `user_context` (with a dismissible banner) and runs `builtin_lightweight` preview.
+
+New root causes `personalization_overfit` and `cold_start_degradation` are supported by attribution validation, `CATEGORY_RECOMMENDATIONS` (concrete `min_base_score_ratio`/`blend_weight` guardrail adjustments for overfit) and LLM attribution prompt. Routing: `personalization_overfit → rules`, `cold_start_degradation → model` (both in `trackForRootCause` and Autopilot `classifyTriageTrack`, avoiding fallback to `rules`).

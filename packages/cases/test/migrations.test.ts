@@ -5,8 +5,11 @@ import { describe, expect, it } from "vitest";
 import * as pgSchema from "../src/db/schema.pg.js";
 import * as sqliteSchema from "../src/db/schema.sqlite.js";
 import {
+  CASES_MIGRATIONS,
   CASES_MIGRATION_SQL,
+  CASES_PG_0002_PERSONALIZATION_SQL,
   CASES_PG_SQL,
+  CASES_SQLITE_0002_PERSONALIZATION_SQL,
   CASES_SQLITE_SQL,
   applyCasesMigrations,
   splitCasesStatements,
@@ -34,6 +37,12 @@ function parseSql(sql: string) {
   const indexes = new Set<string>();
   const indexRe = /CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "([^"]+)"/g;
   while ((match = indexRe.exec(sql)) !== null) indexes.add(match[1]!);
+  const alterRe = /ALTER TABLE "([^"]+)" ADD COLUMN (?:IF NOT EXISTS )?"([^"]+)"\s+([a-zA-Z]+)/giu;
+  while ((match = alterRe.exec(sql)) !== null) {
+    const cols = tables.get(match[1]!) ?? new Map<string, string>();
+    cols.set(match[2]!, match[3]!.toLowerCase());
+    tables.set(match[1]!, cols);
+  }
   return { tables, indexes };
 }
 
@@ -87,6 +96,13 @@ describe("cases dual-dialect schema and migrations", () => {
     expect(CASES_PG_SQL.trim()).toBe(pgFile.trim());
     expect(CASES_MIGRATION_SQL.sqlite).toBe(CASES_SQLITE_SQL);
     expect(CASES_MIGRATION_SQL.pg).toBe(CASES_PG_SQL);
+    expect(CASES_MIGRATIONS.map((step) => step.id)).toEqual([
+      "0001_init",
+      "0002_personalization_badcase",
+    ]);
+    expect(CASES_SQLITE_0002_PERSONALIZATION_SQL.trim()).toBe(
+      readFileSync(`${packageRoot}/drizzle/0002_personalization_badcase.sql`, "utf8").trim(),
+    );
     expect(splitCasesStatements(CASES_SQLITE_SQL).length).toBeGreaterThan(8);
   });
 
@@ -112,8 +128,10 @@ describe("cases dual-dialect schema and migrations", () => {
   it("matches both Drizzle schemas against their SQL migrations", () => {
     const sqlite = extractSchema(sqliteSchema as Record<string, unknown>, getSqliteTableConfig as never);
     const pg = extractSchema(pgSchema as Record<string, unknown>, getPgTableConfig as never);
-    expectSchemaMatchesMigration(sqlite, CASES_SQLITE_SQL);
-    expectSchemaMatchesMigration(pg, CASES_PG_SQL);
+    const combinedSqlite = CASES_MIGRATIONS.map((step) => step.sql.sqlite).join("\n");
+    const combinedPg = CASES_MIGRATIONS.map((step) => step.sql.pg).join("\n");
+    expectSchemaMatchesMigration(sqlite, combinedSqlite);
+    expectSchemaMatchesMigration(pg, combinedPg);
     expect([...sqlite.tables.keys()].sort()).toEqual([...pg.tables.keys()].sort());
     for (const [table, columns] of sqlite.tables) {
       const pgCols = pg.tables.get(table)!;

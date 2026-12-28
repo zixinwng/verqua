@@ -1,3 +1,4 @@
+import { listEvalPersonas } from "./personas.js";
 import { randomId, type PlatformDatabase } from "@verqua/platform";
 import { EvalError } from "./errors.js";
 import {
@@ -26,6 +27,8 @@ export interface RatingTaskDto {
   query: { text: string };
   product: ExamProductSnapshot;
   grading: { levels: number };
+  persona_id?: string;
+  persona?: import("./personas.js").EvalPersona;
 }
 
 export interface ArbitrationCaseDto {
@@ -191,6 +194,14 @@ export async function getNextRatingTask(
 
   const qualState: "qualified" | "exempt" =
     project.qc_config.require_exam && poolSize > 0 ? "qualified" : "exempt";
+  const personaMap = new Map<string, import("./personas.js").EvalPersona>();
+  try {
+    for (const persona of await listEvalPersonas(db, tenantId, project.id)) {
+      personaMap.set(persona.id, persona);
+    }
+  } catch {
+    // Isolated DBs without persona table simply omit persona card on tasks.
+  }
 
   // Priority 1: pending resample task not judged by this user
   const resampleRow = await db.get<{
@@ -229,6 +240,9 @@ export async function getNextRatingTask(
           query: { text: item.query_text },
           product: buildProductFromItem(item),
           grading: { levels: project.grading_levels },
+          ...(item.persona_id && personaMap.get(item.persona_id)
+            ? { persona_id: item.persona_id, persona: personaMap.get(item.persona_id)! }
+            : {}),
         },
         qualification: qualState,
         pending_count: regular.length + 1,
@@ -322,6 +336,9 @@ export async function getNextRatingTask(
       query: { text: next.query_text },
       product: buildProductFromItem(next.item),
       grading: { levels: project.grading_levels },
+      ...(next.item.persona_id && personaMap.get(next.item.persona_id)
+        ? { persona_id: next.item.persona_id, persona: personaMap.get(next.item.persona_id)! }
+        : {}),
     },
     qualification: qualState,
     pending_count: regular.length,
@@ -333,7 +350,7 @@ export async function submitRatingTask(
   tenantId: string,
   userId: string,
   assignmentId: string,
-  input: { grade: number; reason?: string | null; symptomTags?: unknown; now?: Date },
+  input: { grade: number; reason?: string | null; symptomTags?: unknown; personalizationFit?: number | null; now?: Date },
 ): Promise<{ result: "recorded" }> {
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
@@ -423,6 +440,7 @@ export async function submitRatingTask(
       reason: input.reason ?? null,
       source: "resample",
       symptomTags: input.symptomTags,
+      personalizationFit: input.personalizationFit,
       annotatorId: userId,
       now,
     });
@@ -454,6 +472,7 @@ export async function submitRatingTask(
       reason: input.reason ?? null,
       source: "human",
       symptomTags: input.symptomTags,
+      personalizationFit: input.personalizationFit,
       annotatorId: userId,
       now,
     });

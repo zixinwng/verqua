@@ -1,3 +1,4 @@
+import { buildPersonalizationSlices, loadExperimentUserCohorts, type PersonalizationSlicesResult } from "./personalization-segments.js";
 import type { PlatformDatabase } from "@verqua/platform";
 import {
   buildDiagnosticSlices,
@@ -281,6 +282,7 @@ export interface ExperimentReport {
   metrics: ExperimentMetricResult[];
   guardrail_results: ExperimentGuardrailResult[];
   diagnostic_slices: DiagnosticSlicesResult;
+  personalization_slices?: PersonalizationSlicesResult;
   summary: ExperimentSummaryMetrics;
   sample_size: ExperimentSampleSize;
   segment_breakdown: SegmentBreakdownRow[];
@@ -975,6 +977,12 @@ export async function computeExperimentReport(
     experiment.project_id,
   ).catch(() => false);
   const antiSiphoningRule = ruleByMetric.get("anti_siphoning_health") ?? null;
+  const userCohorts = await loadExperimentUserCohorts(
+    db,
+    tenantId,
+    experiment.project_id,
+    events,
+  ).catch(() => new Map<string, string>());
   const aiAnalysis = computeAiAnswerAnalysis(
     events,
     variantContexts,
@@ -1050,6 +1058,7 @@ export async function computeExperimentReport(
       buckets,
       aiAnalysis,
       alphaValue,
+      userCohorts,
     );
     metricsByKey.push(result);
     metricResultsByKey.set(key, result);
@@ -1062,6 +1071,7 @@ export async function computeExperimentReport(
     aiAnalysis,
     variants: variantContexts,
     alpha: alphaValue,
+    userCohorts,
   });
 
   const ctr = buildMetricReport(
@@ -1625,6 +1635,12 @@ export async function computeExperimentReport(
     metrics: metricsByKey,
     guardrail_results: guardrailResults,
     diagnostic_slices: diagnosticSlices,
+    personalization_slices: buildPersonalizationSlices(
+      events,
+      variantContexts,
+      userCohorts,
+      alphaValue,
+    ),
     summary,
     sample_size: sampleSize,
     segment_breakdown: segmentBreakdown,

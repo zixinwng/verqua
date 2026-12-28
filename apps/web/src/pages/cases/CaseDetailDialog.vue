@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElTable, ElTableColumn } from "element-plus";
+import { ElButton, ElDialog, ElTable, ElTableColumn, ElTag } from "element-plus";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import type { CaseItem } from "../../api/client";
 import type {
   UxCaseItem,
@@ -56,6 +56,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const router = useRouter();
 const WINDOW_PRESETS = [7, 14, 30, 90] as const;
 const { presetLabel, windowLabel } = useTimeWindow({
   initial: 7,
@@ -214,6 +215,37 @@ const diagnosisMetrics = computed(() => {
 });
 
 const offlineMetrics = computed(() => item.value?.offline_metrics ?? null);
+const personaSnapshot = computed<Record<string, unknown> | null>(() => {
+  const snap = asRecord(asRecord(props.item).user_context_snapshot);
+  return Object.keys(snap).length > 0 ? snap : null;
+});
+const personaBrands = computed<string[]>(() => {
+  const profile = asRecord(personaSnapshot.value?.profile);
+  const list = Array.isArray(profile.preferred_brands) ? profile.preferred_brands : [];
+  return list.map((b) => asRecord(b).key).filter((k): k is string => typeof k === "string");
+});
+const personaCategories = computed<string[]>(() => {
+  const profile = asRecord(personaSnapshot.value?.profile);
+  const list = Array.isArray(profile.preferred_categories) ? profile.preferred_categories : [];
+  return list.map((c) => asRecord(c).key).filter((k): k is string => typeof k === "string");
+});
+const personaTraceHighlights = computed<Array<Record<string, unknown>>>(() => {
+  const trace = Array.isArray(asRecord(props.item).personalization_trace)
+    ? (asRecord(props.item).personalization_trace as unknown[])
+    : [];
+  return trace
+    .map((entry) => asRecord(entry))
+    .sort((a, b) => Math.abs(Number(b.rank_delta ?? 0)) - Math.abs(Number(a.rank_delta ?? 0)))
+    .slice(0, 3);
+});
+function replayWithPersona() {
+  if (!personaSnapshot.value) return;
+  void router.push({
+    path: "/rules/sandbox",
+    query: { persona_context: JSON.stringify({ user_context: personaSnapshot.value }) },
+  });
+  emit("update:modelValue", false);
+}
 const offlineRoundLabel = computed(() => {
   const offline = offlineMetrics.value;
   if (!offline?.round_id) return "";
@@ -505,6 +537,32 @@ function onDiscoveryCreated(result: UxExpandedBadcasesResult) {
             </span>
           </div>
         </div>
+
+        <section
+          v-if="personaSnapshot"
+          class="case-detail__section"
+          data-test="badcase-persona-snapshot"
+        >
+          <div class="sl-section-head">
+            <strong>{{ t("personalization.eval.personasSelectLabel") }}</strong>
+            <ElButton size="small" type="primary" plain data-test="replay-with-persona-btn" @click="replayWithPersona">
+              {{ t("personalization.replayPersonaBtn") }}
+            </ElButton>
+          </div>
+          <div class="sl-inline sl-wrap">
+            <ElTag v-if="personaSnapshot.cohort" size="small" type="info">{{ String(personaSnapshot.cohort) }}</ElTag>
+            <ElTag v-for="b in personaBrands" :key="'pb-' + b" size="small" effect="plain">{{ b }}</ElTag>
+            <ElTag v-for="c in personaCategories" :key="'pc-' + c" size="small" effect="plain">{{ c }}</ElTag>
+            <ElTag v-if="personaSnapshot.user_id_hash" size="small" effect="plain">
+              hash: {{ String(personaSnapshot.user_id_hash).slice(0, 12) }}…
+            </ElTag>
+          </div>
+          <ul v-if="personaTraceHighlights.length > 0" data-test="badcase-pers-trace-list">
+            <li v-for="(entry, idx) in personaTraceHighlights" :key="idx">
+              {{ entry.item_id }}: rank_delta={{ entry.rank_delta }} · {{ (Array.isArray(entry.personalization_reasons) ? entry.personalization_reasons.join(", ") : "") }}
+            </li>
+          </ul>
+        </section>
 
         <section
           v-if="diagnosisMetrics"

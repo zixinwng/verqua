@@ -18,3 +18,5 @@ export * from "./summary.js";
 export * from "./ai.js";
 export * from "./conclusions.js";
 export * from "./routes.js";
+
+export * from "./personalization-segments.js";

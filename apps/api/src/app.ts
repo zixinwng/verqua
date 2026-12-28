@@ -30,9 +30,10 @@ import {
   getEligibleOptions,
   type AutopilotClusterContext,
   type AutopilotPorts,
+  resolveProjectDefaultPipeline,
 } from "@verqua/rules";
 import { getDemoCatalog } from "@verqua/demo-search";
-import { TelemetryService, createTelemetryRoutes, recordTelemetryUserEvents } from "@verqua/telemetry";
+import { TelemetryService, createTelemetryRoutes, recordTelemetryUserEvents, sampleTelemetryUserProfiles } from "@verqua/telemetry";
 import { registerPersonalizationRoutes } from "./personalization/routes.js";
 import {
   buildDeliveredPersonalizationConfig,
@@ -296,6 +297,73 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     encryptionKey: deps.encryptionKey,
     adapterResolver,
     gateReplayResolver,
+    sampleTelemetryProfiles: async (tenantId, projectId, opts) => {
+      const snapshots = await sampleTelemetryUserProfiles(deps.db, {
+        tenantId,
+        projectId,
+        ...(opts.cohort
+          ? { cohort: opts.cohort as "cold_start" | "warm" | "active" }
+          : {}),
+        ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+      });
+      return snapshots.map((snap) => ({
+        profile: snap.profile,
+        cohort: snap.cohort,
+        user_id_hash: snap.user_id_hash,
+      }));
+    },
+    personaSerpExecutor: async ({ tenantId, projectId, query, userContext, topK, env }) => {
+      const resolvedPipeline = await resolveProjectDefaultPipeline(
+        rulesService.runtime,
+        tenantId,
+        projectId,
+      );
+      const preview = await rulesService.preview({
+        query,
+        top_k: topK,
+        tenant_id: tenantId,
+        project_id: projectId,
+        rules: [],
+        user_context: userContext as Record<string, unknown>,
+        pipeline: resolvedPipeline.definition,
+        ...(env ? { env } : {}),
+      });
+      const traces = preview.result.stage_traces ?? [];
+      const persByItem = new Map<string, { base_rank: number; personalization_delta: number; personalization_reasons: string[] }>();
+      for (const t of traces) {
+        for (const pi of t.personalization_items ?? []) {
+          persByItem.set(pi.item_id, {
+            base_rank: pi.base_rank,
+            personalization_delta: pi.personalization_delta,
+            personalization_reasons: pi.personalization_reasons,
+          });
+        }
+      }
+      return {
+        items: preview.result.items.map((item, idx) => {
+          const pTrace = persByItem.get(item.item_id);
+          return {
+            item_id: item.item_id,
+            title: item.title || item.item_id,
+            category: item.category ?? null,
+            image_url: item.image_url || null,
+            price: item.price ?? null,
+            attrs: item.attributes ?? {},
+            score: item.score,
+            rank: typeof item.rank === "number" && item.rank >= 1 ? item.rank : idx + 1,
+            ...(pTrace
+              ? {
+                  personalization_meta: {
+                    base_rank: pTrace.base_rank,
+                    personalization_delta: pTrace.personalization_delta,
+                    reasons: pTrace.personalization_reasons,
+                  },
+                }
+              : { personalization_meta: { base_rank: idx + 1 } }),
+          };
+        }),
+      };
+    },
     metricsReader: telemetryService.createMetricsReader(),
     resolveClusterQueries: async ({ tenantId, projectId, clusterId }) => {
       try {

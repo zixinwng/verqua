@@ -126,6 +126,28 @@ const previewing = ref(false);
 const previewError = ref("");
 const previewResult = ref<SandboxPreviewResult | null>(null);
 const personaCompareOpen = ref(false);
+function parseReplayContextParam(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    const ctx = obj.user_context && typeof obj.user_context === "object" && !Array.isArray(obj.user_context)
+      ? (obj.user_context as Record<string, unknown>)
+      : obj;
+    return { ...ctx };
+  } catch {
+    return null;
+  }
+}
+const replayUserContext = ref<Record<string, unknown> | null>(parseReplayContextParam(route.query.persona_context));
+watch(
+  () => route.query.persona_context,
+  (val) => {
+    const parsed = parseReplayContextParam(val);
+    if (parsed) replayUserContext.value = parsed;
+  },
+);
 const previewedQuery = ref("");
 const userSelectedRulesetMode = ref(
   Boolean(routeRulesetId || routeOverlayRulesetId || routePipelineProfileId || routePipelineVersion),
@@ -377,6 +399,12 @@ async function runPreview() {
           ranking_stage_kind: rankingEndpointsState.data.value.find(
             (ep) => ep.slug === selectedRankingEndpointSlug.value,
           )?.stage_kind,
+        }
+      : {}),
+    ...(replayUserContext.value
+      ? {
+          user_context: replayUserContext.value,
+          personalization: { personalization_mode: "builtin_lightweight" },
         }
       : {}),
   };
@@ -1221,6 +1249,15 @@ onMounted(async () => {
             </label>
 
             <template v-if="replayMode === 'single'">
+              <ElAlert
+                v-if="replayUserContext"
+                type="info"
+                :closable="true"
+                class="sandbox-replay-context-banner"
+                data-test="replay-user-context-banner"
+                :title="t('personalization.sandbox.replayActiveTitle')"
+                @close="replayUserContext = null"
+              />
               <div class="sl-form-grid">
                 <label class="sl-field">
                   <span class="sl-field__label">{{ t("rules.sandbox.queryLabel") }}</span>

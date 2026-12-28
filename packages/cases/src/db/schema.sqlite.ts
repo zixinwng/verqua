@@ -30,6 +30,8 @@ export const caseItems = sqliteTable(
     symptomTagsJson: text("symptom_tags_json"),
     reasonsJson: text("reasons_json"),
     snapshotItemsJson: text("snapshot_items_json"),
+    userContextSnapshotJson: text("user_context_snapshot_json"),
+    personalizationTraceJson: text("personalization_trace_json"),
     metadataJson: text("metadata_json"),
     batchId: text("batch_id"),
     clusterId: text("cluster_id"),

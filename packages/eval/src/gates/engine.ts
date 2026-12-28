@@ -12,11 +12,19 @@ export interface GateSideData {
   pairCountByQuery: Map<string, number>;
 }
 
+export interface GatePersonalizationVerdictInput {
+  ndcg_personalized_at_10?: number | null;
+  relevance_floor_violation_rate?: number | null;
+  inter_persona_diversity?: number | null;
+  cold_start_parity?: number | null;
+}
+
 export interface GateVerdictInput {
   queries: GateQueryMeta[];
   baseline: GateSideData;
   candidate: GateSideData;
   thresholds: GateThresholds;
+  personalization?: GatePersonalizationVerdictInput | null;
 }
 
 export function evaluateGateVerdict(input: GateVerdictInput): GateVerdictResult {
@@ -103,6 +111,41 @@ export function evaluateGateVerdict(input: GateVerdictInput): GateVerdictResult 
     }
   }
 
+  const pChecks: string[] = [];
+  const pers = input.personalization ?? null;
+  if (pers) {
+    if (
+      thresholds.max_relevance_floor_violation_rate !== undefined &&
+      thresholds.max_relevance_floor_violation_rate !== null &&
+      pers.relevance_floor_violation_rate !== null &&
+      pers.relevance_floor_violation_rate !== undefined &&
+      pers.relevance_floor_violation_rate > thresholds.max_relevance_floor_violation_rate + EPSILON
+    ) {
+      pChecks.push("max_relevance_floor_violation_rate");
+    }
+    if (
+      thresholds.min_inter_persona_diversity !== undefined &&
+      thresholds.min_inter_persona_diversity !== null &&
+      pers.inter_persona_diversity !== null &&
+      pers.inter_persona_diversity !== undefined &&
+      pers.inter_persona_diversity < thresholds.min_inter_persona_diversity - EPSILON
+    ) {
+      pChecks.push("min_inter_persona_diversity");
+    }
+    if (
+      thresholds.max_cold_start_parity_drop !== undefined &&
+      thresholds.max_cold_start_parity_drop !== null &&
+      pers.cold_start_parity !== null &&
+      pers.cold_start_parity !== undefined &&
+      pers.cold_start_parity < -thresholds.max_cold_start_parity_drop - EPSILON
+    ) {
+      pChecks.push("max_cold_start_parity_drop");
+    }
+  }
+  for (const code of pChecks) {
+    if (!failedChecks.includes(code)) failedChecks.push(code);
+  }
+
   const metrics: GateMetrics = {
     k: GATE_K,
     baseline_ndcg: baselineNdcg,
@@ -111,9 +154,17 @@ export function evaluateGateVerdict(input: GateVerdictInput): GateVerdictResult 
     zero_result_rate_delta: zeroResultRateDelta,
     target_improved_ratio: targetImprovedRatio,
     regressed_query_count: regressedQueries.length,
+    ...(pers
+      ? {
+          ndcg_personalized_at_10: pers.ndcg_personalized_at_10 ?? null,
+          relevance_floor_violation_rate: pers.relevance_floor_violation_rate ?? null,
+          inter_persona_diversity: pers.inter_persona_diversity ?? null,
+          cold_start_parity: pers.cold_start_parity ?? null,
+        }
+      : {}),
   };
   const verdict =
-    targetBoth === 0
+    targetBoth === 0 && pChecks.length === 0
       ? "inconclusive"
       : failedChecks.length === 0
         ? "pass"

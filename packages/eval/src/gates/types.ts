@@ -35,6 +35,9 @@ export interface GateThresholds {
   max_single_query_drop: number;
   max_zero_result_rate_increase: number;
   min_improved_target_queries_ratio: number;
+  max_relevance_floor_violation_rate?: number | null;
+  min_inter_persona_diversity?: number | null;
+  max_cold_start_parity_drop?: number | null;
 }
 
 export interface GateCreateInput {
@@ -72,6 +75,10 @@ export interface GateMetrics {
   zero_result_rate_delta: number;
   target_improved_ratio: number | null;
   regressed_query_count: number;
+  ndcg_personalized_at_10?: number | null;
+  relevance_floor_violation_rate?: number | null;
+  inter_persona_diversity?: number | null;
+  cold_start_parity?: number | null;
 }
 
 export interface GateRegressedQuery {

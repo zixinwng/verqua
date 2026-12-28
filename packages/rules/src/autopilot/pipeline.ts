@@ -100,7 +100,8 @@ export interface AutopilotDecisionContext {
 }
 
 export function classifyTriageTrack(category: unknown): AutopilotTriageTrack {
-  if (category === "ranking" || category === "recall") return "model";
+  if (category === "ranking" || category === "recall" || category === "cold_start_degradation") return "model";
+  if (category === "personalization_overfit") return "rules";
   if (category === "data" || category === "frontend") return "engineering";
   return "rules";
 }

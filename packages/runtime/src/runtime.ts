@@ -955,11 +955,20 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
         query_hash: hash,
         trace_id: traceId,
       };
+      const exposureProps: Record<string, unknown> = {
+        ...(profileStatus ? { profile_status: profileStatus } : {}),
+        ...(effectiveSearchRequest.user_context?.cohort
+          ? { cohort: effectiveSearchRequest.user_context.cohort }
+          : effectiveSearchRequest.user_context?.profile?.cohort
+            ? { cohort: effectiveSearchRequest.user_context.profile.cohort }
+            : {}),
+      };
       trafficlab.trackEvent({
         ...baseEvent,
         event: "exposure",
         result_count: items.length,
         took_ms: tookMs,
+        ...(Object.keys(exposureProps).length > 0 ? { props: exposureProps } : {}),
       });
       if (items.length === 0 && !policyBlocked) {
         trafficlab.trackEvent({

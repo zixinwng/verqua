@@ -1,3 +1,4 @@
+import { PERSONALIZATION_GUARDRAIL_TEMPLATE } from "./metrics.js";
 import { Hono, type Context } from "hono";
 import type { MiddlewareHandler } from "hono";
 import {
@@ -290,6 +291,12 @@ export function createExperimentRoutes(
     } catch (error) {
       return handleError(c, error);
     }
+  });
+
+  app.get("/metrics/guardrail-templates/personalization", requireScope("experiments:read"), async (c) => {
+    return c.json({
+      items: PERSONALIZATION_GUARDRAIL_TEMPLATE.map((rule) => ({ ...rule })),
+    });
   });
 
   app.get("/metrics/templates", requireScope("experiments:read"), async (c) => {

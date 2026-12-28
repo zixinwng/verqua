@@ -26,6 +26,7 @@ const EXPECTED_TABLES = [
   "eval_resample_tasks",
   "eval_ai_answer_items",
   "eval_ai_answer_scores",
+  "eval_personas",
 ];
 
 function parseSql(sql: string) {
@@ -43,10 +44,24 @@ function parseSql(sql: string) {
     }
     tables.set(tableName!, columns);
   }
+  const idxAddRe = /ALTER TABLE "([^"]+)" ADD COLUMN (?:IF NOT EXISTS )?"([^"]+)"\s+([a-zA-Z]+)/giu;
+  while ((match = idxAddRe.exec(sql)) !== null) {
+    const cols = tables.get(match[1]!) ?? new Map<string, string>();
+    cols.set(match[2]!, match[3]!.toLowerCase());
+    tables.set(match[1]!, cols);
+  }
   const indexes = new Set<string>();
   const idxRe = /CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "([^"]+)"/gu;
   while ((match = idxRe.exec(sql)) !== null) indexes.add(match[1]!);
+  const dropIdxRe = /DROP INDEX IF EXISTS "([^"]+)"/giu;
+  while ((match = dropIdxRe.exec(sql)) !== null) indexes.delete(match[1]!);
   return { tables, indexes };
+}
+
+function cumulativeSql(dialect: "sqlite" | "pg"): string {
+  return evalIndex.EVAL_MIGRATIONS.map((step) =>
+    dialect === "sqlite" ? step.sql.sqlite : step.sql.pg,
+  ).join("\n");
 }
 
 function extractSchemaTables(
@@ -86,17 +101,27 @@ describe("eval dual-dialect schema and migrations", () => {
     const pgFile = readFileSync(`${packageRoot}/drizzle-pg/0001_init.sql`, "utf8");
     expect(evalIndex.EVAL_SQLITE_INIT_SQL.trim()).toBe(sqliteFile.trim());
     expect(evalIndex.EVAL_PG_INIT_SQL.trim()).toBe(pgFile.trim());
+    expect(evalIndex.EVAL_SQLITE_0002_PERSONAS_SQL.trim()).toBe(
+      readFileSync(`${packageRoot}/drizzle/0002_eval_personas.sql`, "utf8").trim(),
+    );
+    expect(evalIndex.EVAL_PG_0002_PERSONAS_SQL.trim()).toBe(
+      readFileSync(`${packageRoot}/drizzle-pg/0002_eval_personas.sql`, "utf8").trim(),
+    );
+    expect(evalIndex.EVAL_MIGRATIONS.map((step) => step.id)).toEqual([
+      "0001_init",
+      "0002_eval_personas",
+    ]);
     for (const table of EXPECTED_TABLES) {
-      expect(sqliteFile).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`);
-      expect(pgFile).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`);
+      expect(cumulativeSql("sqlite")).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`);
+      expect(cumulativeSql("pg")).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`);
     }
   });
 
   it("matches Drizzle schema tables/columns against both migration SQL files", () => {
     const sqliteSchema = extractSchemaTables(sqliteSchemaModule, getSqliteTableConfig);
     const pgSchemaTables = extractSchemaTables(pgSchemaModule, getPgTableConfig);
-    const sqliteSql = parseSql(readFileSync(`${packageRoot}/drizzle/0001_init.sql`, "utf8"));
-    const pgSql = parseSql(readFileSync(`${packageRoot}/drizzle-pg/0001_init.sql`, "utf8"));
+    const sqliteSql = parseSql(cumulativeSql("sqlite"));
+    const pgSql = parseSql(cumulativeSql("pg"));
 
     const expected = [...EXPECTED_TABLES].sort();
     expect([...sqliteSchema.tables.keys()].sort()).toEqual(expected);

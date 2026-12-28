@@ -273,11 +273,30 @@ export const CASES_MIGRATION_SQL: Record<Dialect, string> = {
   pg: CASES_PG_SQL,
 };
 
+export const CASES_PERSONALIZATION_MIGRATION_ID = "0002_personalization_badcase";
+
+export const CASES_SQLITE_0002_PERSONALIZATION_SQL = `ALTER TABLE "case_items" ADD COLUMN "user_context_snapshot_json" text;
+--> statement-breakpoint
+ALTER TABLE "case_items" ADD COLUMN "personalization_trace_json" text;
+`;
+
+export const CASES_PG_0002_PERSONALIZATION_SQL = `ALTER TABLE "case_items" ADD COLUMN IF NOT EXISTS "user_context_snapshot_json" text;
+--> statement-breakpoint
+ALTER TABLE "case_items" ADD COLUMN IF NOT EXISTS "personalization_trace_json" text;
+`;
+
 export const CASES_MIGRATIONS: readonly MigrationStep[] = [
   {
     id: CASES_MIGRATION_ID,
     sql: CASES_MIGRATION_SQL,
     baselineTable: "case_action_tickets",
+  },
+  {
+    id: CASES_PERSONALIZATION_MIGRATION_ID,
+    sql: {
+      sqlite: CASES_SQLITE_0002_PERSONALIZATION_SQL,
+      pg: CASES_PG_0002_PERSONALIZATION_SQL,
+    },
   },
 ];
 

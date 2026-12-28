@@ -92,10 +92,26 @@ function parseItems(value: unknown): GateItem[] | null {
 function parseThresholds(value: unknown): GateThresholds | null {
   if (value === undefined || value === null) return { ...DEFAULT_GATE_THRESHOLDS };
   if (!isRecord(value)) return null;
-  const thresholds = { ...DEFAULT_GATE_THRESHOLDS };
+  const thresholds: GateThresholds = { ...DEFAULT_GATE_THRESHOLDS };
   for (const field of Object.keys(DEFAULT_GATE_THRESHOLDS) as Array<keyof GateThresholds>) {
     if (value[field] === undefined) continue;
     const raw = value[field];
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > 1) {
+      return null;
+    }
+    thresholds[field] = raw;
+  }
+  for (const field of [
+    "max_relevance_floor_violation_rate",
+    "min_inter_persona_diversity",
+    "max_cold_start_parity_drop",
+  ] as const) {
+    const raw = value[field];
+    if (raw === undefined) continue;
+    if (raw === null) {
+      thresholds[field] = null;
+      continue;
+    }
     if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > 1) {
       return null;
     }

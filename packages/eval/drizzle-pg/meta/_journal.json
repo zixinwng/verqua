@@ -8,6 +8,13 @@
       "when": 1797300100000,
       "tag": "0001_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797500200000,
+      "tag": "0002_eval_personas",
+      "breakpoints": true
     }
   ]
 }

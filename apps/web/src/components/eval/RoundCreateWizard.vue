@@ -28,6 +28,8 @@ import {
   type LlmProvider,
   type QuerySet,
   type QuerySetDetailResponse,
+  type EvalPersonaDto,
+  personaEvalApi,
 } from "../../api/client";
 import { aiAnswerApi, type AiAnswerVersionDto } from "../../api/ai-answer";
 import {
@@ -89,7 +91,24 @@ const visible = computed({
 });
 
 const step = ref(0);
+
 const projectId = computed(() => projectStore.activeProjectId);
+const roundEvalDimension = ref<"query" | "persona">("query");
+const selectedPersonaIds = ref<string[]>([]);
+const personaOptions = ref<EvalPersonaDto[]>([]);
+
+watch(
+  () => [props.modelValue, projectId.value] as const,
+  ([open, pid]) => {
+    if (!open || !pid) return;
+    personaEvalApi.listPersonas(pid).then((list) => {
+      personaOptions.value = list;
+    }).catch(() => {
+      personaOptions.value = [];
+    });
+  },
+  { immediate: true },
+);
 const evalTarget = ref<"search" | "ai_answer">("search");
 const aiAnswerVersions = ref<AiAnswerVersionDto[]>([]);
 const aiAnswerVersionId = ref("");
@@ -632,6 +651,11 @@ function prev() {
 
 async function submit() {
   error.value = "";
+  if (roundEvalDimension.value === "persona" && selectedPersonaIds.value.length === 0) {
+    error.value = t("personalization.eval.personasRequiredError");
+    step.value = 0;
+    return;
+  }
   if (!validateStepOne()) {
     step.value = 0;
     return;
@@ -661,7 +685,10 @@ async function submit() {
       sourceMode.value === "connector" && evalTargetMode.value === "compare_baseline";
     const detail = await evalApi.createRound(projectId.value, {
       name: name.value.trim(),
-      mode: mode.value,
+      mode: roundEvalDimension.value === "persona" ? "human" : mode.value,
+      ...(roundEvalDimension.value === "persona"
+        ? { eval_mode: "persona" as const, persona_ids: [...selectedPersonaIds.value] }
+        : {}),
       source_mode: sourceMode.value,
       reuse_gold_labels: reuseGoldLabels.value,
       ...(sourceMode.value === "connector" ? { env: env.value, top_k: topK.value } : {}),
@@ -723,6 +750,30 @@ async function submit() {
       </ElSteps>
 
       <template v-if="step === 0">
+        <div v-if="evalTarget === 'search'" class="sl-field" style="margin-bottom: 12px">
+          <span class="sl-field__label">{{ t("personalization.eval.roundEvalModeLabel") }}</span>
+          <ElRadioGroup v-model="roundEvalDimension" data-test="round-eval-dimension">
+            <ElRadioButton value="query">{{ t("personalization.eval.modeQueryOnly") }}</ElRadioButton>
+            <ElRadioButton value="persona">{{ t("personalization.eval.modeQueryPersona") }}</ElRadioButton>
+          </ElRadioGroup>
+        </div>
+        <div v-if="evalTarget === 'search' && roundEvalDimension === 'persona'" class="sl-field" style="margin-bottom: 12px">
+          <span class="sl-field__label">{{ t("personalization.eval.personasSelectLabel") }}</span>
+          <ElSelect
+            v-model="selectedPersonaIds"
+            multiple
+            filterable
+            :placeholder="t('personalization.eval.personasSelectPlaceholder')"
+            data-test="round-personas-select"
+          >
+            <ElOption
+              v-for="p in personaOptions"
+              :key="p.id"
+              :label="p.name"
+              :value="p.id"
+            />
+          </ElSelect>
+        </div>
         <div v-if="searchAiAnswerEnabled" class="rw-source-bar">
           <span class="sl-field__label">{{ t("aiAnswer.evalWizard.targetLabel") }}</span>
           <ElRadioGroup v-model="evalTarget" data-test="wizard-eval-target">

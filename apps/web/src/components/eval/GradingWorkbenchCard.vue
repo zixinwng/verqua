@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { ElButton, ElInput, ElTag } from "element-plus";
+import { ElButton, ElInput, ElRadioButton, ElRadioGroup, ElTag } from "element-plus";
 import type { EvalProductSnapshot, SymptomTagsConfig } from "../../api/client";
 
 const props = withDefaults(
@@ -16,6 +16,16 @@ const props = withDefaults(
     submitLabel?: string;
     showSkip?: boolean;
     keyboardEnabled?: boolean;
+    persona?: {
+      name?: string;
+      description?: string | null;
+      cohort?: string;
+      profile?: {
+        preferred_brands?: Array<{ key: string; weight: number }>;
+        preferred_categories?: Array<{ key: string; weight: number }>;
+        price_band?: { min?: number; max?: number; median?: number };
+      };
+    } | null;
   }>(),
   {
     rank: null,
@@ -25,11 +35,12 @@ const props = withDefaults(
     submitLabel: "",
     showSkip: false,
     keyboardEnabled: true,
+    persona: null,
   },
 );
 
 const emit = defineEmits<{
-  (e: "submit", payload: { grade: number; reason: string; symptom_tags: string[] }): void;
+  (e: "submit", payload: { grade: number; reason: string; symptom_tags: string[]; personalization_fit?: number }): void;
   (e: "skip"): void;
 }>();
 
@@ -37,6 +48,7 @@ const { t } = useI18n();
 
 const selectedGrade = ref<number | null>(null);
 const selectedTags = ref<string[]>([]);
+const selectedFit = ref<number>(1);
 const reason = ref("");
 const validationError = ref("");
 
@@ -44,6 +56,7 @@ watch(
   () => `${props.queryText}::${props.product.item_id}`,
   () => {
     selectedGrade.value = null;
+    selectedFit.value = 1;
     selectedTags.value = [];
     reason.value = "";
     validationError.value = "";
@@ -109,6 +122,7 @@ function handleSubmit() {
     grade: selectedGrade.value,
     reason: reason.value.trim(),
     symptom_tags: [...selectedTags.value],
+    ...(props.persona ? { personalization_fit: selectedFit.value } : {}),
   });
 }
 
@@ -197,6 +211,33 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="gwc-pane gwc-pane--grading">
+      <div v-if="props.persona" class="gwc-persona-box" data-test="persona-card">
+        <div class="gwc-persona-title">
+          <strong>{{ props.persona.name || t("personalization.eval.personasSelectLabel") }}</strong>
+          <ElTag v-if="props.persona.cohort" size="small" effect="plain">{{ props.persona.cohort }}</ElTag>
+        </div>
+        <p v-if="props.persona.description" class="gwc-persona-desc">{{ props.persona.description }}</p>
+        <div class="gwc-persona-prefs">
+          <span v-for="b in (props.persona.profile?.preferred_brands ?? []).slice(0, 5)" :key="'b-' + b.key" class="gwc-attr-tag">
+            {{ t("personalization.eval.brandLabel") }}: {{ b.key }}
+          </span>
+          <span v-for="c in (props.persona.profile?.preferred_categories ?? []).slice(0, 5)" :key="'c-' + c.key" class="gwc-attr-tag">
+            {{ t("personalization.eval.categoryLabel") }}: {{ c.key }}
+          </span>
+          <span v-if="props.persona.profile?.price_band" class="gwc-attr-tag">
+            {{ t("personalization.eval.priceBandLabel") }}:
+            {{ props.persona.profile.price_band.min ?? "-" }}~{{ props.persona.profile.price_band.max ?? "-" }}
+          </span>
+        </div>
+        <div class="gwc-fit-row">
+          <span class="gwc-section-label">{{ t("personalization.eval.fitTitle") }}</span>
+          <ElRadioGroup v-model="selectedFit" data-test="personalization-fit-radio">
+            <ElRadioButton :value="0">{{ t("personalization.eval.fit0") }}</ElRadioButton>
+            <ElRadioButton :value="1">{{ t("personalization.eval.fit1") }}</ElRadioButton>
+            <ElRadioButton :value="2">{{ t("personalization.eval.fit2") }}</ElRadioButton>
+          </ElRadioGroup>
+        </div>
+      </div>
       <div class="gwc-grade-head">
         <span class="gwc-section-label">{{ t("eval.workbench.gradeTitle") }}</span>
         <span class="gwc-shortcut-hint">

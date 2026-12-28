@@ -7,6 +7,10 @@ import {
   resolveTenantProject,
 } from "@verqua/platform";
 import { CasesError } from "./errors.js";
+import {
+  buildSanitizedPersonalizationTrace,
+  buildSanitizedUserSnapshot,
+} from "./personalization-snapshot.js";
 import type {
   CaseSeverity,
   CaseSignalType,
@@ -57,6 +61,8 @@ export interface CaseItemRow {
   symptom_tags_json: string | null;
   reasons_json: string | null;
   snapshot_items_json: string | null;
+  user_context_snapshot_json?: string | null;
+  personalization_trace_json?: string | null;
   metadata_json: string | null;
   batch_id: string | null;
   cluster_id: string | null;
@@ -149,6 +155,8 @@ export interface CaseDto {
   symptom_tags: string[];
   reasons: string[];
   snapshot_items: unknown[];
+  user_context_snapshot?: Record<string, unknown> | null;
+  personalization_trace?: Array<Record<string, unknown>> | null;
   metadata: Record<string, unknown> | null;
   batch_id: string | null;
   cluster_id: string | null;
@@ -279,6 +287,12 @@ export function serializeCase(row: CaseItemRow, extras: Partial<CaseDto> = {}): 
     symptom_tags: parseStringArray(row.symptom_tags_json),
     reasons: parseStringArray(row.reasons_json),
     snapshot_items: safeJson<unknown[]>(row.snapshot_items_json, []),
+    user_context_snapshot: row.user_context_snapshot_json
+      ? buildSanitizedUserSnapshot(safeJson<unknown>(row.user_context_snapshot_json, null))
+      : null,
+    personalization_trace: row.personalization_trace_json
+      ? buildSanitizedPersonalizationTrace(safeJson<unknown>(row.personalization_trace_json, null))
+      : null,
     metadata: row.metadata_json
       ? safeJson<Record<string, unknown> | null>(row.metadata_json, null)
       : null,

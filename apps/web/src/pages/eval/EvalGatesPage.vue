@@ -117,6 +117,9 @@ const form = reactive({
   maxSingleQueryDrop: 0.1,
   maxZeroResultIncrease: 0.05,
   minImprovedRatio: 0.6,
+  maxFloorViolation: undefined as number | undefined,
+  minInterPersonaDiversity: undefined as number | undefined,
+  maxColdStartDrop: undefined as number | undefined,
 });
 
 const filteredReleases = computed(() => {
@@ -351,6 +354,15 @@ async function submitGate() {
         max_single_query_drop: form.maxSingleQueryDrop,
         max_zero_result_rate_increase: form.maxZeroResultIncrease,
         min_improved_target_queries_ratio: form.minImprovedRatio,
+        ...(form.maxFloorViolation !== undefined
+          ? { max_relevance_floor_violation_rate: form.maxFloorViolation }
+          : {}),
+        ...(form.minInterPersonaDiversity !== undefined
+          ? { min_inter_persona_diversity: form.minInterPersonaDiversity }
+          : {}),
+        ...(form.maxColdStartDrop !== undefined
+          ? { max_cold_start_parity_drop: form.maxColdStartDrop }
+          : {}),
       },
       source_ref: {
         system: "rulepilot",
@@ -750,6 +762,36 @@ onMounted(loadAll);
                   @change="markCustomThresholds"
                 />
                 <span class="sl-field__hint">{{ t("ux.eval.gates.thresholdHints.maxNdcgDrop") }}</span>
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("personalization.eval.gateFloorLabel") }}</span>
+                <ElInputNumber class="sl-w-full"
+                  v-model="form.maxFloorViolation"
+                  :min="0"
+                  :max="1"
+                  :step="0.01"
+                  data-test="gate-threshold-floor-rate"
+                />
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("personalization.eval.gateDiversityLabel") }}</span>
+                <ElInputNumber class="sl-w-full"
+                  v-model="form.minInterPersonaDiversity"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  data-test="gate-threshold-diversity"
+                />
+              </div>
+              <div class="sl-field">
+                <span class="sl-field__label">{{ t("personalization.eval.gateColdDropLabel") }}</span>
+                <ElInputNumber class="sl-w-full"
+                  v-model="form.maxColdStartDrop"
+                  :min="0"
+                  :max="1"
+                  :step="0.01"
+                  data-test="gate-threshold-cold-drop"
+                />
               </div>
               <div class="sl-field">
                 <span class="sl-field__label">{{ t("eval.gates.thresholdMaxSingleDrop") }}</span>

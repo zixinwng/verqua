@@ -1,3 +1,7 @@
+import {
+  buildSanitizedPersonalizationTrace,
+  buildSanitizedUserSnapshot,
+} from "./personalization-snapshot.js";
 import { randomId } from "@verqua/platform";
 import { queryHash } from "@verqua/shared";
 import type { CaseSeverity, CaseSignalType, CaseSource } from "./db/schema.shared.js";
@@ -59,6 +63,8 @@ interface GroupedObservation {
   rulesetVersion?: string;
   roundId?: string;
   snapshotItems?: Array<Record<string, unknown>>;
+  userContextSnapshot?: Record<string, unknown>;
+  personalizationTrace?: Array<Record<string, unknown>>;
   metadata?: Record<string, unknown>;
   traceId?: string;
 }
@@ -95,6 +101,14 @@ function groupItems(
         ...(item.ruleset_version === undefined ? {} : { rulesetVersion: item.ruleset_version }),
         ...(item.round_id === undefined ? {} : { roundId: item.round_id }),
         ...(item.snapshot_items === undefined ? {} : { snapshotItems: item.snapshot_items }),
+        ...(() => {
+          const snap = buildSanitizedUserSnapshot(item.user_context_snapshot ?? item.user_context);
+          return snap ? { userContextSnapshot: snap } : {};
+        })(),
+        ...(() => {
+          const trace = buildSanitizedPersonalizationTrace(item.personalization_trace);
+          return trace ? { personalizationTrace: trace } : {};
+        })(),
         ...(metadata === undefined ? {} : { metadata }),
         ...(traceId === undefined ? {} : { traceId }),
       });
@@ -127,6 +141,14 @@ function groupItems(
       existing.snapshotItems = item.snapshot_items;
     }
     if (existing.traceId === undefined && traceId !== undefined) existing.traceId = traceId;
+    if (existing.userContextSnapshot === undefined) {
+      const snap = buildSanitizedUserSnapshot(item.user_context_snapshot ?? item.user_context);
+      if (snap) existing.userContextSnapshot = snap;
+    }
+    if (existing.personalizationTrace === undefined) {
+      const trace = buildSanitizedPersonalizationTrace(item.personalization_trace);
+      if (trace) existing.personalizationTrace = trace;
+    }
   }
   return groups;
 }
@@ -157,6 +179,8 @@ async function ingestValidated(
       group.snapshotItems === undefined ? null : JSON.stringify(group.snapshotItems);
     const metadataJson =
       group.metadata === undefined ? null : JSON.stringify(group.metadata);
+    const userSnapshotJson = group.userContextSnapshot ? JSON.stringify(group.userContextSnapshot) : null;
+    const persTraceJson = group.personalizationTrace ? JSON.stringify(group.personalizationTrace) : null;
 
     const existing = await runtime.db.get<CaseItemRow>(
       `SELECT * FROM case_items
@@ -189,7 +213,10 @@ async function ingestValidated(
            source_round_id = COALESCE(source_round_id, ?),
            linked_ruleset_version = COALESCE(linked_ruleset_version, ?),
            linked_experiment_id = COALESCE(linked_experiment_id, ?),
-           batch_id = COALESCE(batch_id, ?), updated_at = ?
+           batch_id = COALESCE(batch_id, ?),
+           user_context_snapshot_json = COALESCE(user_context_snapshot_json, ?),
+           personalization_trace_json = COALESCE(personalization_trace_json, ?),
+           updated_at = ?
          WHERE id = ? AND tenant_id = ?`,
         [
           group.affectedPv,
@@ -207,6 +234,8 @@ async function ingestValidated(
           group.rulesetVersion ?? null,
           group.experimentId ?? null,
           batchId,
+          userSnapshotJson,
+          persTraceJson,
           now,
           existing.id,
           tenantId,
@@ -246,6 +275,8 @@ async function ingestValidated(
              source_round_id = COALESCE(source_round_id, ?),
              linked_ruleset_version = COALESCE(linked_ruleset_version, ?),
              linked_experiment_id = COALESCE(linked_experiment_id, ?),
+             user_context_snapshot_json = COALESCE(user_context_snapshot_json, ?),
+             personalization_trace_json = COALESCE(personalization_trace_json, ?),
              cluster_id = ?, updated_at = ?
            WHERE id = ? AND tenant_id = ?`,
           [
@@ -260,6 +291,8 @@ async function ingestValidated(
             group.roundId ?? null,
             group.rulesetVersion ?? null,
             group.experimentId ?? null,
+            userSnapshotJson,
+            persTraceJson,
             nextClusterId,
             now,
             closed.id,
@@ -285,10 +318,11 @@ async function ingestValidated(
           `INSERT INTO case_items (
              id, tenant_id, project_id, query, query_hash, title, description, source, status,
              severity, signal_type, affected_pv, occurrence_count, recurrence_count,
-             symptom_tags_json, reasons_json, snapshot_items_json, metadata_json, batch_id,
+             symptom_tags_json, reasons_json, snapshot_items_json, metadata_json,
+             user_context_snapshot_json, personalization_trace_json, batch_id,
              cluster_id, source_round_id, experiment_id, variant_key,
              linked_ruleset_version, linked_experiment_id, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
           [
             resolvedCaseId,
             tenantId,
@@ -305,6 +339,8 @@ async function ingestValidated(
             reasonsJson,
             snapshotJson,
             metadataJson,
+            userSnapshotJson,
+            persTraceJson,
             batchId,
             group.roundId ?? null,
             group.experimentId ?? null,

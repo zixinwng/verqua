@@ -24,3 +24,6 @@ export * from "./blind-qc.js";
 export * from "./gates/index.js";
 export * from "./events.js";
 export * from "./routes.js";
+export * from "./personas.js";
+export * from "./personalization-metrics.js";
+export * from "./persona-rounds.js";

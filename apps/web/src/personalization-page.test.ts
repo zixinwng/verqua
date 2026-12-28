@@ -156,7 +156,7 @@ describe("personalization console page", () => {
     await flushPromises();
     const tabs = wrapper.findAll('[role="tab"]');
     expect(tabs.length).toBeGreaterThanOrEqual(2);
-    await tabs[1]!.trigger("click");
+    await tabs[2]!.trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-test="profile-stats-empty"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="profile-stats-empty"]').text()).toContain("尚未积累内置用户画像");
@@ -237,4 +237,72 @@ describe("personalization console page", () => {
     expect(colHtml).toContain("brand_affinity:Asics(+0.35)");
     wrapper.unmount();
   });
+
+  it("manages personas in the middle Persona library tab via generate and create dialog", async () => {
+    let generateCalled = false;
+    let createdBody: Record<string, unknown> | null = null;
+    let listCount = 1;
+    const basePersona = (id: string, name: string) => ({
+      id,
+      tenant_id: "t1",
+      project_id: "proj_demo_main",
+      name,
+      description: null,
+      cohort: "active",
+      profile: { source: "request_inline", preferred_brands: [{ key: "Asics", weight: 1 }], preferred_categories: [], tags: [] },
+      realtime_events: [],
+      source: "manual",
+      user_id_hash: null,
+      created_at: "2026-12-28T00:00:00.000Z",
+      updated_at: "2026-12-28T00:00:00.000Z",
+    });
+    installFetchMock((url, init) => {
+      if (url.endsWith("/personas/generate")) {
+        generateCalled = true;
+        listCount = 9;
+        return { body: { items: Array.from({ length: 8 }, (_, i) => basePersona(`gen_${i}`, `AI 画像${i}`)) } };
+      }
+      if (url.endsWith("/personas") || url.includes("/personas?")) {
+        if (init.method === "POST") {
+          createdBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          listCount += 1;
+          return { body: { item: basePersona("new_p", String(createdBody.name)) } };
+        }
+        return {
+          body: {
+            items: listCount === 1
+              ? [basePersona("p_1", "初始画像")]
+              : Array.from({ length: listCount }, (_, i) => basePersona(`p_${i}`, `画像${i}`)),
+          },
+        };
+      }
+      if (url.includes("/api/personalization/")) return { body: { items: [] } };
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/rules/personalization");
+    await flushPromises();
+    const tabs = wrapper.findAll('[role="tab"]');
+    await tabs[1]!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="persona-library-panel"]').exists()).toBe(true);
+    await wrapper.find('[data-test="generate-personas-btn"]').trigger("click");
+    await flushPromises();
+    expect(generateCalled).toBe(true);
+
+    await wrapper.find('[data-test="new-persona-btn"]').trigger("click");
+    await flushPromises();
+    await setControlValue(wrapper, "persona-name-input", "自定义跑鞋党");
+    await setControlValue(wrapper, "persona-brands-input", "Asics, Saucony");
+    await clickTestId(wrapper, "persona-dialog-save");
+
+    expect(createdBody).not.toBeNull();
+    expect(createdBody!.name).toBe("自定义跑鞋党");
+    const profile = createdBody!.profile as { preferred_brands: Array<{ key: string }> };
+    expect(profile.preferred_brands.map((b) => b.key)).toEqual(["Asics", "Saucony"]);
+    wrapper.unmount();
+  });
+
 });

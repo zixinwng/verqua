@@ -60,7 +60,15 @@ describe("demo seed experiment metric library", () => {
       const metricsBody = (await metricsRes.json()) as {
         items: Array<{ metric_key: string; source_kind: string; capability_scope: string }>;
       };
-      expect(metricsBody.items).toHaveLength(10);
+      expect(metricsBody.items).toHaveLength(14);
+      for (const key of [
+        "profile_fallback_rate",
+        "cold_start_ctr_drop",
+        "cold_start_cvr_drop",
+        "top20_exposure_concentration",
+      ]) {
+        expect(metricsBody.items.map((item) => item.metric_key)).toContain(key);
+      }
       expect(metricsBody.items.map((item) => item.metric_key)).toContain("top3_ctr");
       expect(metricsBody.items.find((item) => item.metric_key === "top3_ctr")).toMatchObject({
         source_kind: "custom",

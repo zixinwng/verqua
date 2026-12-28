@@ -1,3 +1,4 @@
+import { loadExperimentUserCohorts } from "./personalization-segments.js";
 import { randomId, type DomainEventBus, type PlatformDatabase } from "@verqua/platform";
 import { ExperimentError } from "./errors.js";
 import {
@@ -527,6 +528,12 @@ export async function evaluateExperimentGuardrails(
   } catch {
     // fall through to static builtin catalog
   }
+  const userCohorts = await loadExperimentUserCohorts(
+    db,
+    tenantId,
+    experiment.project_id,
+    loaded.events,
+  ).catch(() => new Map<string, string>());
   const metricResults = new Map<
     string,
     ReturnType<typeof computeMetricResultForCatalog>
@@ -550,6 +557,7 @@ export async function evaluateExperimentGuardrails(
         buckets,
         aiAnalysis,
         0.05,
+        userCohorts,
       ),
     );
   }
@@ -561,6 +569,7 @@ export async function evaluateExperimentGuardrails(
     aiAnalysis,
     variants,
     alpha: 0.05,
+    userCohorts,
   });
 
   const alertTypeForMetric = (metricKey: string): string => {

@@ -31,3 +31,5 @@ export * from "./query-expansion.js";
 export * from "./service.js";
 export * from "./routes.js";
 export const packageName = "@verqua/cases" as const;
+
+export * from "./personalization-snapshot.js";

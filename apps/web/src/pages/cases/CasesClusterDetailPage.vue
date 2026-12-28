@@ -176,6 +176,8 @@ const ROOT_CAUSES = [
   "data",
   "frontend",
   "other",
+  "personalization_overfit",
+  "cold_start_degradation",
 ] as const;
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 const TICKET_STATUSES = ["open", "in_progress", "resolved", "closed"] as const;

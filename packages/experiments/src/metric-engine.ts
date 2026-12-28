@@ -30,6 +30,8 @@ export interface MetricVariantContext {
   is_control: boolean;
 }
 
+import { isColdStartEvent } from "./personalization-segments.js";
+
 export interface VariantBucket {
   variant_key: string;
   is_control: boolean;
@@ -895,6 +897,7 @@ function evaluateBuiltinForBucket(
   metricKey: string,
   bucket: VariantBucket,
   aiVariant: AiAnswerVariantAnalysis | undefined,
+  userCohorts?: Map<string, string>,
 ): RawMetricVariant {
   const exposures = bucket.exposures;
   const proportion = (
@@ -1068,6 +1071,42 @@ function evaluateBuiltinForBucket(
         count: values.length,
       };
     }
+    case "profile_fallback_rate": {
+      let reported = 0;
+      let fallback = 0;
+      for (const ev of bucket.allEvents) {
+        const ps = ev.props.profile_status ?? ev.context.profile_status;
+        if (ps === "hit" || ps === "miss" || ps === "timeout_fallback") {
+          reported += 1;
+          if (ps === "timeout_fallback") fallback += 1;
+        }
+      }
+      return proportion(fallback, reported);
+    }
+    case "cold_start_ctr_drop":
+    case "cold_start_cvr_drop": {
+      let coldExp = 0;
+      let coldNum = 0;
+      const isConv = metricKey === "cold_start_cvr_drop";
+      for (const ev of bucket.allEvents) {
+        if (!isColdStartEvent(ev, userCohorts)) continue;
+        if (ev.event_name === "exposure") coldExp += 1;
+        else if (ev.event_name === (isConv ? "conversion" : "click")) coldNum += 1;
+      }
+      return proportion(coldNum, coldExp);
+    }
+    case "top20_exposure_concentration": {
+      const counts = new Map<string, number>();
+      let total = 0;
+      for (const ev of bucket.exposureEvents) {
+        if (!ev.item_id) continue;
+        counts.set(ev.item_id, (counts.get(ev.item_id) ?? 0) + 1);
+        total += 1;
+      }
+      if (total === 0) return { value: null, test: "proportion", count: 0 };
+      const top20 = [...counts.values()].sort((a, b) => b - a).slice(0, 20).reduce((sum, n) => sum + n, 0);
+      return proportion(top20, total);
+    }
     case "anti_siphoning_health":
       return { value: null, test: "none" };
     default:
@@ -1079,9 +1118,10 @@ function computeRawMetricForBucket(
   metric: ExperimentMetric,
   bucket: VariantBucket,
   aiVariant?: AiAnswerVariantAnalysis,
+  userCohorts?: Map<string, string>,
 ): RawMetricVariant {
   if (metric.source_kind === "builtin") {
-    return evaluateBuiltinForBucket(metric.metric_key, bucket, aiVariant);
+    return evaluateBuiltinForBucket(metric.metric_key, bucket, aiVariant, userCohorts);
   }
   const definition = metric.definition as unknown as CustomMetricDefinition;
   if (
@@ -1424,6 +1464,7 @@ export function computeMetricResultForCatalog(
   buckets: Map<string, VariantBucket>,
   aiAnalysis: AiAnswerAnalysis | undefined,
   alpha = 0.05,
+  userCohorts?: Map<string, string>,
 ): ExperimentMetricResult {
   const rawByVariant = new Map<string, RawMetricVariant>();
   for (const variant of variants) {
@@ -1434,7 +1475,7 @@ export function computeMetricResultForCatalog(
     );
     rawByVariant.set(
       variant.variant_key,
-      computeRawMetricForBucket(metric, bucket, aiVariant),
+      computeRawMetricForBucket(metric, bucket, aiVariant, userCohorts),
     );
   }
   return buildMetricResult(metric, role, variants, buckets, rawByVariant, alpha);
@@ -1585,6 +1626,7 @@ export interface EvaluateGuardrailInput {
   aiAnalysis: AiAnswerAnalysis | undefined;
   variants: MetricVariantContext[];
   alpha?: number;
+  userCohorts?: Map<string, string>;
 }
 
 export function evaluateGuardrailRules(
@@ -1611,6 +1653,7 @@ export function evaluateGuardrailRules(
         (entry) => entry.variant_key === variant.variant_key,
       );
       let value = variantMetric?.value ?? null;
+      let effectiveControlValue = controlValue;
       let breached = false;
       let insufficient = false;
       let reason: string | null = null;
@@ -1650,6 +1693,40 @@ export function evaluateGuardrailRules(
           }
         } else if (rule.operator === "relative_drop_max") {
           if (
+            rule.metric_key === "cold_start_ctr_drop" ||
+            rule.metric_key === "cold_start_cvr_drop"
+          ) {
+            const kind = rule.metric_key === "cold_start_cvr_drop" ? "conversion" : "click";
+            const coldStats = (b: VariantBucket | undefined) => {
+              let exp = 0;
+              let num = 0;
+              for (const ev of b?.allEvents ?? []) {
+                if (!isColdStartEvent(ev, input.userCohorts)) continue;
+                if (ev.event_name === "exposure") exp += 1;
+                else if (ev.event_name === kind) num += 1;
+              }
+              return { exp, rate: exp > 0 ? num / exp : null };
+            };
+            const csVar = coldStats(bucket);
+            const csCtrl = coldStats(controlBucket);
+            value = csVar.rate;
+            effectiveControlValue = csCtrl.rate;
+            const minColdExp = Math.max(1, rule.min_sample_per_arm);
+            if (csVar.exp < minColdExp || csCtrl.exp < minColdExp || csCtrl.rate === null || csCtrl.rate <= 0 || value === null) {
+              insufficient = true;
+              reason = "insufficient cold-start sample";
+            } else if (!isControl && rule.threshold !== null) {
+              const drop = (csCtrl.rate - value) / csCtrl.rate;
+              const zRes = zTestTwoProps(csCtrl.rate, csCtrl.exp, value, csVar.exp);
+              const alpha = input.alpha ?? 0.05;
+              if (drop > rule.threshold && zRes.p < alpha) {
+                breached = true;
+                reason = `${rule.metric_key} cold-start relative drop ${(drop * 100).toFixed(2)}% > ${(rule.threshold * 100).toFixed(2)}% (p=${zRes.p.toFixed(4)})`;
+              } else if (drop > rule.threshold) {
+                reason = `${rule.metric_key} drop ${(drop * 100).toFixed(2)}% is not statistically significant (p=${zRes.p.toFixed(4)})`;
+              }
+            }
+          } else if (
             !isControl &&
             value !== null &&
             controlValue !== null &&
@@ -1687,7 +1764,7 @@ export function evaluateGuardrailRules(
         exposures,
         samples: exposures,
         value,
-        control_value: controlValue,
+        control_value: effectiveControlValue,
         breached,
         insufficient_sample: insufficient,
         min_sample_met: !insufficient,
