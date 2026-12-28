@@ -192,6 +192,12 @@ export const expEvents = sqliteTable(
       t.eventName,
       t.variantKey,
     ),
+    index("exp_events_tenant_experiment_occurred_idx").on(
+      t.tenantId,
+      t.experimentId,
+      t.occurredAt,
+      t.id,
+    ),
   ],
 );
 

@@ -6,14 +6,18 @@ import * as pgSchema from "../src/db/schema.pg.js";
 import * as sqliteSchema from "../src/db/schema.sqlite.js";
 import {
   TEL_MIGRATION_SQL,
+  TEL_PG_0002_TEL_EVENTS_INDEX_SQL,
   TEL_PG_SQL,
+  TEL_SQLITE_0002_TEL_EVENTS_INDEX_SQL,
   TEL_SQLITE_SQL,
+  TELEMETRY_MIGRATIONS,
   applyTelemetryMigrations,
   splitTelemetryStatements,
 } from "../src/db/migrations.js";
 import { createSqliteDatabase } from "@verqua/platform";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
+const TENANT_ID = "ten_tel";
 const require = createRequire(import.meta.url);
 const { getTableConfig: getPgTableConfig } = require("drizzle-orm/pg-core");
 const { getTableConfig: getSqliteTableConfig } = require("drizzle-orm/sqlite-core");
@@ -92,8 +96,22 @@ describe("telemetry dual-dialect schema and migrations", () => {
   it("keeps migration constants byte-identical to canonical SQL files", () => {
     const sqliteFile = readFileSync(`${packageRoot}/drizzle/0001_init.sql`, "utf8");
     const pgFile = readFileSync(`${packageRoot}/drizzle-pg/0001_init.sql`, "utf8");
+    const sqlite0002 = readFileSync(
+      `${packageRoot}/drizzle/0002_tel_events_perf_indexes.sql`,
+      "utf8",
+    );
+    const pg0002 = readFileSync(
+      `${packageRoot}/drizzle-pg/0002_tel_events_perf_indexes.sql`,
+      "utf8",
+    );
     expect(TEL_SQLITE_SQL.trim()).toBe(sqliteFile.trim());
     expect(TEL_PG_SQL.trim()).toBe(pgFile.trim());
+    expect(TEL_SQLITE_0002_TEL_EVENTS_INDEX_SQL.trim()).toBe(sqlite0002.trim());
+    expect(TEL_PG_0002_TEL_EVENTS_INDEX_SQL.trim()).toBe(pg0002.trim());
+    expect(TELEMETRY_MIGRATIONS.map((step) => step.id)).toEqual([
+      "0001_init",
+      "0002_tel_events_perf_indexes",
+    ]);
     expect(TEL_MIGRATION_SQL.sqlite).toBe(TEL_SQLITE_SQL);
     expect(TEL_MIGRATION_SQL.pg).toBe(TEL_PG_SQL);
     expect(splitTelemetryStatements(TEL_SQLITE_SQL).length).toBeGreaterThan(12);
@@ -112,8 +130,10 @@ describe("telemetry dual-dialect schema and migrations", () => {
       getSqliteTableConfig as never,
     );
     const pg = extractSchema(pgSchema as Record<string, unknown>, getPgTableConfig as never);
-    expectSchemaMatchesMigration(sqlite, TEL_SQLITE_SQL);
-    expectSchemaMatchesMigration(pg, TEL_PG_SQL);
+    const sqliteMigrations = TELEMETRY_MIGRATIONS.map((step) => step.sql.sqlite).join("\n");
+    const pgMigrations = TELEMETRY_MIGRATIONS.map((step) => step.sql.pg).join("\n");
+    expectSchemaMatchesMigration(sqlite, sqliteMigrations);
+    expectSchemaMatchesMigration(pg, pgMigrations);
     expect([...sqlite.tables.keys()].sort()).toEqual([...pg.tables.keys()].sort());
     for (const [table, columns] of sqlite.tables) {
       const pgCols = pg.tables.get(table)!;
@@ -131,6 +151,38 @@ describe("telemetry dual-dialect schema and migrations", () => {
     );
     expect(tables.map((row) => row.name)).toEqual(
       expect.arrayContaining([...EXPECTED_TABLES]),
+    );
+    await db.close();
+  });
+
+  it("uses the telemetry experiment occurrence index without a temporary sort", async () => {
+    const db = await createSqliteDatabase();
+    await applyTelemetryMigrations(db);
+    const plan = await db.all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN
+       SELECT event_name, variant_key, unit_id, session_id, occurred_at, received_at,
+              query, query_hash, trace_id, result_count, rank, item_id, dwell_ms,
+              latency_ms, value, props_json, context_json, event_id, ruleset_version
+       FROM tel_events
+       WHERE experiment_id = ? AND tenant_id = ?
+       ORDER BY occurred_at ASC, id ASC`,
+      ["exp_demo_search_rank", TENANT_ID],
+    );
+    const planText = plan.map((row) => row.detail).join(" | ");
+    expect(planText).toContain("tel_events_tenant_experiment_occurred_idx");
+    expect(planText).not.toContain("TEMP B-TREE");
+
+    const latencyPlan = await db.all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN
+       SELECT latency_ms, received_at
+       FROM tel_events
+       WHERE tenant_id = ? AND occurred_at >= ? AND occurred_at < ?
+         AND latency_ms IS NOT NULL AND project_id = ?`,
+      [TENANT_ID, "2026-12-21T00:00:00.000Z", "2026-12-28T00:00:00.000Z", "prj_tel_main"],
+    );
+    const latencyPlanText = latencyPlan.map((row) => row.detail).join(" | ");
+    expect(latencyPlanText).toContain(
+      "COVERING INDEX tel_events_tenant_project_occurred_latency_idx",
     );
     await db.close();
   });

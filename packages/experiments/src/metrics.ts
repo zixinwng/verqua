@@ -990,6 +990,12 @@ export async function ensureProjectMetrics(
   projectId: string,
   now: Date = new Date(),
 ): Promise<void> {
+  const existing = await db.get<{ total: number | string }>(
+    `SELECT COUNT(*) AS total FROM exp_metrics
+     WHERE tenant_id = ? AND project_id = ? AND source_kind = 'builtin'`,
+    [tenantId, projectId],
+  );
+  if (Number(existing?.total ?? 0) >= BUILTIN_METRICS.length) return;
   const nowIso = now.toISOString();
   for (const seed of BUILTIN_METRICS) {
     const id = randomId("expm");

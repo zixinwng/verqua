@@ -70,6 +70,8 @@ const activatingId = ref("");
 const downloadingId = ref("");
 const testingEndpointId = ref("");
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollTicks = 0;
+const MAX_POLL_TICKS = 200;
 
 const breadcrumbs = computed<BreadcrumbItem[]>(() => [
   { label: t("nav.sidebar.rules.models"), to: "/rules/models" },
@@ -124,7 +126,14 @@ function stopPolling() {
 
 function syncPolling(active: boolean) {
   if (active && !pollTimer) {
+    pollTicks = 0;
     pollTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      pollTicks += 1;
+      if (pollTicks > MAX_POLL_TICKS) {
+        stopPolling();
+        return;
+      }
       void loadDetail({ silent: true });
     }, 5000);
   } else if (!active) {

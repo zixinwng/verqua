@@ -214,6 +214,8 @@ const manualSymptomTags = reactive<Record<string, string[]>>({});
 const manualSubmitting = ref<string | null>(null);
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollTicks = 0;
+const MAX_POLL_TICKS = 200;
 
 const detailWithJudgments = computed<EvalRoundDetail | null>(() =>
   detail.value ? { ...detail.value, judgments: judgments.value } : null,
@@ -746,7 +748,14 @@ function stopPolling() {
 function startPollingIfNeeded() {
   stopPolling();
   if (!activeStatus.value) return;
+  pollTicks = 0;
   pollTimer = setInterval(() => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    pollTicks += 1;
+    if (pollTicks > MAX_POLL_TICKS) {
+      stopPolling();
+      return;
+    }
     void loadDetail();
   }, 5000);
 }

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PlatformDatabase } from "@verqua/platform";
 import {
+  BUILTIN_METRICS,
   createExperimentRoutes,
   listProjectMetrics,
 } from "../src/index.js";
@@ -179,6 +180,27 @@ describe("experiment metric library", () => {
       ]),
     );
     expect(aiGuardrails).not.toContain("ctr");
+  });
+
+  it("does not replay built-in metric upserts on repeated reads", async () => {
+    const originalRun = db.run.bind(db);
+    let metricInserts = 0;
+    db.run = async (query, params) => {
+      if (/INSERT\s+(?:OR\s+IGNORE\s+)?INTO\s+exp_metrics/iu.test(query)) {
+        metricInserts += 1;
+      }
+      return originalRun(query, params);
+    };
+
+    const first = await listProjectMetrics(db, tenantId, projectId, { aiEnabled: true });
+    expect(first.filter((metric) => metric.source_kind === "builtin")).toHaveLength(
+      BUILTIN_METRICS.length,
+    );
+    const firstInserts = metricInserts;
+    expect(firstInserts).toBeGreaterThan(0);
+
+    await listProjectMetrics(db, tenantId, projectId, { aiEnabled: true });
+    expect(metricInserts).toBe(firstInserts);
   });
 
   it("supports custom metric CRUD, definition validation, archival and in-use protection", async () => {

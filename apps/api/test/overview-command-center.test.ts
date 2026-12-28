@@ -356,6 +356,63 @@ describe("overview command center API", () => {
     }
   });
 
+  it("reuses cached active experiment reports across overview requests within the TTL", async () => {
+    let currentNow = new Date(NOW);
+    const api = await createApi({
+      sqlite: ":memory:",
+      sessionSecret: TEST_SESSION_SECRET,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+      now: () => currentNow,
+    });
+    try {
+      const seeded = await seedTenant(api.db);
+      const { headers, project } = await setupProject(api, seeded.token);
+      const layerRes = await api.app.request("/api/experiments/layers", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ project_id: project.id, name: "cache-layer" }),
+      });
+      expect(layerRes.status).toBe(201);
+      const layer = (await layerRes.json()) as { id: string };
+      const expRes = await api.app.request("/api/experiments/experiments", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          project_id: project.id,
+          layer_id: layer.id,
+          name: "缓存实验",
+          status: "running",
+          variants: [
+            { variant_key: "control", name: "Control", weight: 50, is_control: true },
+            { variant_key: "treatment", name: "Treatment", weight: 50 },
+          ],
+        }),
+      });
+      expect(expRes.status).toBe(201);
+
+      const originalAll = api.db.all.bind(api.db);
+      let expEventQueries = 0;
+      api.db.all = async (query, params) => {
+        if (/FROM\s+exp_events\b/iu.test(query)) expEventQueries += 1;
+        return originalAll(query, params);
+      };
+
+      const url = `/api/overview?project_id=${project.id}&days=7`;
+      const authHeaders = { authorization: `Bearer ${seeded.token}` };
+      expect((await api.app.request(url, { headers: authHeaders })).status).toBe(200);
+      expect(expEventQueries).toBe(1);
+
+      expect((await api.app.request(url, { headers: authHeaders })).status).toBe(200);
+      expect(expEventQueries).toBe(1);
+
+      currentNow = new Date(currentNow.getTime() + 31_000);
+      expect((await api.app.request(url, { headers: authHeaders })).status).toBe(200);
+      expect(expEventQueries).toBe(2);
+    } finally {
+      await api.close();
+    }
+  });
+
   it("respects disabled modules and isolates degraded sections", async () => {
     const api = await createApi({
       sqlite: ":memory:",

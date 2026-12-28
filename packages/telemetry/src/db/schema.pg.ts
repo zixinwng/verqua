@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   index,
   integer,
@@ -74,6 +75,15 @@ export const telEvents = pgTable(
       t.sessionId,
       t.occurredAt,
     ),
+    index("tel_events_tenant_experiment_occurred_idx").on(
+      t.tenantId,
+      t.experimentId,
+      t.occurredAt,
+      t.id,
+    ),
+    index("tel_events_tenant_project_occurred_latency_idx")
+      .on(t.tenantId, t.projectId, t.occurredAt, t.latencyMs, t.receivedAt)
+      .where(sql`"latency_ms" IS NOT NULL`),
   ],
 );
 

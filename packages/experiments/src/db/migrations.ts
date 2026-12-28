@@ -400,11 +400,24 @@ export const EXP_INIT_SQL: Record<Dialect, string> = {
   pg: EXP_PG_INIT_SQL,
 };
 
+export const EXP_EVENTS_INDEX_MIGRATION_ID = "0002_exp_events_experiment_occurred_idx";
+
+export const EXP_SQLITE_0002_EXP_EVENTS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS "exp_events_tenant_experiment_occurred_idx" ON "exp_events" ("tenant_id", "experiment_id", "occurred_at", "id");`;
+
+export const EXP_PG_0002_EXP_EVENTS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS "exp_events_tenant_experiment_occurred_idx" ON "exp_events" ("tenant_id", "experiment_id", "occurred_at", "id");`;
+
 export const EXPERIMENT_MIGRATIONS: readonly MigrationStep[] = [
   {
     id: EXPERIMENT_MIGRATION_ID,
     sql: EXP_INIT_SQL,
     baselineTable: "exp_metrics",
+  },
+  {
+    id: EXP_EVENTS_INDEX_MIGRATION_ID,
+    sql: {
+      sqlite: EXP_SQLITE_0002_EXP_EVENTS_INDEX_SQL,
+      pg: EXP_PG_0002_EXP_EVENTS_INDEX_SQL,
+    },
   },
 ];
 

@@ -283,11 +283,28 @@ export const TEL_MIGRATION_SQL: Record<Dialect, string> = {
   pg: TEL_PG_SQL,
 };
 
+export const TEL_EVENTS_INDEX_MIGRATION_ID = "0002_tel_events_perf_indexes";
+
+export const TEL_SQLITE_0002_TEL_EVENTS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS "tel_events_tenant_experiment_occurred_idx" ON "tel_events" ("tenant_id", "experiment_id", "occurred_at", "id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_events_tenant_project_occurred_latency_idx" ON "tel_events" ("tenant_id", "project_id", "occurred_at", "latency_ms", "received_at") WHERE "latency_ms" IS NOT NULL;`;
+
+export const TEL_PG_0002_TEL_EVENTS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS "tel_events_tenant_experiment_occurred_idx" ON "tel_events" ("tenant_id", "experiment_id", "occurred_at", "id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_events_tenant_project_occurred_latency_idx" ON "tel_events" ("tenant_id", "project_id", "occurred_at", "latency_ms", "received_at") WHERE "latency_ms" IS NOT NULL;`;
+
 export const TELEMETRY_MIGRATIONS: readonly MigrationStep[] = [
   {
     id: TEL_MIGRATION_ID,
     sql: TEL_MIGRATION_SQL,
     baselineTable: "tel_metrics_sync_runs",
+  },
+  {
+    id: TEL_EVENTS_INDEX_MIGRATION_ID,
+    sql: {
+      sqlite: TEL_SQLITE_0002_TEL_EVENTS_INDEX_SQL,
+      pg: TEL_PG_0002_TEL_EVENTS_INDEX_SQL,
+    },
   },
 ];
 

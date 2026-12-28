@@ -27,6 +27,13 @@ import type {
 } from "@verqua/shared";
 import { projectMetricsDayWindow } from "@verqua/telemetry";
 
+export const OVERVIEW_REPORT_CACHE_TTL_MS = 30_000;
+
+export type OverviewReportCacheEntry = {
+  expiresAt: number;
+  report: Awaited<ReturnType<typeof computeExperimentReport>>;
+};
+
 export interface OverviewRoutesDeps {
   db: PlatformDatabase;
   sessionSecret: string;
@@ -35,6 +42,8 @@ export interface OverviewRoutesDeps {
   rulesService: RulesService;
   changeRequests: ChangeRequestService;
   now?: () => Date;
+  /** Short-lived report cache so repeated overview loads do not rescan experiment events. */
+  reportCache?: Map<string, OverviewReportCacheEntry>;
 }
 
 export interface OverviewHealthOfflineEval {
@@ -473,17 +482,34 @@ export async function buildOverviewCommandCenter(
       const cards: OverviewActiveExperiment[] = [];
       const seenGuardrailAlerts = new Set<string>();
       const collectedGuardrailAlerts: OverviewGuardrailAlert[] = [];
+      const cacheNowMs = now.getTime();
       for (const experiment of running) {
-        let report = null;
-        try {
-          report = await computeExperimentReport(
-            deps.db,
-            input.tenantId,
-            experiment.id,
-            now,
-          );
-        } catch {
-          report = null;
+        const cacheKey = `${input.tenantId}:${experiment.id}`;
+        const cached = deps.reportCache?.get(cacheKey);
+        let report: OverviewReportCacheEntry["report"] = null;
+        if (cached && cached.expiresAt > cacheNowMs) {
+          report = cached.report;
+        } else {
+          try {
+            report = await computeExperimentReport(
+              deps.db,
+              input.tenantId,
+              experiment.id,
+              now,
+            );
+            if (deps.reportCache) {
+              if (deps.reportCache.size >= 256) {
+                const oldestKey = deps.reportCache.keys().next().value;
+                if (oldestKey !== undefined) deps.reportCache.delete(oldestKey);
+              }
+              deps.reportCache.set(cacheKey, {
+                expiresAt: cacheNowMs + OVERVIEW_REPORT_CACHE_TTL_MS,
+                report,
+              });
+            }
+          } catch {
+            report = null;
+          }
         }
         const reportAlerts = (report?.alerts ?? []).filter(
           (alert) => alert.status === "open",
@@ -772,10 +798,14 @@ export function registerOverviewRoutes(
   app: Hono<PlatformEnv>,
   deps: OverviewRoutesDeps,
 ): void {
+  const cachedDeps: OverviewRoutesDeps = {
+    ...deps,
+    reportCache: deps.reportCache ?? new Map<string, OverviewReportCacheEntry>(),
+  };
   const auth = requireAuth({
-    db: deps.db,
-    sessionSecret: deps.sessionSecret,
-    ...(deps.now ? { now: deps.now } : {}),
+    db: cachedDeps.db,
+    sessionSecret: cachedDeps.sessionSecret,
+    ...(cachedDeps.now ? { now: cachedDeps.now } : {}),
   });
 
   const handler = async (c: Context<PlatformEnv>) => {
@@ -825,7 +855,7 @@ export function registerOverviewRoutes(
       actor.type === "user" ? actor.userId ?? actor.id : null;
     const isAdmin =
       actor.type === "user" && (actor.role === "owner" || actor.role === "admin");
-    const payload = await buildOverviewCommandCenter(deps, {
+    const payload = await buildOverviewCommandCenter(cachedDeps, {
       tenantId: tenant.id,
       enabledModulesRaw: tenant.enabled_modules,
       projectId,

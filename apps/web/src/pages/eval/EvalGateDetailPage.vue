@@ -42,6 +42,8 @@ const gatePushing = ref(false);
 const gatePushResult = ref<{ pushed: number; cluster_ids: string[] } | null>(null);
 const gatePushError = ref("");
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollTicks = 0;
+const MAX_POLL_TICKS = 200;
 
 const activeGatePolling = computed(() => {
   const status = activeGate.value?.status ?? "";
@@ -373,7 +375,14 @@ function stopPolling() {
 function startPollingIfNeeded() {
   stopPolling();
   if (!activeGatePolling.value) return;
+  pollTicks = 0;
   pollTimer = setInterval(() => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    pollTicks += 1;
+    if (pollTicks > MAX_POLL_TICKS) {
+      stopPolling();
+      return;
+    }
     if (gateId.value) void loadGateDetail(gateId.value, true);
   }, 3000);
 }

@@ -315,6 +315,8 @@ const POLLABLE_STATUSES = new Set([
 ]);
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollTicks = 0;
+const MAX_POLL_TICKS = 200;
 
 const hasActiveRuns = computed(() => {
   if (runsState.data.value.some((run) => POLLABLE_STATUSES.has(String(run.status)))) {
@@ -403,8 +405,15 @@ async function refreshActive() {
 
 function syncPolling() {
   stopPolling();
+  pollTicks = 0;
   if (!hasActiveRuns.value) return;
   pollTimer = setInterval(() => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    pollTicks += 1;
+    if (pollTicks > MAX_POLL_TICKS) {
+      stopPolling();
+      return;
+    }
     void refreshActive();
   }, 3000);
 }
