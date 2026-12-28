@@ -707,6 +707,11 @@ describe("experiments lifecycle UX", () => {
       configPanel.find('[data-test="experiment-config-raw"]').attributes("open"),
     ).toBeUndefined();
 
+    const kpiGrid = wrapper.find('[data-test="experiment-kpi-grid"]');
+    expect(kpiGrid.exists()).toBe(true);
+    expect(kpiGrid.classes()).toContain("sl-grid");
+    expect(kpiGrid.classes()).not.toContain("sl-form-grid");
+    expect(kpiGrid.find('[data-test="experiment-kpi-guardrail"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="experiment-kpi-mrr"]').text()).toContain("0.777");
     expect(wrapper.find('[data-test="experiment-variant-pipeline-treatment"]').text()).toContain(
       "alt::pl-alt-v2",

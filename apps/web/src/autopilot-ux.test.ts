@@ -321,7 +321,10 @@ describe("Autopilot walkthrough UX", () => {
     expect(primary.text()).toContain("采纳并验证");
     expect(decisionCard.find('[data-test="autopilot-safety-hint-run-a"]').text()).toContain("不会直接影响线上流量");
     expect(decisionCard.find('[data-test="autopilot-dismiss-run-a"]').text()).toContain("暂不采纳");
-    expect(decisionCard.find('[data-test="autopilot-more-run-a"]').exists()).toBe(true);
+    const moreTrigger = decisionCard.find('[data-test="autopilot-more-run-a"]');
+    expect(moreTrigger.exists()).toBe(true);
+    expect(moreTrigger.classes()).toContain("el-button");
+    expect(decisionCard.find("details.decision-card__more").exists()).toBe(false);
     const tuneItem = decisionCard.find('[data-test="autopilot-tune-run-a"]');
     expect(tuneItem.text()).toContain("微调规则参数");
     expect(tuneItem.text()).toContain("调整优先级");

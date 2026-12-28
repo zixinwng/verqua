@@ -1184,10 +1184,21 @@ describe("Rules and Autopilot closed-loop flows (Wave 6D)", () => {
     await flushPromises();
     expect(approveBody).toMatchObject({ comment: "LGTM" });
 
-    // Now status is published_experiment -> create-experiment link and activate action are shown
-    expect(w2.find('[data-test="release-create-experiment-rp-main-v1"]').attributes("href")).toBe(
-      "/experiments/new?ruleset_version=rp-main-v1&project_id=proj-1",
-    );
+    // Now status is published_experiment -> secondary actions live in the unified More menu
+    expect(w2.find('[data-test="release-more-rp-main-v1"]').exists()).toBe(true);
+    expect(w2.find('[data-test="release-create-experiment-rp-main-v1"]').exists()).toBe(false);
+    await click(w2, "release-more-rp-main-v1");
+    await flushPromises();
+    expect(
+      resolveElement(w2, "release-create-experiment-rp-main-v1")?.getAttribute("href"),
+    ).toBe("/experiments/new?ruleset_version=rp-main-v1&project_id=proj-1");
+    const rollbackItem = resolveElement(w2, "release-rollback-rp-main-v1");
+    expect(rollbackItem).not.toBeNull();
+    await new DOMWrapper(rollbackItem as Element).trigger("click");
+    await flushPromises();
+    expect(w2.find('[data-test="release-rollback-dialog"]').exists()).toBe(true);
+    await w2.find('[data-test="release-rollback-dialog"] .el-dialog__headerbtn').trigger("click");
+    await flushPromises();
     await click(w2, "release-activate-rp-main-v1");
     await flushPromises();
     await click(w2, "release-activate-confirm");

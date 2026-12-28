@@ -2458,7 +2458,7 @@ onMounted(() => {
                   {{ t("aiAnswer.expPanel.awaitingDataHint") }}
                 </p>
               </section>
-          <div class="sl-form-grid">
+          <div class="sl-grid experiment-kpi-grid" data-test="experiment-kpi-grid">
             <MetricTile
               data-test="experiment-kpi-impressions"
               :label="t('experiments.detail.kpiImpressions')"
@@ -3660,6 +3660,11 @@ onMounted(() => {
 
 .st-17 {
   justify-content: flex-end;
+}
+.experiment-kpi-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+  align-items: stretch;
 }
 .experiment-lift-cell {
   display: flex;

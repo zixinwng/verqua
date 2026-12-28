@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElSelect, ElOption } from "element-plus";;;
+import { ElButton, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElSelect, ElOption } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
@@ -713,28 +713,40 @@ function resetReleaseFilters() {
                   >
                     {{ t("rules.ia.activateFullAction") }}
                   </ElButton>
-                  <ElButton
-                    tag="router-link"
-                    size="small"
-                    :to="{
-                      path: '/experiments/new',
-                      query: {
-                        pipeline_profile: row.slug,
-                        pipeline_version: row.pipeline_version,
-                        ...(row.project_id ? { project_id: row.project_id } : {}),
-                      },
-                    }"
-                  >
-                    {{ t("rules.ia.createExperimentAction") }}
-                  </ElButton>
-                  <ElButton
-                    size="small"
-                    type="danger"
-                    plain
-                    @click="openRollback('pipeline', row.pipeline_version)"
-                  >
-                    {{ t("rules.ia.rollbackAction") }}
-                  </ElButton>
+                  <ElDropdown trigger="click" placement="bottom-end">
+                    <ElButton
+                      size="small"
+                      :data-test="`pipeline-release-more-${row.pipeline_version}`"
+                    >
+                      {{ t("rules.ia.moreActions") }}
+                    </ElButton>
+                    <template #dropdown>
+                      <ElDropdownMenu>
+                        <ElDropdownItem>
+                          <RouterLink
+                            :to="{
+                              path: '/experiments/new',
+                              query: {
+                                pipeline_profile: row.slug,
+                                pipeline_version: row.pipeline_version,
+                                ...(row.project_id ? { project_id: row.project_id } : {}),
+                              },
+                            }"
+                            :data-test="`pipeline-release-create-experiment-${row.pipeline_version}`"
+                          >
+                            {{ t("rules.ia.createExperimentAction") }}
+                          </RouterLink>
+                        </ElDropdownItem>
+                        <ElDropdownItem
+                          divided
+                          :data-test="`pipeline-release-rollback-${row.pipeline_version}`"
+                          @click="openRollback('pipeline', row.pipeline_version)"
+                        >
+                          {{ t("rules.ia.rollbackAction") }}
+                        </ElDropdownItem>
+                      </ElDropdownMenu>
+                    </template>
+                  </ElDropdown>
                 </template>
                 <ElButton
                   v-if="row.status === 'active'"
@@ -879,29 +891,39 @@ function resetReleaseFilters() {
                   >
                     {{ t("rules.releases.actionActivate") }}
                   </ElButton>
-                  <ElButton
-                    tag="router-link"
-                    size="small"
-                    :to="{
-                      path: '/experiments/new',
-                      query: {
-                        ruleset_version: row.ruleset_version,
-                        ...(row.project_id ? { project_id: row.project_id } : {}),
-                      },
-                    }"
-                    :data-test="`release-create-experiment-${row.ruleset_version}`"
-                  >
-                    {{ t("rules.releases.actionCreateExperiment") }}
-                  </ElButton>
-                  <ElButton
-                    size="small"
-                    type="danger"
-                    plain
-                    :data-test="`release-rollback-${row.ruleset_version}`"
-                    @click="openRollback('ruleset', row.ruleset_version)"
-                  >
-                    {{ t("rules.releases.actionRollback") }}
-                  </ElButton>
+                  <ElDropdown trigger="click" placement="bottom-end">
+                    <ElButton
+                      size="small"
+                      :data-test="`release-more-${row.ruleset_version}`"
+                    >
+                      {{ t("rules.releases.moreActions") }}
+                    </ElButton>
+                    <template #dropdown>
+                      <ElDropdownMenu>
+                        <ElDropdownItem>
+                          <RouterLink
+                            :to="{
+                              path: '/experiments/new',
+                              query: {
+                                ruleset_version: row.ruleset_version,
+                                ...(row.project_id ? { project_id: row.project_id } : {}),
+                              },
+                            }"
+                            :data-test="`release-create-experiment-${row.ruleset_version}`"
+                          >
+                            {{ t("rules.releases.actionCreateExperiment") }}
+                          </RouterLink>
+                        </ElDropdownItem>
+                        <ElDropdownItem
+                          divided
+                          :data-test="`release-rollback-${row.ruleset_version}`"
+                          @click="openRollback('ruleset', row.ruleset_version)"
+                        >
+                          {{ t("rules.releases.actionRollback") }}
+                        </ElDropdownItem>
+                      </ElDropdownMenu>
+                    </template>
+                  </ElDropdown>
                 </template>
                 <ElButton
                   v-if="row.status === 'active'"
