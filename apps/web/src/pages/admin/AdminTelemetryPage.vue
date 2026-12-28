@@ -751,7 +751,6 @@ onMounted(async () => {
                   <ElButton
                     v-if="row.status !== 'active'"
                     size="small"
-                    type="primary"
                     :data-test="`telemetry-source-activate-${row.id}`"
                     @click="activateSource(row as TelemetrySourceDto)"
                   >

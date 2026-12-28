@@ -368,6 +368,10 @@ textarea {
   scroll-behavior: smooth;
 }
 
+.sl-main:focus {
+  outline: none;
+}
+
 .sl-main__inner {
   width: 100%;
   max-width: var(--content-default);
@@ -1012,7 +1016,7 @@ textarea {
 
 /* ── Forced Colors Mode (High Contrast) focus fallback ──────────────────── */
 @media (forced-colors: active) {
-  :where(a, button, input, select, textarea, [tabindex]):focus-visible,
+  :where(a, button, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible,
   .el-button:focus-visible,
   .el-input__wrapper.is-focus,
   .el-select__wrapper.is-focused {

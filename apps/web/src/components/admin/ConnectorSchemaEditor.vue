@@ -314,12 +314,12 @@ async function executeDryRun() {
           </div>
         </template>
       </ElTableColumn>
-      <ElTableColumn width="64" align="center">
+      <ElTableColumn width="96" align="center">
         <template #default="{ $index }">
           <ElButton
             size="small"
-            text
             type="danger"
+            plain
             @click="removeField($index)"
           >
             {{ t("common.delete") }}

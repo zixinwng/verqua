@@ -618,13 +618,13 @@ onMounted(() => {
                     />
                   </template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('aiAnswer.versions.actions')" width="170">
+                <ElTableColumn :label="t('aiAnswer.versions.actions')" width="180">
                   <template #default="{ row }">
                     <div class="sl-table-actions">
-                      <ElButton link size="small" @click="testSource(row as KnowledgeSourceDto)">
+                      <ElButton size="small" @click="testSource(row as KnowledgeSourceDto)">
                         {{ t("aiAnswer.sources.test") }}
                       </ElButton>
-                      <ElButton link type="danger" size="small" @click="removeSource(row as KnowledgeSourceDto)">
+                      <ElButton size="small" type="danger" plain @click="removeSource(row as KnowledgeSourceDto)">
                         {{ t("aiAnswer.sources.delete") }}
                       </ElButton>
                     </div>
@@ -652,24 +652,22 @@ onMounted(() => {
                 </template>
               </ElTableColumn>
               <ElTableColumn prop="gate_status" :label="t('aiAnswer.versions.gate')" width="100" />
-              <ElTableColumn :label="t('aiAnswer.versions.actions')" min-width="320">
+              <ElTableColumn :label="t('aiAnswer.versions.actions')" min-width="340">
                 <template #default="{ row }">
                   <div class="sl-table-actions">
-                    <ElButton link size="small" @click="openDiff(row as AiAnswerVersionDto)">{{ t("aiAnswer.versions.diff") }}</ElButton>
-                    <ElButton v-if="row.status === 'draft'" link size="small" type="primary" @click="versionAction(row as AiAnswerVersionDto, 'submit')">
+                    <ElButton size="small" @click="openDiff(row as AiAnswerVersionDto)">{{ t("aiAnswer.versions.diff") }}</ElButton>
+                    <ElButton v-if="row.status === 'draft'" size="small" @click="versionAction(row as AiAnswerVersionDto, 'submit')">
                       {{ t("aiAnswer.versions.submit") }}
                     </ElButton>
-                    <ElButton v-else-if="row.status === 'pending_approval'" link size="small" type="success" @click="versionAction(row as AiAnswerVersionDto, 'approve')">
+                    <ElButton v-else-if="row.status === 'pending_approval'" size="small" @click="versionAction(row as AiAnswerVersionDto, 'approve')">
                       {{ t("aiAnswer.versions.approve") }}
                     </ElButton>
-                    <ElButton v-else-if="row.status === 'approved'" link size="small" type="primary" @click="versionAction(row as AiAnswerVersionDto, 'publish')">
+                    <ElButton v-else-if="row.status === 'approved'" size="small" @click="versionAction(row as AiAnswerVersionDto, 'publish')">
                       {{ t("aiAnswer.versions.publish") }}
                     </ElButton>
                     <ElButton
                       v-else-if="row.status === 'published_experiment' || row.status === 'active'"
-                      link
                       size="small"
-                      type="primary"
                       :data-test="`ai-version-launch-exp-${row.version}`"
                       @click="router.push({ path: '/experiments/list', query: { create: '1', ai_answer_version: row.version } })"
                     >
@@ -894,8 +892,6 @@ onMounted(() => {
                   <template #default="{ row }">
                     <ElButton
                       v-if="row.regressed_queries?.length"
-                      link
-                      type="primary"
                       size="small"
                       @click="pushFailed(row.gate_run_id)"
                     >
@@ -936,9 +932,9 @@ onMounted(() => {
                   {{ row.ai_answer_brief?.prompt_revision_diff?.after || row.ai_answer_brief?.suggested_action || '—' }}
                 </template>
               </ElTableColumn>
-              <ElTableColumn :label="t('aiAnswer.versions.actions')" width="140">
+              <ElTableColumn :label="t('aiAnswer.versions.actions')" width="150">
                 <template #default="{ row }">
-                  <ElButton link type="primary" size="small" @click="jumpToSandbox(row as AiAnswerBadcaseClusterDto)">
+                  <ElButton size="small" @click="jumpToSandbox(row as AiAnswerBadcaseClusterDto)">
                     {{ t("aiAnswer.badcases.jumpSandbox") }}
                   </ElButton>
                 </template>

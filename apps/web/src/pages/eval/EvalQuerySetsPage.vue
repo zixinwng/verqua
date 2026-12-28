@@ -467,10 +467,10 @@ watch(projectId, () => {
             <ElTableColumn :label="t('querySets.colUpdated')" min-width="160">
               <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('querySets.colActions')" min-width="290">
+            <ElTableColumn :label="t('querySets.colActions')" min-width="320">
               <template #default="{ row }">
                 <div class="sl-table-actions">
-                  <ElButton size="small" type="primary" plain @click="useForEval(row.id)">
+                  <ElButton size="small" @click="useForEval(row.id)">
                     {{ t("eval.querySetsExt.useForEval") }}
                   </ElButton>
                   <ElButton

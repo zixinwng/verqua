@@ -514,7 +514,7 @@ function stageLink(status: string) {
                   <span v-else class="sl-field__hint">—</span>
                 </template>
               </ElTableColumn>
-              <ElTableColumn :label="t('ux.cases.overview.colActions')" width="116" fixed="right">
+              <ElTableColumn :label="t('ux.cases.overview.colActions')" width="130" fixed="right">
                 <template #default="{ row }">
                   <ElButton
                     tag="router-link"

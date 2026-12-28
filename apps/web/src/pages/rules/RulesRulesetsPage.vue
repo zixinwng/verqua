@@ -293,7 +293,6 @@ onMounted(state.run);
             <template #default="{ row }">
               <ElButton
                 size="small"
-                link
                 :data-test="`ruleset-detail-${row.id}`"
                 @click="openDetail(row as RuleSet)"
               >

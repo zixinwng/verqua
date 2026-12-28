@@ -493,14 +493,12 @@ async function copyCommand(command: string) {
                 {{ formatTime(row.created_at) }}
               </template>
             </ElTableColumn>
-            <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="210">
+            <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="240">
               <template #default="{ row }">
                 <div class="sl-table-actions">
                   <ElButton
                     v-if="row.id !== model?.active_version_id"
                     size="small"
-                    text
-                    type="primary"
                     :loading="activatingId === row.id"
                     :data-test="`model-version-activate-${row.id}`"
                     @click="activateVersion(row.id)"
@@ -510,7 +508,6 @@ async function copyCommand(command: string) {
                   <ElButton
                     v-if="row.has_artifact_blob"
                     size="small"
-                    text
                     :loading="downloadingId === row.id"
                     :data-test="`model-version-download-${row.id}`"
                     @click="downloadArtifact(row as RankingModelVersion)"
@@ -574,13 +571,13 @@ async function copyCommand(command: string) {
                 </div>
               </template>
             </ElTableColumn>
-            <ElTableColumn width="110">
+            <ElTableColumn width="120">
               <template #default="{ row }">
                 <ElButton
                   v-if="['queued', 'exporting', 'training', 'evaluating'].includes(row.status)"
                   size="small"
-                  text
                   type="danger"
+                  plain
                   @click="cancelJob(row.id)"
                 >
                   {{ t("rankingModels.actions.cancelJob") }}
@@ -659,20 +656,17 @@ async function copyCommand(command: string) {
                   }}
                 </template>
               </ElTableColumn>
-              <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="200">
+              <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="230">
                 <template #default="{ row }">
                   <div class="sl-table-actions">
                     <ElButton
                       size="small"
-                      text
-                      type="primary"
                       @click="openDeployWizard(row as RankingEndpoint)"
                     >
                       {{ t("rankingModels.detail.deployWizardShort") }}
                     </ElButton>
                     <ElButton
                       size="small"
-                      text
                       :loading="testingEndpointId === row.id"
                       @click="testEndpoint(row as RankingEndpoint)"
                     >

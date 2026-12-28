@@ -871,7 +871,7 @@ function resetItemSecondaryFilters() {
           <ElTableColumn :label="t('cases.items.colCreatedAt')" width="166">
             <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('cases.items.colActions')" width="104" fixed="right">
+          <ElTableColumn :label="t('cases.items.colActions')" width="124" fixed="right">
             <template #default="{ row }">
               <ElButton
                 size="small"

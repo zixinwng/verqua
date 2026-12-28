@@ -959,7 +959,7 @@ onMounted(async () => {
                 </div>
               </template>
             </ElTableColumn>
-            <ElTableColumn :label="t('ux.experiments.metrics.colActions')" width="260">
+            <ElTableColumn :label="t('ux.experiments.metrics.colActions')" min-width="280">
               <template #default="{ row }">
                 <div class="sl-table-actions metrics-row-actions">
                   <ElButton size="small" :data-test="`metric-edit-${row.metric_key}`" @click="openEditDialog(row as ExperimentMetric)">

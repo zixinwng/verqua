@@ -355,8 +355,6 @@ function objectiveLabel(obj: string | undefined): string {
                   <span class="sl-muted">{{ t("rankingModels.modelsTable.notDeployed") }}</span>
                   <ElButton
                     size="small"
-                    text
-                    type="primary"
                     :data-test="`ranking-model-deploy-${row.id}`"
                     @click="openDeployForModel(row as RankingModel)"
                   >
@@ -365,18 +363,16 @@ function objectiveLabel(obj: string | undefined): string {
                 </div>
               </template>
             </ElTableColumn>
-            <ElTableColumn :label="t('rankingModels.modelsTable.actions')" width="180" fixed="right">
+            <ElTableColumn :label="t('rankingModels.modelsTable.actions')" width="200" fixed="right">
               <template #default="{ row }">
                 <div class="sl-table-actions">
                   <ElButton
                     size="small"
-                    text
-                    type="primary"
                     @click="router.push(`/rules/models/${row.id}`)"
                   >
                     {{ t("rankingModels.actions.viewDetail") }}
                   </ElButton>
-                  <ElButton size="small" text type="danger" @click="removeModel(row as RankingModel)">
+                  <ElButton size="small" type="danger" plain @click="removeModel(row as RankingModel)">
                     {{ t("rankingModels.actions.delete") }}
                   </ElButton>
                 </div>
@@ -468,7 +464,7 @@ function objectiveLabel(obj: string | undefined): string {
                 />
               </template>
             </ElTableColumn>
-            <ElTableColumn :label="t('rankingModels.endpointsTable.actions')" width="300" fixed="right">
+            <ElTableColumn :label="t('rankingModels.endpointsTable.actions')" width="330" fixed="right">
               <template #default="{ row }">
                 <div class="sl-table-actions">
                   <ElButton size="small" @click="openDeploy(row as RankingEndpoint)">

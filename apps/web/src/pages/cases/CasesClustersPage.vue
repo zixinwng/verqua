@@ -848,7 +848,7 @@ function resetClusterSecondaryFilters() {
             <ElTableColumn :label="t('ux.cases.clusters.colUpdatedAt')" width="166">
               <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('ux.cases.clusters.colActions')" width="104" fixed="right">
+            <ElTableColumn :label="t('ux.cases.clusters.colActions')" width="130" fixed="right">
               <template #default="{ row }">
                 <ElButton
                   tag="router-link"

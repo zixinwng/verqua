@@ -408,13 +408,13 @@ watch([() => projectStore.activeProjectId, blocklistScope], () => {
           <ElTableColumn :label="t('rules.blocklist.colReason')" min-width="180">
             <template #default="{ row }">{{ row.reason || "—" }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('common.actions')" width="100">
+          <ElTableColumn :label="t('common.actions')" width="110">
             <template #default="{ row }">
               <ElButton
                 v-if="row.removable"
                 size="small"
                 type="danger"
-                link
+                plain
                 :data-test="`blocklist-remove-${row.id}`"
                 @click="openRemove(row as BlocklistRow)"
               >

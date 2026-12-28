@@ -779,8 +779,6 @@ watch(projectId, () => {
                     <template #default="{ row }">
                       <ElButton
                         size="small"
-                        type="primary"
-                        plain
                         :data-test="`promote-standard-${row.id}`"
                         @click="promoteToStandard(row as EvalGoldLabel)"
                       >

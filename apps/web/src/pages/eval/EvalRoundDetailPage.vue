@@ -1601,8 +1601,6 @@ onBeforeUnmount(stopPolling);
             <ElTableColumn :label="t('aiAnswer.versions.actions')" width="120" fixed="right">
               <template #default="{ row }">
                 <ElButton
-                  link
-                  type="primary"
                   size="small"
                   :data-test="`ai-answer-score-btn-${(row as any).id}`"
                   @click="openAiScoreDialog(row as any)"

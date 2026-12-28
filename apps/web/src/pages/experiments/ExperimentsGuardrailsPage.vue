@@ -283,9 +283,9 @@ onMounted(async () => {
       <ElTableColumn :label="t('experiments.guardrails.colCreatedAt')" width="180">
         <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
       </ElTableColumn>
-      <ElTableColumn :label="t('experiments.guardrails.colActions')" min-width="260" fixed="right">
+      <ElTableColumn :label="t('experiments.guardrails.colActions')" min-width="380" fixed="right">
         <template #default="{ row }">
-          <div class="sl-table-actions guardrail-row-actions">
+          <div class="sl-table-actions">
             <ElButton
               tag="router-link"
               size="small"
@@ -297,7 +297,6 @@ onMounted(async () => {
             <ElButton
               v-if="row.status === 'open'"
               size="small"
-              type="primary"
               :loading="actionBusyId === row.id"
               :data-test="`guardrail-ack-${row.id}`"
               @click="acknowledgeAlert(row)"
@@ -307,7 +306,6 @@ onMounted(async () => {
             <ElButton
               v-else-if="row.status === 'acknowledged'"
               size="small"
-              type="primary"
               :loading="actionBusyId === row.id"
               :data-test="`guardrail-resolve-${row.id}`"
               @click="resolveAlert(row)"
@@ -386,9 +384,3 @@ onMounted(async () => {
     </ElDialog>
   </div>
 </template>
-
-<style scoped>
-.guardrail-row-actions {
-  justify-content: flex-end;
-}
-</style>

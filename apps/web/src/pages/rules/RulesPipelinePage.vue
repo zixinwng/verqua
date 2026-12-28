@@ -755,7 +755,7 @@ onMounted(loadAll);
             <template #default="{ row }">{{ row.referenced_share_pct }}%</template>
           </ElTableColumn>
 
-          <ElTableColumn :label="t('rules.pipeline.colActions')" width="260">
+          <ElTableColumn :label="t('rules.pipeline.colActions')" min-width="280">
             <template #default="{ row }">
               <div class="sl-table-actions">
                 <ElButton
@@ -769,7 +769,6 @@ onMounted(loadAll);
                 <ElButton
                   v-else
                   size="small"
-                  type="primary"
                   data-test="pipeline-override-default"
                   @click="openCreate(true)"
                 >

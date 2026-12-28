@@ -429,7 +429,7 @@ onMounted(loadAll);
             {{ row.sort_field ? `${row.sort_field} ${row.sort_order ?? ""}` : "—" }}
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('common.actions')" width="150">
+        <ElTableColumn :label="t('common.actions')" width="168">
           <template #default="{ row }">
             <div class="sl-table-actions">
               <ElButton size="small" @click="openEditEntry(row)">{{ t("common.edit") }}</ElButton>

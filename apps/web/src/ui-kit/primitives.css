@@ -486,7 +486,7 @@ a:hover {
 .sl-input,
 .sl-textarea {
   width: 100%;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   background-color: var(--surface);
   color: var(--text);

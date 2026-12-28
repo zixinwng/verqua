@@ -246,6 +246,12 @@ a.el-button:hover {
   font-size: 14px;
 }
 
+.sl-table-actions .el-button + .el-button,
+.sl-inline .el-button + .el-button,
+.el-dialog__footer .el-button + .el-button {
+  margin-left: 0;
+}
+
 /* ── Inputs & Selects ────────────────────────────────────────────────────── */
 .el-input {
   --el-input-height: var(--control-md);
@@ -266,7 +272,7 @@ a.el-button:hover {
   height: var(--control-md);
   background-color: var(--surface);
   border-radius: var(--radius);
-  box-shadow: 0 0 0 1px var(--line-strong) inset, var(--shadow-sm);
+  box-shadow: 0 0 0 1px var(--line) inset, var(--shadow-sm);
   transition: box-shadow var(--motion), background var(--motion);
 }
 

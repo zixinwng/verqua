@@ -1673,12 +1673,11 @@ function rowClassName({ row }: { row: RuleItem }): string {
               />
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.rulesets.colActions')" width="140">
+          <ElTableColumn :label="t('rules.rulesets.colActions')" width="168">
             <template #default="{ row }">
               <div class="sl-table-actions">
                 <ElButton
                   size="small"
-                  link
                   :disabled="isReadOnlyRuleset"
                   :data-test="`rule-edit-${row.id}`"
                   @click="openEditRule(row as RuleItem)"
@@ -1688,7 +1687,7 @@ function rowClassName({ row }: { row: RuleItem }): string {
                 <ElButton
                   size="small"
                   type="danger"
-                  link
+                  plain
                   :disabled="isReadOnlyRuleset"
                   :data-test="`rule-delete-${row.id}`"
                   @click="openDeleteRule(row as RuleItem)"
@@ -1756,7 +1755,6 @@ function rowClassName({ row }: { row: RuleItem }): string {
             <template #default="{ row }">
               <ElButton
                 size="small"
-                link
                 :data-test="`merge-batch-open-${row.id}`"
                 @click="openBatchDialog(row as RuleMergeBatch)"
               >

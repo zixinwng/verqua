@@ -325,11 +325,10 @@ onMounted(overviewState.run);
                     />
                   </template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('ux.rules.overview.colActions')" width="120" fixed="right">
+                <ElTableColumn :label="t('ux.rules.overview.colActions')" width="150" fixed="right">
                   <template #default="{ row }">
                     <ElButton
                       size="small"
-                      link
                       :data-test="`overview-branch-hooks-${row.branch_id}`"
                       @click="openBranchHooks(row as PipelineOverviewBranch)"
                     >

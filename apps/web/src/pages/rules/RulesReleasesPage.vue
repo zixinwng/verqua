@@ -659,7 +659,7 @@ function resetReleaseFilters() {
           <ElTableColumn :label="t('rules.ia.createdAtLabel')" width="170">
             <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.ia.actionsLabel')" min-width="300">
+          <ElTableColumn :label="t('rules.ia.actionsLabel')" min-width="320">
             <template #default="{ row }">
               <div class="release-actions">
                 <div class="sl-table-actions">
@@ -673,7 +673,6 @@ function resetReleaseFilters() {
                   <ElButton
                     v-if="row.status === 'draft'"
                     size="small"
-                    type="primary"
                     :loading="busyKey === row.pipeline_version"
                     :data-test="`pipeline-release-submit-${row.pipeline_version}`"
                     @click="submitPipelineApproval(row.pipeline_version)"
@@ -683,7 +682,6 @@ function resetReleaseFilters() {
                   <template v-if="row.status === 'pending_approval'">
                     <ElButton
                       size="small"
-                      type="success"
                       :disabled="isSelfRequested(row) && !selfApproveAllowed"
                       :title="isSelfRequested(row) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
                       :data-test="`pipeline-release-approve-${row.pipeline_version}`"
@@ -694,6 +692,7 @@ function resetReleaseFilters() {
                     <ElButton
                       size="small"
                       type="danger"
+                      plain
                       :data-test="`pipeline-release-reject-${row.pipeline_version}`"
                       @click="openDecision('pipeline', 'reject', row.pipeline_version)"
                     >
@@ -703,7 +702,6 @@ function resetReleaseFilters() {
                   <template v-if="row.status === 'published_experiment'">
                     <ElButton
                       size="small"
-                      type="primary"
                       :data-test="`pipeline-release-activate-${row.pipeline_version}`"
                       @click="openActivateConfirm('pipeline', row.pipeline_version)"
                     >
@@ -833,7 +831,7 @@ function resetReleaseFilters() {
           <ElTableColumn :label="t('rules.releases.colCreatedAt')" width="170">
             <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.releases.colActions')" min-width="320">
+          <ElTableColumn :label="t('rules.releases.colActions')" min-width="340">
             <template #default="{ row }">
               <div class="release-actions">
                 <div class="sl-table-actions">
@@ -847,7 +845,6 @@ function resetReleaseFilters() {
                   <ElButton
                     v-if="row.status === 'draft'"
                     size="small"
-                    type="primary"
                     :data-test="`release-request-gate-${row.ruleset_version}`"
                     @click="openGateDialog(row as RuleRelease)"
                   >
@@ -856,7 +853,6 @@ function resetReleaseFilters() {
                   <template v-if="row.status === 'pending_approval'">
                     <ElButton
                       size="small"
-                      type="success"
                       :disabled="isSelfRequested(row) && !selfApproveAllowed"
                       :title="isSelfRequested(row) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
                       :data-test="`release-approve-${row.ruleset_version}`"
@@ -867,6 +863,7 @@ function resetReleaseFilters() {
                     <ElButton
                       size="small"
                       type="danger"
+                      plain
                       :data-test="`release-reject-${row.ruleset_version}`"
                       @click="openDecision('ruleset', 'reject', row.ruleset_version)"
                     >
@@ -876,7 +873,6 @@ function resetReleaseFilters() {
                   <template v-if="row.status === 'published_experiment'">
                     <ElButton
                       size="small"
-                      type="primary"
                       :data-test="`release-activate-${row.ruleset_version}`"
                       @click="openActivateConfirm('ruleset', row.ruleset_version)"
                     >

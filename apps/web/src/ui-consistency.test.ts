@@ -723,4 +723,97 @@ describe("Modern web hygiene, RowActionsMenu, dialog footer, and token guards", 
     expect(tokens).toMatch(/color-scheme:\s*light;/u);
     expect(tokens).toMatch(/color-scheme:\s*dark;/u);
   });
+
+  it("resets Element Plus sibling button margin-left in flex containers and keeps Guardrails actions unclipped", () => {
+    const overrides = readFileSync(join(SRC_ROOT, "ui-kit/el-overrides.css"), "utf8");
+    expect(overrides).toMatch(/\.sl-table-actions\s+\.el-button\s*\+\s*\.el-button/u);
+    expect(overrides).toMatch(/\.sl-inline\s+\.el-button\s*\+\s*\.el-button/u);
+    expect(overrides).toMatch(/\.el-dialog__footer\s+\.el-button\s*\+\s*\.el-button/u);
+    expect(overrides).toMatch(/\.el-dialog__footer\s+\.el-button\s*\+\s*\.el-button\s*\{\s*margin-left:\s*0;/u);
+
+    const guardrails = readFileSync(
+      join(SRC_ROOT, "pages/experiments/ExperimentsGuardrailsPage.vue"),
+      "utf8",
+    );
+    const minWidthMatch = guardrails.match(
+      /:label="t\('experiments\.guardrails\.colActions'\)"[^>]*min-width="(\d+)"/u,
+    );
+    expect(Number(minWidthMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(360);
+  });
+
+  it("keeps original hairline control borders and suppresses programmatic focus outline on sl-main", () => {
+    const shell = readFileSync(join(SRC_ROOT, "ui-kit/shell.css"), "utf8");
+    expect(shell).toMatch(/\.sl-main:focus\s*\{\s*outline:\s*none;/u);
+
+    const overrides = readFileSync(join(SRC_ROOT, "ui-kit/el-overrides.css"), "utf8");
+    const defaultInputBlock = cssRuleBlock(
+      overrides,
+      /\.el-input__wrapper,\s*\.el-select__wrapper\s*\{[^}]*\}/u,
+    );
+    expect(defaultInputBlock).toMatch(/var\(--line\)/u);
+    expect(defaultInputBlock).not.toMatch(/var\(--line-strong\)/u);
+  });
+
+  it("enforces unified small bordered button variants inside table action columns", () => {
+    const offenders: string[] = [];
+
+    const checkActionBody = (rel: string, body: string) => {
+      const withoutMenus = body.replace(/<RowActionsMenu\b[\s\S]*?<\/RowActionsMenu>/gu, "");
+      if (/<RouterLink\b/u.test(withoutMenus)) {
+        offenders.push(`${rel}: bare <RouterLink> in action column`);
+      }
+      for (const tag of extractTags(withoutMenus, "ElButton")) {
+        const snippet = tag.replace(/\s+/gu, " ").slice(0, 120);
+        if (!/\bsize="small"/u.test(tag)) {
+          offenders.push(`${rel}: missing size="small" -> ${snippet}`);
+        }
+        if (/(?<![\w:-])(?:link|text)(?=[\s/>])/u.test(tag)) {
+          offenders.push(`${rel}: forbidden link/text variant -> ${snippet}`);
+        }
+        if (/\btype="(?:primary|success|warning)"/u.test(tag)) {
+          offenders.push(`${rel}: forbidden button type -> ${snippet}`);
+        }
+        if (/\btype="danger"/u.test(tag) && !/(?<![\w:-])plain(?=[\s/>])/u.test(tag)) {
+          offenders.push(`${rel}: solid danger button (must be plain) -> ${snippet}`);
+        }
+      }
+    };
+
+    for (const file of vueFiles(SRC_ROOT)) {
+      const source = readFileSync(file, "utf8");
+      const rel = relative(SRC_ROOT, file);
+
+      const colRe = /<ElTableColumn\b([^>]*?)(\/?)>/gu;
+      let match: RegExpExecArray | null;
+      while ((match = colRe.exec(source)) !== null) {
+        if (match[2] === "/") continue;
+        const attrs = match[1] ?? "";
+        const closeIdx = source.indexOf("</ElTableColumn>", colRe.lastIndex);
+        if (closeIdx === -1) continue;
+        const body = source.slice(colRe.lastIndex, closeIdx);
+        const label = attrs.match(/:label="t\(['"]([^'"]+)['"]\)"/u)?.[1] ?? "";
+        const hasLabel = /(?:\s|:)label=/u.test(attrs);
+        const isActionCol =
+          /colActions|actionsLabel|\.actions|actionLabel|colAction|colOperate/iu.test(
+            `${attrs} ${label}`,
+          ) ||
+          (!hasLabel && /<ElButton\b/u.test(body));
+        if (isActionCol) {
+          checkActionBody(rel, body);
+        }
+        colRe.lastIndex = closeIdx + 1;
+      }
+
+      const slotRe = /<template\s+#cell-actions\b[^>]*>/gu;
+      while ((match = slotRe.exec(source)) !== null) {
+        const closeIdx = source.indexOf("</template>", slotRe.lastIndex);
+        if (closeIdx === -1) continue;
+        const body = source.slice(slotRe.lastIndex, closeIdx);
+        checkActionBody(rel, body);
+        slotRe.lastIndex = closeIdx + 1;
+      }
+    }
+
+    expect(offenders).toEqual([]);
+  });
 });

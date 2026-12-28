@@ -283,7 +283,7 @@ function resetRoundFilters() {
       <ElTableColumn :label="t('eval.rounds.colCreatedAt')" width="160">
         <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
       </ElTableColumn>
-      <ElTableColumn :label="t('eval.rounds.colActions')" min-width="260">
+      <ElTableColumn :label="t('eval.rounds.colActions')" min-width="300">
         <template #default="{ row }">
           <div class="sl-table-actions">
             <ElButton
@@ -296,8 +296,6 @@ function resetRoundFilters() {
             <ElButton
               v-if="row.status !== 'done'"
               size="small"
-              type="primary"
-              plain
               @click="
                 router.push(
                   (row as EvalRound).eval_target === 'ai_answer'

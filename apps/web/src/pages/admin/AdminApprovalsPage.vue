@@ -439,7 +439,6 @@ onMounted(() => {
             <template v-if="row.status === 'pending'">
               <ElButton
                 size="small"
-                type="primary"
                 :data-test="`approval-approve-${row.id}`"
                 @click="openDecision(row, 'approve')"
               >
@@ -447,6 +446,8 @@ onMounted(() => {
               </ElButton>
               <ElButton
                 size="small"
+                type="danger"
+                plain
                 :data-test="`approval-reject-${row.id}`"
                 @click="openDecision(row, 'reject')"
               >
@@ -456,7 +457,6 @@ onMounted(() => {
             <ElButton
               v-else-if="row.status === 'approved'"
               size="small"
-              type="primary"
               :loading="applyingId === row.id"
               :data-test="`approval-apply-${row.id}`"
               @click="applyRequest(row)"

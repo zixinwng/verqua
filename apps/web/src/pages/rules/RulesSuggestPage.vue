@@ -581,20 +581,20 @@ onMounted(() => {
                   </StatusBadge>
                 </template>
               </ElTableColumn>
-              <ElTableColumn :label="t('suggest.dictionary.colActions')" width="160" fixed="right">
+              <ElTableColumn :label="t('suggest.dictionary.colActions')" width="168" fixed="right">
                 <template #default="{ row }">
                   <div class="sl-table-actions">
                     <ElButton
-                      link
-                      type="primary"
+                      size="small"
                       :disabled="!canEdit"
                       @click="openEditDict(row as SuggestDictionaryEntry)"
                     >
                       {{ t("suggest.actions.edit") }}
                     </ElButton>
                     <ElButton
-                      link
+                      size="small"
                       type="danger"
+                      plain
                       :disabled="!canEdit"
                       @click="removeDictEntry(row as SuggestDictionaryEntry)"
                     >

@@ -198,7 +198,7 @@ const columns = computed<DataTableColumn[]>(() => [
     key: "actions",
     label: t("experiments.list.colActions"),
     semantic: "actions",
-    width: "180px",
+    width: "200px",
     align: "right",
   },
 ]);
@@ -536,7 +536,6 @@ onMounted(async () => {
         <div class="sl-table-actions experiments-actions">
           <ElButton
             v-if="row.status === 'draft'"
-            type="primary"
             size="small"
             :loading="startingId === row.id"
             :data-test="`experiment-start-${row.id}`"

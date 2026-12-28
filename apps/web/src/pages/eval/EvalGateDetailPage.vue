@@ -786,11 +786,15 @@ onBeforeUnmount(stopPolling);
           <ElTableColumn :label="t('aiAnswer.eval.answerCol')" min-width="220">
             <template #default="{ row }">{{ String((row as any).answer_text ?? '').slice(0, 140) || '—' }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('eval.gates.colActions')" width="140">
+          <ElTableColumn :label="t('eval.gates.colActions')" width="150">
             <template #default>
-              <RouterLink to="/rules/ai-answers?tab=sandbox">
+              <ElButton
+                tag="router-link"
+                size="small"
+                to="/rules/ai-answers?tab=sandbox"
+              >
                 {{ t("eval.gates.openSandboxAction") }}
-              </RouterLink>
+              </ElButton>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -808,13 +812,11 @@ onBeforeUnmount(stopPolling);
           <ElTableColumn :label="t('eval.gates.regressedColBase')" prop="base_score" width="90" />
           <ElTableColumn :label="t('eval.gates.regressedColTarget')" prop="target_score" width="90" />
           <ElTableColumn :label="t('eval.gates.regressedColDelta')" prop="delta" width="90" />
-          <ElTableColumn :label="t('eval.gates.colActions')" min-width="260">
+          <ElTableColumn :label="t('eval.gates.colActions')" min-width="320">
             <template #default="{ row }">
               <div class="sl-table-actions">
                 <ElButton
                   size="small"
-                  link
-                  type="primary"
                   :data-test="`gate-regressed-query-${row.query_id}`"
                   @click.stop="openRegressedDiff(row)"
                 >
@@ -822,7 +824,6 @@ onBeforeUnmount(stopPolling);
                 </ElButton>
                 <ElButton
                   size="small"
-                  link
                   :loading="gatePushing"
                   :data-test="`gate-push-regressed-${row.query_id}`"
                   @click.stop="pushRegressedToCases([row.query])"

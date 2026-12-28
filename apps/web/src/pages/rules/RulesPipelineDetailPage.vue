@@ -1538,7 +1538,6 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
                     <ElButton
                       v-if="row.status === 'draft'"
                       size="small"
-                      type="primary"
                       :data-test="`pipeline-submit-approval-${row.pipeline_version}`"
                       @click="openSubmitApproval(row.pipeline_version)"
                     >

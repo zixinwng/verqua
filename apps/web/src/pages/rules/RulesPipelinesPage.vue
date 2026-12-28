@@ -250,13 +250,12 @@ onMounted(() => {
             {{ (row.draft?.stages ?? []).length }}
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('common.actions')" width="220" fixed="right">
+        <ElTableColumn :label="t('common.actions')" width="230" fixed="right">
           <template #default="{ row }">
             <div class="sl-table-actions">
               <ElButton
                 v-if="!row.is_default && row.active_version"
                 size="small"
-                link
                 :data-test="`pipeline-set-default-${row.id}`"
                 @click="handleSetDefault(row as PipelineProfile)"
               >
@@ -264,7 +263,6 @@ onMounted(() => {
               </ElButton>
               <ElButton
                 size="small"
-                link
                 @click="router.push(`/rules/pipelines/${row.id}`)"
               >
                 {{ t("ux.rules.pipelines.openDetail") }}

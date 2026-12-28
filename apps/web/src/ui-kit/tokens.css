@@ -29,9 +29,9 @@
   --on-ink: #ffffff;
   --overlay: rgba(0, 0, 0, 0.45);
   --line: #ebebeb;
-  --line-strong: #949494;
-  --line-tertiary: #767676;
-  --scrollbar-thumb: #949494;
+  --line-strong: #d4d4d4;
+  --line-tertiary: #a1a1a1;
+  --scrollbar-thumb: color-mix(in srgb, var(--line-strong) 62%, transparent);
 
   /* Typography Colors */
   --text: #171717;
@@ -180,9 +180,9 @@ html.dark,
   --on-ink: #ededed;
   --overlay: rgba(0, 0, 0, 0.78);
   --line: #262626;
-  --line-strong: #636363;
-  --line-tertiary: #737373;
-  --scrollbar-thumb: #636363;
+  --line-strong: #3a3a3a;
+  --line-tertiary: #525252;
+  --scrollbar-thumb: color-mix(in srgb, var(--line-strong) 62%, transparent);
 
   /* Typography Colors */
   --text: #ededed;
