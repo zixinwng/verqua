@@ -256,7 +256,7 @@ onBeforeUnmount(() => {
               type="button"
               role="radio"
               class="gwc-grade-btn gwc-fit-btn"
-              :class="{ 'is-active': selectedFit === opt.value }"
+              :class="{ 'is-active': selectedFit === opt.value, [`is-fit-${opt.value}`]: true }"
               :aria-checked="selectedFit === opt.value"
               :data-test="`gwc-fit-btn-${opt.value}`"
               @click="selectFit(opt.value)"
@@ -475,6 +475,37 @@ onBeforeUnmount(() => {
 }
 .gwc-fit-buttons {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.gwc-fit-btn {
+  transition: border-color var(--motion), background-color var(--motion), color var(--motion),
+    box-shadow var(--motion);
+}
+.gwc-fit-btn.is-active.is-fit-0 {
+  border-color: var(--grade-0);
+  background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px var(--grade-0);
+}
+.gwc-fit-btn.is-active.is-fit-0 .gwc-grade-num,
+.gwc-fit-btn.is-active.is-fit-0 .gwc-grade-label {
+  color: var(--danger-on-tint);
+}
+.gwc-fit-btn.is-active.is-fit-1 {
+  border-color: var(--grade-1);
+  background: var(--warning-soft);
+  box-shadow: inset 0 0 0 1px var(--grade-1);
+}
+.gwc-fit-btn.is-active.is-fit-1 .gwc-grade-num,
+.gwc-fit-btn.is-active.is-fit-1 .gwc-grade-label {
+  color: var(--warning-on-tint);
+}
+.gwc-fit-btn.is-active.is-fit-2 {
+  border-color: var(--grade-3);
+  background: var(--success-soft);
+  box-shadow: inset 0 0 0 1px var(--grade-3);
+}
+.gwc-fit-btn.is-active.is-fit-2 .gwc-grade-num,
+.gwc-fit-btn.is-active.is-fit-2 .gwc-grade-label {
+  color: var(--success-on-tint);
 }
 .gwc-grade-head {
   display: flex;
