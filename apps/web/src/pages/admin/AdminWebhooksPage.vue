@@ -222,7 +222,7 @@ onMounted(state.run);
       </ElTableColumn>
       <ElTableColumn :label="t('common.actions')" width="180">
         <template #default="{ row }">
-          <div class="sl-inline">
+          <div class="sl-table-actions">
             <ElButton size="small" :data-test="`webhook-edit-${row.id}`" @click="openEdit(row)">
               {{ t("admin.webhooks.editAction") }}
             </ElButton>

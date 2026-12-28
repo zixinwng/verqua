@@ -268,6 +268,8 @@ describe("Admin telemetry management page", () => {
       wrapper.find('[data-test="telemetry-approval-link"]').attributes("href"),
     ).toBe("/inbox?category=change_request");
 
+    await click(wrapper, "telemetry-source-more-tms_1");
+    await flushPromises();
     await click(wrapper, "telemetry-source-delete-tms_1");
     await flushPromises();
     await click(wrapper, "telemetry-source-delete-confirm");
@@ -386,6 +388,8 @@ describe("Admin telemetry management page", () => {
     await flushPromises();
     expect(disabledIds).toEqual(["tms_2"]);
 
+    await click(wrapper, "telemetry-source-more-tms_2");
+    await flushPromises();
     await click(wrapper, "telemetry-source-sync-tms_2");
     await flushPromises();
     await setField(wrapper, "telemetry-sync-from", "2026-12-20T00:00:00.000Z");
@@ -401,6 +405,8 @@ describe("Admin telemetry management page", () => {
       },
     ]);
 
+    await click(wrapper, "telemetry-source-more-tms_2");
+    await flushPromises();
     await click(wrapper, "telemetry-source-runs-tms_2");
     await flushPromises();
     expect(syncRunRequests).toEqual(["/api/telemetry/sources/tms_2/sync-runs"]);

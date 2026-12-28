@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElDialog, ElMessage, ElTable, ElTableColumn, ElTag } from "element-plus";;
+import { ElAlert, ElButton, ElDialog, ElDropdownItem, ElMessage, ElTable, ElTableColumn, ElTag } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -16,6 +16,7 @@ import AppSkeleton from "../../ui-kit/AppSkeleton.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { BreadcrumbItem, StatusTone } from "../../ui-kit/types";
 
@@ -812,7 +813,7 @@ onBeforeUnmount(stopPolling);
           <ElTableColumn :label="t('eval.gates.regressedColDelta')" prop="delta" width="90" />
           <ElTableColumn :label="t('eval.gates.colActions')" min-width="260">
             <template #default="{ row }">
-              <div class="sl-inline" style="flex-wrap: wrap">
+              <div class="sl-table-actions">
                 <ElButton
                   size="small"
                   link
@@ -831,12 +832,16 @@ onBeforeUnmount(stopPolling);
                 >
                   {{ t("eval.gates.pushRegressedAction") }}
                 </ElButton>
-                <RouterLink
-                  :to="sandboxLink(row.query)"
-                  :data-test="`gate-sandbox-link-${row.query_id}`"
-                >
-                  {{ t("eval.gates.openSandboxAction") }}
-                </RouterLink>
+                <RowActionsMenu :test-id="`gate-regressed-more-${row.query_id}`">
+                  <ElDropdownItem divided>
+                    <RouterLink
+                      :to="sandboxLink(row.query)"
+                      :data-test="`gate-sandbox-link-${row.query_id}`"
+                    >
+                      {{ t("eval.gates.openSandboxAction") }}
+                    </RouterLink>
+                  </ElDropdownItem>
+                </RowActionsMenu>
               </div>
             </template>
           </ElTableColumn>

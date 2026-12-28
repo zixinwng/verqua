@@ -747,6 +747,15 @@ a.el-button:hover {
   color: var(--text);
 }
 
+.el-dropdown-menu__item.is-danger {
+  color: var(--danger-on-tint);
+}
+
+.el-dropdown-menu__item.is-danger:not(.is-disabled):hover {
+  background: var(--danger-soft);
+  color: var(--danger-on-tint);
+}
+
 /* ── Tags / Alerts / Tabs / Pagination ───────────────────────────────────── */
 .el-tag {
   --el-tag-border-radius: var(--radius-full);

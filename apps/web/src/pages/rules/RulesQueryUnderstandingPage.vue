@@ -431,10 +431,12 @@ onMounted(loadAll);
         </ElTableColumn>
         <ElTableColumn :label="t('common.actions')" width="150">
           <template #default="{ row }">
-            <ElButton size="small" @click="openEditEntry(row)">{{ t("common.edit") }}</ElButton>
-            <ElButton size="small" type="danger" plain @click="deleteEntry(row)">
-              {{ t("common.delete") }}
-            </ElButton>
+            <div class="sl-table-actions">
+              <ElButton size="small" @click="openEditEntry(row)">{{ t("common.edit") }}</ElButton>
+              <ElButton size="small" type="danger" plain @click="deleteEntry(row)">
+                {{ t("common.delete") }}
+              </ElButton>
+            </div>
           </template>
         </ElTableColumn>
       </ElTable>

@@ -3,6 +3,7 @@ import {
   ElButton,
   ElCheckbox,
   ElDialog,
+  ElDropdownItem,
   ElForm,
   ElFormItem,
   ElInput,
@@ -37,6 +38,7 @@ import EmptyState from "../../ui-kit/EmptyState.vue";
 import FormSection from "../../ui-kit/FormSection.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import TimeRangeFilter from "../../ui-kit/TimeRangeFilter.vue";
 import type { StatusTone } from "../../ui-kit/types";
@@ -620,12 +622,14 @@ onMounted(() => {
                 </ElTableColumn>
                 <ElTableColumn :label="t('aiAnswer.versions.actions')" width="170">
                   <template #default="{ row }">
-                    <ElButton link size="small" @click="testSource(row as KnowledgeSourceDto)">
-                      {{ t("aiAnswer.sources.test") }}
-                    </ElButton>
-                    <ElButton link type="danger" size="small" @click="removeSource(row as KnowledgeSourceDto)">
-                      {{ t("aiAnswer.sources.delete") }}
-                    </ElButton>
+                    <div class="sl-table-actions">
+                      <ElButton link size="small" @click="testSource(row as KnowledgeSourceDto)">
+                        {{ t("aiAnswer.sources.test") }}
+                      </ElButton>
+                      <ElButton link type="danger" size="small" @click="removeSource(row as KnowledgeSourceDto)">
+                        {{ t("aiAnswer.sources.delete") }}
+                      </ElButton>
+                    </div>
                   </template>
                 </ElTableColumn>
               </ElTable>
@@ -652,32 +656,54 @@ onMounted(() => {
               <ElTableColumn prop="gate_status" :label="t('aiAnswer.versions.gate')" width="100" />
               <ElTableColumn :label="t('aiAnswer.versions.actions')" min-width="320">
                 <template #default="{ row }">
-                  <ElButton link size="small" @click="openDiff(row as AiAnswerVersionDto)">{{ t("aiAnswer.versions.diff") }}</ElButton>
-                  <ElButton v-if="row.status === 'draft'" link size="small" type="primary" @click="versionAction(row as AiAnswerVersionDto, 'submit')">
-                    {{ t("aiAnswer.versions.submit") }}
-                  </ElButton>
-                  <ElButton v-if="row.status === 'pending_approval'" link size="small" type="success" @click="versionAction(row as AiAnswerVersionDto, 'approve')">
-                    {{ t("aiAnswer.versions.approve") }}
-                  </ElButton>
-                  <ElButton v-if="row.status === 'pending_approval'" link size="small" type="danger" @click="versionAction(row as AiAnswerVersionDto, 'reject')">
-                    {{ t("aiAnswer.versions.reject") }}
-                  </ElButton>
-                  <ElButton v-if="row.status === 'approved'" link size="small" type="primary" @click="versionAction(row as AiAnswerVersionDto, 'publish')">
-                    {{ t("aiAnswer.versions.publish") }}
-                  </ElButton>
-                  <ElButton v-if="row.status === 'published_experiment'" link size="small" @click="versionAction(row as AiAnswerVersionDto, 'rollback')">
-                    {{ t("aiAnswer.versions.rollback") }}
-                  </ElButton>
-                  <ElButton
-                    v-if="row.status === 'approved' || row.status === 'published_experiment' || row.status === 'active'"
-                    link
-                    size="small"
-                    type="primary"
-                    :data-test="`ai-version-launch-exp-${row.version}`"
-                    @click="router.push({ path: '/experiments/list', query: { create: '1', ai_answer_version: row.version } })"
-                  >
-                    {{ t("aiAnswer.versions.launchExperiment") }}
-                  </ElButton>
+                  <div class="sl-table-actions">
+                    <ElButton link size="small" @click="openDiff(row as AiAnswerVersionDto)">{{ t("aiAnswer.versions.diff") }}</ElButton>
+                    <ElButton v-if="row.status === 'draft'" link size="small" type="primary" @click="versionAction(row as AiAnswerVersionDto, 'submit')">
+                      {{ t("aiAnswer.versions.submit") }}
+                    </ElButton>
+                    <ElButton v-else-if="row.status === 'pending_approval'" link size="small" type="success" @click="versionAction(row as AiAnswerVersionDto, 'approve')">
+                      {{ t("aiAnswer.versions.approve") }}
+                    </ElButton>
+                    <ElButton v-else-if="row.status === 'approved'" link size="small" type="primary" @click="versionAction(row as AiAnswerVersionDto, 'publish')">
+                      {{ t("aiAnswer.versions.publish") }}
+                    </ElButton>
+                    <ElButton
+                      v-else-if="row.status === 'published_experiment' || row.status === 'active'"
+                      link
+                      size="small"
+                      type="primary"
+                      :data-test="`ai-version-launch-exp-${row.version}`"
+                      @click="router.push({ path: '/experiments/list', query: { create: '1', ai_answer_version: row.version } })"
+                    >
+                      {{ t("aiAnswer.versions.launchExperiment") }}
+                    </ElButton>
+                    <RowActionsMenu
+                      v-if="row.status === 'pending_approval' || row.status === 'approved' || row.status === 'published_experiment'"
+                      :test-id="`ai-version-more-${row.version}`"
+                    >
+                      <ElDropdownItem
+                        v-if="row.status === 'pending_approval'"
+                        class="is-danger"
+                        @click="versionAction(row as AiAnswerVersionDto, 'reject')"
+                      >
+                        {{ t("aiAnswer.versions.reject") }}
+                      </ElDropdownItem>
+                      <ElDropdownItem
+                        v-if="row.status === 'approved'"
+                        :data-test="`ai-version-launch-exp-${row.version}`"
+                        @click="router.push({ path: '/experiments/list', query: { create: '1', ai_answer_version: row.version } })"
+                      >
+                        {{ t("aiAnswer.versions.launchExperiment") }}
+                      </ElDropdownItem>
+                      <ElDropdownItem
+                        v-if="row.status === 'published_experiment'"
+                        class="is-danger"
+                        @click="versionAction(row as AiAnswerVersionDto, 'rollback')"
+                      >
+                        {{ t("aiAnswer.versions.rollback") }}
+                      </ElDropdownItem>
+                    </RowActionsMenu>
+                  </div>
                 </template>
               </ElTableColumn>
             </ElTable>

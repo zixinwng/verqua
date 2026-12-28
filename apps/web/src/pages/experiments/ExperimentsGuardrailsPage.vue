@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;;
+import { ElButton, ElDialog, ElDropdownItem, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -14,6 +14,7 @@ import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import FilterBar from "../../ui-kit/FilterBar.vue";
@@ -284,35 +285,7 @@ onMounted(async () => {
       </ElTableColumn>
       <ElTableColumn :label="t('experiments.guardrails.colActions')" min-width="260" fixed="right">
         <template #default="{ row }">
-          <div class="sl-inline" style="flex-wrap: wrap; justify-content: flex-end">
-            <ElButton
-              v-if="row.status === 'open'"
-              size="small"
-              :loading="actionBusyId === row.id"
-              :data-test="`guardrail-ack-${row.id}`"
-              @click="acknowledgeAlert(row)"
-            >
-              {{ t("experiments.guardrails.ackAction") }}
-            </ElButton>
-            <ElButton
-              v-if="row.status === 'open' || row.status === 'acknowledged'"
-              size="small"
-              :loading="actionBusyId === row.id"
-              :data-test="`guardrail-resolve-${row.id}`"
-              @click="resolveAlert(row)"
-            >
-              {{ t("experiments.guardrails.resolveAction") }}
-            </ElButton>
-            <ElButton
-              v-if="row.status !== 'resolved'"
-              size="small"
-              type="danger"
-              plain
-              :data-test="`guardrail-pause-${row.id}`"
-              @click="openPauseDialog(row)"
-            >
-              {{ t("experiments.guardrails.pauseAction") }}
-            </ElButton>
+          <div class="sl-table-actions guardrail-row-actions">
             <ElButton
               tag="router-link"
               size="small"
@@ -321,6 +294,46 @@ onMounted(async () => {
             >
               {{ t("experiments.guardrails.viewDetail") }}
             </ElButton>
+            <ElButton
+              v-if="row.status === 'open'"
+              size="small"
+              type="primary"
+              :loading="actionBusyId === row.id"
+              :data-test="`guardrail-ack-${row.id}`"
+              @click="acknowledgeAlert(row)"
+            >
+              {{ t("experiments.guardrails.ackAction") }}
+            </ElButton>
+            <ElButton
+              v-else-if="row.status === 'acknowledged'"
+              size="small"
+              type="primary"
+              :loading="actionBusyId === row.id"
+              :data-test="`guardrail-resolve-${row.id}`"
+              @click="resolveAlert(row)"
+            >
+              {{ t("experiments.guardrails.resolveAction") }}
+            </ElButton>
+            <RowActionsMenu
+              v-if="row.status !== 'resolved'"
+              :test-id="`guardrail-more-${row.id}`"
+            >
+              <ElDropdownItem
+                v-if="row.status === 'open'"
+                :data-test="`guardrail-resolve-${row.id}`"
+                @click="resolveAlert(row)"
+              >
+                {{ t("experiments.guardrails.resolveAction") }}
+              </ElDropdownItem>
+              <ElDropdownItem
+                :divided="row.status === 'open'"
+                class="is-danger"
+                :data-test="`guardrail-pause-${row.id}`"
+                @click="openPauseDialog(row)"
+              >
+                {{ t("experiments.guardrails.pauseAction") }}
+              </ElDropdownItem>
+            </RowActionsMenu>
           </div>
         </template>
       </ElTableColumn>
@@ -364,3 +377,9 @@ onMounted(async () => {
     </ElDialog>
   </div>
 </template>
+
+<style scoped>
+.guardrail-row-actions {
+  justify-content: flex-end;
+}
+</style>

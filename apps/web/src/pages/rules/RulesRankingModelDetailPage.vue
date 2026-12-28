@@ -494,7 +494,7 @@ async function copyCommand(command: string) {
             </ElTableColumn>
             <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="210">
               <template #default="{ row }">
-                <div class="sl-inline sl-wrap">
+                <div class="sl-table-actions">
                   <ElButton
                     v-if="row.id !== model?.active_version_id"
                     size="small"
@@ -660,7 +660,7 @@ async function copyCommand(command: string) {
               </ElTableColumn>
               <ElTableColumn :label="t('rankingModels.detail.actionsCol')" min-width="200">
                 <template #default="{ row }">
-                  <div class="sl-inline sl-wrap">
+                  <div class="sl-table-actions">
                     <ElButton
                       size="small"
                       text

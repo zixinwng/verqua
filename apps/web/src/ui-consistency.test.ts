@@ -586,4 +586,38 @@ describe("Link button and dropdown styling guards", () => {
       /\.experiment-kpi-grid\s*\{[^}]*align-items:\s*stretch/u,
     );
   });
+
+  it("renders every multi-action table column through the shared single-line wrapper", () => {
+    const offenders: string[] = [];
+    for (const file of vueFiles(SRC_ROOT)) {
+      const source = readFileSync(file, "utf8");
+      const rel = relative(SRC_ROOT, file);
+      const openRe = /<ElTableColumn\b([^>]*?)(\/?)>/gu;
+      let match: RegExpExecArray | null;
+      while ((match = openRe.exec(source)) !== null) {
+        if (match[2] === "/") continue;
+        const attrs = match[1] ?? "";
+        const closeIdx = source.indexOf("</ElTableColumn>", openRe.lastIndex);
+        if (closeIdx === -1) continue;
+        const body = source.slice(openRe.lastIndex, closeIdx);
+        const label = attrs.match(/:label="t\(['"]([^'"]+)['"]\)"/u)?.[1] ?? "";
+        const isActions =
+          /colActions|actionsLabel|\.actions|actionLabel|colAction|colUse|colOperate/iu.test(
+            `${attrs} ${label}`,
+          );
+        const buttons = (body.match(/<ElButton\b/gu) ?? []).length;
+        const hasMenu = /<RowActionsMenu\b/u.test(body);
+        if (isActions && (buttons >= 2 || hasMenu)) {
+          if (!/class="[^"]*\bsl-table-actions\b/u.test(body)) {
+            offenders.push(`${rel}: missing sl-table-actions`);
+          }
+          if (/sl-wrap|flex-wrap/u.test(body)) {
+            offenders.push(`${rel}: wrapping action container`);
+          }
+        }
+        openRe.lastIndex = closeIdx + 1;
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });

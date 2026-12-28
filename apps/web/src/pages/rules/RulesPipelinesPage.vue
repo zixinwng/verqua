@@ -252,7 +252,7 @@ onMounted(() => {
         </ElTableColumn>
         <ElTableColumn :label="t('common.actions')" width="220" fixed="right">
           <template #default="{ row }">
-            <div class="sl-inline">
+            <div class="sl-table-actions">
               <ElButton
                 v-if="!row.is_default && row.active_version"
                 size="small"

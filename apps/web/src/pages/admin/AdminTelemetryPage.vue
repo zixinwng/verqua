@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElAlert, ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";;;;;
+import { ElAlert, ElButton, ElDialog, ElDropdownItem, ElInput, ElMessage, ElTabPane, ElTabs, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
@@ -18,6 +18,7 @@ import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import FilterBar from "../../ui-kit/FilterBar.vue";
@@ -734,7 +735,7 @@ onMounted(async () => {
             </ElTableColumn>
             <ElTableColumn :label="t('admin.telemetry.sources.colActions')" min-width="320">
               <template #default="{ row }">
-                <div class="sl-inline st-7">
+                <div class="sl-table-actions">
                   <ElButton
                     size="small"
                     :data-test="`telemetry-source-edit-${row.id}`"
@@ -763,32 +764,30 @@ onMounted(async () => {
                   >
                     {{ t("admin.telemetry.sources.disableAction") }}
                   </ElButton>
-                  <ElButton
-                    v-if="row.status === 'active'"
-                    size="small"
-                    :data-test="`telemetry-source-sync-${row.id}`"
-                    @click="openSync(row as TelemetrySourceDto)"
-                  >
-                    {{ t("admin.telemetry.sources.syncAction") }}
-                  </ElButton>
-                  <ElButton
-                    v-if="row.status !== 'draft'"
-                    size="small"
-                    :data-test="`telemetry-source-runs-${row.id}`"
-                    @click="openRuns(row as TelemetrySourceDto)"
-                  >
-                    {{ t("admin.telemetry.sources.runsAction") }}
-                  </ElButton>
-                  <ElButton
-                    v-if="row.status !== 'active'"
-                    size="small"
-                    type="danger"
-                    plain
-                    :data-test="`telemetry-source-delete-${row.id}`"
-                    @click="openDelete(row as TelemetrySourceDto)"
-                  >
-                    {{ t("admin.telemetry.sources.deleteAction") }}
-                  </ElButton>
+                  <RowActionsMenu :test-id="`telemetry-source-more-${row.id}`">
+                    <ElDropdownItem
+                      v-if="row.status === 'active'"
+                      :data-test="`telemetry-source-sync-${row.id}`"
+                      @click="openSync(row as TelemetrySourceDto)"
+                    >
+                      {{ t("admin.telemetry.sources.syncAction") }}
+                    </ElDropdownItem>
+                    <ElDropdownItem
+                      :data-test="`telemetry-source-runs-${row.id}`"
+                      @click="openRuns(row as TelemetrySourceDto)"
+                    >
+                      {{ t("admin.telemetry.sources.runsAction") }}
+                    </ElDropdownItem>
+                    <ElDropdownItem
+                      v-if="row.status !== 'active'"
+                      :divided="row.status !== 'draft'"
+                      class="is-danger"
+                      :data-test="`telemetry-source-delete-${row.id}`"
+                      @click="openDelete(row as TelemetrySourceDto)"
+                    >
+                      {{ t("admin.telemetry.sources.deleteAction") }}
+                    </ElDropdownItem>
+                  </RowActionsMenu>
                 </div>
               </template>
             </ElTableColumn>

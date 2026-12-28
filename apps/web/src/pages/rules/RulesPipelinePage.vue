@@ -2,6 +2,7 @@
 import {
   ElButton,
   ElDialog,
+  ElDropdownItem,
   ElInput,
   ElMessage,
   ElOption,
@@ -29,6 +30,7 @@ import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 
@@ -757,7 +759,7 @@ onMounted(loadAll);
 
           <ElTableColumn :label="t('rules.pipeline.colActions')" width="260">
             <template #default="{ row }">
-              <div class="sl-inline sl-wrap">
+              <div class="sl-table-actions">
                 <ElButton
                   v-if="row.profile_id"
                   size="small"
@@ -782,17 +784,19 @@ onMounted(loadAll);
                 >
                   {{ t("rules.ia.sandboxAction") }}
                 </ElButton>
-                <ElButton
+                <RowActionsMenu
                   v-if="row.profile_id"
-                  size="small"
-                  type="danger"
-                  link
-                  :loading="actionBusyId === row.profile_id"
-                  :data-test="`pipeline-delete-${row.profile_id}`"
-                  @click="openDeleteProfile(row as PipelineOverviewPipeline)"
+                  :test-id="`pipeline-more-${row.profile_id}`"
+                  :disabled="actionBusyId === row.profile_id"
                 >
-                  {{ t("rules.pipeline.deleteAction") }}
-                </ElButton>
+                  <ElDropdownItem
+                    class="is-danger"
+                    :data-test="`pipeline-delete-${row.profile_id}`"
+                    @click="openDeleteProfile(row as PipelineOverviewPipeline)"
+                  >
+                    {{ t("rules.pipeline.deleteAction") }}
+                  </ElDropdownItem>
+                </RowActionsMenu>
               </div>
             </template>
           </ElTableColumn>
