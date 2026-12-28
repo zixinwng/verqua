@@ -11,9 +11,10 @@ import {
 import type { CasesService } from "@verqua/cases";
 import { getEvalPendingCounts, listGateRuns } from "@verqua/eval";
 import {
-  computeExperimentReport,
+  createExperimentReportCache,
   listExperiments,
   listProjectAlerts,
+  type ExperimentReportCache,
 } from "@verqua/experiments";
 import {
   getAutopilotInboxCounts,
@@ -27,13 +28,6 @@ import type {
 } from "@verqua/shared";
 import { projectMetricsDayWindow } from "@verqua/telemetry";
 
-export const OVERVIEW_REPORT_CACHE_TTL_MS = 30_000;
-
-export type OverviewReportCacheEntry = {
-  expiresAt: number;
-  report: Awaited<ReturnType<typeof computeExperimentReport>>;
-};
-
 export interface OverviewRoutesDeps {
   db: PlatformDatabase;
   sessionSecret: string;
@@ -42,8 +36,8 @@ export interface OverviewRoutesDeps {
   rulesService: RulesService;
   changeRequests: ChangeRequestService;
   now?: () => Date;
-  /** Short-lived report cache so repeated overview loads do not rescan experiment events. */
-  reportCache?: Map<string, OverviewReportCacheEntry>;
+  /** Shared short-lived report cache so overview and report endpoints reuse work. */
+  reportCache?: ExperimentReportCache;
 }
 
 export interface OverviewHealthOfflineEval {
@@ -482,34 +476,18 @@ export async function buildOverviewCommandCenter(
       const cards: OverviewActiveExperiment[] = [];
       const seenGuardrailAlerts = new Set<string>();
       const collectedGuardrailAlerts: OverviewGuardrailAlert[] = [];
-      const cacheNowMs = now.getTime();
+      const reportCache = deps.reportCache ?? createExperimentReportCache();
       for (const experiment of running) {
-        const cacheKey = `${input.tenantId}:${experiment.id}`;
-        const cached = deps.reportCache?.get(cacheKey);
-        let report: OverviewReportCacheEntry["report"] = null;
-        if (cached && cached.expiresAt > cacheNowMs) {
-          report = cached.report;
-        } else {
-          try {
-            report = await computeExperimentReport(
-              deps.db,
-              input.tenantId,
-              experiment.id,
-              now,
-            );
-            if (deps.reportCache) {
-              if (deps.reportCache.size >= 256) {
-                const oldestKey = deps.reportCache.keys().next().value;
-                if (oldestKey !== undefined) deps.reportCache.delete(oldestKey);
-              }
-              deps.reportCache.set(cacheKey, {
-                expiresAt: cacheNowMs + OVERVIEW_REPORT_CACHE_TTL_MS,
-                report,
-              });
-            }
-          } catch {
-            report = null;
-          }
+        let report: Awaited<ReturnType<typeof reportCache.getOrCompute>> = null;
+        try {
+          report = await reportCache.getOrCompute(
+            deps.db,
+            input.tenantId,
+            experiment.id,
+            now,
+          );
+        } catch {
+          report = null;
         }
         const reportAlerts = (report?.alerts ?? []).filter(
           (alert) => alert.status === "open",
@@ -800,7 +778,7 @@ export function registerOverviewRoutes(
 ): void {
   const cachedDeps: OverviewRoutesDeps = {
     ...deps,
-    reportCache: deps.reportCache ?? new Map<string, OverviewReportCacheEntry>(),
+    reportCache: deps.reportCache ?? createExperimentReportCache(),
   };
   const auth = requireAuth({
     db: cachedDeps.db,

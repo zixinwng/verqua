@@ -26,6 +26,10 @@ import {
   type PipelineProfile,
 } from "../../api/client";
 import AiCapabilityNotice from "../../components/AiCapabilityNotice.vue";
+import {
+  useExperimentDetailCacheStore,
+  type ExperimentDetailSnapshot,
+} from "../../stores/experimentDetail";
 import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
 import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
@@ -48,6 +52,7 @@ const route = useRoute();
 const router = useRouter();
 const projectStore = useProjectStore();
 const tenantStore = useTenantStore();
+const experimentDetailCache = useExperimentDetailCacheStore();
 const experimentAssistEnabled = computed(() =>
   projectStore.isAiCapabilityEnabled("experiment_assist"),
 );
@@ -1196,53 +1201,136 @@ async function runInterpret() {
   }
 }
 
-function reportQuery(): { granularity?: "day" | "hour" } {
-  return trendGranularity.value === "hour" ? { granularity: "hour" } : {};
+function reportQuery(granularity: "day" | "hour" = trendGranularity.value) {
+  return granularity === "hour" ? { granularity: "hour" as const } : {};
+}
+
+function applyDetailSnapshot(snapshot: ExperimentDetailSnapshot) {
+  experiment.value = snapshot.experiment;
+  report.value = snapshot.report;
+  interpretation.value = snapshot.interpretation;
+  alerts.value = snapshot.alerts;
+  lifecycleEvents.value = snapshot.lifecycleEvents;
+  layers.value = snapshot.layers;
+  pipelineProfiles.value = snapshot.pipelineProfiles;
+  loadError.value = "";
+  reportError.value = "";
+  alertsError.value = "";
+}
+
+function cacheCurrentDetail(experimentIdValue: string, granularity: "day" | "hour") {
+  if (!experiment.value) return;
+  experimentDetailCache.set(experimentIdValue, granularity, {
+    experiment: experiment.value,
+    report: report.value,
+    interpretation: interpretation.value,
+    alerts: alerts.value,
+    lifecycleEvents: lifecycleEvents.value,
+    layers: layers.value,
+    pipelineProfiles: pipelineProfiles.value,
+  });
+}
+
+function resetDetailState() {
+  experiment.value = null;
+  report.value = null;
+  interpretation.value = null;
+  alerts.value = [];
+  lifecycleEvents.value = [];
+  layers.value = [];
+  pipelineProfiles.value = [];
+  lastConclusion.value = null;
+  lastEventPublished.value = false;
+  lastClosure.value = null;
+  closureMessage.value = "";
+  loadError.value = "";
+  reportError.value = "";
+  alertsError.value = "";
+  interpretError.value = "";
 }
 
 async function loadReport() {
+  const targetId = experimentId.value;
+  const granularity = trendGranularity.value;
+  if (!targetId) return;
+  const cached = experimentDetailCache.get(targetId, granularity);
+  if (cached) {
+    report.value = cached.report;
+    interpretation.value = cached.interpretation;
+    reportError.value = "";
+    return;
+  }
   trendLoading.value = true;
   try {
-    report.value = await experimentsApi.getReport(experimentId.value, reportQuery());
+    const nextReport = await experimentsApi.getReport(
+      targetId,
+      reportQuery(granularity),
+    );
+    if (targetId !== experimentId.value || granularity !== trendGranularity.value) return;
+    report.value = nextReport;
     reportError.value = "";
+    interpretation.value = null;
     await runInterpret();
+    if (targetId !== experimentId.value || granularity !== trendGranularity.value) return;
+    cacheCurrentDetail(targetId, granularity);
   } catch {
+    if (targetId !== experimentId.value) return;
     report.value = null;
     reportError.value = t("experiments.detail.reportLoadFailed");
   } finally {
-    trendLoading.value = false;
+    if (targetId === experimentId.value) trendLoading.value = false;
   }
 }
 
-async function loadAll() {
+async function loadAll(options: { force?: boolean } = {}) {
+  const targetId = experimentId.value;
+  const granularity = trendGranularity.value;
+  if (!targetId) return;
   loading.value = true;
   loadError.value = "";
   reportError.value = "";
   alertsError.value = "";
+  if (options.force) {
+    experimentDetailCache.invalidate(targetId);
+  } else {
+    const cached = experimentDetailCache.get(targetId, granularity);
+    if (cached) {
+      applyDetailSnapshot(cached);
+      loading.value = false;
+      return;
+    }
+  }
+  let detail: Experiment;
   try {
-    experiment.value = await experimentsApi.getExperiment(experimentId.value);
+    detail = await experimentsApi.getExperiment(targetId);
   } catch {
+    if (targetId !== experimentId.value) return;
     loadError.value = t("experiments.detail.loadFailed");
     loading.value = false;
     return;
   }
-  const projectId = experiment.value.project_id ?? projectStore.activeProjectId ?? undefined;
+  if (targetId !== experimentId.value) return;
+  experiment.value = detail;
+  const projectId = detail.project_id ?? projectStore.activeProjectId ?? undefined;
   const projectQuery = projectId ? { project_id: projectId } : {};
   const [reportResult, alertsResult, lifecycleResult, layersResult, profilesResult] =
     await Promise.allSettled([
-      experimentsApi.getReport(experimentId.value, reportQuery()),
-      experimentsApi.listExperimentAlerts(experimentId.value),
-      experimentsApi.getLifecycleEvents(experimentId.value),
+      experimentsApi.getReport(targetId, reportQuery(granularity)),
+      experimentsApi.listExperimentAlerts(targetId),
+      experimentsApi.getLifecycleEvents(targetId),
       experimentsApi.listLayers(projectQuery),
       rulesApi.listPipelineProfiles(projectQuery),
     ]);
+  if (targetId !== experimentId.value) return;
   if (reportResult.status === "fulfilled") {
     report.value = reportResult.value;
+    interpretation.value = null;
     await runInterpret();
   } else {
     report.value = null;
     reportError.value = t("experiments.detail.reportLoadFailed");
   }
+  if (targetId !== experimentId.value) return;
   if (alertsResult.status === "fulfilled") {
     alerts.value = alertsResult.value;
   } else {
@@ -1258,10 +1346,29 @@ async function loadAll() {
     await loadClosureStatus();
   }
   loading.value = false;
+  const cacheable =
+    reportResult.status === "fulfilled" &&
+    alertsResult.status === "fulfilled" &&
+    lifecycleResult.status === "fulfilled" &&
+    layersResult.status === "fulfilled" &&
+    profilesResult.status === "fulfilled";
+  if (
+    cacheable &&
+    targetId === experimentId.value &&
+    granularity === trendGranularity.value
+  ) {
+    cacheCurrentDetail(targetId, granularity);
+  }
 }
 
 watch(trendGranularity, () => {
   if (!loadError.value && experiment.value) void loadReport();
+});
+
+watch(experimentId, (nextId, prevId) => {
+  if (!nextId || nextId === prevId) return;
+  resetDetailState();
+  void loadAll();
 });
 
 async function startExperiment() {
@@ -1269,7 +1376,7 @@ async function startExperiment() {
   try {
     experiment.value = await experimentsApi.startExperiment(experimentId.value);
     ElMessage.success(t("experiments.detail.startDone"));
-    await loadAll();
+    await loadAll({ force: true });
   } catch {
     ElMessage.error(t("experiments.detail.startFailed"));
   } finally {
@@ -1295,7 +1402,7 @@ async function submitPause() {
     experiment.value = await experimentsApi.pauseExperiment(experimentId.value, { reason });
     pauseDialogVisible.value = false;
     ElMessage.success(t("experiments.detail.pauseDone"));
-    await loadAll();
+    await loadAll({ force: true });
   } catch (error) {
     pauseError.value =
       error instanceof ApiError && error.code === "invalid_state_transition"
@@ -1324,7 +1431,7 @@ async function submitResume() {
     experiment.value = await experimentsApi.resumeExperiment(experimentId.value, { reason });
     resumeDialogVisible.value = false;
     ElMessage.success(t("experiments.detail.resumeDone"));
-    await loadAll();
+    await loadAll({ force: true });
   } catch (error) {
     resumeError.value =
       error instanceof ApiError && error.code === "bucket_conflict"
@@ -1371,7 +1478,7 @@ async function submitRamp() {
     experiment.value = result.experiment;
     rampDialogVisible.value = false;
     ElMessage.success(t("experiments.detail.rampDone"));
-    await loadAll();
+    await loadAll({ force: true });
   } catch (error) {
     rampError.value =
       error instanceof ApiError && error.code === "bucket_conflict"
@@ -1706,7 +1813,7 @@ async function submitConclusion() {
     closureMessage.value = "";
     conclusionVisible.value = false;
     ElMessage.success(t("experiments.detail.conclusionSubmitted"));
-    await loadAll();
+    await loadAll({ force: true });
   } catch {
     conclusionError.value = t("experiments.detail.conclusionFailed");
   } finally {
@@ -1765,7 +1872,9 @@ const reportPeriodLabel = computed(() => {
   return t("ux.experiments.detail.periodRange", { start, end });
 });
 
-onMounted(loadAll);
+onMounted(() => {
+  void loadAll();
+});
 </script>
 
 <template>
@@ -1838,7 +1947,7 @@ onMounted(loadAll);
           size="small"
           :loading="loading"
           data-test="experiment-refresh"
-          @click="loadAll"
+          @click="loadAll({ force: true })"
         >
           {{ t("experiments.detail.refreshAction") }}
         </ElButton>
@@ -2028,7 +2137,7 @@ onMounted(loadAll);
               :title="t('common.loadingFailed')"
               :description="reportError"
               :retry-label="t('common.retry')"
-              @retry="loadAll"
+              @retry="loadAll({ force: true })"
             />
             <template v-else-if="report">
               <section

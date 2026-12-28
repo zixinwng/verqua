@@ -222,21 +222,12 @@ watch(
     () => projectStore.activeProjectId,
     () => projectStore.isAllProjects,
     () => tenant.enabledModules.join(","),
-    () => route.fullPath,
   ],
   () => {
     void refreshWorkbenchBadge();
     void refreshExpGuardrailsBadge();
     void refreshGovernanceCasesBadges();
-  },
-);
-
-watch(
-  () => route.fullPath,
-  () => {
-    if (activeArea.value === "governance") {
-      refreshInboxBadge();
-    }
+    if (activeArea.value === "governance") refreshInboxBadge();
   },
 );
 
@@ -425,6 +416,7 @@ onMounted(() => {
   if (auth.hasToken) {
     refreshInboxBadge();
   }
+  void refreshWorkbenchBadge();
   void refreshExpGuardrailsBadge();
   void refreshGovernanceCasesBadges();
 });

@@ -10,6 +10,7 @@ import {
   type SessionUser,
   type Tenant,
 } from "../api/client";
+import { useExperimentDetailCacheStore } from "./experimentDetail";
 
 export const useAuthStore = defineStore("auth", () => {
   const token = ref<string | null>(getStoredToken());
@@ -21,6 +22,7 @@ export const useAuthStore = defineStore("auth", () => {
   const hasToken = computed(() => Boolean(token.value));
 
   function applySession(nextToken: string, nextUser: SessionUser, nextRole: string) {
+    useExperimentDetailCacheStore().invalidateAll();
     token.value = nextToken;
     user.value = nextUser;
     role.value = nextRole;
@@ -72,6 +74,7 @@ export const useAuthStore = defineStore("auth", () => {
   }
 
   function logout() {
+    useExperimentDetailCacheStore().invalidateAll();
     token.value = null;
     user.value = null;
     role.value = "";

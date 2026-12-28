@@ -54,6 +54,7 @@ import {
   type LifecycleActor,
 } from "./lifecycle.js";
 import { computeExperimentReport } from "./report.js";
+import type { ExperimentReportCache } from "./report-cache.js";
 import { listExperimentSummaries } from "./summary.js";
 import {
   ALERT_COLUMNS,
@@ -69,6 +70,7 @@ export interface ExperimentRoutesDeps {
   bus?: DomainEventBus;
   llmClient?: LlmClient | null;
   llmClientResolver?: LlmClientResolver;
+  reportCache?: ExperimentReportCache;
   validateVariantBindings?: (input: {
     tenantId: string;
     projectId: string;
@@ -256,6 +258,17 @@ export function createExperimentRoutes(
     requireAuth({ db: deps.db, sessionSecret: deps.sessionSecret, now: deps.now }),
   );
   app.use("*", requireModule("experiments"));
+  if (deps.reportCache) {
+    const reportCache = deps.reportCache;
+    app.use("*", async (c, next) => {
+      await next();
+      const method = c.req.method.toUpperCase();
+      if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
+      if (c.res.status < 200 || c.res.status >= 400) return;
+      const tenant = c.get("tenant");
+      if (tenant) reportCache.invalidateTenant(tenant.id);
+    });
+  }
 
   /* ------------------------------------------------------------------ */
   /* Metric library                                                      */
@@ -927,13 +940,22 @@ export function createExperimentRoutes(
       }
       granularity = granularityRaw;
     }
-    const report = await computeExperimentReport(
-      deps.db,
-      tenant.id,
-      c.req.param("id"),
-      deps.now ? deps.now() : new Date(),
-      { granularity },
-    );
+    const now = deps.now ? deps.now() : new Date();
+    const report = deps.reportCache
+      ? await deps.reportCache.getOrCompute(
+          deps.db,
+          tenant.id,
+          c.req.param("id"),
+          now,
+          { granularity },
+        )
+      : await computeExperimentReport(
+          deps.db,
+          tenant.id,
+          c.req.param("id"),
+          now,
+          { granularity },
+        );
     if (!report) return c.json({ error: "not_found" }, 404);
     return c.json(report);
   });

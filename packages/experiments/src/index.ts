@@ -13,6 +13,7 @@ export * from "./alerts.js";
 export * from "./stats.js";
 export * from "./telemetry.js";
 export * from "./report.js";
+export * from "./report-cache.js";
 export * from "./summary.js";
 export * from "./ai.js";
 export * from "./conclusions.js";

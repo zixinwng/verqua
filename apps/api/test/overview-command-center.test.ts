@@ -389,6 +389,7 @@ describe("overview command center API", () => {
         }),
       });
       expect(expRes.status).toBe(201);
+      const experiment = (await expRes.json()) as { id: string };
 
       const originalAll = api.db.all.bind(api.db);
       let expEventQueries = 0;
@@ -403,6 +404,13 @@ describe("overview command center API", () => {
       expect(expEventQueries).toBe(1);
 
       expect((await api.app.request(url, { headers: authHeaders })).status).toBe(200);
+      expect(expEventQueries).toBe(1);
+
+      const reportRes = await api.app.request(
+        `/api/experiments/experiments/${experiment.id}/report`,
+        { headers: authHeaders },
+      );
+      expect(reportRes.status).toBe(200);
       expect(expEventQueries).toBe(1);
 
       currentNow = new Date(currentNow.getTime() + 31_000);

@@ -980,4 +980,92 @@ describe("Wave 6E experiments closed-loop flow", () => {
       wrapper.findAll('[data-test="experiment-report"] [data-test="metric-window"]'),
     ).toHaveLength(0);
   });
+
+  it("loads detail for route param changes and reuses cached detail when returning to an experiment", async () => {
+    const detailRequests: string[] = [];
+    const reportRequests: string[] = [];
+    const badgeRequests: string[] = [];
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      const detailMatch = /^\/api\/experiments\/experiments\/(exp-[ab])(?:\?|$)/u.exec(url);
+      if (detailMatch && method === "GET") {
+        detailRequests.push(detailMatch[1]!);
+        const id = detailMatch[1]!;
+        return {
+          body: experimentFixture({
+            id,
+            name: id === "exp-a" ? "实验 A" : "实验 B",
+            status: "running",
+            started_at: "2026-12-10T00:00:00.000Z",
+            concluded_at: null,
+          }),
+        };
+      }
+      const reportMatch = /^\/api\/experiments\/experiments\/(exp-[ab])\/report(?:\?|$)/u.exec(url);
+      if (reportMatch && method === "GET") {
+        reportRequests.push(reportMatch[1]!);
+        const id = reportMatch[1]!;
+        return {
+          body: {
+            ...reportFixture,
+            experiment_id: id,
+            name: id === "exp-a" ? "实验 A" : "实验 B",
+          },
+        };
+      }
+      if (url === "/api/eval/projects/proj_demo_main/workbench/summary") {
+        badgeRequests.push(url);
+        return {
+          body: {
+            project_id: "proj_demo_main",
+            pending_tasks: 0,
+            pending_arbitrations: 0,
+            total_pending: 0,
+          },
+        };
+      }
+      if (url.startsWith("/api/experiments/alerts?") && method === "GET") {
+        badgeRequests.push(url);
+        return { body: { items: [] } };
+      }
+      if (url.includes("/interpret")) {
+        return {
+          body: {
+            recommendation: "extend",
+            confidence: "low",
+            variant_key: null,
+            source: "deterministic",
+            reasons: [],
+            metrics_summary: {},
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/experiments/exp-a");
+    await flushPromises();
+    expect(wrapper.text()).toContain("实验 A");
+    expect(detailRequests).toEqual(["exp-a"]);
+    expect(reportRequests).toEqual(["exp-a"]);
+    const badgeRequestsAfterMount = badgeRequests.length;
+
+    await ctx.router.push("/experiments/exp-b");
+    await flushPromises();
+    expect(wrapper.text()).toContain("实验 B");
+    expect(detailRequests).toEqual(["exp-a", "exp-b"]);
+    expect(reportRequests).toEqual(["exp-a", "exp-b"]);
+    expect(badgeRequests.length).toBe(badgeRequestsAfterMount);
+
+    await ctx.router.push("/experiments/list");
+    await flushPromises();
+    const badgeRequestsAfterList = badgeRequests.length;
+    await ctx.router.push("/experiments/exp-a");
+    await flushPromises();
+    expect(wrapper.text()).toContain("实验 A");
+    expect(detailRequests).toEqual(["exp-a", "exp-b"]);
+    expect(reportRequests).toEqual(["exp-a", "exp-b"]);
+    expect(badgeRequests.length).toBe(badgeRequestsAfterList);
+  });
 });

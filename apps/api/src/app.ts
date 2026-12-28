@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import type { LanguageModel } from "ai";
 import { CasesService, createCasesRoutes } from "@verqua/cases";
 import { createEvalRoutes, createRound } from "@verqua/eval";
-import { ExperimentError, createExperimentRoutes } from "@verqua/experiments";
+import {
+  ExperimentError,
+  createExperimentReportCache,
+  createExperimentRoutes,
+} from "@verqua/experiments";
 import {
   ChangeRequestService,
   DomainEventBus,
@@ -685,10 +689,12 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
   });
 
+  const experimentReportCache = createExperimentReportCache();
   const experimentRoutes = createExperimentRoutes({
     db: deps.db,
     sessionSecret: deps.sessionSecret,
     bus,
+    reportCache: experimentReportCache,
     ...(deps.now ? { now: deps.now } : {}),
     llmClientResolver: tenantLlmResolver,
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
@@ -933,6 +939,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     casesService,
     rulesService,
     changeRequests,
+    reportCache: experimentReportCache,
     ...(deps.now ? { now: deps.now } : {}),
   });
 
