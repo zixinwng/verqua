@@ -331,4 +331,53 @@ describe("personalization eval and badcase UI", () => {
     expect(panel.text()).toContain("0.0123");
     wrapper.unmount();
   });
+  it("EvalRoundDetailPage renders persona round metrics and subsequent sections without render abort", async () => {
+    installFetchMock((url) => {
+      if (/\/api\/eval\/rounds\/evr_pers_ui(\?|$)/.test(url)) {
+        return {
+          body: {
+            round: {
+              id: "evr_pers_ui",
+              tenant_id: "t1",
+              project_id: "p1",
+              name: "个性化测评",
+              status: "rating",
+              mode: "human",
+              source_mode: "connector",
+              eval_target: "search",
+              config: '{"eval_mode":"persona"}',
+              created_at: "2026-12-28T09:00:00.000Z",
+            },
+            eval_mode: "persona",
+            personas: [{ id: "per1", name: "画像A", cohort: "cold_start", profile: { source: "request_inline", preferred_brands: [], preferred_categories: [], tags: [] } }],
+            personalization_metrics: {
+              source: "eval_persona_judgments",
+              known: true,
+              updated_at: "2026-12-28T09:01:00.000Z",
+              pair_count: 10,
+              ndcg_personalized_at_10: 0.8631,
+              relevance_floor_violation_rate: 0.1,
+              inter_persona_diversity: null,
+              cold_start_parity: 0.02,
+            },
+            queries: [],
+            judgments: [],
+          },
+        };
+      }
+      return defaultMockHandler(url);
+    });
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/eval/rounds/evr_pers_ui");
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="personalization-metrics-panel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="metric-ndcg-pers"]').text()).toBe("0.8631");
+    expect(wrapper.find('[data-test="metric-floor-rate"]').text()).toBe("10.0%");
+    expect(wrapper.find('[data-test="metric-cold-parity"]').text()).toBe("0.0200");
+    expect(wrapper.text()).toContain("概览与漏斗");
+    wrapper.unmount();
+  });
+
+
 });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createI18n } from "vue-i18n";
 import enUS from "./locales/en-US";
 import zhCN from "./locales/zh-CN";
 import {
@@ -61,6 +62,32 @@ describe("locale message catalogs", () => {
       }
     }
     expect(problems).toEqual([]);
+  });
+
+  it("compiles every message in both locales without vue-i18n syntax errors", () => {
+    const errors: string[] = [];
+    const instance = createI18n({
+      legacy: false,
+      locale: "zh-CN",
+      fallbackLocale: "zh-CN",
+      missingWarn: false,
+      fallbackWarn: false,
+      messages: { "zh-CN": zhCN, "en-US": enUS },
+      onError: (err) => {
+        errors.push(`i18n onError: ${err.message}`);
+      },
+    });
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      instance.global.locale.value = locale;
+      for (const key of flatten(locale === "zh-CN" ? zhCN : enUS).keys()) {
+        try {
+          instance.global.t(key);
+        } catch (err) {
+          errors.push(`${locale}:${key}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    }
+    expect(errors).toEqual([]);
   });
 });
 

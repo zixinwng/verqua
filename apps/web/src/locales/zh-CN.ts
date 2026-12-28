@@ -1188,7 +1188,7 @@ export default {
       comparisonNoOptions: "暂无可选的已发布/生效版本",
       comparisonReviewLabel: "离线对比目标",
       comparisonSummaryRuleset: "规则集版本 {version}",
-      comparisonSummaryPipeline: "管线 {profile} @ {version}",
+      comparisonSummaryPipeline: "管线 {profile} {'@'} {version}",
       modeInfo: {
         llm_cascade: {
           scenario: "大批量日常回归与巡检",
@@ -1269,7 +1269,7 @@ export default {
         completed: "本轮已完成，可在 AI 洞察与低分分诊中推送问题治理或保存为标准查询集。",
       },
       comparisonRuleset: "对比规则集版本 {version}",
-      comparisonPipeline: "对比管线 {profile} @ {version}",
+      comparisonPipeline: "对比管线 {profile} {'@'} {version}",
       comparisonCard: "离线对比基线：{target}（已关联基线轮次）",
       openBaselineRound: "查看基线轮次",
       tabs: {
@@ -6182,7 +6182,7 @@ export default {
       brandLabel: "品牌偏好",
       categoryLabel: "类目偏好",
       metricsTitle: "个性化离线评估指标",
-      metricNdcg: "个性化 NDCG@10",
+      metricNdcg: "个性化 NDCG{'@'}10",
       metricFloor: "相关性底线违约率",
       metricDiversity: "画像间差异度",
       metricColdParity: "冷启 NDCG 偏差",

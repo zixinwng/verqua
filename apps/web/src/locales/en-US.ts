@@ -1193,7 +1193,7 @@ export default {
       comparisonNoOptions: "No published/active versions available",
       comparisonReviewLabel: "Offline Comparison Target",
       comparisonSummaryRuleset: "Ruleset version {version}",
-      comparisonSummaryPipeline: "Pipeline {profile} @ {version}",
+      comparisonSummaryPipeline: "Pipeline {profile} {'@'} {version}",
       modeInfo: {
         llm_cascade: {
           scenario: "High-volume routine regression and patrol",
@@ -1274,7 +1274,7 @@ export default {
         completed: "Round completed. Push low-score queries to Cases or save them as a standard Query Set from Insights.",
       },
       comparisonRuleset: "Comparing ruleset version {version}",
-      comparisonPipeline: "Comparing pipeline {profile} @ {version}",
+      comparisonPipeline: "Comparing pipeline {profile} {'@'} {version}",
       comparisonCard: "Offline comparison baseline: {target} (linked baseline round)",
       openBaselineRound: "View baseline round",
       tabs: {
@@ -6185,7 +6185,7 @@ export default {
       brandLabel: "Brand Preferences",
       categoryLabel: "Category Preferences",
       metricsTitle: "Personalization Offline Metrics",
-      metricNdcg: "Personalized NDCG@10",
+      metricNdcg: "Personalized NDCG{'@'}10",
       metricFloor: "Relevance Floor Violation Rate",
       metricDiversity: "Inter-persona Diversity",
       metricColdParity: "Cold-start NDCG Delta",
