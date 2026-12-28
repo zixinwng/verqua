@@ -38,7 +38,7 @@ function personaFixture() {
 }
 
 describe("personalization eval and badcase UI", () => {
-  it("GradingWorkbenchCard renders Persona card + 0-2 fit radio and emits personalization_fit only in persona mode", async () => {
+  it("GradingWorkbenchCard groups 0-2 fit scoring inside Persona card and emits personalization_fit only in persona mode", async () => {
     const ctx = createTestApp();
     const personaWrapper = mount(GradingWorkbenchCard, {
       global: { plugins: [ctx.pinia, ctx.i18n] },
@@ -52,7 +52,8 @@ describe("personalization eval and badcase UI", () => {
     expect(personaWrapper.find('[data-test="persona-card"]').exists()).toBe(true);
     expect(personaWrapper.find('[data-test="personalization-fit-radio"]').exists()).toBe(true);
     const personaCard = personaWrapper.find('[data-test="persona-card"]');
-    expect(personaCard.find('[data-test="personalization-fit-radio"]').exists()).toBe(false);
+    expect(personaCard.find('[data-test="personalization-fit-radio"]').exists()).toBe(true);
+    expect(personaCard.find('[data-test="personalization-fit-block"]').exists()).toBe(true);
     expect(personaWrapper.find('[data-test="gwc-fit-btn-1"]').classes()).toContain("is-active");
     await personaWrapper.find('[data-test="gwc-fit-btn-0"]').trigger("click");
     expect(personaWrapper.find('[data-test="gwc-fit-btn-0"]').classes()).toContain("is-active");

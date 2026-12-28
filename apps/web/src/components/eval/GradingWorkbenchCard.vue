@@ -241,6 +241,31 @@ onBeforeUnmount(() => {
             {{ props.persona.profile.price_band.min ?? "-" }}~{{ props.persona.profile.price_band.max ?? "-" }}
           </span>
         </div>
+        <div class="gwc-fit-section" data-test="personalization-fit-block">
+          <div class="gwc-grade-head">
+            <span class="gwc-section-label">{{ t("personalization.eval.fitTitle") }}</span>
+          </div>
+          <div
+            class="gwc-grade-buttons gwc-fit-buttons"
+            role="radiogroup"
+            data-test="personalization-fit-radio"
+          >
+            <button
+              v-for="opt in fitOptions"
+              :key="opt.value"
+              type="button"
+              role="radio"
+              class="gwc-grade-btn gwc-fit-btn"
+              :class="{ 'is-active': selectedFit === opt.value }"
+              :aria-checked="selectedFit === opt.value"
+              :data-test="`gwc-fit-btn-${opt.value}`"
+              @click="selectFit(opt.value)"
+            >
+              <span class="gwc-grade-num">{{ opt.value }}</span>
+              <span class="gwc-grade-label">{{ opt.label }}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="gwc-block">
@@ -262,32 +287,6 @@ onBeforeUnmount(() => {
             }"
             :data-test="`gwc-grade-btn-${opt.value}`"
             @click="selectGrade(opt.value)"
-          >
-            <span class="gwc-grade-num">{{ opt.value }}</span>
-            <span class="gwc-grade-label">{{ opt.label }}</span>
-          </button>
-        </div>
-      </div>
-
-      <div v-if="props.persona" class="gwc-block" data-test="personalization-fit-block">
-        <div class="gwc-grade-head">
-          <span class="gwc-section-label">{{ t("personalization.eval.fitTitle") }}</span>
-        </div>
-        <div
-          class="gwc-grade-buttons gwc-fit-buttons"
-          role="radiogroup"
-          data-test="personalization-fit-radio"
-        >
-          <button
-            v-for="opt in fitOptions"
-            :key="opt.value"
-            type="button"
-            role="radio"
-            class="gwc-grade-btn gwc-fit-btn"
-            :class="{ 'is-active': selectedFit === opt.value }"
-            :aria-checked="selectedFit === opt.value"
-            :data-test="`gwc-fit-btn-${opt.value}`"
-            @click="selectFit(opt.value)"
           >
             <span class="gwc-grade-num">{{ opt.value }}</span>
             <span class="gwc-grade-label">{{ opt.label }}</span>
@@ -465,6 +464,14 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.gwc-fit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 .gwc-fit-buttons {
   grid-template-columns: repeat(3, minmax(0, 1fr));
