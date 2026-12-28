@@ -564,3 +564,26 @@ describe("UI-03/05 select width and slot hygiene guards", () => {
     expect(smallWidthOffenders).toEqual([]);
   });
 });
+
+describe("Link button and dropdown styling guards", () => {
+  const overrides = readFileSync(join(SRC_ROOT, "ui-kit/el-overrides.css"), "utf8");
+
+  it("removes anchor decoration from router-link ElButtons and dropdown links", () => {
+    expect(overrides).toMatch(/a\.el-button[^{]*\{[^}]*text-decoration:\s*none/u);
+    expect(overrides).toMatch(/\.el-dropdown-menu__item a\s*\{[^}]*text-decoration:\s*none/u);
+  });
+
+  it("keeps KPI grids in equal-height stretch mode instead of form-grid alignment", () => {
+    const experiments = readFileSync(
+      join(SRC_ROOT, "pages/experiments/ExperimentsDetailPage.vue"),
+      "utf8",
+    );
+    expect(experiments).toContain('class="sl-grid experiment-kpi-grid"');
+    expect(experiments).not.toMatch(
+      /<div class="sl-form-grid">\s*<MetricTile/u,
+    );
+    expect(experiments).toMatch(
+      /\.experiment-kpi-grid\s*\{[^}]*align-items:\s*stretch/u,
+    );
+  });
+});

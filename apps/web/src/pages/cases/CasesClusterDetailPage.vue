@@ -1536,12 +1536,21 @@ onMounted(loadAll);
           @keyup.enter="scrollToMembers"
         >
           <MetricTile
+            class="cluster-kpi-clickable__tile"
             :label="t('ux.cases.detail.kpiCases')"
             :value="cluster.case_count ?? 0"
             :hint="t('ux.cases.detail.casesHint')"
             tone="accent"
-          />
-          <span class="cluster-kpi-clickable__cta">{{ t("ux.cases.detail.viewMembers") }}</span>
+          >
+            <template #footer>
+              <span
+                class="cluster-kpi-clickable__cta"
+                data-test="cluster-kpi-view-members"
+              >
+                {{ t("ux.cases.detail.viewMembers") }}
+              </span>
+            </template>
+          </MetricTile>
         </div>
         <MetricTile
           :label="t('ux.cases.detail.kpiPv')"
@@ -3160,23 +3169,33 @@ onMounted(loadAll);
 .cluster-kpi-clickable {
   position: relative;
   display: flex;
-  flex-direction: column;
+  min-width: 0;
+  height: 100%;
   cursor: pointer;
   border-radius: var(--radius-md);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: transform 0.15s ease;
+}
+.cluster-kpi-clickable__tile {
+  flex: 1 1 auto;
+  width: 100%;
 }
 .cluster-kpi-clickable:hover,
 .cluster-kpi-clickable:focus-visible {
   transform: translateY(-1px);
-  box-shadow: var(--shadow-card, 0 6px 18px rgba(0, 0, 0, 0.08));
   outline: none;
 }
+.cluster-kpi-clickable:hover .cluster-kpi-clickable__tile,
+.cluster-kpi-clickable:focus-visible .cluster-kpi-clickable__tile {
+  box-shadow: 0 0 0 1px var(--accent-line), var(--shadow-card);
+}
 .cluster-kpi-clickable__cta {
-  margin-top: -10px;
-  padding: 0 18px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--link);
+  line-height: 1.4;
+  color: var(--accent-on-tint);
 }
 .cluster-aggregates {
   display: grid;

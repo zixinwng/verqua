@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { ElButton } from "element-plus";
+import {
+  ElButton,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElIcon,
+} from "element-plus";
+import { ArrowDown } from "@element-plus/icons-vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AutopilotClusterContext, AutopilotRun } from "../../api/client";
@@ -220,16 +227,6 @@ function triggerPrimary() {
   } else if (props.run.status === "model_track_recommended") emit("triage-brief", props.run);
 }
 
-function closeMenu(event: MouseEvent) {
-  const target = event.currentTarget as HTMLElement | null;
-  target?.closest("details")?.removeAttribute("open");
-}
-
-function menuAction(event: MouseEvent, action: () => void) {
-  action();
-  closeMenu(event);
-}
-
 function statusTone(status: string): StatusTone {
   if (status === "gate_passed" || status === "awaiting_adoption") return "warning";
   if (status === "model_track_recommended") return "accent";
@@ -441,98 +438,108 @@ function syncTone(status: string | undefined): StatusTone {
         >
           {{ t("ux.autopilot.decision.secondaryReject") }}
         </ElButton>
-        <details
-          class="decision-card__more"
+        <ElDropdown
+          trigger="click"
+          placement="bottom-start"
+          :teleported="false"
+          popper-class="decision-card__more-popper"
           :data-test="`autopilot-more-menu-${run.run_id}`"
         >
-          <summary
-            class="decision-card__more-trigger"
+          <ElButton
             :data-test="`autopilot-more-${run.run_id}`"
             :title="t('ux.autopilot.decision.moreActionsHint')"
           >
-            {{ t("ux.autopilot.decision.moreActions") }} ▾
-          </summary>
-          <div class="decision-card__more-panel" role="menu">
-            <template v-if="run.status === 'awaiting_adoption'">
-              <button
-                type="button"
-                class="decision-card__more-item"
-                role="menuitem"
-                :data-test="`autopilot-tune-${run.run_id}`"
-                @click="menuAction($event, () => emit('tune', run))"
-              >
-                <strong>{{ t("ux.autopilot.decision.tune") }}</strong>
-                <span>{{ t("ux.autopilot.decision.tuneHint") }}</span>
-              </button>
-            </template>
-            <template v-if="run.status === 'model_track_recommended'">
-              <button
-                type="button"
-                class="decision-card__more-item"
-                role="menuitem"
-                :data-test="`autopilot-triage-temporary-${run.run_id}`"
-                @click="menuAction($event, () => emit('triage-temporary', run))"
-              >
-                <strong>{{ t("ux.autopilot.decision.temporaryRule") }}</strong>
-                <span>{{ t("ux.autopilot.decision.temporaryRuleHint") }}</span>
-              </button>
-              <template v-if="track === 'model'">
-                <router-link
-                  class="decision-card__more-item"
-                  role="menuitem"
-                  :to="clusterId ? `/rules/models?action=export&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=export'"
-                  :data-test="`autopilot-export-dataset-${run.run_id}`"
-                  @click="closeMenu"
+            {{ t("ux.autopilot.decision.moreActions") }}
+            <ElIcon class="el-icon--right"><ArrowDown /></ElIcon>
+          </ElButton>
+          <template #dropdown>
+            <ElDropdownMenu>
+              <template v-if="run.status === 'awaiting_adoption'">
+                <ElDropdownItem
+                  :data-test="`autopilot-tune-${run.run_id}`"
+                  @click="emit('tune', run)"
                 >
-                  <strong>{{ t("rankingModels.autopilot.exportClusterDataset") }}</strong>
-                  <span>{{ t("rankingModels.autopilot.exportClusterDatasetHint") }}</span>
-                </router-link>
-                <router-link
-                  class="decision-card__more-item"
-                  role="menuitem"
-                  :to="clusterId ? `/rules/models?action=train&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=train'"
-                  :data-test="`autopilot-train-model-${run.run_id}`"
-                  @click="closeMenu"
-                >
-                  <strong>{{ t("rankingModels.autopilot.trainRankingModel") }}</strong>
-                  <span>{{ t("rankingModels.autopilot.trainRankingModelHint") }}</span>
-                </router-link>
+                  <span class="decision-card__more-content">
+                    <strong>{{ t("ux.autopilot.decision.tune") }}</strong>
+                    <span>{{ t("ux.autopilot.decision.tuneHint") }}</span>
+                  </span>
+                </ElDropdownItem>
               </template>
-            </template>
-            <template v-if="run.status === 'gate_passed' && !experimentEligible">
-              <router-link
-                class="decision-card__more-item"
-                role="menuitem"
-                to="/rules/releases"
-                :data-test="`autopilot-view-releases-${run.run_id}`"
-                @click="closeMenu"
+              <template v-if="run.status === 'model_track_recommended'">
+                <ElDropdownItem
+                  :data-test="`autopilot-triage-temporary-${run.run_id}`"
+                  @click="emit('triage-temporary', run)"
+                >
+                  <span class="decision-card__more-content">
+                    <strong>{{ t("ux.autopilot.decision.temporaryRule") }}</strong>
+                    <span>{{ t("ux.autopilot.decision.temporaryRuleHint") }}</span>
+                  </span>
+                </ElDropdownItem>
+                <template v-if="track === 'model'">
+                  <ElDropdownItem>
+                    <RouterLink
+                      class="decision-card__more-link"
+                      :to="clusterId ? `/rules/models?action=export&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=export'"
+                      :data-test="`autopilot-export-dataset-${run.run_id}`"
+                    >
+                      <span class="decision-card__more-content">
+                        <strong>{{ t("rankingModels.autopilot.exportClusterDataset") }}</strong>
+                        <span>{{ t("rankingModels.autopilot.exportClusterDatasetHint") }}</span>
+                      </span>
+                    </RouterLink>
+                  </ElDropdownItem>
+                  <ElDropdownItem>
+                    <RouterLink
+                      class="decision-card__more-link"
+                      :to="clusterId ? `/rules/models?action=train&cluster_id=${encodeURIComponent(clusterId)}` : '/rules/models?action=train'"
+                      :data-test="`autopilot-train-model-${run.run_id}`"
+                    >
+                      <span class="decision-card__more-content">
+                        <strong>{{ t("rankingModels.autopilot.trainRankingModel") }}</strong>
+                        <span>{{ t("rankingModels.autopilot.trainRankingModelHint") }}</span>
+                      </span>
+                    </RouterLink>
+                  </ElDropdownItem>
+                </template>
+              </template>
+              <template v-if="run.status === 'gate_passed' && !experimentEligible">
+                <ElDropdownItem>
+                  <RouterLink
+                    class="decision-card__more-link"
+                    to="/rules/releases"
+                    :data-test="`autopilot-view-releases-${run.run_id}`"
+                  >
+                    <span class="decision-card__more-content">
+                      <strong>{{ t("ux.autopilot.decision.approvalRequired") }}</strong>
+                      <span>{{ t("ux.autopilot.decision.approvalRequiredHint") }}</span>
+                    </span>
+                  </RouterLink>
+                </ElDropdownItem>
+              </template>
+              <ElDropdownItem>
+                <RouterLink
+                  class="decision-card__more-link"
+                  :to="sandboxLink"
+                  :data-test="`autopilot-sandbox-${run.run_id}`"
+                >
+                  <span class="decision-card__more-content">
+                    <strong>{{ t("ux.autopilot.decision.openSandbox") }}</strong>
+                    <span>{{ t("ux.autopilot.decision.openSandboxHint") }}</span>
+                  </span>
+                </RouterLink>
+              </ElDropdownItem>
+              <ElDropdownItem
+                :data-test="`autopilot-decision-detail-${run.run_id}`"
+                @click="emit('detail', run)"
               >
-                <strong>{{ t("ux.autopilot.decision.approvalRequired") }}</strong>
-                <span>{{ t("ux.autopilot.decision.approvalRequiredHint") }}</span>
-              </router-link>
-            </template>
-            <router-link
-              class="decision-card__more-item"
-              role="menuitem"
-              :to="sandboxLink"
-              :data-test="`autopilot-sandbox-${run.run_id}`"
-              @click="closeMenu"
-            >
-              <strong>{{ t("ux.autopilot.decision.openSandbox") }}</strong>
-              <span>{{ t("ux.autopilot.decision.openSandboxHint") }}</span>
-            </router-link>
-            <button
-              type="button"
-              class="decision-card__more-item"
-              role="menuitem"
-              :data-test="`autopilot-decision-detail-${run.run_id}`"
-              @click="menuAction($event, () => emit('detail', run))"
-            >
-              <strong>{{ t("ux.autopilot.decision.rawLog") }}</strong>
-              <span>{{ t("ux.autopilot.decision.rawLogHint") }}</span>
-            </button>
-          </div>
-        </details>
+                <span class="decision-card__more-content">
+                  <strong>{{ t("ux.autopilot.decision.rawLog") }}</strong>
+                  <span>{{ t("ux.autopilot.decision.rawLogHint") }}</span>
+                </span>
+              </ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
       </div>
       <p
         v-if="safetyHint"
@@ -744,97 +751,50 @@ function syncTone(status: string | undefined): StatusTone {
   color: var(--text-muted);
 }
 
-.decision-card__more {
-  position: relative;
-}
-
-.decision-card__more-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  box-sizing: border-box;
-  height: var(--control-sm);
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
-  font-family: var(--font-display);
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  list-style: none;
-  cursor: pointer;
-  user-select: none;
-}
-
-.decision-card__more-trigger::-webkit-details-marker {
-  display: none;
-}
-
-.decision-card__more-trigger:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.decision-card__more-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 280px;
-  max-width: min(360px, 90vw);
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  box-shadow: var(--shadow-popover, var(--shadow-card));
-}
-
-.decision-card__more-item {
+.decision-card__more-content {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
+  padding: 2px 0;
   text-align: left;
-  text-decoration: none;
-  cursor: pointer;
-  transition: background var(--motion);
+  white-space: normal;
 }
 
-.decision-card__more-item:hover,
-.decision-card__more-item:focus-visible {
-  background: var(--surface-hover);
-  outline: none;
-}
-
-.decision-card__more-item strong {
+.decision-card__more-content strong {
   font-size: 12.5px;
   font-weight: 550;
 }
 
-.decision-card__more-item span {
+.decision-card__more-content span {
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--text-muted);
 }
 
+.decision-card__more-link {
+  display: block;
+  width: 100%;
+  color: inherit;
+  text-decoration: none;
+}
+
+.decision-card__more-link:hover {
+  color: inherit;
+}
+
+:global(.decision-card__more-popper .el-dropdown-menu) {
+  min-width: 280px;
+  max-width: min(360px, 90vw);
+}
+
+:global(.decision-card__more-popper .el-dropdown-menu__item) {
+  line-height: 1.5;
+  white-space: normal;
+}
+
 @media (max-width: 640px) {
-  .decision-card__more-panel {
-    position: static;
-    margin-top: 6px;
+  :global(.decision-card__more-popper .el-dropdown-menu) {
     min-width: 0;
   }
 }

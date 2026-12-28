@@ -809,6 +809,11 @@ describe("UX-CA cases walkthrough frontend", () => {
     expect(wrapper.find('[data-test="cluster-offline-aggregate"]').text()).toContain("0.78");
     expect(wrapper.find('[data-test="cluster-offline-low-count"]').text()).toBe("2");
     expect(wrapper.find('[data-test="cluster-kpi-confidence"]').text()).toContain("gpt-4o-mini");
+    expect(
+      wrapper
+        .find('[data-test="cluster-kpi-cases"] .metric-tile [data-test="cluster-kpi-view-members"]')
+        .text(),
+    ).toContain("查看明细");
     expect(wrapper.find('[data-test="cluster-attribution-meta"]').text()).toContain("openai");
     expect(wrapper.find('[data-test="cluster-provenance-source"]').text()).toContain("排序优化实验");
     expect(wrapper.find('[data-test="cluster-provenance-source"]').text()).toContain("实验组");
