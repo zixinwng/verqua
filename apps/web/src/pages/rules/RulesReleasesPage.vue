@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElSelect, ElOption } from "element-plus";
+import { ElButton, ElDialog, ElDropdownItem, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, ElSelect, ElOption } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute } from "vue-router";
@@ -21,6 +21,7 @@ import PipelineSwimlane from "../../components/rules/PipelineSwimlane.vue";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import FilterBar from "../../ui-kit/FilterBar.vue";
@@ -660,43 +661,98 @@ function resetReleaseFilters() {
           </ElTableColumn>
           <ElTableColumn :label="t('rules.ia.actionsLabel')" min-width="300">
             <template #default="{ row }">
-              <div class="sl-inline sl-wrap">
-                <ElButton
-                  size="small"
-                  :data-test="`pipeline-release-detail-${row.pipeline_version}`"
-                  @click="openPipelineDetail(row as PipelineVersion)"
-                >
-                  {{ t("rules.ia.detailAction") }}
-                </ElButton>
-                <ElButton
-                  v-if="row.status === 'draft'"
-                  size="small"
-                  type="primary"
-                  :loading="busyKey === row.pipeline_version"
-                  :data-test="`pipeline-release-submit-${row.pipeline_version}`"
-                  @click="submitPipelineApproval(row.pipeline_version)"
-                >
-                  {{ t("rules.ia.releasesSubmitApproval") }}
-                </ElButton>
-                <template v-if="row.status === 'pending_approval'">
+              <div class="release-actions">
+                <div class="sl-table-actions">
                   <ElButton
                     size="small"
-                    type="success"
-                    :disabled="isSelfRequested(row) && !selfApproveAllowed"
-                    :title="isSelfRequested(row) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
-                    :data-test="`pipeline-release-approve-${row.pipeline_version}`"
-                    @click="openDecision('pipeline', 'approve', row.pipeline_version)"
+                    :data-test="`pipeline-release-detail-${row.pipeline_version}`"
+                    @click="openPipelineDetail(row as PipelineVersion)"
                   >
-                    {{ t("rules.ia.releasesApprove") }}
+                    {{ t("rules.ia.detailAction") }}
                   </ElButton>
                   <ElButton
+                    v-if="row.status === 'draft'"
+                    size="small"
+                    type="primary"
+                    :loading="busyKey === row.pipeline_version"
+                    :data-test="`pipeline-release-submit-${row.pipeline_version}`"
+                    @click="submitPipelineApproval(row.pipeline_version)"
+                  >
+                    {{ t("rules.ia.releasesSubmitApproval") }}
+                  </ElButton>
+                  <template v-if="row.status === 'pending_approval'">
+                    <ElButton
+                      size="small"
+                      type="success"
+                      :disabled="isSelfRequested(row) && !selfApproveAllowed"
+                      :title="isSelfRequested(row) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
+                      :data-test="`pipeline-release-approve-${row.pipeline_version}`"
+                      @click="openDecision('pipeline', 'approve', row.pipeline_version)"
+                    >
+                      {{ t("rules.ia.releasesApprove") }}
+                    </ElButton>
+                    <ElButton
+                      size="small"
+                      type="danger"
+                      :data-test="`pipeline-release-reject-${row.pipeline_version}`"
+                      @click="openDecision('pipeline', 'reject', row.pipeline_version)"
+                    >
+                      {{ t("rules.ia.releasesReject") }}
+                    </ElButton>
+                  </template>
+                  <template v-if="row.status === 'published_experiment'">
+                    <ElButton
+                      size="small"
+                      type="primary"
+                      :data-test="`pipeline-release-activate-${row.pipeline_version}`"
+                      @click="openActivateConfirm('pipeline', row.pipeline_version)"
+                    >
+                      {{ t("rules.ia.activateFullAction") }}
+                    </ElButton>
+                    <RowActionsMenu :test-id="`pipeline-release-more-${row.pipeline_version}`">
+                      <ElDropdownItem>
+                        <RouterLink
+                          :to="{
+                            path: '/experiments/new',
+                            query: {
+                              pipeline_profile: row.slug,
+                              pipeline_version: row.pipeline_version,
+                              ...(row.project_id ? { project_id: row.project_id } : {}),
+                            },
+                          }"
+                          :data-test="`pipeline-release-create-experiment-${row.pipeline_version}`"
+                        >
+                          {{ t("rules.ia.createExperimentAction") }}
+                        </RouterLink>
+                      </ElDropdownItem>
+                      <ElDropdownItem
+                        divided
+                        class="is-danger"
+                        :data-test="`pipeline-release-rollback-${row.pipeline_version}`"
+                        @click="openRollback('pipeline', row.pipeline_version)"
+                      >
+                        {{ t("rules.ia.rollbackAction") }}
+                      </ElDropdownItem>
+                    </RowActionsMenu>
+                  </template>
+                  <ElButton
+                    v-if="row.status === 'active'"
                     size="small"
                     type="danger"
-                    :data-test="`pipeline-release-reject-${row.pipeline_version}`"
-                    @click="openDecision('pipeline', 'reject', row.pipeline_version)"
+                    plain
+                    @click="openRollback('pipeline', row.pipeline_version)"
                   >
-                    {{ t("rules.ia.releasesReject") }}
+                    {{ t("rules.ia.rollbackAction") }}
                   </ElButton>
+                  <ElButton
+                    v-if="row.status === 'superseded'"
+                    size="small"
+                    @click="openActivateConfirm('pipeline', row.pipeline_version)"
+                  >
+                    {{ t("rules.ia.reactivateAction") }}
+                  </ElButton>
+                </div>
+                <template v-if="row.status === 'pending_approval'">
                   <span v-if="isSelfRequested(row) && !selfApproveAllowed" class="sl-field__hint">
                     {{ t("rules.ia.selfSubmittedTag") }}
                   </span>
@@ -704,66 +760,6 @@ function resetReleaseFilters() {
                     {{ t("rules.ia.selfApproveAllowedHint") }}
                   </span>
                 </template>
-                <template v-if="row.status === 'published_experiment'">
-                  <ElButton
-                    size="small"
-                    type="primary"
-                    :data-test="`pipeline-release-activate-${row.pipeline_version}`"
-                    @click="openActivateConfirm('pipeline', row.pipeline_version)"
-                  >
-                    {{ t("rules.ia.activateFullAction") }}
-                  </ElButton>
-                  <ElDropdown trigger="click" placement="bottom-end">
-                    <ElButton
-                      size="small"
-                      :data-test="`pipeline-release-more-${row.pipeline_version}`"
-                    >
-                      {{ t("rules.ia.moreActions") }}
-                    </ElButton>
-                    <template #dropdown>
-                      <ElDropdownMenu>
-                        <ElDropdownItem>
-                          <RouterLink
-                            :to="{
-                              path: '/experiments/new',
-                              query: {
-                                pipeline_profile: row.slug,
-                                pipeline_version: row.pipeline_version,
-                                ...(row.project_id ? { project_id: row.project_id } : {}),
-                              },
-                            }"
-                            :data-test="`pipeline-release-create-experiment-${row.pipeline_version}`"
-                          >
-                            {{ t("rules.ia.createExperimentAction") }}
-                          </RouterLink>
-                        </ElDropdownItem>
-                        <ElDropdownItem
-                          divided
-                          :data-test="`pipeline-release-rollback-${row.pipeline_version}`"
-                          @click="openRollback('pipeline', row.pipeline_version)"
-                        >
-                          {{ t("rules.ia.rollbackAction") }}
-                        </ElDropdownItem>
-                      </ElDropdownMenu>
-                    </template>
-                  </ElDropdown>
-                </template>
-                <ElButton
-                  v-if="row.status === 'active'"
-                  size="small"
-                  type="danger"
-                  plain
-                  @click="openRollback('pipeline', row.pipeline_version)"
-                >
-                  {{ t("rules.ia.rollbackAction") }}
-                </ElButton>
-                <ElButton
-                  v-if="row.status === 'superseded'"
-                  size="small"
-                  @click="openActivateConfirm('pipeline', row.pipeline_version)"
-                >
-                  {{ t("rules.ia.reactivateAction") }}
-                </ElButton>
               </div>
             </template>
           </ElTableColumn>
@@ -839,42 +835,97 @@ function resetReleaseFilters() {
           </ElTableColumn>
           <ElTableColumn :label="t('rules.releases.colActions')" min-width="320">
             <template #default="{ row }">
-              <div class="sl-inline sl-wrap">
-                <ElButton
-                  size="small"
-                  :data-test="`release-detail-${row.ruleset_version}`"
-                  @click="openRulesetDetail(row as RuleRelease)"
-                >
-                  {{ t("rules.releases.viewDetail") }}
-                </ElButton>
-                <ElButton
-                  v-if="row.status === 'draft'"
-                  size="small"
-                  type="primary"
-                  :data-test="`release-request-gate-${row.ruleset_version}`"
-                  @click="openGateDialog(row as RuleRelease)"
-                >
-                  {{ t("rules.releases.actionRequestGate") }}
-                </ElButton>
-                <template v-if="row.status === 'pending_approval'">
+              <div class="release-actions">
+                <div class="sl-table-actions">
                   <ElButton
                     size="small"
-                    type="success"
-                    :disabled="isSelfRequested(row) && !selfApproveAllowed"
-                    :title="isSelfRequested(row) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
-                    :data-test="`release-approve-${row.ruleset_version}`"
-                    @click="openDecision('ruleset', 'approve', row.ruleset_version)"
+                    :data-test="`release-detail-${row.ruleset_version}`"
+                    @click="openRulesetDetail(row as RuleRelease)"
                   >
-                    {{ t("rules.releases.actionApprove") }}
+                    {{ t("rules.releases.viewDetail") }}
                   </ElButton>
                   <ElButton
+                    v-if="row.status === 'draft'"
+                    size="small"
+                    type="primary"
+                    :data-test="`release-request-gate-${row.ruleset_version}`"
+                    @click="openGateDialog(row as RuleRelease)"
+                  >
+                    {{ t("rules.releases.actionRequestGate") }}
+                  </ElButton>
+                  <template v-if="row.status === 'pending_approval'">
+                    <ElButton
+                      size="small"
+                      type="success"
+                      :disabled="isSelfRequested(row) && !selfApproveAllowed"
+                      :title="isSelfRequested(row) && !selfApproveAllowed ? t('rules.ia.selfApproveDisabledHint') : undefined"
+                      :data-test="`release-approve-${row.ruleset_version}`"
+                      @click="openDecision('ruleset', 'approve', row.ruleset_version)"
+                    >
+                      {{ t("rules.releases.actionApprove") }}
+                    </ElButton>
+                    <ElButton
+                      size="small"
+                      type="danger"
+                      :data-test="`release-reject-${row.ruleset_version}`"
+                      @click="openDecision('ruleset', 'reject', row.ruleset_version)"
+                    >
+                      {{ t("rules.releases.actionReject") }}
+                    </ElButton>
+                  </template>
+                  <template v-if="row.status === 'published_experiment'">
+                    <ElButton
+                      size="small"
+                      type="primary"
+                      :data-test="`release-activate-${row.ruleset_version}`"
+                      @click="openActivateConfirm('ruleset', row.ruleset_version)"
+                    >
+                      {{ t("rules.releases.actionActivate") }}
+                    </ElButton>
+                    <RowActionsMenu :test-id="`release-more-${row.ruleset_version}`">
+                      <ElDropdownItem>
+                        <RouterLink
+                          :to="{
+                            path: '/experiments/new',
+                            query: {
+                              ruleset_version: row.ruleset_version,
+                              ...(row.project_id ? { project_id: row.project_id } : {}),
+                            },
+                          }"
+                          :data-test="`release-create-experiment-${row.ruleset_version}`"
+                        >
+                          {{ t("rules.releases.actionCreateExperiment") }}
+                        </RouterLink>
+                      </ElDropdownItem>
+                      <ElDropdownItem
+                        divided
+                        class="is-danger"
+                        :data-test="`release-rollback-${row.ruleset_version}`"
+                        @click="openRollback('ruleset', row.ruleset_version)"
+                      >
+                        {{ t("rules.releases.actionRollback") }}
+                      </ElDropdownItem>
+                    </RowActionsMenu>
+                  </template>
+                  <ElButton
+                    v-if="row.status === 'active'"
                     size="small"
                     type="danger"
-                    :data-test="`release-reject-${row.ruleset_version}`"
-                    @click="openDecision('ruleset', 'reject', row.ruleset_version)"
+                    plain
+                    :data-test="`release-rollback-${row.ruleset_version}`"
+                    @click="openRollback('ruleset', row.ruleset_version)"
                   >
-                    {{ t("rules.releases.actionReject") }}
+                    {{ t("rules.releases.actionRollback") }}
                   </ElButton>
+                  <ElButton
+                    v-if="row.status === 'superseded'"
+                    size="small"
+                    @click="openActivateConfirm('ruleset', row.ruleset_version)"
+                  >
+                    {{ t("rules.ia.reactivateAction") }}
+                  </ElButton>
+                </div>
+                <template v-if="row.status === 'pending_approval'">
                   <span v-if="isSelfRequested(row) && !selfApproveAllowed" class="sl-field__hint">
                     {{ t("rules.ia.selfSubmittedTag") }}
                   </span>
@@ -882,66 +933,6 @@ function resetReleaseFilters() {
                     {{ t("rules.ia.selfApproveAllowedHint") }}
                   </span>
                 </template>
-                <template v-if="row.status === 'published_experiment'">
-                  <ElButton
-                    size="small"
-                    type="primary"
-                    :data-test="`release-activate-${row.ruleset_version}`"
-                    @click="openActivateConfirm('ruleset', row.ruleset_version)"
-                  >
-                    {{ t("rules.releases.actionActivate") }}
-                  </ElButton>
-                  <ElDropdown trigger="click" placement="bottom-end">
-                    <ElButton
-                      size="small"
-                      :data-test="`release-more-${row.ruleset_version}`"
-                    >
-                      {{ t("rules.releases.moreActions") }}
-                    </ElButton>
-                    <template #dropdown>
-                      <ElDropdownMenu>
-                        <ElDropdownItem>
-                          <RouterLink
-                            :to="{
-                              path: '/experiments/new',
-                              query: {
-                                ruleset_version: row.ruleset_version,
-                                ...(row.project_id ? { project_id: row.project_id } : {}),
-                              },
-                            }"
-                            :data-test="`release-create-experiment-${row.ruleset_version}`"
-                          >
-                            {{ t("rules.releases.actionCreateExperiment") }}
-                          </RouterLink>
-                        </ElDropdownItem>
-                        <ElDropdownItem
-                          divided
-                          :data-test="`release-rollback-${row.ruleset_version}`"
-                          @click="openRollback('ruleset', row.ruleset_version)"
-                        >
-                          {{ t("rules.releases.actionRollback") }}
-                        </ElDropdownItem>
-                      </ElDropdownMenu>
-                    </template>
-                  </ElDropdown>
-                </template>
-                <ElButton
-                  v-if="row.status === 'active'"
-                  size="small"
-                  type="danger"
-                  plain
-                  :data-test="`release-rollback-${row.ruleset_version}`"
-                  @click="openRollback('ruleset', row.ruleset_version)"
-                >
-                  {{ t("rules.releases.actionRollback") }}
-                </ElButton>
-                <ElButton
-                  v-if="row.status === 'superseded'"
-                  size="small"
-                  @click="openActivateConfirm('ruleset', row.ruleset_version)"
-                >
-                  {{ t("rules.ia.reactivateAction") }}
-                </ElButton>
               </div>
             </template>
           </ElTableColumn>
@@ -1303,6 +1294,12 @@ function resetReleaseFilters() {
   max-height: 68vh;
   overflow: auto;
   padding-right: 4px;
+}
+.release-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 .release-meta-grid {
   display: grid;

@@ -16,6 +16,7 @@ export { default as AdvancedJsonDisclosure } from "./AdvancedJsonDisclosure.vue"
 export { default as MetricTile } from "./MetricTile.vue";
 export { default as PageHeader } from "./PageHeader.vue";
 export { default as PercentRangeControl } from "./PercentRangeControl.vue";
+export { default as RowActionsMenu } from "./RowActionsMenu.vue";
 export { default as StatusBadge } from "./StatusBadge.vue";
 export { default as TimeRangeFilter } from "./TimeRangeFilter.vue";
 export { default as TimeWindowBadge } from "./TimeWindowBadge.vue";

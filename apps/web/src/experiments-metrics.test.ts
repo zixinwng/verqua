@@ -407,6 +407,8 @@ describe("ExperimentsMetricsPage", () => {
     });
 
     // Archive custom metric.
+    await click(wrapper, "metric-more-aov");
+    await flushPromises();
     await click(wrapper, "metric-archive-aov");
     await flushPromises();
     expect(wrapper.find('[data-test="metric-archive-dialog"]').exists()).toBe(true);

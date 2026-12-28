@@ -583,7 +583,7 @@ onMounted(() => {
               </ElTableColumn>
               <ElTableColumn :label="t('suggest.dictionary.colActions')" width="160" fixed="right">
                 <template #default="{ row }">
-                  <div class="sl-inline">
+                  <div class="sl-table-actions">
                     <ElButton
                       link
                       type="primary"

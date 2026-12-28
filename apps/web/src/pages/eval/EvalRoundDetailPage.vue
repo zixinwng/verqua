@@ -2228,7 +2228,7 @@ onBeforeUnmount(stopPolling);
               </ElTableColumn>
               <ElTableColumn :label="t('eval.roundDetail.compare.colActions')" width="230">
                 <template #default="{ row }">
-                  <div class="sl-inline">
+                  <div class="sl-table-actions">
                     <ElButton
                       size="small"
                       :data-test="`serp-compare-${row.query_id}`"

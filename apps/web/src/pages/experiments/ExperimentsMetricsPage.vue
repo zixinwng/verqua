@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption, ElInput, ElButton } from "element-plus";;;;
+import { ElDialog, ElDropdownItem, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption, ElInput, ElButton } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -24,6 +24,7 @@ import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import FormSection from "../../ui-kit/FormSection.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 
 const { t } = useI18n();
@@ -961,7 +962,7 @@ onMounted(async () => {
             </ElTableColumn>
             <ElTableColumn :label="t('ux.experiments.metrics.colActions')" width="260">
               <template #default="{ row }">
-                <div class="sl-inline metrics-row-actions">
+                <div class="sl-table-actions metrics-row-actions">
                   <ElButton size="small" :data-test="`metric-edit-${row.metric_key}`" @click="openEditDialog(row as ExperimentMetric)">
                     {{ t("ux.experiments.metrics.editAction") }}
                   </ElButton>
@@ -972,14 +973,15 @@ onMounted(async () => {
                   >
                     {{ t("ux.experiments.metrics.configureGuardrail") }}
                   </ElButton>
-                  <ElButton
-                    type="danger"
-                    size="small"
-                    :data-test="`metric-archive-${row.metric_key}`"
-                    @click="openArchiveDialog(row as ExperimentMetric)"
-                  >
-                    {{ t("ux.experiments.metrics.archiveAction") }}
-                  </ElButton>
+                  <RowActionsMenu :test-id="`metric-more-${row.metric_key}`">
+                    <ElDropdownItem
+                      class="is-danger"
+                      :data-test="`metric-archive-${row.metric_key}`"
+                      @click="openArchiveDialog(row as ExperimentMetric)"
+                    >
+                      {{ t("ux.experiments.metrics.archiveAction") }}
+                    </ElDropdownItem>
+                  </RowActionsMenu>
                 </div>
               </template>
             </ElTableColumn>

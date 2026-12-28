@@ -435,7 +435,7 @@ onMounted(() => {
       </ElTableColumn>
       <ElTableColumn :label="t('admin.approvals.colActions')" width="210">
         <template #default="{ row }">
-          <div class="sl-inline" style="flex-wrap: wrap">
+          <div class="sl-table-actions">
             <template v-if="row.status === 'pending'">
               <ElButton
                 size="small"

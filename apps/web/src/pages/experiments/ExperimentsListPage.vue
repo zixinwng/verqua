@@ -533,7 +533,7 @@ onMounted(async () => {
         <span v-else>—</span>
       </template>
       <template #cell-actions="{ row }">
-        <div class="sl-inline experiments-actions">
+        <div class="sl-table-actions experiments-actions">
           <ElButton
             v-if="row.status === 'draft'"
             type="primary"

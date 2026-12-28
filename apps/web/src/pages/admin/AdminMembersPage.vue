@@ -267,7 +267,7 @@ onMounted(loadAll);
         </ElTableColumn>
         <ElTableColumn :label="t('adminMembers.colActions')" min-width="200">
           <template #default="{ row }">
-            <div class="sl-inline">
+            <div class="sl-table-actions">
               <ElButton
                 size="small"
                 :data-test="`member-projects-${row.user_id}`"

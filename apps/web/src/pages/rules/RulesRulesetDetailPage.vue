@@ -1673,9 +1673,9 @@ function rowClassName({ row }: { row: RuleItem }): string {
               />
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('rules.rulesets.colActions')" width="124">
+          <ElTableColumn :label="t('rules.rulesets.colActions')" width="140">
             <template #default="{ row }">
-              <div class="sl-inline">
+              <div class="sl-table-actions">
                 <ElButton
                   size="small"
                   link

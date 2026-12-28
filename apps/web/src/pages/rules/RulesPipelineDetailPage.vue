@@ -1534,7 +1534,7 @@ function defaultFailureLabel(kind: PipelineStageKind): string {
               </ElTableColumn>
               <ElTableColumn :label="t('rules.ia.actionsLabel')" min-width="220">
                 <template #default="{ row }">
-                  <div class="sl-inline sl-wrap">
+                  <div class="sl-table-actions">
                     <ElButton
                       v-if="row.status === 'draft'"
                       size="small"

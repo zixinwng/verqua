@@ -985,6 +985,8 @@ describe("experiments lifecycle UX", () => {
     await flushPromises();
     expect(patchBodies).toEqual([{ status: "acknowledged" }]);
 
+    await click(wrapper, "guardrail-more-alert-1");
+    await flushPromises();
     await click(wrapper, "guardrail-pause-alert-1");
     await flushPromises();
     expect(wrapper.find('[data-test="guardrail-pause-dialog"]').exists()).toBe(true);

@@ -2,6 +2,7 @@
 import {
   ElButton,
   ElDialog,
+  ElDropdownItem,
   ElForm,
   ElFormItem,
   ElInput,
@@ -34,6 +35,7 @@ import TelemetryQuerySetDialog from "../../components/eval/TelemetryQuerySetDial
 import { useProjectStore } from "../../stores/project";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime } from "../../utils/format";
 
@@ -469,7 +471,7 @@ watch(projectId, () => {
             </ElTableColumn>
             <ElTableColumn :label="t('querySets.colActions')" min-width="290">
               <template #default="{ row }">
-                <div class="sl-inline" style="gap: 6px; flex-wrap: wrap">
+                <div class="sl-table-actions">
                   <ElButton size="small" type="primary" plain @click="useForEval(row.id)">
                     {{ t("eval.querySetsExt.useForEval") }}
                   </ElButton>
@@ -480,15 +482,15 @@ watch(projectId, () => {
                   >
                     {{ t("querySets.importAction") }}
                   </ElButton>
-                  <ElButton
-                    size="small"
-                    type="danger"
-                    plain
-                    :data-test="`query-set-delete-${row.id}`"
-                    @click="removeSet(row)"
-                  >
-                    {{ t("querySets.deleteAction") }}
-                  </ElButton>
+                  <RowActionsMenu :test-id="`query-set-more-${row.id}`">
+                    <ElDropdownItem
+                      class="is-danger"
+                      :data-test="`query-set-delete-${row.id}`"
+                      @click="removeSet(row)"
+                    >
+                      {{ t("querySets.deleteAction") }}
+                    </ElDropdownItem>
+                  </RowActionsMenu>
                 </div>
               </template>
             </ElTableColumn>

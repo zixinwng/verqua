@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import {
   ElButton,
   ElDialog,
+  ElDropdownItem,
   ElForm,
   ElFormItem,
   ElInput,
@@ -25,6 +26,7 @@ import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime } from "../../utils/format";
 import { hasUsableDefaultLlm } from "../../utils/llm";
@@ -272,7 +274,7 @@ onMounted(state.run);
       </ElTableColumn>
       <ElTableColumn :label="t('common.actions')" width="280">
         <template #default="{ row }">
-          <div class="sl-inline">
+          <div class="sl-table-actions">
             <ElButton
               size="small"
               :loading="testingId === row.id"
@@ -288,15 +290,15 @@ onMounted(state.run);
             <ElButton size="small" :data-test="`llm-edit-${row.id}`" @click="openEdit(row)">
               {{ t("admin.llm.editAction") }}
             </ElButton>
-            <ElButton
-              size="small"
-              type="danger"
-              plain
-              :data-test="`llm-delete-${row.id}`"
-              @click="removeProvider(row)"
-            >
-              {{ t("admin.llm.deleteAction") }}
-            </ElButton>
+            <RowActionsMenu :test-id="`llm-more-${row.id}`">
+              <ElDropdownItem
+                class="is-danger"
+                :data-test="`llm-delete-${row.id}`"
+                @click="removeProvider(row)"
+              >
+                {{ t("admin.llm.deleteAction") }}
+              </ElDropdownItem>
+            </RowActionsMenu>
           </div>
         </template>
       </ElTableColumn>

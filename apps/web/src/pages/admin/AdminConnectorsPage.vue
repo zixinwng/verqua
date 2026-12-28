@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import {
   ElButton,
   ElDialog,
+  ElDropdownItem,
   ElForm,
   ElFormItem,
   ElInput,
@@ -22,6 +23,7 @@ import { useAsyncData } from "../../composables/useAsyncData";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 
 const { t } = useI18n();
@@ -661,7 +663,7 @@ onMounted(state.run);
       </ElTableColumn>
       <ElTableColumn :label="t('admin.connectors.colActions')" width="300">
         <template #default="{ row }">
-          <div class="sl-inline">
+          <div class="sl-table-actions">
             <ElButton
               size="small"
               :loading="testingId === row.id"
@@ -677,15 +679,15 @@ onMounted(state.run);
             >
               {{ t("admin.connectors.editAction") }}
             </ElButton>
-            <ElButton
-              size="small"
-              type="danger"
-              plain
-              :data-test="`connector-delete-${row.id}`"
-              @click="removeConnector(row)"
-            >
-              {{ t("admin.connectors.deleteAction") }}
-            </ElButton>
+            <RowActionsMenu :test-id="`connector-more-${row.id}`">
+              <ElDropdownItem
+                class="is-danger"
+                :data-test="`connector-delete-${row.id}`"
+                @click="removeConnector(row)"
+              >
+                {{ t("admin.connectors.deleteAction") }}
+              </ElDropdownItem>
+            </RowActionsMenu>
           </div>
         </template>
       </ElTableColumn>

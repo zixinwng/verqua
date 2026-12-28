@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ElButton,
+  ElDropdownItem,
   ElMessage,
   ElMessageBox,
   ElTabPane,
@@ -24,6 +25,7 @@ import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
+import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 
@@ -365,7 +367,7 @@ function objectiveLabel(obj: string | undefined): string {
             </ElTableColumn>
             <ElTableColumn :label="t('rankingModels.modelsTable.actions')" width="180" fixed="right">
               <template #default="{ row }">
-                <div class="sl-inline">
+                <div class="sl-table-actions">
                   <ElButton
                     size="small"
                     text
@@ -468,26 +470,32 @@ function objectiveLabel(obj: string | undefined): string {
             </ElTableColumn>
             <ElTableColumn :label="t('rankingModels.endpointsTable.actions')" width="300" fixed="right">
               <template #default="{ row }">
-                <div class="sl-inline sl-wrap">
+                <div class="sl-table-actions">
                   <ElButton size="small" @click="openDeploy(row as RankingEndpoint)">
                     {{ t("rankingModels.actions.deployWizard") }}
                   </ElButton>
                   <ElButton size="small" @click="testEndpoint(row as RankingEndpoint)">
                     {{ t("rankingModels.actions.testConnection") }}
                   </ElButton>
-                  <ElButton size="small" text @click="openEditEndpoint(row as RankingEndpoint)">
-                    {{ t("rankingModels.actions.edit") }}
-                  </ElButton>
-                  <ElButton size="small" text @click="toggleEndpoint(row as RankingEndpoint)">
-                    {{
-                      row.status === "active"
-                        ? t("rankingModels.actions.disable")
-                        : t("rankingModels.actions.enable")
-                    }}
-                  </ElButton>
-                  <ElButton size="small" text type="danger" @click="removeEndpoint(row as RankingEndpoint)">
-                    {{ t("rankingModels.actions.delete") }}
-                  </ElButton>
+                  <RowActionsMenu :test-id="`ranking-endpoint-more-${row.id}`">
+                    <ElDropdownItem @click="openEditEndpoint(row as RankingEndpoint)">
+                      {{ t("rankingModels.actions.edit") }}
+                    </ElDropdownItem>
+                    <ElDropdownItem @click="toggleEndpoint(row as RankingEndpoint)">
+                      {{
+                        row.status === "active"
+                          ? t("rankingModels.actions.disable")
+                          : t("rankingModels.actions.enable")
+                      }}
+                    </ElDropdownItem>
+                    <ElDropdownItem
+                      divided
+                      class="is-danger"
+                      @click="removeEndpoint(row as RankingEndpoint)"
+                    >
+                      {{ t("rankingModels.actions.delete") }}
+                    </ElDropdownItem>
+                  </RowActionsMenu>
                 </div>
               </template>
             </ElTableColumn>
