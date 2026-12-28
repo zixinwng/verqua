@@ -19,6 +19,7 @@ import {
 } from "element-plus";
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { copyTextToClipboard } from "../../utils/clipboard";
 import { RouterLink } from "vue-router";
 import {
   SEARCH_API_KEY_SCOPES,
@@ -242,10 +243,10 @@ const statusRows = computed(() => [
 ]);
 
 async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
+  const ok = await copyTextToClipboard(text);
+  if (ok) {
     ElMessage.success(t("adminGateways.integration.copied"));
-  } catch {
+  } else {
     ElMessage.error(t("adminGateways.integration.copyFailed"));
   }
 }
@@ -893,18 +894,18 @@ watch(
           />
         </div>
         <p v-if="keyFormError" class="sl-form-error" role="alert">{{ keyFormError }}</p>
-        <div class="sl-toolbar">
-          <ElButton
-            type="primary"
-            :loading="creatingKey"
-            data-test="search-key-form-submit"
-            @click="submitCreateKey"
-          >
-            {{ t("common.confirm") }}
-          </ElButton>
-          <ElButton @click="createKeyOpen = false">{{ t("common.cancel") }}</ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="createKeyOpen = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="creatingKey"
+          data-test="search-key-form-submit"
+          @click="submitCreateKey"
+        >
+          {{ t("common.confirm") }}
+        </ElButton>
+      </template>
     </ElDialog>
 
     <!-- One-time plaintext key display Dialog -->
@@ -927,16 +928,16 @@ watch(
           class="integration-mono-input"
           data-test="search-key-onetime-value"
         />
-        <div class="sl-toolbar">
-          <ElButton type="primary" data-test="search-key-onetime-copy" @click="copyText(oneTimeKeyValue)">
-            {{ t("adminGateways.integration.copyAction") }}
-          </ElButton>
-          <ElButton data-test="search-key-onetime-fill" @click="useKeyInTryIt">
-            {{ t("adminGateways.integration.keyFillTryIt") }}
-          </ElButton>
-          <ElButton @click="oneTimeKeyOpen = false">{{ t("common.close") }}</ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="oneTimeKeyOpen = false">{{ t("common.close") }}</ElButton>
+        <ElButton data-test="search-key-onetime-fill" @click="useKeyInTryIt">
+          {{ t("adminGateways.integration.keyFillTryIt") }}
+        </ElButton>
+        <ElButton type="primary" data-test="search-key-onetime-copy" @click="copyText(oneTimeKeyValue)">
+          {{ t("adminGateways.integration.copyAction") }}
+        </ElButton>
+      </template>
     </ElDialog>
   </div>
 </template>
@@ -951,7 +952,7 @@ watch(
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .integration-section-desc {
@@ -969,7 +970,7 @@ watch(
 .integration-code-block {
   margin: 0;
   padding: var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-muted);
   font-family: var(--font-mono);
@@ -994,7 +995,7 @@ watch(
 }
 
 .integration-disclosure {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
   padding-top: var(--space-2);
   font-size: 13px;
 }
@@ -1014,7 +1015,7 @@ watch(
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .integration-full-width {

@@ -2,7 +2,6 @@
 import {
   ElButton,
   ElDialog,
-  ElDropdownItem,
   ElForm,
   ElFormItem,
   ElInput,
@@ -35,7 +34,6 @@ import TelemetryQuerySetDialog from "../../components/eval/TelemetryQuerySetDial
 import { useProjectStore } from "../../stores/project";
 import MetricTile from "../../ui-kit/MetricTile.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
-import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import { formatTime } from "../../utils/format";
 
@@ -482,15 +480,15 @@ watch(projectId, () => {
                   >
                     {{ t("querySets.importAction") }}
                   </ElButton>
-                  <RowActionsMenu :test-id="`query-set-more-${row.id}`">
-                    <ElDropdownItem
-                      class="is-danger"
-                      :data-test="`query-set-delete-${row.id}`"
-                      @click="removeSet(row)"
-                    >
-                      {{ t("querySets.deleteAction") }}
-                    </ElDropdownItem>
-                  </RowActionsMenu>
+                  <ElButton
+                    size="small"
+                    type="danger"
+                    plain
+                    :data-test="`query-set-delete-${row.id}`"
+                    @click="removeSet(row)"
+                  >
+                    {{ t("querySets.deleteAction") }}
+                  </ElButton>
                 </div>
               </template>
             </ElTableColumn>
@@ -708,6 +706,9 @@ watch(projectId, () => {
           </div>
         </div>
       </div>
+      <template #footer>
+        <ElButton @click="dialogVisible = false">{{ t("common.close") }}</ElButton>
+      </template>
     </ElDialog>
 
     <ElDialog

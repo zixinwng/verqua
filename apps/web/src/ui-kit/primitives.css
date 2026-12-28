@@ -12,18 +12,31 @@ a:hover {
   color: var(--accent);
 }
 
-.sl-main::-webkit-scrollbar,
-.sl-aside::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+.sl-main,
+.sl-aside {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
-.sl-main::-webkit-scrollbar-thumb,
-.sl-aside::-webkit-scrollbar-thumb {
-  border: 3px solid transparent;
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--line-strong) 62%, transparent);
-  background-clip: content-box;
+@supports not (scrollbar-color: auto) {
+  .sl-main,
+  .sl-aside {
+    scrollbar-width: auto;
+  }
+
+  .sl-main::-webkit-scrollbar,
+  .sl-aside::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .sl-main::-webkit-scrollbar-thumb,
+  .sl-aside::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: var(--radius-full);
+    background: var(--scrollbar-thumb);
+    background-clip: content-box;
+  }
 }
 
 /* ── Top Navigation (Level 1 — Vercel full-height header tabs) ──────────── */
@@ -201,7 +214,7 @@ a:hover {
 .sl-card__title {
   margin: 0 0 4px;
   font-family: var(--font-display);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: -0.025em;
   color: var(--text);
@@ -209,7 +222,7 @@ a:hover {
 
 .sl-card__description {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.6;
   color: var(--text-muted);
 }
@@ -292,7 +305,7 @@ a:hover {
 
 .sl-metric__value {
   font-family: var(--font-display);
-  font-size: 28px;
+  font-size: 1.75rem;
   font-weight: 600;
   letter-spacing: -0.04em;
   line-height: 1.08;
@@ -342,6 +355,11 @@ a:hover {
   overscroll-behavior-x: contain;
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
+}
+
+.sl-table-wrap:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .sl-table-wrap--wide {
@@ -468,12 +486,12 @@ a:hover {
 .sl-input,
 .sl-textarea {
   width: 100%;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background-color: var(--surface);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   line-height: normal;
   padding: 0 11px;
   height: var(--control-md);
@@ -970,62 +988,6 @@ a:hover {
   font-family: var(--font-mono);
 }
 
-/* ── Switch ───────────────────────────────────────────────────────────────── */
-.sl-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--text);
-}
-
-.sl-switch.is-disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.sl-switch__input {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-}
-
-.sl-switch__track {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  width: 36px;
-  height: 21px;
-  border-radius: var(--radius-full);
-  background: var(--line-strong);
-  transition: background var(--motion);
-  flex: 0 0 auto;
-}
-
-.sl-switch__thumb {
-  width: 17px;
-  height: 17px;
-  margin-left: 2px;
-  border-radius: 50%;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  transition: transform var(--motion);
-}
-
-.sl-switch__input:checked + .sl-switch__track {
-  background: var(--accent);
-}
-
-.sl-switch__input:checked + .sl-switch__track .sl-switch__thumb {
-  transform: translateX(15px);
-}
-
-.sl-switch__input:focus-visible + .sl-switch__track {
-  box-shadow: var(--focus-ring);
-}
-
 /* ── Standalone Login / Not Found surfaces ────────────────────────────────── */
 .sl-login {
   min-height: 100dvh;
@@ -1073,7 +1035,7 @@ a:hover {
 .sl-workspace__rail {
   min-width: 0;
   position: sticky;
-  top: calc(var(--topbar-height, 56px) + var(--space-4));
+  top: calc(var(--shell-header) + var(--space-4));
   display: flex;
   flex-direction: column;
   gap: var(--space-3);

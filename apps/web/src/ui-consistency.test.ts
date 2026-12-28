@@ -621,3 +621,106 @@ describe("Link button and dropdown styling guards", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe("Modern web hygiene, RowActionsMenu, dialog footer, and token guards", () => {
+  it("contains zero undefined CSS custom properties across src (.css and .vue)", () => {
+    const allFiles: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir)) {
+        const full = join(dir, entry);
+        if (statSync(full).isDirectory()) walk(full);
+        else if ((entry.endsWith(".css") || entry.endsWith(".vue")) && !entry.endsWith(".test.ts")) {
+          allFiles.push(full);
+        }
+      }
+    };
+    walk(SRC_ROOT);
+
+    const defined = new Set<string>();
+    const defRe = /(?<![a-zA-Z0-9_-])(--[a-zA-Z0-9_-]+)\s*:/gu;
+    const useRe = /var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,|\))/gu;
+
+    for (const file of allFiles) {
+      const source = readFileSync(file, "utf8");
+      let m: RegExpExecArray | null;
+      defRe.lastIndex = 0;
+      while ((m = defRe.exec(source)) !== null) defined.add(m[1]!);
+    }
+
+    const undefinedUses: string[] = [];
+    for (const file of allFiles) {
+      const source = readFileSync(file, "utf8");
+      const rel = relative(SRC_ROOT, file);
+      let m: RegExpExecArray | null;
+      useRe.lastIndex = 0;
+      while ((m = useRe.exec(source)) !== null) {
+        const token = m[1]!;
+        if (token.startsWith("--el-")) continue;
+        if (!defined.has(token)) {
+          undefinedUses.push(`${rel}: ${token}`);
+        }
+      }
+    }
+    expect(undefinedUses).toEqual([]);
+  });
+
+  it("never renders RowActionsMenu with fewer than 2 dropdown items", () => {
+    const offenders: string[] = [];
+    const menuRe = /<RowActionsMenu\b[\s\S]*?<\/RowActionsMenu>/gu;
+    for (const file of vueFiles(SRC_ROOT)) {
+      const source = readFileSync(file, "utf8");
+      const rel = relative(SRC_ROOT, file);
+      let match: RegExpExecArray | null;
+      menuRe.lastIndex = 0;
+      while ((match = menuRe.exec(source)) !== null) {
+        const items = match[0].match(/<ElDropdownItem\b/gu) ?? [];
+        if (items.length < 2) {
+          offenders.push(`${rel}: only ${items.length} ElDropdownItem(s)`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("retires AppSwitch in favor of ElSwitch and avoids solid small danger buttons in dialog bodies", () => {
+    expect(existsSync(join(SRC_ROOT, "ui-kit/AppSwitch.vue"))).toBe(false);
+    const indexTs = readFileSync(join(SRC_ROOT, "ui-kit/index.ts"), "utf8");
+    expect(indexTs).not.toContain("AppSwitch");
+
+    const switchOffenders: string[] = [];
+    const solidDangerOffenders: string[] = [];
+    for (const file of vueFiles(SRC_ROOT)) {
+      const source = readFileSync(file, "utf8");
+      const rel = relative(SRC_ROOT, file);
+      if (/\bAppSwitch\b/u.test(source)) switchOffenders.push(rel);
+
+      const dialogs = source.match(/<ElDialog\b[\s\S]*?<\/ElDialog>/gu) ?? [];
+      for (const dialog of dialogs) {
+        const body = dialog.replace(/<template\s+#footer>[\s\S]*?<\/template>/gu, "");
+        for (const tag of extractTags(body, "ElButton")) {
+          const isSmall = /size="small"/u.test(tag);
+          const isDanger = /type="danger"/u.test(tag);
+          const isSubdued = /\b(?:plain|text|link)\b/u.test(tag);
+          if (isSmall && isDanger && !isSubdued) {
+            solidDangerOffenders.push(`${rel}: ${tag.replace(/\s+/gu, " ").slice(0, 100)}`);
+          }
+        }
+      }
+    }
+    expect(switchOffenders).toEqual([]);
+    expect(solidDangerOffenders).toEqual([]);
+  });
+
+  it("guards AssistantHomePage Enter submit against IME composition", () => {
+    const source = readFileSync(join(SRC_ROOT, "pages/AssistantHomePage.vue"), "utf8");
+    expect(source).toMatch(/event\.isComposing\s*\|\|\s*event\.keyCode\s*===\s*229/u);
+  });
+
+  it("declares color-scheme support in index.html and tokens.css", () => {
+    const html = readFileSync(join(SRC_ROOT, "..", "index.html"), "utf8");
+    expect(html).toMatch(/<meta\s+name="color-scheme"\s+content="light dark"/u);
+    const tokens = readFileSync(join(SRC_ROOT, "ui-kit/tokens.css"), "utf8");
+    expect(tokens).toMatch(/color-scheme:\s*light;/u);
+    expect(tokens).toMatch(/color-scheme:\s*dark;/u);
+  });
+});

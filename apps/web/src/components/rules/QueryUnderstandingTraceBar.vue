@@ -152,7 +152,7 @@ function entityLabel(entityType: QueryEntityType): string {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface-muted);
   flex-wrap: wrap;

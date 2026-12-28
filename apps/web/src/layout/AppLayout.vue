@@ -638,74 +638,85 @@ onMounted(() => {
         <section class="account-dialog__section" data-test="account-password">
           <h3 class="sl-card__title">{{ t("account.passwordSection") }}</h3>
           <p class="sl-field__hint">{{ t("account.passwordHint") }}</p>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("account.currentPassword") }}</span>
-            <ElInput
-              v-model="passwordCurrent"
-              type="password"
-              name="current_password"
-              autocomplete="current-password"
-              :placeholder="t('account.currentPasswordPlaceholder')"
-              data-test="account-current-password"
-            />
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("account.newPassword") }}</span>
-            <ElInput
-              v-model="passwordNew"
-              type="password"
-              name="new_password"
-              autocomplete="new-password"
-              :placeholder="t('account.newPasswordPlaceholder')"
-              data-test="account-new-password"
-            />
-          </label>
-          <label class="sl-field">
-            <span class="sl-field__label">{{ t("account.confirmPassword") }}</span>
-            <ElInput
-              v-model="passwordConfirm"
-              type="password"
-              name="confirm_password"
-              autocomplete="new-password"
-              :placeholder="t('account.confirmPasswordPlaceholder')"
-              data-test="account-confirm-password"
-            />
-          </label>
-          <p
-            v-if="passwordError"
-            class="sl-form-error"
-            role="alert"
-            data-test="account-password-error"
-          >
-            {{ passwordError }}
-          </p>
-          <p
-            v-if="passwordSuccess"
-            class="sl-form-success"
-            role="status"
-            data-test="account-password-success"
-          >
-            {{ passwordSuccess }}
-          </p>
-          <div class="sl-inline">
-            <ElButton
-              type="primary"
-              :loading="passwordSubmitting"
-              data-test="account-password-submit"
-              @click="submitPasswordChange"
+          <form class="sl-stack" @submit.prevent="submitPasswordChange">
+            <label class="sl-field" for="account-current-password">
+              <span class="sl-field__label">{{ t("account.currentPassword") }}</span>
+              <ElInput
+                id="account-current-password"
+                v-model="passwordCurrent"
+                type="password"
+                show-password
+                name="current_password"
+                autocomplete="current-password"
+                :placeholder="t('account.currentPasswordPlaceholder')"
+                data-test="account-current-password"
+              />
+            </label>
+            <label class="sl-field" for="account-new-password">
+              <span class="sl-field__label">{{ t("account.newPassword") }}</span>
+              <ElInput
+                id="account-new-password"
+                v-model="passwordNew"
+                type="password"
+                show-password
+                name="new_password"
+                autocomplete="new-password"
+                :placeholder="t('account.newPasswordPlaceholder')"
+                data-test="account-new-password"
+              />
+            </label>
+            <label class="sl-field" for="account-confirm-password">
+              <span class="sl-field__label">{{ t("account.confirmPassword") }}</span>
+              <ElInput
+                id="account-confirm-password"
+                v-model="passwordConfirm"
+                type="password"
+                show-password
+                name="confirm_password"
+                autocomplete="new-password"
+                :placeholder="t('account.confirmPasswordPlaceholder')"
+                data-test="account-confirm-password"
+              />
+            </label>
+            <p
+              v-if="passwordError"
+              class="sl-form-error"
+              role="alert"
+              data-test="account-password-error"
             >
-              {{
-                passwordSubmitting
-                  ? t("account.changingPassword")
-                  : t("account.changePassword")
-              }}
-            </ElButton>
-            <ElButton data-test="account-close" @click="accountDialogOpen = false">
-              {{ t("account.close") }}
-            </ElButton>
-          </div>
+              {{ passwordError }}
+            </p>
+            <p
+              v-if="passwordSuccess"
+              class="sl-form-success"
+              role="status"
+              data-test="account-password-success"
+            >
+              {{ passwordSuccess }}
+            </p>
+            <div class="sl-inline">
+              <ElButton
+                type="primary"
+                native-type="submit"
+                :loading="passwordSubmitting"
+                data-test="account-password-submit"
+                @click.prevent="submitPasswordChange"
+              >
+                {{
+                  passwordSubmitting
+                    ? t("account.changingPassword")
+                    : t("account.changePassword")
+                }}
+              </ElButton>
+            </div>
+          </form>
         </section>
       </div>
+      <template #footer>
+        <ElButton data-test="account-close" @click="accountDialogOpen = false">
+          {{ t("account.close") }}
+        </ElButton>
+      </template>
     </ElDialog>
   </AppShell>
 </template>

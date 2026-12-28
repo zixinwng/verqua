@@ -12,6 +12,7 @@ import {
 } from "element-plus";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { copyTextToClipboard } from "../../utils/clipboard";
 import {
   rankingApi,
   type RankingDeploySnippets,
@@ -99,10 +100,10 @@ watch(
 );
 
 async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
+  const ok = await copyTextToClipboard(text);
+  if (ok) {
     ElMessage.success(t("rankingModels.actions.copied"));
-  } catch {
+  } else {
     ElMessage.info(text.slice(0, 60));
   }
 }
@@ -280,7 +281,7 @@ async function runTest() {
   padding: 12px;
   border-radius: 6px;
   background: var(--surface-muted);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   font-family: var(--font-mono);
   font-size: 12px;
   max-height: 220px;
@@ -290,7 +291,7 @@ async function runTest() {
 }
 .probe-box {
   padding-top: 12px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 10px;

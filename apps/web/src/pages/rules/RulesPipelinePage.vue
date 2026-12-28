@@ -2,7 +2,6 @@
 import {
   ElButton,
   ElDialog,
-  ElDropdownItem,
   ElInput,
   ElMessage,
   ElOption,
@@ -30,7 +29,6 @@ import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
-import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 
@@ -784,19 +782,17 @@ onMounted(loadAll);
                 >
                   {{ t("rules.ia.sandboxAction") }}
                 </ElButton>
-                <RowActionsMenu
+                <ElButton
                   v-if="row.profile_id"
-                  :test-id="`pipeline-more-${row.profile_id}`"
+                  size="small"
+                  type="danger"
+                  plain
                   :disabled="actionBusyId === row.profile_id"
+                  :data-test="`pipeline-delete-${row.profile_id}`"
+                  @click="openDeleteProfile(row as PipelineOverviewPipeline)"
                 >
-                  <ElDropdownItem
-                    class="is-danger"
-                    :data-test="`pipeline-delete-${row.profile_id}`"
-                    @click="openDeleteProfile(row as PipelineOverviewPipeline)"
-                  >
-                    {{ t("rules.pipeline.deleteAction") }}
-                  </ElDropdownItem>
-                </RowActionsMenu>
+                  {{ t("rules.pipeline.deleteAction") }}
+                </ElButton>
               </div>
             </template>
           </ElTableColumn>
@@ -1051,7 +1047,7 @@ onMounted(loadAll);
 }
 
 .guardrail-tile.is-guardrail {
-  border-color: var(--warning-line, var(--line));
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
 }
 
 .guardrail-tile__value {

@@ -16,6 +16,7 @@
 
 :root,
 [data-theme="light"] {
+  color-scheme: light;
   /* Surfaces & Borders (exact /DESIGN.md light tokens) */
   --bg: #fafafa;
   --bg-deep: #f5f5f5;
@@ -28,14 +29,15 @@
   --on-ink: #ffffff;
   --overlay: rgba(0, 0, 0, 0.45);
   --line: #ebebeb;
-  --line-strong: #d4d4d4;
-  --line-tertiary: #a1a1a1;
+  --line-strong: #949494;
+  --line-tertiary: #767676;
+  --scrollbar-thumb: #949494;
 
   /* Typography Colors */
   --text: #171717;
   --text-secondary: #4d4d4d;
   --text-muted: #666666;
-  --text-faint: #888888;
+  --text-faint: #6e6e6e;
 
   /* Primary Monochrome CTA + Geist Blue Accent */
   --accent: #0070f3;
@@ -73,21 +75,21 @@
   --success: #16a34a;
   --success-on-tint: #15803d;
   --success-soft: rgba(22, 163, 74, 0.1);
-  --success-fill: #16a34a;
-  --success-fill-hover: #15803d;
+  --success-fill: #15803d;
+  --success-fill-hover: #166534;
   --warning: #d97706;
   --warning-on-tint: #ab570a;
   --warning-soft: rgba(245, 166, 35, 0.16);
-  --warning-fill: #d97706;
-  --warning-fill-hover: #b45309;
-  --warning-fill-active: #92400e;
+  --warning-fill: #b45309;
+  --warning-fill-hover: #92400e;
+  --warning-fill-active: #78350f;
   --on-warning: #ffffff;
   --danger: #e5484d;
   --danger-on-tint: #c50000;
   --danger-soft: rgba(238, 0, 0, 0.09);
-  --danger-fill: #e5484d;
-  --danger-fill-hover: #c50000;
-  --danger-fill-active: #a30000;
+  --danger-fill: #cf222e;
+  --danger-fill-hover: #a40e26;
+  --danger-fill-active: #82071e;
   --on-danger: #ffffff;
   --info: #0070f3;
   --info-on-tint: #0761d1;
@@ -165,6 +167,7 @@
 
 html.dark,
 [data-theme="dark"] {
+  color-scheme: dark;
   /* Surfaces & Borders (pure-black engineering dark) */
   --bg: #000000;
   --bg-deep: #000000;
@@ -177,14 +180,15 @@ html.dark,
   --on-ink: #ededed;
   --overlay: rgba(0, 0, 0, 0.78);
   --line: #262626;
-  --line-strong: #3a3a3a;
-  --line-tertiary: #525252;
+  --line-strong: #636363;
+  --line-tertiary: #737373;
+  --scrollbar-thumb: #636363;
 
   /* Typography Colors */
   --text: #ededed;
   --text-secondary: #d4d4d4;
   --text-muted: #a1a1a1;
-  --text-faint: #737373;
+  --text-faint: #8a8a8a;
 
   /* Inverted Primary Monochrome CTA + Geist Blue Accent */
   --accent: #52a8ff;
@@ -214,21 +218,21 @@ html.dark,
   --success: #46a758;
   --success-on-tint: #62c073;
   --success-soft: rgba(70, 167, 88, 0.15);
-  --success-fill: #299764;
-  --success-fill-hover: #30a46c;
+  --success-fill: #1f7a4f;
+  --success-fill-hover: #258c5b;
   --warning: #f5a623;
   --warning-on-tint: #ffb84d;
   --warning-soft: rgba(245, 166, 35, 0.15);
-  --warning-fill: #d97706;
-  --warning-fill-hover: #ea880f;
-  --warning-fill-active: #b45309;
+  --warning-fill: #b45309;
+  --warning-fill-hover: #92400e;
+  --warning-fill-active: #78350f;
   --on-warning: #ffffff;
   --danger: #ff6166;
   --danger-on-tint: #ff7a7f;
   --danger-soft: rgba(255, 97, 102, 0.15);
-  --danger-fill: #e5484d;
-  --danger-fill-hover: #f2555a;
-  --danger-fill-active: #c62a2f;
+  --danger-fill: #cf222e;
+  --danger-fill-hover: #a40e26;
+  --danger-fill-active: #82071e;
   --on-danger: #ffffff;
   --info: #52a8ff;
   --info-on-tint: #79bcff;

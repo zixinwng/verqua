@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElDialog, ElMessage, ElTooltip, ElSelect, ElOption, ElOptionGroup, ElRadioGroup, ElRadioButton, ElInput, ElButton } from "element-plus";;;;;
+import { ElDialog, ElMessage, ElSwitch, ElTooltip, ElSelect, ElOption, ElOptionGroup, ElRadioGroup, ElRadioButton, ElInput, ElButton } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -27,7 +27,6 @@ import AiCapabilityNotice from "../AiCapabilityNotice.vue";
 import { useProjectStore } from "../../stores/project";
 import { useTenantStore } from "../../stores/tenant";
 import AdvancedJsonDisclosure from "../../ui-kit/AdvancedJsonDisclosure.vue";
-import AppSwitch from "../../ui-kit/AppSwitch.vue";
 import FormSection from "../../ui-kit/FormSection.vue";
 import PercentRangeControl from "../../ui-kit/PercentRangeControl.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
@@ -274,7 +273,7 @@ const templateManualOverride = ref(false);
 
 const metricOptions = computed(() => {
   const order = { core_search: 0, ai_answer: 1, custom: 2 } as const;
-  return [...metricsCatalog.value].sort((left, right) => {
+  return metricsCatalog.value.toSorted((left, right) => {
     if (left.source_kind !== right.source_kind) {
       return left.source_kind === "builtin" ? -1 : 1;
     }
@@ -2232,6 +2231,7 @@ onMounted(async () => {
                     </h3>
                     <ElButton
                       type="danger"
+                      plain
                       size="small"
                       :data-test="`experiment-variant-remove-${index}`"
                       @click="removeVariant(index)"
@@ -2386,6 +2386,7 @@ onMounted(async () => {
                         </label>
                         <ElButton
                           type="danger"
+                          plain
                           size="small"
                           :data-test="`experiment-variant-remove-tunable-${index}-${rowIndex}`"
                           @click="removeTunableRow(variant, rowIndex)"
@@ -2588,6 +2589,7 @@ onMounted(async () => {
                     <div>
                       <ElButton
                         type="danger"
+                        plain
                         size="small"
                         :data-test="`experiment-guardrail-remove-${index}`"
                         @click="removeGuardrailRule(index)"
@@ -2707,11 +2709,13 @@ onMounted(async () => {
                 </div>
               </div>
               <div class="sl-inline experiment-switch-row">
-                <AppSwitch
-                  v-model="guardrailAutoPause"
-                  :label="t('ux.experiments.wizard.autoPauseLabel')"
-                  test-id="experiment-guardrail-auto-pause"
-                />
+                <label class="sl-inline">
+                  <ElSwitch
+                    v-model="guardrailAutoPause"
+                    data-test="experiment-guardrail-auto-pause"
+                  />
+                  <span>{{ t("ux.experiments.wizard.autoPauseLabel") }}</span>
+                </label>
               </div>
 
               <div class="sl-stack experiment-queryset-block">
@@ -2798,43 +2802,38 @@ onMounted(async () => {
         <p v-if="createError" class="sl-form-error" role="alert" data-test="experiment-create-error">
           {{ createError }}
         </p>
-
-        <div v-if="mode === 'manual'" class="sl-inline experiment-wizard-actions">
-          <ElButton data-test="experiment-dialog-cancel" @click="dialogVisible = false">
-            {{ t("common.cancel") }}
-          </ElButton>
-          <span class="experiment-wizard-actions__spacer" aria-hidden="true" />
-          <ElButton v-show="activeStep > 1" data-test="experiment-wizard-prev" @click="prevStep">
-            {{ t("ux.experiments.wizard.prevAction") }}
-          </ElButton>
-          <ElButton
-            v-show="activeStep < 3"
-            type="primary"
-            data-test="experiment-wizard-next"
-            @click="nextStep"
-          >
-            {{ t("ux.experiments.wizard.nextAction") }}
-          </ElButton>
-          <ElButton
-            v-show="activeStep === 3"
-            type="primary"
-            :loading="creating"
-            data-test="experiment-create-button"
-            @click="createExperiment"
-          >
-            {{
-              creating
-                ? t("ux.experiments.wizard.creating")
-                : t("ux.experiments.wizard.createAction")
-            }}
-          </ElButton>
-        </div>
-        <div v-else class="sl-inline experiment-wizard-actions">
-          <ElButton data-test="experiment-dialog-cancel" @click="dialogVisible = false">
-            {{ t("common.cancel") }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton data-test="experiment-dialog-cancel" @click="dialogVisible = false">
+          {{ t("common.cancel") }}
+        </ElButton>
+        <ElButton v-if="mode === 'manual'" v-show="activeStep > 1" data-test="experiment-wizard-prev" @click="prevStep">
+          {{ t("ux.experiments.wizard.prevAction") }}
+        </ElButton>
+        <ElButton
+          v-if="mode === 'manual'"
+          v-show="activeStep < 3"
+          type="primary"
+          data-test="experiment-wizard-next"
+          @click="nextStep"
+        >
+          {{ t("ux.experiments.wizard.nextAction") }}
+        </ElButton>
+        <ElButton
+          v-if="mode === 'manual'"
+          v-show="activeStep === 3"
+          type="primary"
+          :loading="creating"
+          data-test="experiment-create-button"
+          @click="createExperiment"
+        >
+          {{
+            creating
+              ? t("ux.experiments.wizard.creating")
+              : t("ux.experiments.wizard.createAction")
+          }}
+        </ElButton>
+      </template>
     </ElDialog>
 </template>
 

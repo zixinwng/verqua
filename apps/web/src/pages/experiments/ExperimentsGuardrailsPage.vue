@@ -315,18 +315,17 @@ onMounted(async () => {
               {{ t("experiments.guardrails.resolveAction") }}
             </ElButton>
             <RowActionsMenu
-              v-if="row.status !== 'resolved'"
+              v-if="row.status === 'open'"
               :test-id="`guardrail-more-${row.id}`"
             >
               <ElDropdownItem
-                v-if="row.status === 'open'"
                 :data-test="`guardrail-resolve-${row.id}`"
                 @click="resolveAlert(row)"
               >
                 {{ t("experiments.guardrails.resolveAction") }}
               </ElDropdownItem>
               <ElDropdownItem
-                :divided="row.status === 'open'"
+                divided
                 class="is-danger"
                 :data-test="`guardrail-pause-${row.id}`"
                 @click="openPauseDialog(row)"
@@ -334,6 +333,16 @@ onMounted(async () => {
                 {{ t("experiments.guardrails.pauseAction") }}
               </ElDropdownItem>
             </RowActionsMenu>
+            <ElButton
+              v-else-if="row.status !== 'resolved'"
+              size="small"
+              type="danger"
+              plain
+              :data-test="`guardrail-pause-${row.id}`"
+              @click="openPauseDialog(row)"
+            >
+              {{ t("experiments.guardrails.pauseAction") }}
+            </ElButton>
           </div>
         </template>
       </ElTableColumn>
@@ -362,18 +371,18 @@ onMounted(async () => {
         <p v-if="pauseError" class="sl-form-error" role="alert" data-test="guardrail-pause-error">
           {{ pauseError }}
         </p>
-        <div class="sl-inline" style="justify-content: flex-end">
-          <ElButton @click="pauseDialogVisible = false">{{ t("common.cancel") }}</ElButton>
-          <ElButton
-            type="primary"
-            :loading="pauseSubmitting"
-            data-test="guardrail-pause-confirm"
-            @click="submitPauseFromAlert"
-          >
-            {{ t("common.confirm") }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="pauseDialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="pauseSubmitting"
+          data-test="guardrail-pause-confirm"
+          @click="submitPauseFromAlert"
+        >
+          {{ t("common.confirm") }}
+        </ElButton>
+      </template>
     </ElDialog>
   </div>
 </template>

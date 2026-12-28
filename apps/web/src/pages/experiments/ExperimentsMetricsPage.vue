@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElDialog, ElDropdownItem, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption, ElInput, ElButton } from "element-plus";
+import { ElDialog, ElMessage, ElTable, ElTableColumn, ElSelect, ElOption, ElInput, ElButton } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -24,7 +24,6 @@ import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import FormSection from "../../ui-kit/FormSection.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
-import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 
 const { t } = useI18n();
@@ -973,15 +972,15 @@ onMounted(async () => {
                   >
                     {{ t("ux.experiments.metrics.configureGuardrail") }}
                   </ElButton>
-                  <RowActionsMenu :test-id="`metric-more-${row.metric_key}`">
-                    <ElDropdownItem
-                      class="is-danger"
-                      :data-test="`metric-archive-${row.metric_key}`"
-                      @click="openArchiveDialog(row as ExperimentMetric)"
-                    >
-                      {{ t("ux.experiments.metrics.archiveAction") }}
-                    </ElDropdownItem>
-                  </RowActionsMenu>
+                  <ElButton
+                    size="small"
+                    type="danger"
+                    plain
+                    :data-test="`metric-archive-${row.metric_key}`"
+                    @click="openArchiveDialog(row as ExperimentMetric)"
+                  >
+                    {{ t("ux.experiments.metrics.archiveAction") }}
+                  </ElButton>
                 </div>
               </template>
             </ElTableColumn>
@@ -1238,6 +1237,7 @@ onMounted(async () => {
               />
               <ElButton
                 type="danger"
+                plain
                 size="small"
                 :data-test="`metric-filter-remove-${index}`"
                 @click="removeFilter(index)"
@@ -1332,24 +1332,24 @@ onMounted(async () => {
         <p v-if="metricFormError" class="sl-form-error" role="alert" data-test="metric-form-error">
           {{ metricFormError }}
         </p>
-        <div class="sl-inline metrics-dialog-actions">
-          <ElButton data-test="metric-form-cancel" @click="metricDialogVisible = false">
-            {{ t("ux.experiments.metrics.createDialog.cancel") }}
-          </ElButton>
-          <ElButton
-            type="primary"
-            :loading="savingMetric"
-            data-test="metric-form-submit"
-            @click="submitMetric"
-          >
-            {{
-              savingMetric
-                ? t("ux.experiments.metrics.createDialog.saving")
-                : t("ux.experiments.metrics.createDialog.saveAction")
-            }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton data-test="metric-form-cancel" @click="metricDialogVisible = false">
+          {{ t("ux.experiments.metrics.createDialog.cancel") }}
+        </ElButton>
+        <ElButton
+          type="primary"
+          :loading="savingMetric"
+          data-test="metric-form-submit"
+          @click="submitMetric"
+        >
+          {{
+            savingMetric
+              ? t("ux.experiments.metrics.createDialog.saving")
+              : t("ux.experiments.metrics.createDialog.saveAction")
+          }}
+        </ElButton>
+      </template>
     </ElDialog>
 
     <ElDialog
@@ -1421,24 +1421,24 @@ onMounted(async () => {
         <p v-if="guardrailError" class="sl-form-error" role="alert" data-test="guardrail-error">
           {{ guardrailError }}
         </p>
-        <div class="sl-inline metrics-dialog-actions">
-          <ElButton data-test="guardrail-cancel" @click="guardrailVisible = false">
-            {{ t("common.cancel") }}
-          </ElButton>
-          <ElButton
-            type="primary"
-            :loading="guardrailSaving"
-            data-test="guardrail-save"
-            @click="saveGuardrailConfig"
-          >
-            {{
-              guardrailSaving
-                ? t("ux.experiments.metrics.guardrailDialog.saving")
-                : t("ux.experiments.metrics.guardrailDialog.save")
-            }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton data-test="guardrail-cancel" @click="guardrailVisible = false">
+          {{ t("common.cancel") }}
+        </ElButton>
+        <ElButton
+          type="primary"
+          :loading="guardrailSaving"
+          data-test="guardrail-save"
+          @click="saveGuardrailConfig"
+        >
+          {{
+            guardrailSaving
+              ? t("ux.experiments.metrics.guardrailDialog.saving")
+              : t("ux.experiments.metrics.guardrailDialog.save")
+          }}
+        </ElButton>
+      </template>
     </ElDialog>
 
     <ElDialog
@@ -1459,24 +1459,24 @@ onMounted(async () => {
         <p v-if="archiveError" class="sl-form-error" role="alert" data-test="metric-archive-error">
           {{ archiveError }}
         </p>
-        <div class="sl-inline metrics-dialog-actions">
-          <ElButton data-test="metric-archive-cancel" @click="archiveVisible = false">
-            {{ t("common.cancel") }}
-          </ElButton>
-          <ElButton
-            type="danger"
-            :loading="archiving"
-            data-test="metric-archive-confirm"
-            @click="confirmArchive"
-          >
-            {{
-              archiving
-                ? t("ux.experiments.metrics.archiveDialog.archiving")
-                : t("ux.experiments.metrics.archiveDialog.confirm")
-            }}
-          </ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton data-test="metric-archive-cancel" @click="archiveVisible = false">
+          {{ t("common.cancel") }}
+        </ElButton>
+        <ElButton
+          type="danger"
+          :loading="archiving"
+          data-test="metric-archive-confirm"
+          @click="confirmArchive"
+        >
+          {{
+            archiving
+              ? t("ux.experiments.metrics.archiveDialog.archiving")
+              : t("ux.experiments.metrics.archiveDialog.confirm")
+          }}
+        </ElButton>
+      </template>
     </ElDialog>
   </div>
 </template>

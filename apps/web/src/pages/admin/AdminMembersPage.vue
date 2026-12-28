@@ -318,18 +318,18 @@ onMounted(loadAll);
           <ElInput v-model="form.password" type="password" data-test="member-form-password" />
         </label>
         <p v-if="formError" class="sl-form-error" role="alert">{{ formError }}</p>
-        <div class="sl-inline">
-          <ElButton
-            type="primary"
-            :loading="saving"
-            data-test="member-form-submit"
-            @click="createMember"
-          >
-            {{ saving ? t("adminMembers.saving") : t("adminMembers.formSubmit") }}
-          </ElButton>
-          <ElButton @click="dialogVisible = false">{{ t("common.cancel") }}</ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="dialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="saving"
+          data-test="member-form-submit"
+          @click="createMember"
+        >
+          {{ saving ? t("adminMembers.saving") : t("adminMembers.formSubmit") }}
+        </ElButton>
+      </template>
     </ElDialog>
 
     <ElDialog v-model="projectDialogVisible" :title="projectDialogTitle" width="560px">
@@ -394,6 +394,9 @@ onMounted(loadAll);
           </div>
         </div>
       </div>
+      <template #footer>
+        <ElButton @click="projectDialogVisible = false">{{ t("common.close") }}</ElButton>
+      </template>
     </ElDialog>
   </div>
 </template>

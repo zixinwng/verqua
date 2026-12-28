@@ -1,6 +1,5 @@
 export { default as AppShell } from "./AppShell.vue";
 export { default as AppSkeleton } from "./AppSkeleton.vue";
-export { default as AppSwitch } from "./AppSwitch.vue";
 export { default as AiInsightCard } from "./AiInsightCard.vue";
 export { default as CascadeFunnel } from "./CascadeFunnel.vue";
 export { default as CoverageBar } from "./CoverageBar.vue";

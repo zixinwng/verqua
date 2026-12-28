@@ -89,7 +89,7 @@ const { t } = useI18n();
   align-items: center;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .assistant-history__empty {
@@ -135,7 +135,7 @@ const { t } = useI18n();
 
 .assistant-history__title {
   font-size: 13px;
-  color: var(--text-primary);
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

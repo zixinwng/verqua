@@ -351,7 +351,9 @@ export function controlValue(wrapper: VueWrapper, testId: string): unknown {
   if (root.exists()) {
     const innerInput = root.find("input, textarea");
     if (innerInput.exists()) {
-      return (innerInput.element as HTMLInputElement).value;
+      const input = innerInput.element as HTMLInputElement;
+      if (input.type === "checkbox") return input.checked;
+      return input.value;
     }
   }
   return undefined;

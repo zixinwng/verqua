@@ -1534,6 +1534,8 @@ onMounted(loadAll);
           data-test="cluster-kpi-cases"
           @click="scrollToMembers"
           @keyup.enter="scrollToMembers"
+          @keydown.space.prevent
+          @keyup.space="scrollToMembers"
         >
           <MetricTile
             class="cluster-kpi-clickable__tile"

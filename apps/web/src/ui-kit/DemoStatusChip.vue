@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { DEMO_NOTICE_COPY } from "./copy";
 
 const props = withDefaults(
@@ -25,12 +25,26 @@ const emit = defineEmits<{
 
 const open = ref(false);
 const rootRef = ref<HTMLElement | null>(null);
+const popoverRef = ref<HTMLElement | null>(null);
+const supportsPopover =
+  typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");
 
-function toggle() {
-  open.value = !open.value;
+async function toggle() {
+  if (open.value) {
+    close();
+    return;
+  }
+  open.value = true;
+  if (supportsPopover) {
+    await nextTick();
+    (popoverRef.value as (HTMLElement & { showPopover?: () => void }) | null)?.showPopover?.();
+  }
 }
 
 function close() {
+  if (supportsPopover && popoverRef.value) {
+    (popoverRef.value as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+  }
   open.value = false;
 }
 
@@ -82,8 +96,11 @@ onBeforeUnmount(() => {
 
     <div
       v-if="open"
+      ref="popoverRef"
       class="sl-demo-chip__popover"
-      role="status"
+      role="dialog"
+      :aria-label="props.title"
+      :popover="supportsPopover ? 'auto' : undefined"
       data-test="demo-status-popover"
     >
       <div class="sl-demo-chip__title">

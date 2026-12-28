@@ -23,7 +23,7 @@ const resolvedResetLabel = computed(() => props.resetLabel ?? t("common.reset"))
 </script>
 
 <template>
-  <div class="sl-filter-bar">
+  <search class="sl-filter-bar">
     <div v-if="$slots.primary" class="sl-filter-bar__primary">
       <slot name="primary" />
     </div>
@@ -45,5 +45,5 @@ const resolvedResetLabel = computed(() => props.resetLabel ?? t("common.reset"))
         {{ resolvedResetLabel }}
       </ElButton>
     </div>
-  </div>
+  </search>
 </template>

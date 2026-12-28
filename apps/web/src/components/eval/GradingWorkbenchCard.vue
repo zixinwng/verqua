@@ -167,6 +167,10 @@ onBeforeUnmount(() => {
           v-if="product.image_url"
           :src="product.image_url"
           :alt="product.title"
+          width="72"
+          height="72"
+          loading="lazy"
+          decoding="async"
           class="gwc-product-img"
         />
         <div class="gwc-product-body">

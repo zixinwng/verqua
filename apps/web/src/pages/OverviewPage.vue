@@ -1036,7 +1036,7 @@ watch(
   gap: 4px;
   padding: 2px 8px;
   border-radius: var(--radius-full);
-  border: 1px solid var(--danger-line, var(--line));
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--line));
   background: var(--danger-soft, var(--surface-muted));
   color: var(--danger-on-tint, var(--danger));
   font-size: 11px;
@@ -1162,13 +1162,13 @@ watch(
 }
 
 .action-priority--p0 {
-  border-color: var(--danger-line, var(--line));
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
   background: var(--danger-soft, var(--surface-muted));
   color: var(--danger-on-tint, var(--danger));
 }
 
 .action-priority--p1 {
-  border-color: var(--warning-line, var(--line));
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
   background: var(--warning-soft, var(--surface-muted));
   color: var(--warning-on-tint, var(--warning));
 }
@@ -1372,7 +1372,7 @@ watch(
 }
 
 .funnel-stage.is-bottleneck {
-  border-color: var(--warning-line, var(--accent-line));
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
   background: var(--warning-soft, var(--accent-soft));
 }
 

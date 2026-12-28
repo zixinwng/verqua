@@ -2,6 +2,7 @@
 import { ElAlert, ElButton, ElDialog, ElDropdownItem, ElInput, ElMessage, ElTabPane, ElTabs, ElTable, ElTableColumn, ElSelect, ElOption } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { copyTextToClipboard } from "../../utils/clipboard";
 import { RouterLink } from "vue-router";
 import {
   telemetryApi,
@@ -109,10 +110,10 @@ async function submitKey() {
 }
 
 async function copyKey() {
-  try {
-    await navigator.clipboard.writeText(oneTimeKey.value);
+  const ok = await copyTextToClipboard(oneTimeKey.value);
+  if (ok) {
     ElMessage.success(t("common.copied"));
-  } catch {
+  } else {
     ElMessage.error(t("admin.telemetry.keys.oneTimeCopyFailed"));
   }
 }

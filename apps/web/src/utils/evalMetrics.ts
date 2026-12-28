@@ -33,8 +33,7 @@ export function resolveItemJudgment(
 ): ResolvedItemJudgment {
   const votes = judgments
     .filter((judgment) => judgment.item_row_id === itemRowId && judgment.source !== "resample")
-    .slice()
-    .sort((left, right) => {
+    .toSorted((left, right) => {
       const priority =
         (SOURCE_PRIORITY[right.source] ?? 0) - (SOURCE_PRIORITY[left.source] ?? 0);
       if (priority !== 0) return priority;
@@ -112,7 +111,7 @@ export function ndcgAtK(rankedGrades: number[], k: number): number {
   const gain = (grade: number) => 2 ** grade - 1;
   const dcg = (grades: number[]) =>
     grades.reduce((sum, grade, index) => sum + gain(grade) / Math.log2(index + 2), 0);
-  const ideal = [...slice].sort((left, right) => right - left);
+  const ideal = slice.toSorted((left, right) => right - left);
   const idcg = dcg(ideal);
   if (idcg === 0) return 0;
   return dcg(slice) / idcg;
@@ -149,8 +148,7 @@ export function computeRoundMetrics(
   const judgments = detail.judgments ?? [];
   const perQuery = detail.queries.map((query) => {
     const grades = query.items
-      .slice()
-      .sort((left, right) => left.rank - right.rank)
+      .toSorted((left, right) => left.rank - right.rank)
       .map((item) => resolveItemJudgment(item.id, judgments).grade ?? 0);
     return computeQueryMetrics(grades, k);
   });

@@ -524,16 +524,19 @@ function isDiffRemoved(item: SwimlaneDiffItem): boolean {
                       ? `sandbox-stage-trace-${entry.stage.stage_id}`
                       : `pipeline-editor-stage-${entry.index}`
                   "
-                  role="button"
-                  tabindex="0"
                   @click="handleNodeClick(entry.stage)"
-                  @keydown.enter.prevent="handleNodeClick(entry.stage)"
                 >
                   <span class="sw-port sw-port--in" />
                   <span class="sw-port sw-port--out" />
 
                   <div class="sw-node__head">
-                    <span class="sw-node__title sl-mono">{{ entry.stage.stage_id }}</span>
+                    <button
+                      type="button"
+                      class="sw-node__title sl-mono"
+                      @click.stop="handleNodeClick(entry.stage)"
+                    >
+                      {{ entry.stage.stage_id }}
+                    </button>
                     <div v-if="mode === 'edit'" class="sw-node__actions" @click.stop>
                       <button
                         v-if="col.parallelGroup"
@@ -1022,12 +1025,23 @@ function isDiffRemoved(item: SwimlaneDiffItem): boolean {
 }
 
 .sw-node__title {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
   font-size: 12px;
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sw-node__title:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .sw-node__actions {

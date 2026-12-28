@@ -491,18 +491,18 @@ onMounted(loadAll);
         </FormSection>
 
         <p v-if="formError" class="sl-form-error" role="alert">{{ formError }}</p>
-        <div class="sl-toolbar">
-          <ElButton
-            type="primary"
-            :loading="saving"
-            data-test="admin-project-save"
-            @click="saveProject"
-          >
-            {{ t("admin.projects.saveAction") }}
-          </ElButton>
-          <ElButton @click="dialogVisible = false">{{ t("common.cancel") }}</ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="dialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="saving"
+          data-test="admin-project-save"
+          @click="saveProject"
+        >
+          {{ t("admin.projects.saveAction") }}
+        </ElButton>
+      </template>
     </ElDialog>
   </div>
 </template>
@@ -535,7 +535,7 @@ onMounted(loadAll);
   align-items: center;
   gap: 16px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
 }
 
 .ai-cap-row:last-child {
@@ -545,7 +545,7 @@ onMounted(loadAll);
 .ai-cap-row__title {
   font-size: 13px;
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .ai-cap-row__desc {

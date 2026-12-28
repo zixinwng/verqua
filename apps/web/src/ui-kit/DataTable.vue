@@ -18,6 +18,7 @@ const props = withDefaults(
     noLabel?: string;
     rowKey?: string;
     testId?: string;
+    ariaLabel?: string;
     autoStickyWide?: boolean;
   }>(),
   {
@@ -28,6 +29,7 @@ const props = withDefaults(
     noLabel: "false",
     rowKey: "id",
     testId: "data-table",
+    ariaLabel: "Data table",
     autoStickyWide: true,
   },
 );
@@ -113,6 +115,9 @@ function columnClasses(column: DataTableColumn, index: number): string[] {
     class="sl-table-wrap"
     :class="{ 'sl-table-wrap--wide': isWideTable() }"
     :data-test="props.testId"
+    role="region"
+    :aria-label="props.ariaLabel"
+    tabindex="0"
   >
     <div v-if="props.loading" class="sl-table-loading" role="status">{{ props.loadingLabel }}</div>
     <table v-else-if="props.rows.length > 0" class="sl-table">

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   ElButton,
-  ElDropdownItem,
   ElOption,
   ElRadioButton,
   ElRadioGroup,
@@ -21,7 +20,6 @@ import { useProjectStore } from "../../stores/project";
 import EmptyState from "../../ui-kit/EmptyState.vue";
 import ErrorState from "../../ui-kit/ErrorState.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
-import RowActionsMenu from "../../ui-kit/RowActionsMenu.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
 import type { StatusTone } from "../../ui-kit/types";
 import FilterBar from "../../ui-kit/FilterBar.vue";
@@ -310,19 +308,19 @@ function resetRoundFilters() {
             >
               {{ t("eval.roundsExt.goTasks") }}
             </ElButton>
-            <RowActionsMenu :test-id="`round-more-${row.id}`">
-              <ElDropdownItem
-                @click="
-                  router.push(
-                    (row as EvalRound).eval_target === 'ai_answer'
-                      ? `/eval/arbitration?target=ai_answer&round_id=${row.id}`
-                      : `/eval/arbitration?round_id=${row.id}`,
-                  )
-                "
-              >
-                {{ t("eval.roundsExt.goArbitration") }}
-              </ElDropdownItem>
-            </RowActionsMenu>
+            <ElButton
+              size="small"
+              :data-test="`round-arbitration-${row.id}`"
+              @click="
+                router.push(
+                  (row as EvalRound).eval_target === 'ai_answer'
+                    ? `/eval/arbitration?target=ai_answer&round_id=${row.id}`
+                    : `/eval/arbitration?round_id=${row.id}`,
+                )
+              "
+            >
+              {{ t("eval.roundsExt.goArbitration") }}
+            </ElButton>
           </div>
         </template>
       </ElTableColumn>

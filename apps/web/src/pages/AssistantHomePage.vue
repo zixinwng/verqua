@@ -228,6 +228,7 @@ async function sendText(text: string) {
 
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === "Enter" && !event.shiftKey) {
+    if (event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     void sendText(draft.value);
   }
@@ -376,6 +377,7 @@ onMounted(() => {
           class="assistant-textarea"
           rows="3"
           :disabled="composerDisabled"
+          :aria-label="t('assistant.placeholder')"
           :placeholder="t('assistant.placeholder')"
           data-test="assistant-input"
           @keydown="handleKeydown"
@@ -499,6 +501,7 @@ onMounted(() => {
             class="assistant-textarea"
             rows="2"
             :disabled="composerDisabled"
+            :aria-label="t('assistant.placeholder')"
             :placeholder="t('assistant.placeholder')"
             data-test="assistant-input"
             @keydown="handleKeydown"
@@ -571,13 +574,19 @@ onMounted(() => {
 }
 
 .assistant-composer-card {
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg, 12px);
   background: var(--surface);
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transition: border-color var(--motion), box-shadow var(--motion);
+}
+
+.assistant-composer-card:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 .assistant-composer-card__meta,
@@ -594,7 +603,7 @@ onMounted(() => {
   border: 0;
   outline: none;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: 14px;
   line-height: 1.5;
   font-family: inherit;
@@ -611,7 +620,7 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-muted);
 }
@@ -620,13 +629,13 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   background: var(--surface);
   border-radius: 999px;
   padding: 4px 10px;
   font-size: 12px;
   cursor: pointer;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .assistant-pulse-pill:disabled {
@@ -665,7 +674,7 @@ onMounted(() => {
 
 .assistant-quick-card {
   text-align: left;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface);
   padding: 14px;
@@ -688,7 +697,7 @@ onMounted(() => {
 .assistant-quick-card__title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .assistant-quick-card__desc {

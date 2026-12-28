@@ -1289,26 +1289,26 @@ watch(projectId, () => {
         <p v-if="dialogError" class="sl-form-error" role="alert" data-test="gold-label-dialog-error">
           {{ dialogError }}
         </p>
-        <div class="sl-inline">
-          <ElButton
-            type="primary"
-            :loading="savingLabels"
-            data-test="gold-label-submit"
-            @click="submitLabels"
-          >
-            {{
-              savingLabels
-                ? t("calibrationPage.dialogSaving")
-                : addTab === "round"
-                  ? t("ux.eval.standardBank.candidateSubmit", {
-                      count: selectedCandidateIds.length,
-                    })
-                  : t("ux.eval.standardBank.saveAction")
-            }}
-          </ElButton>
-          <ElButton @click="dialogVisible = false">{{ t("common.cancel") }}</ElButton>
-        </div>
       </div>
+      <template #footer>
+        <ElButton @click="dialogVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="savingLabels"
+          data-test="gold-label-submit"
+          @click="submitLabels"
+        >
+          {{
+            savingLabels
+              ? t("calibrationPage.dialogSaving")
+              : addTab === "round"
+                ? t("ux.eval.standardBank.candidateSubmit", {
+                    count: selectedCandidateIds.length,
+                  })
+                : t("ux.eval.standardBank.saveAction")
+          }}
+        </ElButton>
+      </template>
     </ElDialog>
 
     <ElDialog

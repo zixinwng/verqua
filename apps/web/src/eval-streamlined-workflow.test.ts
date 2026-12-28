@@ -904,12 +904,9 @@ describe("eval streamlined workflow UI", () => {
     expect(wrapper.find('[data-test="gate-detail-page"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="gate-run-config"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="gate-pass-actions"]').exists()).toBe(false);
-    await wrapper.find('[data-test="gate-regressed-more-q1"]').trigger("click");
-    await flushPromises();
+    expect(wrapper.find('[data-test="gate-regressed-more-q1"]').exists()).toBe(false);
     const sandboxHref =
-      document.body
-        .querySelector('[data-test="gate-sandbox-link-q1"]')
-        ?.getAttribute("href") ?? "";
+      wrapper.find('[data-test="gate-sandbox-link-q1"]').attributes("href") ?? "";
     expect(sandboxHref).toContain("/rules/sandbox");
     expect(sandboxHref).toContain("ruleset_id=rs_main");
     expect(sandboxHref).toContain("query=");
