@@ -10,6 +10,7 @@ import {
 } from "@verqua/platform";
 import { TELEMETRY_LIMITS } from "@verqua/shared";
 import { TelemetryError } from "./errors.js";
+import { itemMetricsDayWindow } from "./item-metrics.js";
 import { isRecord } from "./model.js";
 import {
   TelemetryService,
@@ -167,6 +168,128 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps): Hono<PlatformE
         ...(c.req.query("source") ? { source: c.req.query("source")! } : {}),
       });
       return c.json(result);
+    }),
+  );
+
+  app.get(
+    "/metrics/items",
+    auth,
+    route(async (c) => {
+      const tenant = c.get("tenant");
+      const actor = c.get("auth");
+      const projectKey = c.req.query("project_id");
+      if (!projectKey) {
+        return c.json({ error: "invalid_request", field: "project_id" }, 400);
+      }
+      const project = await resolveTenantProject(db, tenant.id, projectKey);
+      if (!project) return c.json({ error: "project_not_found" }, 404);
+      if (actor.type === "user") {
+        const userId = actor.userId ?? actor.id;
+        const role = await resolveProjectRole(
+          db,
+          tenant.id,
+          project.id,
+          userId,
+          actor.role ?? null,
+        );
+        if (!role) return c.json({ error: "forbidden", reason: "insufficient_project_role" }, 403);
+      }
+      const daysRaw = c.req.query("days");
+      let days = 7;
+      if (daysRaw !== undefined) {
+        const parsed = Number(daysRaw);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 90) {
+          return c.json({ error: "invalid_request", field: "days" }, 400);
+        }
+        days = parsed;
+      }
+      const fromRaw = c.req.query("from");
+      const toRaw = c.req.query("to");
+      let range: { from: string; to: string };
+      if (fromRaw || toRaw) {
+        if (!fromRaw || !toRaw) {
+          return c.json(
+            { error: "invalid_request", field: fromRaw ? "to" : "from" },
+            400,
+          );
+        }
+        range = { from: fromRaw, to: toRaw };
+      } else {
+        const dayWindow = itemMetricsDayWindow(now(), days);
+        range = { from: dayWindow.from, to: dayWindow.to };
+      }
+      const csv = (raw: string | undefined): string[] =>
+        (raw ?? "")
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter((entry) => entry.length > 0);
+      const parseBoolean = (raw: string | undefined): boolean | null | undefined => {
+        if (raw === undefined) return undefined;
+        if (raw === "true" || raw === "1") return true;
+        if (raw === "false" || raw === "0") return false;
+        return null;
+      };
+      const includeQueryRaw = parseBoolean(c.req.query("include_query_items"));
+      const includeItemsRaw = parseBoolean(c.req.query("include_items"));
+      if (includeQueryRaw === null) {
+        return c.json({ error: "invalid_request", field: "include_query_items" }, 400);
+      }
+      if (includeItemsRaw === null) {
+        return c.json({ error: "invalid_request", field: "include_items" }, 400);
+      }
+      const itemIds = csv(c.req.query("item_id"));
+      const queryHashes = csv(c.req.query("query_hash"));
+      const includeQueryItems = includeQueryRaw ?? queryHashes.length > 0;
+      const includeItemAggregate =
+        includeItemsRaw ?? (queryHashes.length === 0 || includeQueryItems === false);
+      let priorCtr: number | undefined;
+      const priorCtrRaw = c.req.query("prior_ctr");
+      if (priorCtrRaw !== undefined) {
+        const parsed = Number(priorCtrRaw);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+          return c.json({ error: "invalid_request", field: "prior_ctr" }, 400);
+        }
+        priorCtr = parsed;
+      }
+      let priorStrength: number | undefined;
+      const priorStrengthRaw = c.req.query("prior_strength");
+      if (priorStrengthRaw !== undefined) {
+        const parsed = Number(priorStrengthRaw);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          return c.json({ error: "invalid_request", field: "prior_strength" }, 400);
+        }
+        priorStrength = parsed;
+      }
+      let limit: number | undefined;
+      const limitRaw = c.req.query("limit");
+      if (limitRaw !== undefined) {
+        const parsed = Number(limitRaw);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50_000) {
+          return c.json({ error: "invalid_request", field: "limit" }, 400);
+        }
+        limit = parsed;
+      }
+      try {
+        const result = await service.getItemMetrics({
+          tenantId: tenant.id,
+          projectId: project.id,
+          from: range.from,
+          to: range.to,
+          ...(itemIds.length > 0 ? { itemIds } : {}),
+          ...(queryHashes.length > 0 ? { queryHashes } : {}),
+          includeQueryItems,
+          includeItemAggregate,
+          ...(priorCtr !== undefined ? { priorCtr } : {}),
+          ...(priorStrength !== undefined ? { priorStrength } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+          ...(c.req.query("env") ? { env: c.req.query("env")! } : {}),
+          ...(c.req.query("source") ? { source: c.req.query("source")! } : {}),
+        });
+        return c.json(result);
+      } catch (error) {
+        if (error instanceof TelemetryError) return errorResponse(c, error);
+        throw error;
+      }
     }),
   );
 

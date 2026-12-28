@@ -321,6 +321,64 @@ export interface ProjectMetricsWindowInput {
   env?: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* Item-level viewable CTR contracts                                   */
+/* ------------------------------------------------------------------ */
+
+export interface ItemMetricsInput {
+  tenantId: string;
+  projectId: string;
+  from: string;
+  to: string;
+  /** Restrict to specific item ids (bounded by the caller). */
+  itemIds?: string[];
+  /**
+   * Restrict query-item rows to these query hashes. When supplied, item-level
+   * aggregate rows are excluded unless `includeItemAggregate` is true.
+   */
+  queryHashes?: string[];
+  env?: string;
+  source?: string;
+  /** Override the Bayesian prior mean; defaults to the window's weighted CTR. */
+  priorCtr?: number;
+  /** Override the Bayesian prior strength (pseudo-exposures). Defaults to 50. */
+  priorStrength?: number;
+  /** Include query-item rows. Defaults to true. */
+  includeQueryItems?: boolean;
+  /** Include item-level aggregate rows (query_hash = null). */
+  includeItemAggregate?: boolean;
+  limit?: number;
+}
+
+export interface ItemMetricsItem {
+  item_id: string;
+  /** `null` denotes the item-level aggregate across all queries. */
+  query_hash: string | null;
+  known: boolean;
+  viewable_impressions: number | null;
+  clicks: number | null;
+  conversions: number | null;
+  avg_rank: number | null;
+  /** `clicks / viewable_impressions` before rank debiasing or smoothing. */
+  raw_ctr: number | null;
+  /** Inverse-propensity-weighted CTR before Bayesian smoothing. */
+  ipw_ctr: number | null;
+  /** Bayesian-smoothed, rank-debiased CTR used for features and diagnostics. */
+  ctr: number | null;
+  sources: string[];
+  updated_at: string | null;
+}
+
+export interface ItemMetricsResult {
+  from: string;
+  to: string;
+  granularity: "day";
+  prior_ctr: number;
+  prior_strength: number;
+  /** Provenance-aware: an item with no rows is returned with `known: false`. */
+  items: ItemMetricsItem[];
+}
+
 export interface ProjectMetricsWindowRange {
   from: string;
   to: string;
@@ -381,4 +439,6 @@ export interface MetricsReader {
   getProjectMetricsSummary?(
     input: ProjectMetricsWindowInput,
   ): Promise<ProjectMetricsSummaryResult>;
+  /** Optional item-level viewable metric reader (Item Viewable CTR). */
+  getItemMetrics?(input: ItemMetricsInput): Promise<ItemMetricsResult>;
 }

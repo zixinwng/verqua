@@ -823,4 +823,120 @@ describe("ranking endpoints, models, datasets, training jobs & sandbox replay", 
     }
   });
 
+
+  it("enriches ranking dataset export with item viewable CTR features", async () => {
+    const { api, seeded, headers, project } = await setup();
+    try {
+      const keyRes = await api.app.request(
+        "/v1/telemetry/ingest-keys",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ project_id: project.id, name: "feature sdk" }),
+        },
+      );
+      expect(keyRes.status).toBe(201);
+      const ingestKey = ((await keyRes.json()) as { key: string }).key;
+      const nowMs = Date.now();
+      const occurredAt = new Date(nowMs - 60_000).toISOString();
+      const ingestRes = await api.app.request("/v1/telemetry/events", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-verqua-ingest-key": ingestKey,
+        },
+        body: JSON.stringify({
+          events: [
+            {
+              event_id: "ev_feat_search",
+              event_name: "search",
+              occurred_at: occurredAt,
+              unit_id: "u1",
+              query: "headphones",
+              result_count: 10,
+            },
+            {
+              event_id: "ev_feat_imp_1",
+              event_name: "impression",
+              occurred_at: occurredAt,
+              unit_id: "u1",
+              query: "headphones",
+              trace_id: "trc_feat",
+              rank: 2,
+              item_id: "sku_feat",
+            },
+            {
+              event_id: "ev_feat_imp_2",
+              event_name: "impression",
+              occurred_at: occurredAt,
+              unit_id: "u2",
+              query: "headphones",
+              trace_id: "trc_feat_2",
+              rank: 2,
+              item_id: "sku_feat",
+            },
+            {
+              event_id: "ev_feat_click",
+              event_name: "click",
+              occurred_at: occurredAt,
+              unit_id: "u1",
+              query: "headphones",
+              trace_id: "trc_feat",
+              rank: 2,
+              item_id: "sku_feat",
+            },
+          ],
+        }),
+      });
+      expect(ingestRes.status).toBe(200);
+      expect(await ingestRes.json()).toMatchObject({ accepted: 4, invalid: 0 });
+
+      const exportRes = await api.app.request(
+        `/v1/platform/projects/${project.id}/ranking/datasets/export`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ format: "jsonl", days: 7, objective_preset: "ctr" }),
+        },
+      );
+      expect(exportRes.status).toBe(200);
+      const rows = (await exportRes.text())
+        .trim()
+        .split("\n")
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              item_id: string;
+              query_hash: string;
+              features: Record<string, unknown>;
+            },
+        );
+      const row = rows.find((entry) => entry.item_id === "sku_feat");
+      expect(row).toBeDefined();
+      expect(typeof row!.features.ctr_7d).toBe("number");
+      expect(typeof row!.features.ctr_30d).toBe("number");
+      expect(typeof row!.features.query_item_ctr).toBe("number");
+      expect(row!.features.ctr_7d as number).toBeGreaterThan(0);
+      expect(row!.features.ctr_7d as number).toBeLessThan(1);
+
+      const healthRes = await api.app.request(
+        `/v1/platform/projects/${project.id}/ranking/datasets/health`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ days: 7, objective_preset: "ctr" }),
+        },
+      );
+      expect(healthRes.status).toBe(200);
+      const health = (await healthRes.json()) as {
+        stats: { feature_preview: string[] };
+      };
+      expect(health.stats.feature_preview).toEqual(
+        expect.arrayContaining(["ctr_7d", "ctr_30d", "query_item_ctr"]),
+      );
+    } finally {
+      await api.close();
+    }
+  });
+
 });

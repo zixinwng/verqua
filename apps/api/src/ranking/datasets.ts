@@ -4,7 +4,13 @@ import {
   computeUserItemCrossFeatures,
   type UserProfileV1,
 } from "@verqua/shared";
-import { getTelemetryUserProfile, type TelemetryUserProfileSnapshot } from "@verqua/telemetry";
+import {
+  getTelemetryUserProfile,
+  itemQueryFeatureKey,
+  loadItemCtrFeatures,
+  type ItemCtrFeatureResult,
+  type TelemetryUserProfileSnapshot,
+} from "@verqua/telemetry";
 import { writeParquetTable, type ParquetColumnSpec } from "./parquet.js";
 
 export type RankingObjectivePreset =
@@ -189,6 +195,8 @@ const DEFAULT_FEATURE_KEYS = [
   "price",
   "sales_30d",
   "ctr_7d",
+  "ctr_30d",
+  "query_item_ctr",
   "cvr_7d",
   "rating",
   "in_stock",
@@ -507,6 +515,24 @@ export async function buildRankingDataset(
     }
   }
 
+  // Enrich candidate features with item-level viewable CTR history
+  // (`ctr_7d`, `ctr_30d`, `query_item_ctr`) from `tel_item_daily_stats`.
+  let itemCtrFeatures: ItemCtrFeatureResult | null = null;
+  try {
+    itemCtrFeatures = await loadItemCtrFeatures(
+      { db },
+      {
+        tenantId: options.tenantId,
+        projectId: options.projectId,
+        now,
+        limit: 50_000,
+      },
+    );
+  } catch {
+    // Minimal unit tests or deployments without the item stats table degrade gracefully.
+    itemCtrFeatures = null;
+  }
+
   const rows: RankingDatasetRow[] = [];
   let impressionCount = 0;
   let clickCount = 0;
@@ -548,6 +574,24 @@ export async function buildRankingDataset(
   }
 
   for (const b of buckets.values()) {
+    if (itemCtrFeatures) {
+      const itemFeature = itemCtrFeatures.item_features.get(b.item_id);
+      if (typeof itemFeature?.ctr_7d === "number") {
+        b.features.ctr_7d = itemFeature.ctr_7d;
+        discoveredFeatures.add("ctr_7d");
+      }
+      if (typeof itemFeature?.ctr_30d === "number") {
+        b.features.ctr_30d = itemFeature.ctr_30d;
+        discoveredFeatures.add("ctr_30d");
+      }
+      const pairFeature = itemCtrFeatures.query_item_features.get(
+        itemQueryFeatureKey(b.query_hash, b.item_id),
+      );
+      if (typeof pairFeature?.query_item_ctr === "number") {
+        b.features.query_item_ctr = pairFeature.query_item_ctr;
+        discoveredFeatures.add("query_item_ctr");
+      }
+    }
     if (b.impressed || b.has_rank) impressionCount += 1;
     if (b.clicked > 0) clickCount += 1;
     if (b.converted > 0) conversionCount += 1;

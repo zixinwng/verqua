@@ -24,7 +24,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **P1** | 已完成并归档 | **开放式搜索补全（Search Autocomplete）接入与治理** | **低**（独立低延迟端点，零侵入主搜 `/v1/search`） | 双轨：内置轻量前缀/拼音/热度词库 **+** 接管外部 HTTP 补全服务 | 现有排序模型与首页助手收尾稳定后，即可作为首个增量试金石立项 | [archive/open-search-autocomplete-requirements.md](./archive/open-search-autocomplete-requirements.md) |
 | **P2** | 已完成并归档 | **开放式搜索顶部 AI 回答（Search AI Answer）全链路治理** | **高**（横跨网关、触发、多源 RAG、Prompt 版本、5 维评估、会话解决率埋点、坏例归因与 A/B 实验） | 双轨 & 开放数据源：不限于 SERP，支持外部知识库/FAQ/工具源 **+** 接管外部 RAG/问答服务；默认 **Opt-in 可选** | 现有核心闭环稳定 **且** 搜索补全验证完成、可观测性底座就绪后，分 4 个 Change 渐进推进 | [archive/open-search-ai-answer-requirements.md](./archive/open-search-ai-answer-requirements.md) |
-| **P3** | 备忘待排期 | **商品级可视曝光 CTR（Item Viewable CTR）采集与诊断** | **低**（复用 `tel_events` 的 `impression` 事件，不替代实验主指标 Search PV-CTR） | 可选增强（Opt-in）：SDK `IntersectionObserver` 可视曝光采集 + 商品特征/占坑品诊断 | 业务端接入可视曝光埋点后，随 Auto-LTR 特征升级或搜索个性化阶段立项 | [item-level-viewable-ctr-memo.md](./item-level-viewable-ctr-memo.md) |
+| **P3** | 已落地底座（待业务端接入埋点） | **商品级可视曝光 CTR（Item Viewable CTR）采集与诊断** | **低**（复用 `tel_events` 的 `impression` 事件，不替代实验主指标 Search PV-CTR） | 可选增强（Opt-in）：SDK `IntersectionObserver` 可视曝光采集 + `tel_item_daily_stats` 贝叶斯/IPW 聚合 + 排序特征（`ctr_7d`/`ctr_30d`/`query_item_ctr`）+ 问题簇占坑品诊断 | 业务端接入可视曝光埋点后随 Auto-LTR 特征升级或搜索个性化阶段立项 | [item-level-viewable-ctr-memo.md](./item-level-viewable-ctr-memo.md) |
 
 ---
 

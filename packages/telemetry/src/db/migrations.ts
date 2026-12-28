@@ -293,9 +293,38 @@ export const TEL_PG_0002_TEL_EVENTS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS "tel
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "tel_events_tenant_project_occurred_latency_idx" ON "tel_events" ("tenant_id", "project_id", "occurred_at", "latency_ms", "received_at") WHERE "latency_ms" IS NOT NULL;`;
 
-export const TEL_USER_PROFILES_MIGRATION_ID = "0003_tel_user_profiles";
+export const TEL_ITEM_STATS_MIGRATION_ID = "0003_tel_item_daily_stats";
 
-export const TEL_SQLITE_0003_USER_PROFILES_SQL = `CREATE TABLE IF NOT EXISTS "tel_user_profiles" (
+export const TEL_SQLITE_0003_ITEM_STATS_SQL = `CREATE TABLE IF NOT EXISTS "tel_item_daily_stats" (
+  "id" text PRIMARY KEY NOT NULL,
+  "tenant_id" text NOT NULL,
+  "project_id" text NOT NULL,
+  "env" text NOT NULL DEFAULT 'production',
+  "item_id" text NOT NULL,
+  "query_hash" text NOT NULL DEFAULT '',
+  "bucket_start" text NOT NULL,
+  "source" text NOT NULL,
+  "viewable_impressions" integer NOT NULL DEFAULT 0,
+  "clicks" integer NOT NULL DEFAULT 0,
+  "conversions" integer NOT NULL DEFAULT 0,
+  "rank_sum" real NOT NULL DEFAULT 0,
+  "rank_count" integer NOT NULL DEFAULT 0,
+  "impression_weight" real NOT NULL DEFAULT 0,
+  "click_weight" real NOT NULL DEFAULT 0,
+  "updated_at" text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tel_item_daily_stats_identity_unique" ON "tel_item_daily_stats" ("tenant_id", "project_id", "env", "item_id", "query_hash", "bucket_start", "source");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_item_daily_stats_bucket_idx" ON "tel_item_daily_stats" ("tenant_id", "project_id", "bucket_start");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tel_item_daily_stats_item_idx" ON "tel_item_daily_stats" ("tenant_id", "project_id", "query_hash", "item_id", "bucket_start");`;
+
+export const TEL_PG_0003_ITEM_STATS_SQL = TEL_SQLITE_0003_ITEM_STATS_SQL;
+
+export const TEL_USER_PROFILES_MIGRATION_ID = "0004_tel_user_profiles";
+
+export const TEL_SQLITE_0004_USER_PROFILES_SQL = `CREATE TABLE IF NOT EXISTS "tel_user_profiles" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
   "project_id" text NOT NULL,
@@ -320,7 +349,7 @@ CREATE INDEX IF NOT EXISTS "tel_user_profiles_tenant_project_last_event_idx" ON 
 CREATE INDEX IF NOT EXISTS "tel_user_profiles_tenant_project_cohort_idx" ON "tel_user_profiles" ("tenant_id", "project_id", "cohort");
 `;
 
-export const TEL_PG_0003_USER_PROFILES_SQL = `CREATE TABLE IF NOT EXISTS "tel_user_profiles" (
+export const TEL_PG_0004_USER_PROFILES_SQL = `CREATE TABLE IF NOT EXISTS "tel_user_profiles" (
   "id" text PRIMARY KEY NOT NULL,
   "tenant_id" text NOT NULL,
   "project_id" text NOT NULL,
@@ -359,10 +388,17 @@ export const TELEMETRY_MIGRATIONS: readonly MigrationStep[] = [
     },
   },
   {
+    id: TEL_ITEM_STATS_MIGRATION_ID,
+    sql: {
+      sqlite: TEL_SQLITE_0003_ITEM_STATS_SQL,
+      pg: TEL_PG_0003_ITEM_STATS_SQL,
+    },
+  },
+  {
     id: TEL_USER_PROFILES_MIGRATION_ID,
     sql: {
-      sqlite: TEL_SQLITE_0003_USER_PROFILES_SQL,
-      pg: TEL_PG_0003_USER_PROFILES_SQL,
+      sqlite: TEL_SQLITE_0004_USER_PROFILES_SQL,
+      pg: TEL_PG_0004_USER_PROFILES_SQL,
     },
   },
 ];

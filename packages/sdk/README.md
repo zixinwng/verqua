@@ -11,6 +11,7 @@ Browser-, edge- (Cloudflare Workers), and Node 22-safe TypeScript SDK for Verqua
   - `trackGatewayClick()` / `trackGatewayConversion()` — gateway event forwarding
   - `getAssignmentConfig()` / `resolveLocalAssignment()` — experiment bucketing
 - **`createTelemetryClient`**: fail-open, batched, retrying telemetry client using write-only project ingest keys (`vtk_...`) over `POST /v1/telemetry/events`.
+- **`createViewableImpressionTracker`**: `IntersectionObserver`-based viewable item impression capture (`threshold` 0.5, `dwellMs` 300 by default) with `(trace_id, item_id)` dedupe and required `trace_id` / `query_hash` / `item_id` / `rank` fields; also `trackImpression()` on the telemetry client.
 - **Local deterministic helpers**: re-exported from `@verqua/runtime` (`bucketFor`, `resolveUnitId`, `queryHash`, `normalizeQuery`).
 - **Experiment telemetry helpers**: `trackEvents`, `trackExposure`, `trackZeroResult`, `trackClick`, and `trackConversion`.
 

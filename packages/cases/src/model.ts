@@ -21,6 +21,10 @@ import type {
   ClusterStatus,
 } from "./db/schema.shared.js";
 import type { ClusterOnlineMetrics, MetricsWindow } from "./metrics.js";
+import type {
+  OccupyingItemDiagnostic,
+  OccupyingItemThresholds,
+} from "./item-diagnostics.js";
 import type { CaseOfflineMetrics, ClusterOfflineAggregate } from "./offline-metrics.js";
 import type {
   AttributionMeta,
@@ -213,6 +217,10 @@ export interface ClusterDto {
   provenance?: ClusterProvenance;
   attribution_meta?: AttributionMeta;
   metrics_window?: MetricsWindow;
+  /** High viewable-impression, low-click items occupying top ranks. */
+  occupying_items?: OccupyingItemDiagnostic[];
+  occupying_items_known?: boolean;
+  occupying_item_thresholds?: OccupyingItemThresholds;
 }
 
 export interface AttributionDto {

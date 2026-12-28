@@ -36,7 +36,8 @@ describe("Cloudflare D1 incremental migration planner", () => {
       "platform:0004_ranking_personalization",
       "telemetry:0001_init",
       "telemetry:0002_tel_events_perf_indexes",
-      "telemetry:0003_tel_user_profiles",
+      "telemetry:0003_tel_item_daily_stats",
+      "telemetry:0004_tel_user_profiles",
       "eval:0001_init",
       "eval:0002_eval_personas",
       "cases:0001_init",
@@ -59,7 +60,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       const ledger = await db.all<{ id: string }>(
         `SELECT "id" FROM "${MIGRATIONS_TABLE}" ORDER BY "id"`,
       );
-      expect(ledger).toHaveLength(14);
+      expect(ledger).toHaveLength(15);
 
       const second = buildCloudflareMigrationPlan(
         ALL_PACKAGE_MIGRATIONS,
@@ -73,7 +74,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       expect(second.needsLedgerTable).toBe(false);
       expect(second.pendingStepIds).toEqual([]);
       expect(second.adoptedBaselineIds).toEqual([]);
-      expect(second.skippedStepIds).toHaveLength(14);
+      expect(second.skippedStepIds).toHaveLength(15);
     } finally {
       await db.close();
     }
@@ -135,7 +136,8 @@ describe("Cloudflare D1 incremental migration planner", () => {
         "platform:0003_personalization",
         "platform:0004_ranking_personalization",
         "telemetry:0002_tel_events_perf_indexes",
-        "telemetry:0003_tel_user_profiles",
+        "telemetry:0003_tel_item_daily_stats",
+        "telemetry:0004_tel_user_profiles",
         "eval:0002_eval_personas",
         "cases:0002_personalization_badcase",
         "experiments:0002_exp_events_experiment_occurred_idx",
@@ -186,7 +188,8 @@ describe("Cloudflare D1 incremental migration planner", () => {
       "platform:0003_personalization",
       "platform:0004_ranking_personalization",
       "telemetry:0002_tel_events_perf_indexes",
-      "telemetry:0003_tel_user_profiles",
+      "telemetry:0003_tel_item_daily_stats",
+      "telemetry:0004_tel_user_profiles",
       "eval:0002_eval_personas",
       "cases:0002_personalization_badcase",
       "experiments:0002_exp_events_experiment_occurred_idx",

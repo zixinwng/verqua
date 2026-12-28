@@ -157,6 +157,25 @@ export interface UxCaseItem extends CaseItem {
   provenance?: UxCaseProvenance;
 }
 
+export interface UxOccupyingItemDiagnostic {
+  item_id: string;
+  query_hash: string;
+  query: string | null;
+  viewable_impressions: number;
+  clicks: number;
+  ctr: number;
+  smoothed_ctr: number | null;
+  avg_rank: number | null;
+  sources: string[];
+  updated_at: string | null;
+}
+
+export interface UxOccupyingItemThresholds {
+  min_viewable_impressions: number;
+  max_ctr: number;
+  max_avg_rank: number;
+}
+
 export interface UxCaseCluster extends CaseCluster {
   stored_affected_pv?: number;
   pv?: number;
@@ -167,6 +186,9 @@ export interface UxCaseCluster extends CaseCluster {
   provenance?: UxClusterProvenance;
   attribution_meta?: UxAttributionMeta;
   metrics_window?: UxMetricsWindow;
+  occupying_items?: UxOccupyingItemDiagnostic[];
+  occupying_items_known?: boolean;
+  occupying_item_thresholds?: UxOccupyingItemThresholds;
 }
 
 export interface UxClusterListPage extends ClusterListPage {

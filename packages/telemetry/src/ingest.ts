@@ -8,6 +8,7 @@ import {
 } from "@verqua/shared";
 import { TEL_DEFAULT_ENV, TEL_DEFAULT_RETENTION_DAYS } from "./db/schema.shared.js";
 import { TelemetryError } from "./errors.js";
+import { ipwWeightForRank } from "./item-metrics.js";
 import { isRecord, runtimeNow, type TelemetryRuntime } from "./model.js";
 import { recordTelemetryUserEvents } from "./user-profiles.js";
 
@@ -110,6 +111,114 @@ async function upsertRollup(
       input.increments.clicks,
       input.increments.conversions,
       input.increments.rewriteCount,
+      input.updatedAt,
+    ],
+  );
+}
+
+interface ItemStatIncrements {
+  viewableImpressions: number;
+  clicks: number;
+  conversions: number;
+  rankSum: number;
+  rankCount: number;
+  impressionWeight: number;
+  clickWeight: number;
+}
+
+function itemIncrementsFor(
+  event: TelemetryEventV1,
+  factor: number,
+): ItemStatIncrements | null {
+  if (factor <= 0 || !event.item_id) return null;
+  const rank =
+    typeof event.rank === "number" && Number.isFinite(event.rank) && event.rank > 0
+      ? event.rank
+      : null;
+  switch (event.event_name) {
+    case "impression": {
+      const weight = ipwWeightForRank(rank);
+      return {
+        viewableImpressions: factor,
+        clicks: 0,
+        conversions: 0,
+        rankSum: rank !== null ? rank * factor : 0,
+        rankCount: rank !== null ? factor : 0,
+        impressionWeight: weight * factor,
+        clickWeight: 0,
+      };
+    }
+    case "click": {
+      const weight = ipwWeightForRank(rank);
+      return {
+        viewableImpressions: 0,
+        clicks: factor,
+        conversions: 0,
+        rankSum: 0,
+        rankCount: 0,
+        impressionWeight: 0,
+        clickWeight: weight * factor,
+      };
+    }
+    case "conversion":
+      return {
+        viewableImpressions: 0,
+        clicks: 0,
+        conversions: factor,
+        rankSum: 0,
+        rankCount: 0,
+        impressionWeight: 0,
+        clickWeight: 0,
+      };
+    default:
+      return null;
+  }
+}
+
+async function upsertItemDailyStats(
+  tx: PlatformDatabase,
+  input: {
+    tenantId: string;
+    projectId: string;
+    env: string;
+    itemId: string;
+    queryHash: string;
+    bucketStart: string;
+    increments: ItemStatIncrements;
+    updatedAt: string;
+  },
+): Promise<void> {
+  await tx.run(
+    `INSERT INTO tel_item_daily_stats
+       (id, tenant_id, project_id, env, item_id, query_hash, bucket_start, source,
+        viewable_impressions, clicks, conversions, rank_sum, rank_count,
+        impression_weight, click_weight, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'embedded', ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (tenant_id, project_id, env, item_id, query_hash, bucket_start, source)
+     DO UPDATE SET
+       viewable_impressions = viewable_impressions + excluded.viewable_impressions,
+       clicks = clicks + excluded.clicks,
+       conversions = conversions + excluded.conversions,
+       rank_sum = rank_sum + excluded.rank_sum,
+       rank_count = rank_count + excluded.rank_count,
+       impression_weight = impression_weight + excluded.impression_weight,
+       click_weight = click_weight + excluded.click_weight,
+       updated_at = excluded.updated_at`,
+    [
+      randomId("tis"),
+      input.tenantId,
+      input.projectId,
+      input.env,
+      input.itemId,
+      input.queryHash,
+      input.bucketStart,
+      input.increments.viewableImpressions,
+      input.increments.clicks,
+      input.increments.conversions,
+      input.increments.rankSum,
+      input.increments.rankCount,
+      input.increments.impressionWeight,
+      input.increments.clickWeight,
       input.updatedAt,
     ],
   );
@@ -235,6 +344,7 @@ export async function ingestTelemetryEvents(
         props: event.props ?? null,
         context: event.context ?? null,
       });
+      const buckets = bucketStarts(occurredAt);
       if (
         queryHash &&
         (increments.pv > 0 ||
@@ -243,7 +353,6 @@ export async function ingestTelemetryEvents(
           increments.conversions > 0 ||
           increments.rewriteCount > 0)
       ) {
-        const buckets = bucketStarts(occurredAt);
         await upsertRollup(tx, {
           table: "tel_query_metrics_hourly",
           tenantId: input.tenantId,
@@ -266,6 +375,31 @@ export async function ingestTelemetryEvents(
           increments,
           updatedAt: receivedAt,
         });
+      }
+      const itemIncrements = itemIncrementsFor(event, factor);
+      if (event.item_id && itemIncrements) {
+        await upsertItemDailyStats(tx, {
+          tenantId: input.tenantId,
+          projectId: input.projectId,
+          env,
+          itemId: event.item_id,
+          queryHash: "",
+          bucketStart: buckets.day,
+          increments: itemIncrements,
+          updatedAt: receivedAt,
+        });
+        if (queryHash) {
+          await upsertItemDailyStats(tx, {
+            tenantId: input.tenantId,
+            projectId: input.projectId,
+            env,
+            itemId: event.item_id,
+            queryHash,
+            bucketStart: buckets.day,
+            increments: itemIncrements,
+            updatedAt: receivedAt,
+          });
+        }
       }
     }
     if (acceptedForProfiles.length > 0) {

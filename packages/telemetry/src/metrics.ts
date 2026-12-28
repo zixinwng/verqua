@@ -8,6 +8,7 @@ import {
 } from "@verqua/shared";
 import { TEL_DEFAULT_ENV } from "./db/schema.shared.js";
 import { TelemetryError } from "./errors.js";
+import { queryItemMetrics } from "./item-metrics.js";
 import type { TelQueryMetricsRow, TelemetryRuntime } from "./model.js";
 import { getProjectMetricsSummary } from "./overview.js";
 
@@ -154,5 +155,6 @@ export function createEmbeddedMetricsReader(runtime: TelemetryRuntime): MetricsR
   return {
     getQueryMetrics: (input) => queryQueryMetrics(runtime, input),
     getProjectMetricsSummary: (input) => getProjectMetricsSummary(runtime, input),
+    getItemMetrics: (input) => queryItemMetrics(runtime, input),
   };
 }

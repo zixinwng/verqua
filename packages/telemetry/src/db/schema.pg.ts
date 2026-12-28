@@ -157,6 +157,51 @@ export const telQueryMetricsDaily = pgTable(
   ],
 );
 
+export const telItemDailyStats = pgTable(
+  "tel_item_daily_stats",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    env: text("env").notNull().default("production"),
+    itemId: text("item_id").notNull(),
+    queryHash: text("query_hash").notNull().default(""),
+    bucketStart: text("bucket_start").notNull(),
+    source: text("source").notNull(),
+    viewableImpressions: integer("viewable_impressions").notNull().default(0),
+    clicks: integer("clicks").notNull().default(0),
+    conversions: integer("conversions").notNull().default(0),
+    rankSum: real("rank_sum").notNull().default(0),
+    rankCount: integer("rank_count").notNull().default(0),
+    impressionWeight: real("impression_weight").notNull().default(0),
+    clickWeight: real("click_weight").notNull().default(0),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("tel_item_daily_stats_identity_unique").on(
+      t.tenantId,
+      t.projectId,
+      t.env,
+      t.itemId,
+      t.queryHash,
+      t.bucketStart,
+      t.source,
+    ),
+    index("tel_item_daily_stats_bucket_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.bucketStart,
+    ),
+    index("tel_item_daily_stats_item_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.queryHash,
+      t.itemId,
+      t.bucketStart,
+    ),
+  ],
+);
+
 export const telMetricsSources = pgTable(
   "tel_metrics_sources",
   {

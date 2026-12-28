@@ -287,6 +287,28 @@ const displayPvSource = computed<"live" | "stored">(() =>
 
 const onlineAggregate = computed(() => cluster.value?.metrics ?? null);
 const offlineAggregate = computed(() => cluster.value?.offline_metrics ?? null);
+const occupyingItems = computed(() => cluster.value?.occupying_items ?? []);
+const occupyingItemsKnown = computed(() => cluster.value?.occupying_items_known === true);
+const occupyingThresholds = computed(
+  () =>
+    cluster.value?.occupying_item_thresholds ?? {
+      min_viewable_impressions: 500,
+      max_ctr: 0.01,
+      max_avg_rank: 3,
+    },
+);
+const occupyingHint = computed(() =>
+  t("ux.cases.detail.occupyingHint", {
+    maxRank: occupyingThresholds.value.max_avg_rank,
+    minImpressions: formatPv(occupyingThresholds.value.min_viewable_impressions),
+    maxCtr: formatPercent(occupyingThresholds.value.max_ctr),
+  }),
+);
+
+function formatAvgRank(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return value.toFixed(1);
+}
 
 interface ClusterProvenanceView {
   sourceType: string;
@@ -1661,6 +1683,49 @@ onMounted(loadAll);
             {{ t("ux.cases.detail.aggregateUnknown") }}
           </p>
         </div>
+      </section>
+
+      <section class="sl-card sl-stack" data-test="cluster-occupying-items">
+        <div class="sl-inline sl-wrap st-1">
+          <h2 class="agg-panel__title">{{ t("ux.cases.detail.occupyingTitle") }}</h2>
+          <span class="sl-field__hint" data-test="cluster-occupying-hint">{{ occupyingHint }}</span>
+        </div>
+        <ElTable
+          v-if="occupyingItems.length > 0"
+          :data="occupyingItems"
+          size="small"
+          data-test="cluster-occupying-table"
+        >
+          <ElTableColumn
+            prop="item_id"
+            :label="t('ux.cases.detail.occupyingColItem')"
+            min-width="120"
+          />
+          <ElTableColumn
+            prop="query"
+            :label="t('ux.cases.detail.occupyingColQuery')"
+            min-width="140"
+          />
+          <ElTableColumn :label="t('ux.cases.detail.occupyingColImpressions')" min-width="110">
+            <template #default="{ row }">{{ formatPv(row.viewable_impressions) }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.cases.detail.occupyingColClicks')" min-width="80">
+            <template #default="{ row }">{{ formatPv(row.clicks) }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.cases.detail.occupyingColCtr')" min-width="90">
+            <template #default="{ row }">{{ formatPercent(row.ctr) }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('ux.cases.detail.occupyingColRank')" min-width="90">
+            <template #default="{ row }">{{ formatAvgRank(row.avg_rank) }}</template>
+          </ElTableColumn>
+        </ElTable>
+        <p v-else class="sl-field__hint" data-test="cluster-occupying-empty">
+          {{
+            occupyingItemsKnown
+              ? t("ux.cases.detail.occupyingNone")
+              : t("ux.cases.detail.occupyingUnknown")
+          }}
+        </p>
       </section>
 
       <AiInsightCard

@@ -4668,6 +4668,25 @@ export default {
         keys: "埋点密钥",
         sources: "外部拉数源",
         metrics: "查询指标探查",
+        guide: "埋点接入指南",
+      },
+      guide: {
+        title: "埋点接入指南",
+        description:
+          "使用 {'@'}verqua/sdk 上报搜索、点击、转化与商品级可视曝光（Item Viewable CTR）事件。",
+        docHint: "完整接入文档见 docs/guides/connectors-and-sdk.md 与 packages/sdk/README.md。",
+        basicTitle: "1. 基础事件上报",
+        basicHint:
+          "创建埋点密钥后，使用 createTelemetryClient 上报 search / click / conversion / zero_result 等事件。",
+        viewabilityTitle: "2. 商品级可视曝光 CTR",
+        viewabilityHint:
+          "使用 IntersectionObserver 追踪商品卡片：可见面积 ≥50% 且连续停留 ≥300ms 后上报 impression；同一 (trace_id, item_id) 只上报一次，必带 trace_id / query_hash / item_id / rank / unit_id。",
+        metricsTitle: "3. 查询商品级指标",
+        metricsHint:
+          "通过 /v1/telemetry/metrics/items 读取贝叶斯平滑与位次 IPW 后的商品 CTR；无数据时返回 known:false，不补零。",
+        copyAction: "复制代码",
+        copyFailed: "复制失败，请手动选择文本复制",
+        openGuideAction: "查看埋点接入指南",
       },
       noProject: "请先在顶部选择搜索项目",
       keys: {

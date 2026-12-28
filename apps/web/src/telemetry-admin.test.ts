@@ -170,6 +170,41 @@ describe("Admin telemetry management page", () => {
     expect(revokedIds).toEqual(["tik_1"]);
   });
 
+  it("renders the in-console tracking integration guide with viewable impression snippet", async () => {
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url.startsWith("/api/telemetry/ingest-keys") && method === "GET") {
+        return { body: { items: [] } };
+      }
+      if (url.startsWith("/api/telemetry/sources") && method === "GET") {
+        return { body: { items: [] } };
+      }
+      return defaultMockHandler(url);
+    });
+
+    const ctx = createTestApp();
+    const wrapper = await mountAt(ctx, "/admin/telemetry");
+    await flushPromises();
+    await switchTab(wrapper, 3);
+
+    const guide = wrapper.find('[data-test="telemetry-guide-tab"]');
+    expect(guide.exists()).toBe(true);
+    expect(guide.text()).toContain("埋点接入指南");
+    const basicSnippet = wrapper.find('[data-test="telemetry-guide-basic-snippet"]').text();
+    expect(basicSnippet).toContain("createTelemetryClient");
+    expect(basicSnippet).toContain('event_name: "search"');
+    const viewabilitySnippet = wrapper
+      .find('[data-test="telemetry-guide-viewability-snippet"]')
+      .text();
+    expect(viewabilitySnippet).toContain("createViewableImpressionTracker");
+    expect(viewabilitySnippet).toContain("traceId: serp.trace_id");
+    expect(viewabilitySnippet).toContain("itemId: item.item_id");
+    expect(viewabilitySnippet).toContain("rank: index + 1");
+    expect(viewabilitySnippet).toContain("dwellMs: 300");
+    const metricsSnippet = wrapper.find('[data-test="telemetry-guide-metrics-snippet"]').text();
+    expect(metricsSnippet).toContain("/v1/telemetry/metrics/items");
+  });
+
   it("creates, edits, activates and deletes draft sources", async () => {
     const sources = [sourceFixture()];
     const sourceListRequests: string[] = [];

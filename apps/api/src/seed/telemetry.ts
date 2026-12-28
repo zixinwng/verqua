@@ -1,6 +1,7 @@
 import { createDemoSearchEngine, getDemoCatalog } from "@verqua/demo-search";
 import type { PlatformDatabase } from "@verqua/platform";
 import { queryHash, sha256Hex } from "@verqua/shared";
+import { ipwWeightForRank } from "@verqua/telemetry";
 import {
   DEMO_CATALOG_PRODUCTS,
   DEMO_MAIN_EVAL_QUERIES,
@@ -832,6 +833,113 @@ function timestampWithinDayForTelemetry(dayStart: Date, anchor: Date, fraction: 
   return new Date(start + Math.floor(fraction * (end - start))).toISOString();
 }
 
+function buildItemDailyStatsRows(eventRows: Array<Array<unknown>>): Array<Array<unknown>> {
+  interface Group {
+    tenantId: string;
+    projectId: string;
+    env: string;
+    itemId: string;
+    queryHash: string;
+    bucketStart: string;
+    viewableImpressions: number;
+    clicks: number;
+    conversions: number;
+    rankSum: number;
+    rankCount: number;
+    impressionWeight: number;
+    clickWeight: number;
+    updatedAt: string | null;
+  }
+  const groups = new Map<string, Group>();
+  for (const row of eventRows) {
+    const eventName = typeof row[4] === "string" ? row[4] : "";
+    if (eventName !== "impression" && eventName !== "click" && eventName !== "conversion") {
+      continue;
+    }
+    const itemId = typeof row[14] === "string" ? row[14] : "";
+    if (!itemId) continue;
+    const tenantId = String(row[1]);
+    const projectId = String(row[2]);
+    const occurredAt = String(row[5]);
+    const bucketStart = `${occurredAt.slice(0, 10)}T00:00:00.000Z`;
+    const queryHashValue = typeof row[10] === "string" && row[10] ? row[10] : "";
+    let env = "production";
+    if (typeof row[22] === "string") {
+      try {
+        const parsed = JSON.parse(row[22]) as { env?: unknown };
+        if (typeof parsed.env === "string" && parsed.env.trim()) env = parsed.env.trim();
+      } catch {
+        // ignore malformed context
+      }
+    }
+    const factorRaw = Number(row[23] ?? 1);
+    const factor = Number.isFinite(factorRaw) && factorRaw > 0 ? Math.max(1, Math.round(factorRaw)) : 0;
+    if (factor <= 0) continue;
+    const rank =
+      typeof row[13] === "number" && Number.isFinite(row[13]) && row[13] > 0
+        ? row[13]
+        : null;
+    const apply = (rowQueryHash: string): void => {
+      const key = `${projectId}\u0000${env}\u0000${itemId}\u0000${rowQueryHash}\u0000${bucketStart}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          tenantId,
+          projectId,
+          env,
+          itemId,
+          queryHash: rowQueryHash,
+          bucketStart,
+          viewableImpressions: 0,
+          clicks: 0,
+          conversions: 0,
+          rankSum: 0,
+          rankCount: 0,
+          impressionWeight: 0,
+          clickWeight: 0,
+          updatedAt: null,
+        };
+        groups.set(key, group);
+      }
+      if (eventName === "impression") {
+        group.viewableImpressions += factor;
+        const weight = ipwWeightForRank(rank);
+        group.impressionWeight += weight * factor;
+        if (rank !== null) {
+          group.rankSum += rank * factor;
+          group.rankCount += factor;
+        }
+      } else if (eventName === "click") {
+        group.clicks += factor;
+        group.clickWeight += ipwWeightForRank(rank) * factor;
+      } else {
+        group.conversions += factor;
+      }
+      if (!group.updatedAt || occurredAt > group.updatedAt) group.updatedAt = occurredAt;
+    };
+    apply("");
+    if (queryHashValue) apply(queryHashValue);
+  }
+  return [...groups.values()].map((group, index) => [
+    `tis_demo_${String(index + 1).padStart(5, "0")}`,
+    group.tenantId,
+    group.projectId,
+    group.env,
+    group.itemId,
+    group.queryHash,
+    group.bucketStart,
+    "embedded",
+    group.viewableImpressions,
+    group.clicks,
+    group.conversions,
+    group.rankSum,
+    group.rankCount,
+    group.impressionWeight,
+    group.clickWeight,
+    group.updatedAt ?? "",
+  ]);
+}
+
 export async function seedTelemetryData(
   tx: PlatformDatabase,
   ctx: DemoSeedContext,
@@ -920,6 +1028,30 @@ export async function seedTelemetryData(
       "source",
     ],
     eventRows,
+  );
+
+  await insertBatch(
+    tx,
+    "tel_item_daily_stats",
+    [
+      "id",
+      "tenant_id",
+      "project_id",
+      "env",
+      "item_id",
+      "query_hash",
+      "bucket_start",
+      "source",
+      "viewable_impressions",
+      "clicks",
+      "conversions",
+      "rank_sum",
+      "rank_count",
+      "impression_weight",
+      "click_weight",
+      "updated_at",
+    ],
+    buildItemDailyStatsRows(eventRows),
   );
 
   await insertBatch(

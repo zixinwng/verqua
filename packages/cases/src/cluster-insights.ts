@@ -39,6 +39,13 @@ import {
   type StageHistoryEvent,
   type StageTicket,
 } from "./stage.js";
+import {
+  defaultOccupyingItemThresholds,
+  loadOccupyingItems,
+  OCCUPYING_ITEM_DEFAULT_LIMIT,
+  type OccupyingItemDiagnostic,
+  type OccupyingItemThresholds,
+} from "./item-diagnostics.js";
 import type { CaseAttributionRow, CaseClusterRow, CaseItemRow, CasesRuntime } from "./model.js";
 import { safeJson, isRecord } from "./model.js";
 
@@ -52,6 +59,9 @@ export interface ClusterInsightExtras {
   provenance: ClusterProvenance;
   attribution_meta: AttributionMeta;
   resolved_case_count: number;
+  occupying_items: OccupyingItemDiagnostic[];
+  occupying_items_known: boolean;
+  occupying_item_thresholds: OccupyingItemThresholds;
 }
 
 export interface ClusterInsightsResult {
@@ -157,6 +167,25 @@ export async function computeClusterInsights(
       queryHashes: [...allHashes],
       window,
     });
+
+    const queryTextByHash = new Map<string, string | null>();
+    for (const member of members) {
+      if (!member.query_hash) continue;
+      const text = typeof member.query === "string" && member.query.trim() ? member.query.trim() : null;
+      if (text && !queryTextByHash.has(member.query_hash)) {
+        queryTextByHash.set(member.query_hash, text);
+      } else if (!queryTextByHash.has(member.query_hash)) {
+        queryTextByHash.set(member.query_hash, null);
+      }
+    }
+    const occupying = await loadOccupyingItems(options.metricsReader, {
+      tenantId,
+      projectId,
+      queryHashes: [...allHashes],
+      window,
+      ...(queryTextByHash.size > 0 ? { queryTextByHash } : {}),
+    });
+    const queryHashesWithData = new Set(occupying.query_hashes_with_data);
 
     const offlineLoader = createOfflineMetricsLoader(runtime, tenantId, projectId);
     const offlineByCase = new Map<string, CaseOfflineMetrics>();
@@ -362,6 +391,11 @@ export async function computeClusterInsights(
         disposition_links: dispositionLinks,
       };
 
+      const clusterHashSet = new Set(hashes);
+      const clusterOccupyingItems = occupying.items
+        .filter((item) => clusterHashSet.has(item.query_hash))
+        .slice(0, OCCUPYING_ITEM_DEFAULT_LIMIT);
+
       extras.set(row.id, {
         stored_affected_pv: Number(row.affected_pv ?? 0),
         pv: pvInfo.pv,
@@ -373,6 +407,9 @@ export async function computeClusterInsights(
         attribution_meta: attributionMeta,
         resolved_case_count:
           clusterMembers.length > 0 ? clusterMembers.length : Number(row.case_count ?? 0),
+        occupying_items: clusterOccupyingItems,
+        occupying_items_known: hashes.some((hash) => queryHashesWithData.has(hash)),
+        occupying_item_thresholds: occupying.thresholds,
       });
     }
   }
@@ -460,5 +497,8 @@ export function emptyClusterExtras(row: CaseClusterRow): ClusterInsightExtras {
       confidence: row.confidence ?? null,
     },
     resolved_case_count: Number(row.case_count ?? 0),
+    occupying_items: [],
+    occupying_items_known: false,
+    occupying_item_thresholds: defaultOccupyingItemThresholds(),
   };
 }

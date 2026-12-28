@@ -6,11 +6,13 @@ import * as pgSchema from "../src/db/schema.pg.js";
 import * as sqliteSchema from "../src/db/schema.sqlite.js";
 import {
   TEL_MIGRATION_SQL,
-  TEL_PG_0003_USER_PROFILES_SQL,
-  TEL_SQLITE_0003_USER_PROFILES_SQL,
+  TEL_PG_0004_USER_PROFILES_SQL,
+  TEL_SQLITE_0004_USER_PROFILES_SQL,
   TEL_PG_0002_TEL_EVENTS_INDEX_SQL,
+  TEL_PG_0003_ITEM_STATS_SQL,
   TEL_PG_SQL,
   TEL_SQLITE_0002_TEL_EVENTS_INDEX_SQL,
+  TEL_SQLITE_0003_ITEM_STATS_SQL,
   TEL_SQLITE_SQL,
   TELEMETRY_MIGRATIONS,
   applyTelemetryMigrations,
@@ -92,8 +94,8 @@ const EXPECTED_TABLES = [
   "tel_query_metrics_daily",
   "tel_metrics_sources",
   "tel_metrics_sync_runs",
-  "tel_user_profiles",
 ];
+const EXPECTED_ALL_TABLES = [...EXPECTED_TABLES, "tel_item_daily_stats", "tel_user_profiles"];
 
 describe("telemetry dual-dialect schema and migrations", () => {
   it("keeps migration constants byte-identical to canonical SQL files", () => {
@@ -107,31 +109,44 @@ describe("telemetry dual-dialect schema and migrations", () => {
       `${packageRoot}/drizzle-pg/0002_tel_events_perf_indexes.sql`,
       "utf8",
     );
+    const sqlite0003 = readFileSync(
+      `${packageRoot}/drizzle/0003_tel_item_daily_stats.sql`,
+      "utf8",
+    );
+    const pg0003 = readFileSync(
+      `${packageRoot}/drizzle-pg/0003_tel_item_daily_stats.sql`,
+      "utf8",
+    );
     expect(TEL_SQLITE_SQL.trim()).toBe(sqliteFile.trim());
     expect(TEL_PG_SQL.trim()).toBe(pgFile.trim());
     expect(TEL_SQLITE_0002_TEL_EVENTS_INDEX_SQL.trim()).toBe(sqlite0002.trim());
     expect(TEL_PG_0002_TEL_EVENTS_INDEX_SQL.trim()).toBe(pg0002.trim());
-    expect(TEL_SQLITE_0003_USER_PROFILES_SQL.trim()).toBe(
-      readFileSync(`${packageRoot}/drizzle/0003_tel_user_profiles.sql`, "utf8").trim(),
-    );
-    expect(TEL_PG_0003_USER_PROFILES_SQL.trim()).toBe(
-      readFileSync(`${packageRoot}/drizzle-pg/0003_tel_user_profiles.sql`, "utf8").trim(),
-    );
+    const sqlite0004 = readFileSync(`${packageRoot}/drizzle/0004_tel_user_profiles.sql`, "utf8");
+    const pg0004 = readFileSync(`${packageRoot}/drizzle-pg/0004_tel_user_profiles.sql`, "utf8");
+    expect(TEL_SQLITE_0004_USER_PROFILES_SQL.trim()).toBe(sqlite0004.trim());
+    expect(TEL_PG_0004_USER_PROFILES_SQL.trim()).toBe(pg0004.trim());
+    expect(TEL_SQLITE_0003_ITEM_STATS_SQL.trim()).toBe(sqlite0003.trim());
+    expect(TEL_PG_0003_ITEM_STATS_SQL.trim()).toBe(pg0003.trim());
     expect(TELEMETRY_MIGRATIONS.map((step) => step.id)).toEqual([
       "0001_init",
       "0002_tel_events_perf_indexes",
-      "0003_tel_user_profiles",
+      "0003_tel_item_daily_stats",
+      "0004_tel_user_profiles",
     ]);
     expect(TEL_MIGRATION_SQL.sqlite).toBe(TEL_SQLITE_SQL);
     expect(TEL_MIGRATION_SQL.pg).toBe(TEL_PG_SQL);
     expect(splitTelemetryStatements(TEL_SQLITE_SQL).length).toBeGreaterThan(12);
   });
 
-  it("defines exactly the seven tel_ tables in both dialects", () => {
-    for (const sql of [TELEMETRY_MIGRATIONS.map((step) => step.sql.sqlite).join("\n"), TELEMETRY_MIGRATIONS.map((step) => step.sql.pg).join("\n")]) {
+  it("keeps six baseline tables and adds tel_item_daily_stats and tel_user_profiles incrementally", () => {
+    for (const sql of [TEL_SQLITE_SQL, TEL_PG_SQL]) {
       const parsed = parseSql(sql);
       expect([...parsed.tables.keys()].sort()).toEqual([...EXPECTED_TABLES].sort());
     }
+    const sqlite = parseSql(TELEMETRY_MIGRATIONS.map((step) => step.sql.sqlite).join("\n"));
+    const pg = parseSql(TELEMETRY_MIGRATIONS.map((step) => step.sql.pg).join("\n"));
+    expect([...sqlite.tables.keys()].sort()).toEqual([...EXPECTED_ALL_TABLES].sort());
+    expect([...pg.tables.keys()].sort()).toEqual([...EXPECTED_ALL_TABLES].sort());
   });
 
   it("matches both Drizzle schemas against their SQL migrations", () => {
@@ -160,7 +175,7 @@ describe("telemetry dual-dialect schema and migrations", () => {
       "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
     );
     expect(tables.map((row) => row.name)).toEqual(
-      expect.arrayContaining([...EXPECTED_TABLES]),
+      expect.arrayContaining([...EXPECTED_ALL_TABLES]),
     );
     await db.close();
   });
