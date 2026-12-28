@@ -32,8 +32,10 @@ describe("Cloudflare D1 incremental migration planner", () => {
     expect(plan.pendingStepIds).toEqual([
       "platform:0001_init",
       "platform:0002_search_api_keys",
+      "platform:0003_personalization",
       "telemetry:0001_init",
       "telemetry:0002_tel_events_perf_indexes",
+      "telemetry:0003_tel_user_profiles",
       "eval:0001_init",
       "cases:0001_init",
       "rules:0001_init",
@@ -54,7 +56,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       const ledger = await db.all<{ id: string }>(
         `SELECT "id" FROM "${MIGRATIONS_TABLE}" ORDER BY "id"`,
       );
-      expect(ledger).toHaveLength(9);
+      expect(ledger).toHaveLength(11);
 
       const second = buildCloudflareMigrationPlan(
         ALL_PACKAGE_MIGRATIONS,
@@ -68,7 +70,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       expect(second.needsLedgerTable).toBe(false);
       expect(second.pendingStepIds).toEqual([]);
       expect(second.adoptedBaselineIds).toEqual([]);
-      expect(second.skippedStepIds).toHaveLength(9);
+      expect(second.skippedStepIds).toHaveLength(11);
     } finally {
       await db.close();
     }
@@ -121,7 +123,9 @@ describe("Cloudflare D1 incremental migration planner", () => {
       ]);
       expect(plan.pendingStepIds).toEqual([
         "platform:0002_search_api_keys",
+        "platform:0003_personalization",
         "telemetry:0002_tel_events_perf_indexes",
+        "telemetry:0003_tel_user_profiles",
         "experiments:0002_exp_events_experiment_occurred_idx",
       ]);
       expect(plan.statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS "tenants"'))).toBe(false);
@@ -139,6 +143,9 @@ describe("Cloudflare D1 incremental migration planner", () => {
       expect(project).toEqual({ id: "p_main", gateway_public_url: null });
       const afterTables = await listTables(db);
       expect(afterTables.has("search_api_keys")).toBe(true);
+      expect(afterTables.has("personalization_profile_providers")).toBe(true);
+      expect(afterTables.has("personalization_settings")).toBe(true);
+      expect(afterTables.has("tel_user_profiles")).toBe(true);
     } finally {
       await db.close();
     }
@@ -164,7 +171,9 @@ describe("Cloudflare D1 incremental migration planner", () => {
     expect(plan.needsLedgerTable).toBe(false);
     expect(plan.pendingStepIds).toEqual([
       "platform:0002_search_api_keys",
+      "platform:0003_personalization",
       "telemetry:0002_tel_events_perf_indexes",
+      "telemetry:0003_tel_user_profiles",
       "experiments:0002_exp_events_experiment_occurred_idx",
     ]);
     expect(plan.statements.some((s) => s.includes('ALTER TABLE "projects"'))).toBe(false);

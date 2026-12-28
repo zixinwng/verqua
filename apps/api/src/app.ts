@@ -32,7 +32,12 @@ import {
   type AutopilotPorts,
 } from "@verqua/rules";
 import { getDemoCatalog } from "@verqua/demo-search";
-import { TelemetryService, createTelemetryRoutes } from "@verqua/telemetry";
+import { TelemetryService, createTelemetryRoutes, recordTelemetryUserEvents } from "@verqua/telemetry";
+import { registerPersonalizationRoutes } from "./personalization/routes.js";
+import {
+  buildDeliveredPersonalizationConfig,
+  buildDeliveredUserProfile,
+} from "./personalization/service.js";
 import { createGateReplayResolver } from "./gate-replay.js";
 import { createEvalComparisonReplay } from "./eval-comparison-replay.js";
 import { createTenantLlmResolver } from "./tenant-llm.js";
@@ -491,6 +496,28 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     eventBus: bus,
     service: rulesService,
+    deliveryPersonalizationConfig: (tenantId, projectId) =>
+      buildDeliveredPersonalizationConfig(deps.db, deps.encryptionKey, tenantId, projectId),
+    deliveryUserProfile: (tenantId, projectId, userIdHash) =>
+      buildDeliveredUserProfile(
+        deps.db,
+        tenantId,
+        projectId,
+        userIdHash,
+        deps.now ? deps.now() : undefined,
+      ),
+    loadSandboxUserProfile: async (tenantId, projectId, userIdHash) => {
+      const res = await buildDeliveredUserProfile(
+        deps.db,
+        tenantId,
+        projectId,
+        userIdHash,
+        deps.now ? deps.now() : undefined,
+      );
+      return res.profile
+        ? { profile: res.profile, ...(res.realtime_events ? { realtime_events: res.realtime_events } : {}) }
+        : null;
+    },
     sandboxBatchResolver: {
       resolveCluster: async ({ tenantId, clusterId, limit }) => {
         try {
@@ -695,6 +722,14 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     sessionSecret: deps.sessionSecret,
     bus,
     reportCache: experimentReportCache,
+    onTelemetryMirrored: async (payload) => {
+      await recordTelemetryUserEvents(deps.db, {
+        tenantId: payload.tenantId,
+        projectId: payload.projectId,
+        events: [payload.event],
+        nowIso: payload.event.occurred_at,
+      });
+    },
     ...(deps.now ? { now: deps.now } : {}),
     llmClientResolver: tenantLlmResolver,
     ...(deps.llmClient !== undefined ? { llmClient: deps.llmClient } : {}),
@@ -971,6 +1006,15 @@ export function createApiApp(deps: ApiAppDependencies): Hono<PlatformEnv> {
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.trainerUrl ? { trainerUrl: deps.trainerUrl } : {}),
+  });
+
+  registerPersonalizationRoutes(app, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    encryptionKey: deps.encryptionKey,
+    rulesService,
+    ...(deps.now ? { now: deps.now } : {}),
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
   });
 
   registerSuggestRoutes(app, {

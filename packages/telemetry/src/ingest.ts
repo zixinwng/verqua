@@ -9,6 +9,7 @@ import {
 import { TEL_DEFAULT_ENV, TEL_DEFAULT_RETENTION_DAYS } from "./db/schema.shared.js";
 import { TelemetryError } from "./errors.js";
 import { isRecord, runtimeNow, type TelemetryRuntime } from "./model.js";
+import { recordTelemetryUserEvents } from "./user-profiles.js";
 
 export interface IngestEnvelopeResult extends TelemetryIngestResult {
   batch_size: number;
@@ -162,6 +163,7 @@ export async function ingestTelemetryEvents(
   const invalidSamples: unknown[] = [];
 
   await runtime.db.transaction(async (tx) => {
+    const acceptedForProfiles: Parameters<typeof recordTelemetryUserEvents>[1]["events"] = [];
     for (let index = 0; index < rawEvents.length; index += 1) {
       const raw = rawEvents[index];
       const issues = validateTelemetryEventShape(raw);
@@ -223,6 +225,16 @@ export async function ingestTelemetryEvents(
         continue;
       }
       accepted += 1;
+      acceptedForProfiles.push({
+        unit_id: event.unit_id,
+        event_name: event.event_name,
+        occurred_at: occurredAt,
+        item_id: event.item_id ?? null,
+        dwell_ms: event.dwell_ms ?? null,
+        session_id: event.session_id ?? null,
+        props: event.props ?? null,
+        context: event.context ?? null,
+      });
       if (
         queryHash &&
         (increments.pv > 0 ||
@@ -255,6 +267,14 @@ export async function ingestTelemetryEvents(
           updatedAt: receivedAt,
         });
       }
+    }
+    if (acceptedForProfiles.length > 0) {
+      await recordTelemetryUserEvents(tx, {
+        tenantId: input.tenantId,
+        projectId: input.projectId,
+        events: acceptedForProfiles,
+        nowIso: receivedAt,
+      });
     }
   });
 

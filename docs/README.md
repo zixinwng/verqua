@@ -10,6 +10,7 @@ Documentation is organized into active user/operator guides, visual assets, and 
 | [Architecture Overview](./guides/architecture.md) | Engineers | Monorepo topology, pure-TS multi-runtime core, dual-dialect DB (SQLite/D1 + PG), closed-loop data flow, RBAC & approval model. |
 | [Connectors, SDK & Gateway](./guides/connectors-and-sdk.md) | Integrators | Search engine connectors, LLM providers & fallback, Apache-2.0 `@verqua/sdk` telemetry, gateway endpoints, CLI & MCP. |
 | [Demo Walkthrough](./guides/demo-walkthrough.md) | Evaluators | 4 seeded demo accounts, `demo-v2` 396-item catalog, dual-review & production approval walkthrough, account self-service, i18n. |
+| [Search Personalization](./guides/personalization.md) | Integrators & Operators | `UserContext` profile contract, three-tier profile providers with fail-open, telemetry lightweight profiles, builtin reranker, relevance floor and multi-persona sandbox. |
 
 ## Visual Preview Assets (`docs/assets/`)
 

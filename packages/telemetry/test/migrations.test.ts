@@ -6,6 +6,8 @@ import * as pgSchema from "../src/db/schema.pg.js";
 import * as sqliteSchema from "../src/db/schema.sqlite.js";
 import {
   TEL_MIGRATION_SQL,
+  TEL_PG_0003_USER_PROFILES_SQL,
+  TEL_SQLITE_0003_USER_PROFILES_SQL,
   TEL_PG_0002_TEL_EVENTS_INDEX_SQL,
   TEL_PG_SQL,
   TEL_SQLITE_0002_TEL_EVENTS_INDEX_SQL,
@@ -90,6 +92,7 @@ const EXPECTED_TABLES = [
   "tel_query_metrics_daily",
   "tel_metrics_sources",
   "tel_metrics_sync_runs",
+  "tel_user_profiles",
 ];
 
 describe("telemetry dual-dialect schema and migrations", () => {
@@ -108,17 +111,24 @@ describe("telemetry dual-dialect schema and migrations", () => {
     expect(TEL_PG_SQL.trim()).toBe(pgFile.trim());
     expect(TEL_SQLITE_0002_TEL_EVENTS_INDEX_SQL.trim()).toBe(sqlite0002.trim());
     expect(TEL_PG_0002_TEL_EVENTS_INDEX_SQL.trim()).toBe(pg0002.trim());
+    expect(TEL_SQLITE_0003_USER_PROFILES_SQL.trim()).toBe(
+      readFileSync(`${packageRoot}/drizzle/0003_tel_user_profiles.sql`, "utf8").trim(),
+    );
+    expect(TEL_PG_0003_USER_PROFILES_SQL.trim()).toBe(
+      readFileSync(`${packageRoot}/drizzle-pg/0003_tel_user_profiles.sql`, "utf8").trim(),
+    );
     expect(TELEMETRY_MIGRATIONS.map((step) => step.id)).toEqual([
       "0001_init",
       "0002_tel_events_perf_indexes",
+      "0003_tel_user_profiles",
     ]);
     expect(TEL_MIGRATION_SQL.sqlite).toBe(TEL_SQLITE_SQL);
     expect(TEL_MIGRATION_SQL.pg).toBe(TEL_PG_SQL);
     expect(splitTelemetryStatements(TEL_SQLITE_SQL).length).toBeGreaterThan(12);
   });
 
-  it("defines exactly the six tel_ tables in both dialects", () => {
-    for (const sql of [TEL_SQLITE_SQL, TEL_PG_SQL]) {
+  it("defines exactly the seven tel_ tables in both dialects", () => {
+    for (const sql of [TELEMETRY_MIGRATIONS.map((step) => step.sql.sqlite).join("\n"), TELEMETRY_MIGRATIONS.map((step) => step.sql.pg).join("\n")]) {
       const parsed = parseSql(sql);
       expect([...parsed.tables.keys()].sort()).toEqual([...EXPECTED_TABLES].sort());
     }

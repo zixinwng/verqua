@@ -72,6 +72,7 @@ describe("telemetry API integration", () => {
           "tel_ingest_keys",
           "tel_metrics_sources",
           "tel_metrics_sync_runs",
+          "tel_user_profiles",
           "tel_query_metrics_daily",
           "tel_query_metrics_hourly",
           "change_requests",

@@ -7,6 +7,7 @@ import {
   ingestEvents,
   zTestTwoProps,
 } from "../src/index.js";
+import { applyTelemetryMigrations } from "../../telemetry/src/db/migrations.js";
 import { createExperimentTestDb, seedExperimentTenant, TENANT_ID } from "./helpers.js";
 
 async function setupExperiment(db: PlatformDatabase) {
@@ -270,4 +271,34 @@ describe("experiment telemetry and guardrails", () => {
     );
     expect(count!.n).toBe(1);
   });
+
+  it("invokes onTelemetryMirrored once per newly mirrored event (dedupe-safe)", async () => {
+    await applyTelemetryMigrations(db);
+    const { experiment } = await setupExperiment(db);
+    const mirrored: Array<{ event: { event_name: string; unit_id: string } }> = [];
+    const onTelemetryMirrored = async (payload: { event: { event_name: string; unit_id: string } }) => {
+      mirrored.push(payload);
+    };
+    const payload = {
+      events: [
+        {
+          event: "click",
+          event_id: "exp-click-1",
+          experiment_id: experiment.id,
+          variant_key: "control",
+          unit_id: "user_mirror_1",
+          trace_id: "tr_m1",
+          rank: 1,
+          item_id: "sku_m1",
+          props: { brand: "Asics" },
+        },
+      ],
+    };
+    await ingestEvents(db, { onTelemetryMirrored }, TENANT_ID, payload);
+    await ingestEvents(db, { onTelemetryMirrored }, TENANT_ID, payload);
+    expect(mirrored.length).toBe(1);
+    expect(mirrored[0]?.event.unit_id).toBe("user_mirror_1");
+    expect(mirrored[0]?.event.event_name).toBe("click");
+  });
+
 });

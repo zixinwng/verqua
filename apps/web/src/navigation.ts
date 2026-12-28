@@ -295,6 +295,12 @@ export const SIDEBAR_NAV: Record<ModuleArea, SidebarDefinition> = {
             icon: "Cpu",
           },
           {
+            id: "rules-personalization",
+            to: "/rules/personalization",
+            labelKey: "nav.sidebar.rules.personalization",
+            icon: "MagicStick",
+          },
+          {
             id: "rules-suggest",
             to: "/rules/suggest",
             labelKey: "nav.sidebar.rules.suggest",

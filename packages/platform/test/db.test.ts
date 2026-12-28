@@ -10,9 +10,11 @@ import {
   createSqliteDatabase,
   MIGRATIONS_TABLE,
   PG_0002_SEARCH_API_KEYS_SQL,
+  PG_0003_PERSONALIZATION_SQL,
   PG_BASELINE_SQL,
   PLATFORM_MIGRATIONS,
   SQLITE_0002_SEARCH_API_KEYS_SQL,
+  SQLITE_0003_PERSONALIZATION_SQL,
   SQLITE_BASELINE_SQL,
   splitMigrationStatements,
 } from "../src/index.js";
@@ -31,9 +33,14 @@ describe("dual-dialect migrations", () => {
     expect(PG_0002_SEARCH_API_KEYS_SQL.trim()).toBe(pg0002.trim());
     expect(BASELINE_SQL.sqlite).toBe(SQLITE_BASELINE_SQL);
     expect(BASELINE_SQL.pg).toBe(PG_BASELINE_SQL);
+    const sqlite0003 = readFileSync(`${packageRoot}/drizzle/0003_personalization.sql`, "utf8");
+    const pg0003 = readFileSync(`${packageRoot}/drizzle-pg/0003_personalization.sql`, "utf8");
+    expect(SQLITE_0003_PERSONALIZATION_SQL.trim()).toBe(sqlite0003.trim());
+    expect(PG_0003_PERSONALIZATION_SQL.trim()).toBe(pg0003.trim());
     expect(PLATFORM_MIGRATIONS.map((step) => step.id)).toEqual([
       "0001_init",
       "0002_search_api_keys",
+      "0003_personalization",
     ]);
     expect(splitMigrationStatements(SQLITE_BASELINE_SQL).length).toBeGreaterThan(15);
   });
@@ -63,6 +70,8 @@ describe("dual-dialect migrations", () => {
       "ai_answer_versions",
       "ai_answer_usage_daily",
       "search_api_keys",
+      "personalization_profile_providers",
+      "personalization_settings",
     ];
     const combinedSqlite = PLATFORM_MIGRATIONS.map((s) => s.sql.sqlite).join("\n");
     const combinedPg = PLATFORM_MIGRATIONS.map((s) => s.sql.pg).join("\n");
@@ -100,6 +109,7 @@ describe("dual-dialect migrations", () => {
     expect(ledger.map((row) => row.id)).toEqual([
       "platform:0001_init",
       "platform:0002_search_api_keys",
+      "platform:0003_personalization",
     ]);
 
     const project = await db.get<{ id: string; gateway_public_url: string | null }>(
@@ -128,6 +138,7 @@ describe("dual-dialect migrations", () => {
     expect(ledger.map((row) => row.id)).toEqual([
       "platform:0001_init",
       "platform:0002_search_api_keys",
+      "platform:0003_personalization",
     ]);
     await db.close();
   });

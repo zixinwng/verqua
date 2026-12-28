@@ -186,3 +186,23 @@ export {
   hasExternalRankStage,
   type CompiledPushdown,
 } from "./pipeline/pushdown.js";
+
+export {
+  BUILTIN_LIGHTWEIGHT_PROVIDER_NAME,
+  BUILTIN_LIGHTWEIGHT_RERANK_PROVIDER,
+  createBuiltinLightweightRerankProvider,
+} from "./personalization/rerank.js";
+export { resolvePersonalizationConfig } from "./personalization/config.js";
+export {
+  applyPersonalizationGuard,
+  isExactIntentQuery,
+  type PersonalizationGuardResult,
+} from "./personalization/guard.js";
+export {
+  createUserProfileResolver,
+  type BuiltinProfileData,
+  type ResolveUserContextOptions,
+  type ResolvedProfileOutcome,
+  type UserProfileResolver,
+  type UserProfileResolverDeps,
+} from "./personalization/profile-resolver.js";

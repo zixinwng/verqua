@@ -1,5 +1,6 @@
 import { ProjectAdapterError } from "@verqua/platform";
 import { createDemoAdapter } from "@verqua/adapters";
+import { applyPersonalizationToPipeline } from "./sandbox-personalization.js";
 import {
   executeRuleset,
   type PipelineDefinition,
@@ -123,6 +124,10 @@ export interface SandboxPreviewInput {
   rule_provenance?: Record<string, RuleProvenance>;
   /** Optional device/category context for conditional rules; sandbox defaults to desktop. */
   user_context?: Record<string, unknown>;
+  /** Inline personalization stage config override for sandbox preview. */
+  personalization?: Record<string, unknown>;
+  profile_resolver?: import("@verqua/runtime").UserProfileResolver;
+  profile_resolver_options?: import("@verqua/runtime").ResolveUserContextOptions;
   qu_config?: DeliveredQuConfig | null;
   now?: Date;
 }
@@ -226,7 +231,7 @@ export async function previewRuleset(
       filters: {},
       boost_clauses: [],
       exclude_item_ids: [],
-      user_context: {},
+      user_context: input.user_context ?? {},
       extra: {},
     });
     beforeItems = baseline.items.map((item, index) => ({
@@ -244,6 +249,10 @@ export async function previewRuleset(
         ? await runtime.quConfigResolver(input.tenant_id, project.id).catch(() => null)
         : null;
 
+  const runPipeline = input.personalization
+    ? applyPersonalizationToPipeline(input.pipeline, input.personalization)
+    : input.pipeline;
+
   const result = await executeRuleset({
     request: {
       query: input.query,
@@ -254,8 +263,10 @@ export async function previewRuleset(
     blocklist,
     adapter: sandboxAdapter,
     now,
-    ...(input.pipeline ? { pipeline: input.pipeline } : {}),
+    ...(runPipeline ? { pipeline: runPipeline } : {}),
     ...(input.providers ? { providers: input.providers } : {}),
+    ...(input.profile_resolver ? { profile_resolver: input.profile_resolver } : {}),
+    ...(input.profile_resolver_options ? { profile_resolver_options: input.profile_resolver_options } : {}),
     ...(resolvedQuConfig ? { qu_config: resolvedQuConfig } : {}),
   });
   const appliedRuleIds = [...(result.applied_rule_ids ?? [])].sort();

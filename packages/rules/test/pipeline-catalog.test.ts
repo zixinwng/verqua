@@ -45,7 +45,7 @@ describe("rules pipeline catalog", () => {
       { kind: "recall", builtin: ["adapter", "adapter_broad"], external: [] },
       { kind: "fusion", builtin: ["rrf", "weighted", "max_score"], external: [] },
       { kind: "rank", builtin: ["baseline"], external: ["rest_json"] },
-      { kind: "rerank", builtin: [], external: ["rest_json"] },
+      { kind: "rerank", builtin: ["builtin_lightweight"], external: ["rest_json"] },
       { kind: "ad_mix", builtin: [], external: ["rest_json"] },
     ]);
     const multiRecall = body.templates.find((tpl) => tpl.id === "multi-recall-fusion");

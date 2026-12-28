@@ -1,5 +1,11 @@
 import { Hono, type Context } from "hono";
-import type { DeliveredQuConfig } from "@verqua/shared";
+import type {
+  DeliveredPersonalizationConfig,
+  DeliveredQuConfig,
+  DeliveredUserProfileResponse,
+  UserProfileV1,
+  UserRealtimeEventV1,
+} from "@verqua/shared";
 import {
   checkProjectAiCapability,
   requireAuth,
@@ -38,6 +44,11 @@ import {
   updatePipelineProfile,
 } from "./pipelines.js";
 import { buildSandboxPreviewInput, resolveSandboxPreviewContext } from "./sandbox-context.js";
+import {
+  disablePersonalizationInPipeline,
+  personaToUserContext,
+} from "./sandbox-personalization.js";
+import type { SandboxPreviewInput } from "./sandbox.js";
 import { runSandboxBatchPreview, type SandboxBatchResolver } from "./sandbox-batch.js";
 import { runSandboxReleaseHandoff } from "./sandbox-release.js";
 import type { RuleScopeOptionsResponse } from "./scope-options.js";
@@ -74,6 +85,23 @@ export interface RulesRoutesDeps extends RulesRouteDeps {
     tenantId: string,
     projectId?: string,
   ) => Promise<ProviderRegistry>;
+  /** Optional active personalization delivery payload for gateway profile hydration. */
+  deliveryPersonalizationConfig?: (
+    tenantId: string,
+    projectId?: string,
+  ) => Promise<{ config: DeliveredPersonalizationConfig | null; etag: string }>;
+  /** Optional builtin telemetry user profile delivery payload for gateway. */
+  deliveryUserProfile?: (
+    tenantId: string,
+    projectId: string | undefined,
+    userIdHash: string,
+  ) => Promise<DeliveredUserProfileResponse>;
+  /** Optional telemetry profile loader for sandbox replay by user_id_hash. */
+  loadSandboxUserProfile?: (
+    tenantId: string,
+    projectId: string,
+    userIdHash: string,
+  ) => Promise<{ profile: UserProfileV1; realtime_events?: UserRealtimeEventV1[] } | null>;
   /** Optional active ranking endpoints delivery payload for gateway hot-sync. */
   deliveryRankingEndpoints?: (
     tenantId: string,
@@ -955,7 +983,9 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
         if (match) stageKind = match.stage_kind;
       }
       const nextStages = [...previewInput.pipeline.stages];
-      const existingIdx = nextStages.findIndex((s) => s.kind === stageKind);
+      const existingIdx = nextStages.findIndex(
+        (s) => s.kind === stageKind && s.provider !== "builtin_lightweight",
+      );
       const stageDef = {
         stage_id: `candidate_${stageKind}`,
         kind: stageKind,
@@ -1475,6 +1505,206 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
       return c.body(null, 304);
     }
     return c.json(response);
+  });
+
+  app.get("/delivery/personalization/active", async (c) => {
+    const response = deps.deliveryPersonalizationConfig
+      ? await deps.deliveryPersonalizationConfig(tenantIdOf(c), c.req.query("project_id"))
+      : { config: null, etag: '"pers-none"' };
+    c.header("ETag", response.etag);
+    c.header("Cache-Control", "private, max-age=30");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), response.etag)) {
+      return c.body(null, 304);
+    }
+    return c.json({ config: response.config });
+  });
+
+  app.get("/delivery/personalization/profile", async (c) => {
+    const userIdHash = c.req.query("user_id_hash")?.trim() ?? "";
+    if (!userIdHash) {
+      return c.json({ error: "invalid_params", message: "user_id_hash is required" }, 422);
+    }
+    if (!deps.deliveryUserProfile) {
+      return c.json({ user_id_hash: userIdHash, profile: null, known: false, updated_at: null });
+    }
+    const payload = await deps.deliveryUserProfile(
+      tenantIdOf(c),
+      c.req.query("project_id"),
+      userIdHash,
+    );
+    const etag = `"up-${userIdHash.slice(0, 32)}-${payload.updated_at ?? "none"}"`;
+    c.header("ETag", etag);
+    c.header("Cache-Control", "private, max-age=10");
+    c.header("Vary", "Authorization");
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), etag)) {
+      return c.body(null, 304);
+    }
+    return c.json(payload);
+  });
+
+  app.post("/sandbox/personalization-compare", async (c) => {
+    const body = await readJson(c);
+    const query = typeof body.query === "string" ? body.query : "";
+    if (!query.trim()) throw new RulesError(422, "invalid_params", "query is required");
+    const mode = body.mode === "strategy" ? "strategy" : "personas";
+    const rawPersonas = Array.isArray(body.personas) ? body.personas : [];
+    if (mode === "personas" && (rawPersonas.length < 1 || rawPersonas.length > 4)) {
+      throw new RulesError(422, "invalid_params", "personas must contain between 1 and 4 items");
+    }
+
+    const contextBody: Record<string, unknown> = {
+      ...body,
+      user_context: isRecord(body.user_context)
+        ? body.user_context
+        : { device: "desktop" },
+    };
+    const context = await resolveSandboxPreviewContext(
+      service,
+      tenantIdOf(c),
+      contextBody,
+    );
+    const tenantId = tenantIdOf(c);
+    const providers = deps.resolveRankingProviders
+      ? await deps.resolveRankingProviders(tenantId, context.projectId)
+      : undefined;
+
+    const buildColumnPreview = (
+      userContext: Record<string, unknown>,
+      personalization: Record<string, unknown> | undefined,
+      pipeline = context.pipeline,
+    ): SandboxPreviewInput => {
+      const previewInput = buildSandboxPreviewInput(context, tenantId, query);
+      if (pipeline) previewInput.pipeline = pipeline;
+      else delete previewInput.pipeline;
+      if (personalization) previewInput.personalization = personalization;
+      else delete previewInput.personalization;
+      previewInput.user_context = userContext;
+      if (providers) previewInput.providers = providers;
+      return previewInput;
+    };
+
+    type CompareColumnDef = {
+      key: string;
+      label: string;
+      userContext: Record<string, unknown>;
+      personalization?: Record<string, unknown>;
+      pipeline?: import("@verqua/runtime").PipelineDefinition;
+    };
+
+    const columnDefs: CompareColumnDef[] = [];
+    if (mode === "strategy") {
+      let personaCtx: Record<string, unknown> = isRecord(body.user_context)
+        ? { ...body.user_context }
+        : isRecord(body.persona)
+          ? personaToUserContext(body.persona)
+          : { device: "desktop" };
+      const hashToLoad =
+        typeof body.user_id_hash === "string" && body.user_id_hash.trim()
+          ? body.user_id_hash.trim()
+          : typeof personaCtx.user_id_hash === "string"
+            ? (personaCtx.user_id_hash as string)
+            : null;
+      if (!personaCtx.profile && hashToLoad && deps.loadSandboxUserProfile && context.projectId) {
+        const loaded = await deps.loadSandboxUserProfile(tenantId, context.projectId, hashToLoad).catch(() => null);
+        if (loaded) {
+          personaCtx = {
+            ...personaCtx,
+            profile: loaded.profile,
+            ...(loaded.profile.cohort ? { cohort: loaded.profile.cohort } : {}),
+            ...(loaded.realtime_events ? { realtime_events: loaded.realtime_events } : {}),
+          };
+        }
+      }
+      const candidatePersonalization = isRecord(body.personalization)
+        ? body.personalization
+        : { personalization_mode: "builtin_lightweight" };
+      columnDefs.push(
+        {
+          key: "baseline",
+          label: "Baseline",
+          userContext: personaCtx,
+          pipeline: disablePersonalizationInPipeline(context.pipeline),
+        },
+        {
+          key: "candidate",
+          label: "Candidate",
+          userContext: personaCtx,
+          personalization: candidatePersonalization,
+          ...(context.pipeline ? { pipeline: context.pipeline } : {}),
+        },
+      );
+    } else {
+      columnDefs.push({
+        key: "anonymous",
+        label: "Anonymous",
+        userContext: { device: "desktop" },
+        ...(isRecord(body.personalization) ? { personalization: body.personalization } : {}),
+        ...(context.pipeline ? { pipeline: context.pipeline } : {}),
+      });
+      for (let index = 0; index < rawPersonas.length; index += 1) {
+        const rawEntry = rawPersonas[index];
+        if (!isRecord(rawEntry)) {
+          throw new RulesError(422, "invalid_params", "each persona must be an object");
+        }
+        let ctx = personaToUserContext(rawEntry);
+        const uidHash = typeof ctx.user_id_hash === "string" ? ctx.user_id_hash : null;
+        if (!ctx.profile && uidHash && deps.loadSandboxUserProfile && context.projectId) {
+          const loaded = await deps.loadSandboxUserProfile(tenantId, context.projectId, uidHash).catch(() => null);
+          if (loaded) {
+            ctx = {
+              ...ctx,
+              profile: loaded.profile,
+              ...(loaded.profile.cohort && !ctx.cohort ? { cohort: loaded.profile.cohort } : {}),
+              ...(loaded.realtime_events ? { realtime_events: loaded.realtime_events } : {}),
+            };
+          }
+        }
+        const name =
+          typeof rawEntry.name === "string" && rawEntry.name.trim()
+            ? rawEntry.name.trim()
+            : typeof rawEntry.id === "string" && rawEntry.id
+              ? rawEntry.id
+              : `Persona ${index + 1}`;
+        columnDefs.push({
+          key: typeof rawEntry.id === "string" && rawEntry.id ? `persona:${rawEntry.id}` : `persona:${index}`,
+          label: name,
+          userContext: ctx,
+          ...(isRecord(body.personalization) ? { personalization: body.personalization } : {}),
+          ...(context.pipeline ? { pipeline: context.pipeline } : {}),
+        });
+      }
+    }
+
+    const columns = [];
+    for (const def of columnDefs) {
+      const previewInput = buildColumnPreview(def.userContext, def.personalization, def.pipeline);
+      const result = await service.preview(previewInput);
+      const traces = result.result.stage_traces ?? [];
+      const personalizationItems = traces.flatMap((t) => t.personalization_items ?? []);
+      const profileStatus = traces.find((t) => t.profile_status)?.profile_status;
+      const skippedReason = traces.find((t) => t.skipped_reason)?.skipped_reason;
+      columns.push({
+        key: def.key,
+        label: def.label,
+        items: result.result.items,
+        total: result.result.total,
+        pipeline_id: result.result.pipeline_id,
+        pipeline_version: result.result.pipeline_version,
+        stage_traces: traces,
+        personalization_items: personalizationItems,
+        ...(profileStatus ? { profile_status: profileStatus } : {}),
+        ...(skippedReason ? { skipped_reason: skippedReason } : {}),
+        serp_diff: result.serp_diff,
+      });
+    }
+
+    return c.json({
+      mode,
+      query,
+      baseline_key: columns[0]?.key ?? "baseline",
+      columns,
+    });
   });
 
   return app;

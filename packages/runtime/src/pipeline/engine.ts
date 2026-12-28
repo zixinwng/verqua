@@ -1,3 +1,5 @@
+import type { ItemPersonalizationTrace, ProfileResolutionStatus } from "@verqua/shared";
+import { applyPersonalizationGuard } from "../personalization/guard.js";
 import { SearchError } from "../errors.js";
 import type { SearchItem, SearchWarning } from "../types.js";
 import {
@@ -453,13 +455,19 @@ function runFusionStage(
   state.candidates = fused;
 }
 
+interface PersonalizationStageTraceData {
+  items?: ItemPersonalizationTrace[];
+  skipped_reason?: string;
+  profile_status?: ProfileResolutionStatus;
+}
+
 async function runRankStage(
   stage: PipelineStageDefinition,
   state: HookState,
   input: PipelineRunInput,
   stageKind: "rank" | "rerank",
   invoke: (rankInput: RankProviderInput) => Promise<RankOutput>,
-): Promise<void> {
+): Promise<PersonalizationStageTraceData | undefined> {
   const params = stageConfigFor(stage);
   const topN =
     typeof params.top_n === "number" && Number.isFinite(params.top_n)
@@ -494,8 +502,66 @@ async function runRankStage(
     stage_kind: stageKind,
     ...(state.request.user_context ? { user_context: state.request.user_context } : {}),
     ...(featureFields && featureFields.length > 0 ? { feature_fields: featureFields } : {}),
+    parsed_query: state.parsed_query ?? null,
   });
   const entries = validateRankOutput(output);
+
+  const isBuiltin = stageKind === "rerank" && stage.provider === "builtin_lightweight";
+  const rawMode = params.personalization_mode;
+  const modeIsOff = rawMode === "off";
+  const guardActive =
+    stageKind === "rerank" &&
+    !modeIsOff &&
+    (isBuiltin || params.personalization_guard === true || typeof rawMode === "string");
+  const statusField = input.profileStatus ? { profile_status: input.profileStatus } : {};
+
+  if (guardActive) {
+    if (output.personalization?.skipped) {
+      return {
+        ...(output.personalization.skipped_reason
+          ? { skipped_reason: output.personalization.skipped_reason }
+          : {}),
+        ...statusField,
+      };
+    }
+    const guarded = applyPersonalizationGuard({
+      candidates: state.candidates,
+      order: entries,
+      details: output.personalization?.details,
+      params,
+      query: state.effective_query,
+      parsedQuery: state.parsed_query,
+      topK: input.top_k,
+      isBuiltin,
+    });
+    const byId = new Map(state.candidates.map((c) => [c.item.item_id, c]));
+    const subScoresById = new Map(entries.map((e) => [e.item_id, e.sub_scores]));
+    const finalScoreById = new Map(
+      guarded.orderedIds.map((id) => [id, guarded.finalScores[id] ?? 0]),
+    );
+    const next: typeof state.candidates = [];
+    for (const id of guarded.orderedIds) {
+      const candidate = byId.get(id);
+      if (!candidate) continue;
+      const score = finalScoreById.get(id) ?? candidate.score;
+      const subScores = subScoresById.get(id);
+      next.push({
+        ...candidate,
+        score,
+        stage_scores: { ...(candidate.stage_scores ?? {}), [stage.stage_id]: score },
+        ...(subScores ? { sub_scores: { ...candidate.sub_scores, ...subScores } } : {}),
+      });
+      byId.delete(id);
+    }
+    for (const candidate of byId.values()) {
+      next.push({
+        ...candidate,
+        stage_scores: { ...(candidate.stage_scores ?? {}), [stage.stage_id]: candidate.score },
+      });
+    }
+    state.candidates = next;
+    return { items: guarded.items, ...statusField };
+  }
   const byId = new Map(state.candidates.map((candidate) => [candidate.item.item_id, candidate]));
   const used = new Set<string>();
   const ordered: typeof state.candidates = [];
@@ -515,6 +581,7 @@ async function runRankStage(
     if (!used.has(candidate.item.item_id)) ordered.push(candidate);
   }
   state.candidates = ordered;
+  return undefined;
 }
 
 async function runAdMixStage(
@@ -799,6 +866,7 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
     let failedOpenWarning: string | undefined;
     let failed = false;
     let sequentialIncoming: Candidate[] | null = null;
+    let personalizationTraceData: PersonalizationStageTraceData | undefined;
 
     const shouldSkipForDeepPage =
       state.deep_page === true &&
@@ -872,7 +940,7 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
               `rerank provider not found: ${stage.provider ?? ""}`,
             );
           }
-          await runRankStage(stage, state, input, "rerank", (rankInput) => provider.rerank(rankInput));
+          personalizationTraceData = await runRankStage(stage, state, input, "rerank", (rankInput) => provider.rerank(rankInput));
           return;
         }
         if (stage.kind === "ad_mix") {
@@ -954,6 +1022,17 @@ export async function executePipeline(input: PipelineRunInput): Promise<Pipeline
       output_count: state.candidates.length,
     };
     if (failedOpenWarning) trace.warning_code = failedOpenWarning;
+    if (!failed && personalizationTraceData) {
+      if (personalizationTraceData.profile_status) {
+        trace.profile_status = personalizationTraceData.profile_status;
+      }
+      if (personalizationTraceData.skipped_reason) {
+        trace.skipped_reason = personalizationTraceData.skipped_reason;
+      }
+      if (personalizationTraceData.items && personalizationTraceData.items.length > 0) {
+        trace.personalization_items = personalizationTraceData.items;
+      }
+    }
     traces.push(trace);
     i += 1;
   }

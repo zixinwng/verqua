@@ -40,6 +40,6 @@ export function resolveUnitId(input: UnitResolutionInput): string {
       return sessionId || userId || queryHash || traceId;
     case "user":
     default:
-      return userId || sessionId || queryHash || traceId;
+      return userId || userContext?.user_id_hash || sessionId || queryHash || traceId;
   }
 }

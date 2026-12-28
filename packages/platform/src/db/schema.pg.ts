@@ -821,3 +821,59 @@ export const searchApiKeys = pgTable(
     index("search_api_keys_tenant_project_idx").on(t.tenantId, t.projectId),
   ],
 );
+
+export const personalizationProfileProviders = pgTable(
+  "personalization_profile_providers",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    name: text("name").notNull(),
+    mode: text("mode").notNull(),
+    endpointUrl: text("endpoint_url"),
+    encryptedAuthHeader: text("encrypted_auth_header"),
+    timeoutMs: integer("timeout_ms").notNull().default(40),
+    cacheTtlSec: integer("cache_ttl_sec").notNull().default(60),
+    failurePolicy: text("failure_policy").notNull().default("fail_open"),
+    status: text("status").notNull().default("active"),
+    lastHealthStatus: text("last_health_status"),
+    lastLatencyMs: integer("last_latency_ms"),
+    lastCheckedAt: text("last_checked_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("personalization_profile_providers_tenant_project_idx").on(
+      t.tenantId,
+      t.projectId,
+    ),
+    index("personalization_profile_providers_project_status_idx").on(
+      t.projectId,
+      t.status,
+    ),
+  ],
+);
+
+export const personalizationSettings = pgTable(
+  "personalization_settings",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    mode: text("mode").notNull().default("off"),
+    profileMergeMode: text("profile_merge_mode").notNull().default("merge"),
+    activeProviderId: text("active_provider_id"),
+    configJson: text("config_json").notNull().default("{}"),
+    ttlDays: integer("ttl_days").notNull().default(30),
+    updatedBy: text("updated_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("personalization_settings_project_unique").on(
+      t.tenantId,
+      t.projectId,
+    ),
+  ],
+);

@@ -71,6 +71,7 @@ export interface ExperimentRoutesDeps {
   llmClient?: LlmClient | null;
   llmClientResolver?: LlmClientResolver;
   reportCache?: ExperimentReportCache;
+  onTelemetryMirrored?: Parameters<typeof ingestEvents>[1]["onTelemetryMirrored"];
   validateVariantBindings?: (input: {
     tenantId: string;
     projectId: string;
@@ -919,6 +920,9 @@ export function createExperimentRoutes(
           {
             ...(deps.now ? { now: deps.now } : {}),
             ...(deps.bus ? { bus: deps.bus } : {}),
+            ...(deps.onTelemetryMirrored
+              ? { onTelemetryMirrored: deps.onTelemetryMirrored }
+              : {}),
           },
           tenant.id,
           body,

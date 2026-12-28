@@ -211,6 +211,12 @@ export function buildRoutes(): RouteRecordRaw[] {
           meta: { module: "rules", titleKey: "nav.sidebar.rules.models" },
         },
         {
+          path: "rules/personalization",
+          name: "rules-personalization",
+          component: () => import("./pages/rules/RulesPersonalizationPage.vue"),
+          meta: { module: "rules", titleKey: "nav.sidebar.rules.personalization" },
+        },
+        {
           path: "rules/models/:id",
           name: "rules-model-detail",
           component: () => import("./pages/rules/RulesRankingModelDetailPage.vue"),

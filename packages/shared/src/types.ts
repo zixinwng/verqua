@@ -17,6 +17,11 @@ export interface UserContext {
   device?: string;
   locale?: string;
   market?: string;
+  user_id_hash?: string;
+  cohort?: string;
+  profile?: import("./personalization.js").UserProfileV1;
+  realtime_events?: import("./personalization.js").UserRealtimeEventV1[];
+  extra?: Record<string, unknown>;
 }
 
 /* ------------------------------------------------------------------ */

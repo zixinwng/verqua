@@ -1,4 +1,8 @@
-import type { DeliveredQuConfig } from "@verqua/shared";
+import type {
+  DeliveredPersonalizationConfig,
+  DeliveredQuConfig,
+  DeliveredUserProfileResponse,
+} from "@verqua/shared";
 import { SearchError } from "../errors.js";
 import { validatePipelineDefinition } from "../pipeline/definition.js";
 import type { DeliveredRankingEndpoint, PipelineDefinition } from "../pipeline/types.js";
@@ -60,6 +64,9 @@ export interface RulePilotClient {
   getCachedQuConfig(): DeliveredQuConfig | null;
   getActiveAiAnswerConfig(forceRefresh?: boolean): Promise<DeliveredAiAnswerConfig | null>;
   getCachedAiAnswerConfig(): DeliveredAiAnswerConfig | null;
+  getActivePersonalizationDelivery(forceRefresh?: boolean): Promise<DeliveredPersonalizationConfig | null>;
+  getCachedPersonalizationDelivery(): DeliveredPersonalizationConfig | null;
+  getBuiltinUserProfile(userIdHash: string): Promise<DeliveredUserProfileResponse | null>;
   getCachedPipelines(): Record<string, PipelineDefinition> | null;
   getCachedExperimentPipelines(): Record<string, PipelineDefinition> | null;
   getCachedActiveRulesetVersion(): string | null;
@@ -101,6 +108,12 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
   let aiAnswerConfigEtag: string | null = null;
   let aiAnswerConfigExpiresAt = 0;
   let aiAnswerConfigInFlight: Promise<DeliveredAiAnswerConfig | null> | null = null;
+  let personalizationConfig: DeliveredPersonalizationConfig | null = null;
+  let personalizationLoaded = false;
+  let personalizationEtag: string | null = null;
+  let personalizationExpiresAt = 0;
+  let personalizationInFlight: Promise<DeliveredPersonalizationConfig | null> | null = null;
+  const builtinProfileCache = new Map<string, { response: DeliveredUserProfileResponse; expiresAt: number }>();
   const activePointerBySelector = new Map<
     string,
     { version: string; etag: string | null; expiresAt: number }
@@ -719,6 +732,90 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     return aiAnswerConfigInFlight;
   }
 
+  async function fetchActivePersonalization(): Promise<DeliveredPersonalizationConfig | null> {
+    try {
+      const headers: Record<string, string> = { ...authHeaders };
+      if (personalizationEtag) headers["if-none-match"] = personalizationEtag;
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        joinUrl(baseUrl, `${apiBasePath}/personalization/active`) + query,
+        { method: "GET", headers },
+        requestTimeoutMs,
+      );
+      if (response.status === 304 && personalizationLoaded) {
+        personalizationExpiresAt = now() + activeTtlMs;
+        return personalizationConfig;
+      }
+      if (!response.ok) {
+        if (response.status === 404) {
+          personalizationLoaded = true;
+          personalizationExpiresAt = now() + activeTtlMs;
+          return personalizationConfig;
+        }
+        throw new SearchError("PERSONALIZATION_UNAVAILABLE", `personalization config ${response.status}`);
+      }
+      const payload = (await readJson(response, "PERSONALIZATION_INVALID")) as {
+        config?: DeliveredPersonalizationConfig | null;
+      };
+      personalizationConfig = payload.config ?? null;
+      personalizationLoaded = true;
+      personalizationEtag = response.headers.get("etag");
+      personalizationExpiresAt = now() + activeTtlMs;
+      return personalizationConfig;
+    } catch (error) {
+      logger?.warn?.("rulepilot.personalization_config_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return personalizationConfig;
+    }
+  }
+
+  function getActivePersonalizationDelivery(
+    forceRefresh = false,
+  ): Promise<DeliveredPersonalizationConfig | null> {
+    if (!forceRefresh && personalizationLoaded && now() < personalizationExpiresAt) {
+      return Promise.resolve(personalizationConfig);
+    }
+    if (personalizationInFlight) return personalizationInFlight;
+    personalizationInFlight = fetchActivePersonalization().finally(() => {
+      personalizationInFlight = null;
+    });
+    return personalizationInFlight;
+  }
+
+  async function getBuiltinUserProfile(
+    userIdHash: string,
+  ): Promise<DeliveredUserProfileResponse | null> {
+    if (!userIdHash || !userIdHash.trim()) return null;
+    const key = userIdHash.trim();
+    const cached = builtinProfileCache.get(key);
+    if (cached && cached.expiresAt > now()) return cached.response;
+    try {
+      const params = new URLSearchParams({ user_id_hash: key });
+      if (projectId) params.set("project_id", projectId);
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        `${joinUrl(baseUrl, `${apiBasePath}/personalization/profile`)}?${params.toString()}`,
+        { method: "GET", headers: authHeaders },
+        Math.min(requestTimeoutMs, 300),
+      );
+      if (!response.ok) return cached?.response ?? null;
+      const parsed = (await readJson(response, "USER_PROFILE_INVALID")) as DeliveredUserProfileResponse;
+      if (!parsed || typeof parsed.user_id_hash !== "string") return cached?.response ?? null;
+      builtinProfileCache.delete(key);
+      builtinProfileCache.set(key, { response: parsed, expiresAt: now() + 10_000 });
+      while (builtinProfileCache.size > 500) {
+        const oldest = builtinProfileCache.keys().next().value;
+        if (oldest === undefined) break;
+        builtinProfileCache.delete(oldest);
+      }
+      return parsed;
+    } catch {
+      return cached?.response ?? null;
+    }
+  }
+
   function start(): void {
     if (stopped || blocklistPollMs <= 0) return;
     void getBlocklist();
@@ -756,6 +853,9 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
     getCachedQuConfig: () => quConfig,
     getActiveAiAnswerConfig,
     getCachedAiAnswerConfig: () => aiAnswerConfig,
+    getActivePersonalizationDelivery,
+    getCachedPersonalizationDelivery: () => personalizationConfig,
+    getBuiltinUserProfile,
     getCachedPipelines: () => pipelineProfiles,
     getCachedExperimentPipelines: () => pipelineExperimentVersions,
     getCachedActiveRulesetVersion: () => activePointer?.version ?? null,

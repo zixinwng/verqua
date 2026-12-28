@@ -152,6 +152,16 @@ import type {
   TelemetryChangeRequestResult,
   TelemetrySourceDto,
   TelemetrySyncRunDto,
+  PersonalizationMode,
+  ProfileMergeMode,
+  PersonalizationConfigV1,
+  PersonalizationSettingsDto,
+  PersonalizationPresetMap,
+  PersonalizationPresetName,
+  ProfileProviderDto,
+  ProfileProviderBody,
+  UserProfileStatsDto,
+  PersonalizationCompareResult,
 } from "./types";
 
 export * from "./types";
@@ -1970,6 +1980,8 @@ export const rulesApi = {
     ranking_endpoint_slug?: string;
     ranking_stage_kind?: "rank" | "rerank";
     top_k?: number;
+    user_context?: Record<string, unknown>;
+    personalization?: Record<string, unknown>;
   }) {
     return apiRequest<SandboxPreviewResult>("/api/rules/sandbox/preview", {
       method: "POST",
@@ -2558,5 +2570,110 @@ export const experimentsApi = {
       method: "POST",
       body,
     });
+  },
+};
+
+export const personalizationApi = {
+  getPresets() {
+    return apiRequest<{ items: PersonalizationPresetMap }>("/api/personalization/presets");
+  },
+  getSettings(projectId: string) {
+    return apiRequest<{ item: PersonalizationSettingsDto }>(
+      `/api/personalization/projects/${seg(projectId)}/settings`,
+    );
+  },
+  updateSettings(
+    projectId: string,
+    body: {
+      mode?: PersonalizationMode;
+      profile_merge_mode?: ProfileMergeMode;
+      active_provider_id?: string | null;
+      builtin_enabled?: boolean;
+      ttl_days?: number;
+      preset?: PersonalizationPresetName | "custom";
+      config?: Partial<PersonalizationConfigV1>;
+    },
+  ) {
+    return apiRequest<{ item: PersonalizationSettingsDto }>(
+      `/api/personalization/projects/${seg(projectId)}/settings`,
+      { method: "PUT", body },
+    );
+  },
+  async listProviders(projectId: string) {
+    return unwrapItems<ProfileProviderDto>(
+      await apiRequest(`/api/personalization/projects/${seg(projectId)}/providers`),
+    );
+  },
+  createProvider(projectId: string, body: ProfileProviderBody) {
+    return apiRequest<{ item: ProfileProviderDto }>(
+      `/api/personalization/projects/${seg(projectId)}/providers`,
+      { method: "POST", body },
+    );
+  },
+  updateProvider(projectId: string, providerId: string, body: ProfileProviderBody) {
+    return apiRequest<{ item: ProfileProviderDto }>(
+      `/api/personalization/projects/${seg(projectId)}/providers/${seg(providerId)}`,
+      { method: "PATCH", body },
+    );
+  },
+  deleteProvider(projectId: string, providerId: string) {
+    return apiRequest<{ deleted: boolean }>(
+      `/api/personalization/projects/${seg(projectId)}/providers/${seg(providerId)}`,
+      { method: "DELETE" },
+    );
+  },
+  testProvider(projectId: string, providerId: string) {
+    return apiRequest<{ ok: boolean; health_status: string; latency_ms: number; error?: string }>(
+      `/api/personalization/projects/${seg(projectId)}/providers/${seg(providerId)}/test`,
+      { method: "POST" },
+    );
+  },
+  getProfileStats(projectId: string) {
+    return apiRequest<UserProfileStatsDto>(
+      `/api/personalization/projects/${seg(projectId)}/profiles/stats`,
+    );
+  },
+  cleanupProfiles(projectId: string, ttlDays?: number) {
+    return apiRequest<{ deleted: number; cutoff: string }>(
+      `/api/personalization/projects/${seg(projectId)}/profiles/cleanup`,
+      { method: "POST", body: ttlDays !== undefined ? { ttl_days: ttlDays } : {} },
+    );
+  },
+  applyToPipeline(
+    projectId: string,
+    body: {
+      profile_id: string;
+      mode?: PersonalizationMode;
+      config?: Partial<PersonalizationConfigV1>;
+      external_endpoint_slug?: string;
+    },
+  ) {
+    return apiRequest<{
+      item: PipelineProfile;
+      applied_to_draft_only: boolean;
+      active_version: string | null;
+    }>(`/api/personalization/projects/${seg(projectId)}/apply-to-pipeline`, {
+      method: "POST",
+      body,
+    });
+  },
+  personalizationCompare(body: {
+    project_id?: string;
+    query: string;
+    mode: "strategy" | "personas";
+    top_k?: number;
+    ruleset_id?: string;
+    rules?: RuleInputBody[];
+    pipeline_profile_id?: string;
+    pipeline_mode?: "draft" | "active";
+    pipeline_version?: string;
+    user_context?: Record<string, unknown>;
+    personalization?: Record<string, unknown>;
+    personas?: Array<Record<string, unknown>>;
+  }) {
+    return apiRequest<PersonalizationCompareResult>(
+      "/api/rules/sandbox/personalization-compare",
+      { method: "POST", body },
+    );
   },
 };

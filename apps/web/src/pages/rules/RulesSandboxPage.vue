@@ -29,6 +29,7 @@ import type {
 import PipelineSwimlane, { type HookRuleCountSummary } from "../../components/rules/PipelineSwimlane.vue";
 import SerpQueriesDiffPanel from "../../components/rules/SerpDiffPanel.vue";
 import QueryUnderstandingTraceBar from "../../components/rules/QueryUnderstandingTraceBar.vue";
+import SandboxPersonaCompareDialog from "../../components/rules/SandboxPersonaCompareDialog.vue";
 import PageHeader from "../../ui-kit/PageHeader.vue";
 import SerpDiffPanel from "../../ui-kit/SerpDiffPanel.vue";
 import StatusBadge from "../../ui-kit/StatusBadge.vue";
@@ -124,6 +125,7 @@ const topK = ref("10");
 const previewing = ref(false);
 const previewError = ref("");
 const previewResult = ref<SandboxPreviewResult | null>(null);
+const personaCompareOpen = ref(false);
 const previewedQuery = ref("");
 const userSelectedRulesetMode = ref(
   Boolean(routeRulesetId || routeOverlayRulesetId || routePipelineProfileId || routePipelineVersion),
@@ -1238,6 +1240,12 @@ onMounted(async () => {
                 >
                   {{ previewing ? t("rules.sandbox.previewing") : t("rules.sandbox.previewAction") }}
                 </ElButton>
+                <ElButton
+                  data-test="open-persona-compare"
+                  @click="personaCompareOpen = true"
+                >
+                  {{ t("personalization.sandbox.openCompare") }}
+                </ElButton>
               </div>
               <div class="sl-inline sl-wrap sandbox-workbench-hint" data-test="sandbox-go-workbench-hint">
                 <span class="sl-field__hint">{{ t("rules.sandbox.workbenchCrossHint") }}</span>
@@ -1601,6 +1609,11 @@ onMounted(async () => {
               </div>
             </div>
           </section>
+      <SandboxPersonaCompareDialog
+        v-model="personaCompareOpen"
+        :project-id="projectStore.activeProjectId ?? ''"
+        :query="liveQuery"
+      />
     </div>
   </div>
 </template>

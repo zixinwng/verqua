@@ -10,3 +10,4 @@ export {
 export * from "./types.js";
 export * from "./telemetry.js";
 export * from "./autopilot.js";
+export * from "./personalization.js";

@@ -1,4 +1,5 @@
-import type { DeliveredQuConfig, PaginationMode, ParsedQuery } from "@verqua/shared";
+import type { DeliveredQuConfig, PaginationMode, ParsedQuery, ProfileResolutionStatus } from "@verqua/shared";
+import type { UserProfileResolver } from "./personalization/profile-resolver.js";
 import { normalizeQuery, queryHash } from "./query-hash.js";
 import { SearchError } from "./errors.js";
 import { decodeCursor, encodeCursor } from "./pagination/cursor.js";
@@ -95,6 +96,8 @@ export interface RuntimeOptions {
   quProvider?: QuProvider | null;
   /** Optional static AI Answer config override (used when running standalone/in tests). */
   aiAnswer?: DeliveredAiAnswerConfig;
+  /** Optional user profile resolver for three-tier profile hydration when personalization stages run. */
+  profileResolver?: UserProfileResolver;
 }
 
 export interface SearchLabRuntime {
@@ -459,6 +462,34 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
     for (const warning of pipelineResolution.warnings) {
       warnings.push(normalizeWarning(warning.code, warning.message));
     }
+    const hasPersonalizationStage = pipelineResolution.definition.stages.some(
+      (s) =>
+        s.kind === "rerank" &&
+        (s.provider === "builtin_lightweight" ||
+          (s.config &&
+            typeof s.config.personalization_mode === "string" &&
+            s.config.personalization_mode !== "off")),
+    );
+    let effectiveSearchRequest: RuntimeSearchRequest = request;
+    let profileStatus: ProfileResolutionStatus | undefined;
+    if (hasPersonalizationStage) {
+      if (options.profileResolver) {
+        try {
+          const outcome = await options.profileResolver.resolve(request.user_context);
+          if (outcome.user_context) {
+            effectiveSearchRequest = { ...request, user_context: outcome.user_context };
+          }
+          profileStatus = outcome.profile_status;
+        } catch (error) {
+          logger?.warn?.("runtime.profile_resolve_failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          profileStatus = request.user_context?.profile ? "hit" : "miss";
+        }
+      } else {
+        profileStatus = request.user_context?.profile ? "hit" : "miss";
+      }
+    }
 
     let blocklist: CompiledBlocklist | null = null;
     let activeQuConfig: DeliveredQuConfig | null = options.quConfig ?? null;
@@ -582,7 +613,8 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
           } else {
             const deepResult = await executePipeline({
               definition: pipelineResolution.definition,
-              request,
+              request: effectiveSearchRequest,
+              ...(profileStatus ? { profileStatus } : {}),
               providers: effectiveProviders,
               adapter,
               top_k: topK,
@@ -644,7 +676,8 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
         } else {
           const deepResult = await executePipeline({
             definition: pipelineResolution.definition,
-            request,
+            request: effectiveSearchRequest,
+            ...(profileStatus ? { profileStatus } : {}),
             providers: effectiveProviders,
             adapter,
             top_k: topK,
@@ -709,8 +742,9 @@ export function createSearchLabRuntime(options: RuntimeOptions): SearchLabRuntim
           definition: pipelineResolution.definition,
           request:
             missedCacheOffset > 0
-              ? { ...request, cursor: undefined, offset: 0 }
-              : request,
+              ? { ...effectiveSearchRequest, cursor: undefined, offset: 0 }
+              : effectiveSearchRequest,
+          ...(profileStatus ? { profileStatus } : {}),
           providers: effectiveProviders,
           adapter,
           top_k: effectiveTopK,

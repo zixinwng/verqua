@@ -27,6 +27,8 @@ export interface SandboxPreviewContext {
   env?: "primary" | "staging";
   connectorId?: string;
   topK?: number;
+  userContext?: Record<string, unknown>;
+  personalization?: Record<string, unknown>;
   pipeline?: PipelineDefinition;
   appliedRulesets: AppliedRulesetInfo[];
   ruleProvenance: Record<string, RuleProvenance>;
@@ -486,6 +488,8 @@ export async function resolveSandboxPreviewContext(
   } else if (
     pipelineProfileIdParam ||
     pipelineVersionParam ||
+    body.personalization !== undefined ||
+    body.user_context !== undefined ||
     (typeof body.ranking_endpoint_slug === "string" && body.ranking_endpoint_slug.trim() !== "")
   ) {
     // Pipeline-only or ranking-model-only preview runs with zero rules (never pulls implicit pipeline bindings).
@@ -520,6 +524,8 @@ export async function resolveSandboxPreviewContext(
       : {}),
     ...(typeof body.top_k === "number" ? { topK: body.top_k } : {}),
     ...(selectedPipeline ? { pipeline: selectedPipeline } : {}),
+    ...(isRecord(body.user_context) ? { userContext: body.user_context } : {}),
+    ...(isRecord(body.personalization) ? { personalization: body.personalization } : {}),
     appliedRulesets,
     ruleProvenance,
     rulesetMeta: {
@@ -548,6 +554,8 @@ export function buildSandboxPreviewInput(
     rule_provenance: context.ruleProvenance,
     ...(context.connectorId ? { connector_id: context.connectorId } : {}),
     ...(context.topK !== undefined ? { top_k: context.topK } : {}),
+    ...(context.userContext ? { user_context: context.userContext } : {}),
+    ...(context.personalization ? { personalization: context.personalization } : {}),
     ...context.rulesetMeta,
   };
 }

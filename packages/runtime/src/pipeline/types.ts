@@ -1,7 +1,9 @@
 import type {
   DeliveredQuConfig,
   FieldCondition,
+  ItemPersonalizationTrace,
   ParsedQuery,
+  ProfileResolutionStatus,
   PushdownExcludeFilter,
   PushdownScoreBoost,
 } from "@verqua/shared";
@@ -144,6 +146,7 @@ export interface RankProviderInput {
   model_version?: string;
   user_context?: UserContext;
   feature_fields?: string[];
+  parsed_query?: ParsedQuery | null;
 }
 
 export interface RankOrderEntry {
@@ -156,6 +159,15 @@ export interface RankOutput {
   order: RankOrderEntry[];
   model_version?: string;
   took_ms?: number;
+  /** Optional personalization scoring breakdown consumed by the shared rerank guard. */
+  personalization?: {
+    skipped?: boolean;
+    skipped_reason?: string;
+    details?: Record<
+      string,
+      { personalization_score: number; personalization_reasons: string[] }
+    >;
+  };
 }
 
 export type RankingProviderMode =
@@ -215,6 +227,12 @@ export interface StageTrace {
   output_count: number;
   parallel_group?: string;
   warning_code?: string;
+  /** Present on active personalization stages or profile-resolved searches. */
+  profile_status?: ProfileResolutionStatus;
+  /** Present when personalization intentionally skipped reranking (cold start, off, no signals). */
+  skipped_reason?: string;
+  /** Per-item score/rank explainability for executed personalization rerank stages. */
+  personalization_items?: ItemPersonalizationTrace[];
 }
 
 export interface RuntimePipelineConfig {
@@ -247,6 +265,8 @@ export interface PipelineRunInput {
   pit_id?: string;
   seen_ids?: string[];
   cursor_pagination?: boolean;
+  /** Profile resolution status for this search, propagated to personalization traces. */
+  profileStatus?: ProfileResolutionStatus;
   now?: () => number;
   logger?: RuntimeLogger;
 }

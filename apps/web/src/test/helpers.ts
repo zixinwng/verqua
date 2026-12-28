@@ -232,7 +232,7 @@ export const defaultMockHandler = (url: string): MockRoute => {
   return { body: { items: [] } };
 };
 
-export function findElSelectControl(wrapper: VueWrapper, testId: string) {
+export function findElSelectControl(wrapper: VueWrapper, testId: string): VueWrapper | null {
   const root = wrapper.find(`[data-test="${testId}"]`);
   const selects = wrapper.findAllComponents(ElSelect);
   for (const candidate of selects) {
@@ -343,7 +343,7 @@ export function controlValue(wrapper: VueWrapper, testId: string): unknown {
     }
   }
   const select = findElSelectControl(wrapper, testId);
-  if (select) return select.props("modelValue");
+  if (select) return (select.props() as Record<string, unknown>).modelValue;
   const inputComp = findInputComponentForControl(wrapper, testId);
   if (inputComp) {
     return (inputComp.find("input, textarea").element as HTMLInputElement).value;

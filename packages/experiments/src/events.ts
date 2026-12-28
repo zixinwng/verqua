@@ -377,6 +377,21 @@ export async function loadExperimentEvents(
 }
 
 /** Normalize and persist one exp_events row into `tel_events` (`source = exp_api`). */
+export interface MirroredTelemetryEvent {
+  tenantId: string;
+  projectId: string;
+  event: {
+    unit_id: string;
+    event_name: string;
+    occurred_at: string;
+    item_id: string | null;
+    dwell_ms: number | null;
+    session_id: string | null;
+    props: Record<string, unknown>;
+    context: Record<string, unknown>;
+  };
+}
+
 export async function syncExpEventToTelEvents(
   db: PlatformDatabase,
   input: {
@@ -385,6 +400,7 @@ export async function syncExpEventToTelEvents(
     experimentId: string;
     eventRowId: string;
     event: NormalizedExperimentEvent;
+    onMirrored?: (payload: MirroredTelemetryEvent) => Promise<void>;
   },
 ): Promise<void> {
   const event = input.event;
@@ -421,7 +437,7 @@ export async function syncExpEventToTelEvents(
     ...(event.config_version !== null ? { config_version: event.config_version } : {}),
   };
   try {
-    await db.run(
+    const inserted = await db.run(
       `INSERT INTO tel_events (
          id, tenant_id, project_id, event_id, event_name, occurred_at, received_at,
          unit_id, session_id, query, query_hash, trace_id, result_count, rank, item_id,
@@ -455,6 +471,22 @@ export async function syncExpEventToTelEvents(
         JSON.stringify(context),
       ],
     );
+    if (inserted.changes > 0 && input.onMirrored) {
+      await input.onMirrored({
+        tenantId: input.tenantId,
+        projectId: input.projectId,
+        event: {
+          unit_id: event.unit_id,
+          event_name: telEventName,
+          occurred_at: event.occurred_at,
+          item_id: event.item_id,
+          dwell_ms: event.dwell_ms,
+          session_id: event.session_id,
+          props,
+          context,
+        },
+      });
+    }
   } catch {
     // Isolated experiments-only databases or legacy deployments without the
     // telemetry table must keep exp_events ingestion working.

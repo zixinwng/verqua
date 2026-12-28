@@ -222,3 +222,41 @@ export type TelQueryMetricsHourlyRow = typeof telQueryMetricsHourly.$inferSelect
 export type TelQueryMetricsDailyRow = typeof telQueryMetricsDaily.$inferSelect;
 export type TelMetricsSourceRow = typeof telMetricsSources.$inferSelect;
 export type TelMetricsSyncRunRow = typeof telMetricsSyncRuns.$inferSelect;
+
+export const telUserProfiles = sqliteTable(
+  "tel_user_profiles",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    projectId: text("project_id").notNull(),
+    userIdHash: text("user_id_hash").notNull(),
+    cohort: text("cohort").notNull().default("cold_start"),
+    interactionCount: integer("interaction_count").notNull().default(0),
+    categoryWeightsJson: text("category_weights_json").notNull().default("{}"),
+    brandWeightsJson: text("brand_weights_json").notNull().default("{}"),
+    priceSamplesJson: text("price_samples_json").notNull().default("[]"),
+    recentInteractionsJson: text("recent_interactions_json").notNull().default("[]"),
+    purchasedItemIdsJson: text("purchased_item_ids_json").notNull().default("[]"),
+    lastDecayAt: text("last_decay_at").notNull(),
+    lastEventAt: text("last_event_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("tel_user_profiles_identity_unique").on(
+      t.tenantId,
+      t.projectId,
+      t.userIdHash,
+    ),
+    index("tel_user_profiles_tenant_project_last_event_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.lastEventAt,
+    ),
+    index("tel_user_profiles_tenant_project_cohort_idx").on(
+      t.tenantId,
+      t.projectId,
+      t.cohort,
+    ),
+  ],
+);

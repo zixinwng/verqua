@@ -1847,6 +1847,9 @@ export interface SandboxStageTrace {
   output_count: number;
   parallel_group?: string;
   warning_code?: string;
+  profile_status?: "hit" | "miss" | "timeout_fallback" | string;
+  skipped_reason?: string;
+  personalization_items?: ItemPersonalizationTrace[];
 }
 
 export interface SandboxResult extends Record<string, unknown> {
@@ -4117,4 +4120,181 @@ export interface OverviewResponse {
   inbox: { items: OverviewInboxItem[]; total: number };
   degraded_sections: string[];
   llm_available: boolean;
+}
+
+export type PersonalizationMode =
+  | "off"
+  | "builtin_lightweight"
+  | "external_model"
+  | "hybrid";
+
+export type ProfileMergeMode = "merge" | "override";
+
+export type UserProfileSource =
+  | "external_http"
+  | "telemetry_builtin"
+  | "request_inline"
+  | "none";
+
+export interface UserPreferenceWeight {
+  key: string;
+  weight: number;
+}
+
+export interface UserPriceBand {
+  min?: number;
+  max?: number;
+  median?: number;
+  p25?: number;
+  p75?: number;
+}
+
+export interface UserProfileV1 {
+  source: UserProfileSource;
+  preferred_categories: UserPreferenceWeight[];
+  preferred_brands: UserPreferenceWeight[];
+  price_band?: UserPriceBand;
+  tags: string[];
+  custom_features?: Record<string, unknown>;
+  interaction_count?: number;
+  cohort?: string;
+  updated_at?: string;
+}
+
+export interface UserRealtimeEventV1 {
+  event: string;
+  item_id?: string;
+  category?: string;
+  brand?: string;
+  price?: number;
+  ts?: string;
+  dwell_ms?: number;
+}
+
+export interface ItemPersonalizationTrace {
+  item_id: string;
+  base_rank: number;
+  final_rank: number;
+  rank_delta: number;
+  base_score: number;
+  personalization_score: number;
+  personalization_delta: number;
+  personalization_reasons: string[];
+  floor_blocked?: boolean;
+}
+
+export interface PersonalizationConfigV1 {
+  mode: PersonalizationMode;
+  blend_weight: number;
+  min_base_score_ratio: number;
+  max_rank_boost: number;
+  exact_intent_guard: boolean;
+  exact_intent_factor: number;
+  category_weight: number;
+  brand_weight: number;
+  price_band_weight: number;
+  session_intent_weight: number;
+  purchased_demote_weight: number;
+  profile_merge_mode: ProfileMergeMode;
+  builtin_fallback: boolean;
+}
+
+export type PersonalizationPresetName = "conservative" | "balanced" | "exploratory";
+
+export type PersonalizationPresetMap = Record<
+  PersonalizationPresetName,
+  Partial<PersonalizationConfigV1> & { blend_weight: number }
+>;
+
+export interface PersonalizationSettingsDto {
+  tenant_id: string;
+  project_id: string;
+  mode: PersonalizationMode;
+  profile_merge_mode: ProfileMergeMode;
+  active_provider_id: string | null;
+  builtin_enabled: boolean;
+  ttl_days: number;
+  config: PersonalizationConfigV1;
+  updated_at: string | null;
+}
+
+export type PersonalizationProfileMode =
+  | "telemetry_builtin"
+  | "external_http"
+  | "request_inline";
+
+export interface ProfileProviderDto {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  mode: PersonalizationProfileMode;
+  endpoint_url: string | null;
+  has_auth_secret: boolean;
+  timeout_ms: number;
+  cache_ttl_sec: number;
+  failure_policy: "fail_open";
+  status: "active" | "inactive";
+  last_health_status: string | null;
+  last_latency_ms: number | null;
+  last_checked_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProfileProviderBody {
+  name?: string;
+  mode?: PersonalizationProfileMode;
+  endpoint_url?: string | null;
+  auth_header?: string | null;
+  timeout_ms?: number;
+  cache_ttl_sec?: number;
+  status?: "active" | "inactive";
+}
+
+export interface UserProfileStatsDto {
+  source: string;
+  known: boolean;
+  updated_at: string | null;
+  total_profiles: number;
+  cold_start_count: number;
+  warm_count: number;
+  active_count: number;
+  cold_start_ratio: number | null;
+  warm_ratio: number | null;
+  active_ratio: number | null;
+  profile_coverage: number | null;
+  ttl_days: number;
+  builtin_enabled: boolean;
+}
+
+export interface PersonalizationCompareItem {
+  item_id: string;
+  title?: string;
+  brand?: string | null;
+  category?: string | null;
+  price?: number | null;
+  score: number;
+  rank: number;
+}
+
+export interface PersonalizationCompareColumn {
+  key: string;
+  label: string;
+  items: PersonalizationCompareItem[];
+  total: number;
+  pipeline_id: string;
+  pipeline_version: string;
+  stage_traces: SandboxStageTrace[];
+  personalization_items: ItemPersonalizationTrace[];
+  profile_status?: string;
+  skipped_reason?: string;
+}
+
+export interface PersonalizationCompareResult {
+  mode: "strategy" | "personas";
+  query: string;
+  baseline_key: string;
+  columns: PersonalizationCompareColumn[];
 }

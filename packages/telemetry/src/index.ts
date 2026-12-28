@@ -4,6 +4,7 @@ export * from "./db/migrations.js";
 export * from "./db/schema.shared.js";
 export * from "./keys.js";
 export * from "./ingest.js";
+export * from "./user-profiles.js";
 export * from "./metrics.js";
 export * from "./ai-answer-metrics.js";
 export * from "./overview.js";

@@ -680,9 +680,17 @@ export interface EventIngestResult {
   auto_paused_experiments: string[];
 }
 
+export type TelemetryMirroredHandler = NonNullable<
+  Parameters<typeof syncExpEventToTelEvents>[1]["onMirrored"]
+>;
+
 export async function ingestEvents(
   db: PlatformDatabase,
-  options: { now?: () => Date; bus?: DomainEventBus },
+  options: {
+    now?: () => Date;
+    bus?: DomainEventBus;
+    onTelemetryMirrored?: (payload: Parameters<NonNullable<Parameters<typeof syncExpEventToTelEvents>[1]["onMirrored"]>>[0]) => Promise<void>;
+  },
   tenantId: string,
   body: unknown,
 ): Promise<EventIngestResult> {
@@ -817,6 +825,9 @@ export async function ingestEvents(
       experimentId: event.experimentId,
       eventRowId,
       event: normalizedSync,
+      ...(options.onTelemetryMirrored
+        ? { onMirrored: options.onTelemetryMirrored }
+        : {}),
     });
     accepted += 1;
     touchedExperiments.add(event.experimentId);

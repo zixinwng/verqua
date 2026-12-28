@@ -49,6 +49,7 @@ const SIDEBAR_PAGE_FILES: Record<string, string> = {
   "/cases/items": "pages/cases/CasesItemsPage.vue",
   "/rules/rulesets": "pages/rules/RulesRulesetsPage.vue",
   "/rules/models": "pages/rules/RulesRankingModelsPage.vue",
+  "/rules/personalization": "pages/rules/RulesPersonalizationPage.vue",
   "/rules/suggest": "pages/rules/RulesSuggestPage.vue",
   "/rules/ai-answers": "pages/rules/RulesAiAnswersPage.vue",
   "/rules/sandbox": "pages/rules/RulesSandboxPage.vue",

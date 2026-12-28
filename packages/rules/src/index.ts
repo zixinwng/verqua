@@ -15,6 +15,7 @@ export * from "./releases.js";
 export * from "./governance.js";
 export * from "./sandbox.js";
 export * from "./sandbox-context.js";
+export * from "./sandbox-personalization.js";
 export * from "./sandbox-diff.js";
 export * from "./sandbox-batch.js";
 export * from "./sandbox-release.js";

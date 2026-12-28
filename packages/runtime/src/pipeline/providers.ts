@@ -1,5 +1,6 @@
 import { SearchError } from "../errors.js";
 import { unrefTimer } from "../http.js";
+import { BUILTIN_LIGHTWEIGHT_RERANK_PROVIDER } from "../personalization/rerank.js";
 import type {
   RuntimeSearchRequest,
   SearchAdapter,
@@ -341,7 +342,7 @@ export function createDefaultProviders(
       adapter_broad: createBroadAdapterRecallProvider(adapter, timeoutMs),
     },
     rank: { baseline: BASELINE_RANK_PROVIDER },
-    rerank: {},
+    rerank: { builtin_lightweight: BUILTIN_LIGHTWEIGHT_RERANK_PROVIDER },
     ad_mix: {},
   };
 }

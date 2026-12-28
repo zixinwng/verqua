@@ -68,6 +68,8 @@ export interface ExecuteRulesetInput {
   providers?: ProviderRegistry;
   qu_config?: DeliveredQuConfig | null;
   qu_provider?: QuProvider | null;
+  profile_resolver?: import("./personalization/profile-resolver.js").UserProfileResolver;
+  profile_resolver_options?: import("./personalization/profile-resolver.js").ResolveUserContextOptions;
 }
 
 function mapSandboxWarningCode(code: string): string | null {
@@ -199,6 +201,18 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
     };
   }
 
+  let effectiveUserContext = request.user_context as import("@verqua/shared").UserContext | undefined;
+  let profileStatus: import("@verqua/shared").ProfileResolutionStatus | undefined = effectiveUserContext?.profile ? "hit" : undefined;
+  if (input.profile_resolver) {
+    try {
+      const outcome = await input.profile_resolver.resolve(effectiveUserContext, input.profile_resolver_options);
+      if (outcome.user_context) effectiveUserContext = outcome.user_context;
+      profileStatus = outcome.profile_status;
+    } catch {
+      // fail open to caller-supplied user context
+    }
+  }
+
   const searchAdapter = sandboxAdapterToSearchAdapter(adapter);
   const providers = mergeProviderRegistries(
     createDefaultProviders(searchAdapter),
@@ -212,8 +226,9 @@ export async function executeRuleset(input: ExecuteRulesetInput): Promise<Runtim
       ...(request.offset !== undefined ? { offset: request.offset } : {}),
       ...(request.cursor !== undefined ? { cursor: request.cursor } : {}),
       ...(request.filters ? { filters: request.filters } : {}),
-      ...(request.user_context ? { user_context: request.user_context as never } : {}),
+      ...(effectiveUserContext ? { user_context: effectiveUserContext } : {}),
     },
+    ...(profileStatus ? { profileStatus } : {}),
     providers,
     adapter: searchAdapter,
     top_k: topK,

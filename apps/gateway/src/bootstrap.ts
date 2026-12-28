@@ -10,7 +10,9 @@ import {
 import {
   BASELINE_RANK_PROVIDER,
   createAdapterRecallProvider,
+  createRulePilotClient,
   createSearchLabRuntime,
+  createUserProfileResolver,
   type DeliveredRankingEndpoint,
   type FetchLike,
   type ProviderRegistry,
@@ -252,9 +254,39 @@ function buildRuntimeForProject(
     server,
     options,
   );
+  const profileResolver = (() => {
+    const rpCfg = proj.rulepilot;
+    if (!rpCfg) return undefined;
+    const deliveryProjectId = rpCfg.projectId ?? proj.projectId;
+    const client = createRulePilotClient({
+      baseUrl: rpCfg.baseUrl,
+      deliveryToken: rpCfg.deliveryToken,
+      ...(rpCfg.apiBasePath ? { apiBasePath: rpCfg.apiBasePath } : {}),
+      ...(deliveryProjectId ? { projectId: deliveryProjectId } : {}),
+      startPolling: false,
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(options.logger ? { logger: options.logger } : {}),
+    });
+    return createUserProfileResolver({
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(options.now ? { now: options.now } : {}),
+      getConfig: () => client.getActivePersonalizationDelivery(),
+      builtinProfileLoader: async (userIdHash) => {
+        const res = await client.getBuiltinUserProfile(userIdHash);
+        return res?.profile
+          ? {
+              profile: res.profile,
+              ...(res.realtime_events ? { realtime_events: res.realtime_events } : {}),
+            }
+          : null;
+      },
+    });
+  })();
+
   const runtime = createSearchLabRuntime({
     adapter,
     ...(pipeline ? { pipeline } : {}),
+    ...(profileResolver ? { profileResolver } : {}),
     rankingProviderFactory: (endpoints) => buildDynamicRankingProviders(endpoints, options),
     ...(proj.trafficlab
       ? {
