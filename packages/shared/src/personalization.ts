@@ -328,3 +328,63 @@ export function hasProfileAffinitySignals(profile: UserProfileV1 | null | undefi
     (profile.preferred_brands?.length ?? 0) > 0
   );
 }
+
+export interface UserItemCrossFeatures {
+  brand_match_score: number;
+  category_match_score: number;
+  price_zscore_to_user: number | null;
+}
+
+function matchPreferenceWeight(
+  prefs: UserPreferenceWeight[] | undefined,
+  target: string | null | undefined,
+): number {
+  if (!Array.isArray(prefs) || prefs.length === 0 || !target) return 0;
+  const needle = target.trim().toLowerCase();
+  if (!needle) return 0;
+  for (const pref of prefs) {
+    if (pref && typeof pref.key === "string" && pref.key.trim().toLowerCase() === needle) {
+      return Math.round(clamp01(Number.isFinite(pref.weight) ? pref.weight : 0) * 10000) / 10000;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Computes de-identified user-item cross features for personalized LTR sample export:
+ * - `brand_match_score` / `category_match_score`: normalized preference weight in [0,1] (0 on miss/unknown)
+ * - `price_zscore_to_user`: standardized deviation from user's preferred price band median, or null when insufficient
+ */
+export function computeUserItemCrossFeatures(
+  profile: UserProfileV1 | null | undefined,
+  item: { brand?: string | null; category?: string | null; price?: number | null },
+): UserItemCrossFeatures {
+  const brandMatch = matchPreferenceWeight(profile?.preferred_brands, item.brand);
+  const categoryMatch = matchPreferenceWeight(profile?.preferred_categories, item.category);
+  let priceZ: number | null = null;
+  const band = profile?.price_band;
+  const price = item.price;
+  if (band && typeof price === "number" && Number.isFinite(price)) {
+    const median =
+      typeof band.median === "number" && Number.isFinite(band.median)
+        ? band.median
+        : typeof band.min === "number" && typeof band.max === "number"
+          ? (band.min + band.max) / 2
+          : null;
+    if (median !== null && median > 0) {
+      let scale = median * 0.2;
+      if (typeof band.p75 === "number" && typeof band.p25 === "number" && band.p75 > band.p25) {
+        scale = (band.p75 - band.p25) / 1.349;
+      } else if (typeof band.max === "number" && typeof band.min === "number" && band.max > band.min) {
+        scale = (band.max - band.min) / 4;
+      }
+      scale = Math.max(1, scale);
+      priceZ = Math.round(((price - median) / scale) * 10000) / 10000;
+    }
+  }
+  return {
+    brand_match_score: brandMatch,
+    category_match_score: categoryMatch,
+    price_zscore_to_user: priceZ,
+  };
+}

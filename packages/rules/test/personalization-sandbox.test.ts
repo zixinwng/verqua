@@ -268,4 +268,74 @@ describe("sandbox personalization", () => {
     expect(json2.known).toBe(true);
     expect(json2.profile.source).toBe("telemetry_builtin");
   });
+
+  it("personalization-compare models mode returns generic, external and builtin tracks", async () => {
+    const db = await setupRulesDb();
+    const service = new RulesService({ db, adapter: shoesAdapter() });
+    const app = createRulesRoutes({
+      db,
+      sessionSecret: TEST_SESSION_SECRET,
+      service,
+      resolveRankingProviders: async () => ({
+        rerank: {
+          ext_pers: {
+            async rerank(input: { candidates: Array<{ item_id: string; score: number }> }) {
+              const sorted = [...input.candidates].sort((a, b) =>
+                a.item_id === "adidas_1" ? -1 : b.item_id === "adidas_1" ? 1 : 0,
+              );
+              return { order: sorted.map((c, idx) => ({ item_id: c.item_id, score: 100 - idx })) };
+            },
+          },
+        },
+      }),
+    });
+
+    const missingSlug = await app.request("/sandbox/personalization-compare", {
+      method: "POST",
+      headers: { ...authHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ project_id: PROJECT_ID, query: "跑鞋", mode: "models" }),
+    });
+    expect(missingSlug.status).toBe(422);
+
+    const res = await app.request("/sandbox/personalization-compare", {
+      method: "POST",
+      headers: { ...authHeaders, "content-type": "application/json" },
+      body: JSON.stringify({
+        project_id: PROJECT_ID,
+        query: "跑鞋",
+        mode: "models",
+        top_k: 3,
+        external_endpoint_slug: "ext_pers",
+        user_context: {
+          cohort: "active",
+          profile: {
+            source: "request_inline",
+            preferred_brands: [{ key: "Asics", weight: 1 }],
+            preferred_categories: [{ key: "running_shoes", weight: 0.8 }],
+            tags: [],
+          },
+        },
+        personalization: { blend_weight: 1, exact_intent_guard: false },
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      mode: string;
+      baseline_key: string;
+      columns: Array<{
+        key: string;
+        items: Array<{ item_id: string }>;
+        personalization_items: Array<{ item_id: string }>;
+      }>;
+    };
+    expect(body.mode).toBe("models");
+    expect(body.baseline_key).toBe("generic");
+    expect(body.columns.map((c) => c.key)).toEqual(["generic", "external", "builtin"]);
+    const genericIds = body.columns[0]!.items.map((i) => i.item_id);
+    expect(genericIds).toEqual(["nike_1", "asics_1", "adidas_1"]);
+    expect(body.columns[1]!.items[0]?.item_id).toBe("adidas_1");
+    expect(body.columns[1]!.personalization_items.length).toBeGreaterThan(0);
+    expect(body.columns[2]!.items[0]?.item_id).toBe("asics_1");
+  });
+
 });

@@ -425,6 +425,8 @@ export const rankingEndpoints = sqliteTable(
     encryptedAuthHeader: text("encrypted_auth_header"),
     timeoutMs: integer("timeout_ms").notNull().default(150),
     failurePolicy: text("failure_policy").notNull().default("fail_open"),
+    supportsPersonalization: integer("supports_personalization", { mode: "boolean" }).notNull().default(false),
+    profileFieldsJson: text("profile_fields_json").notNull().default("[]"),
     featureFieldsJson: text("feature_fields_json").notNull().default("[]"),
     transformConfigJson: text("transform_config_json").notNull().default("{}"),
     boundModelId: text("bound_model_id"),

@@ -8,7 +8,7 @@
 - **平台底座**：`packages/platform` —— 租户/RBAC/项目审批策略（`approval_policy_json`）、`change_requests`、连接器、LLM、`search_api_keys`、`DomainEventBus` + Webhook、双库客户端与迁移。
 - **业务模块**：`packages/{eval,cases,rules,experiments}`（表前缀 `eval_*`/`case_*`/`rule_*`/`exp_*`，遥测 `tel_*`，平台表无前缀）。**禁止**业务模块直接导入彼此内部实现或 Drizzle Schema，只经 `@verqua/shared` 契约、注入端口或内部事件协作。
 - **应用与客户端**：`apps/api`（Hono，同时挂载 `/v1` 与 `/api`）、`apps/web`（Vue 3 + Pinia + Vue I18n + `ui-kit` + Element Plus）、`packages/{sdk,cli,mcp}`。
-- **事实来源**：[`docs/guides/architecture.md`](./docs/guides/architecture.md) 与当前源码/测试为准；UX 与视觉规范见 [`DESIGN.md`](./DESIGN.md)；MCP 33 个工具见 [`packages/mcp/SKILL.md`](./packages/mcp/SKILL.md)；接入与部署见 `docs/guides/{connectors-and-sdk,self-hosting,demo-walkthrough}.md`。
+- **事实来源**：[`docs/guides/architecture.md`](./docs/guides/architecture.md) 与当前源码/测试为准；UX 与视觉规范见 [`DESIGN.md`](./DESIGN.md)；MCP 37 个工具见 [`packages/mcp/SKILL.md`](./packages/mcp/SKILL.md)；接入与部署见 `docs/guides/{connectors-and-sdk,self-hosting,demo-walkthrough}.md`。
 - **文档边界**：`docs/archive/` 只读；`openspec/` 已加入 `.gitignore`，仅在本地保留供后续迭代（严禁提交至公开分支）。
 
 ## 2. 硬性约束与易踩点

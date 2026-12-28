@@ -386,4 +386,79 @@ describe("root-cause disposition routing, tickets, QuerySet and exports", () => 
     );
     expect(badTicket.status).toBe(404);
   });
+
+  it("exportClusterSamples includes de-identified user context and cross features only when opted in", async () => {
+    await service.ingestBadcases(TENANT_ID, {
+      project_id: PROJECT_ID,
+      items: [
+        {
+          query: "跑鞋",
+          affected_pv: 800,
+          severity: "high",
+          signal_type: "low_relevance",
+          snapshot_items: [
+            { item_id: "shoe_pos", title: "Asics 跑鞋", rank: 1, score: 0.95, category: "running_shoes", price: 600, grade: 3 },
+            { item_id: "shoe_neg", title: "无关商品", rank: 2, score: 0.2, category: "accessory", price: 20, grade: 0 },
+          ],
+          user_context: {
+            user_id: "raw-user-999",
+            phone: "13900002222",
+            cohort: "active",
+            profile: {
+              source: "request_inline",
+              preferred_brands: [{ key: "Asics", weight: 1 }],
+              preferred_categories: [{ key: "running_shoes", weight: 0.8 }],
+              price_band: { min: 400, max: 800, median: 600 },
+              tags: [],
+            },
+            realtime_events: [{ event: "click", item_id: "shoe_pos", price: 600 }],
+          },
+          personalization_trace: [
+            { item_id: "shoe_pos", base_score: 0.6, personalization_delta: 0.35, base_rank: 4, final_rank: 1 },
+          ],
+        } as never,
+      ],
+    });
+    const cluster = (await service.listClusters(TENANT_ID, { project_id: PROJECT_ID }))[0]!;
+    await service.confirmClusterAttribution(
+      TENANT_ID,
+      cluster.cluster_id,
+      {
+        root_cause_category: "ranking",
+        severity: "high",
+        root_cause_summary: "个性化过拟合导致基础分下降",
+        recommendation: "调整护栏",
+        assignee_id: "u_owner",
+      },
+      owner,
+    );
+
+    const defOut = await service.exportClusterSamples(TENANT_ID, cluster.cluster_id, { format: "jsonl" });
+    expect(defOut.content).not.toContain("user_profile_json");
+
+    const ctxOut = await service.exportClusterSamples(TENANT_ID, cluster.cluster_id, {
+      format: "jsonl",
+      include_user_context: true,
+    });
+    const lines = ctxOut.content.split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    const posRow = lines.find((r) => r.item_id === "shoe_pos")!;
+    expect(posRow.user_id_hash).toBeTruthy();
+    expect(posRow.user_id_hash).not.toBe("raw-user-999");
+    expect(posRow.cohort).toBe("active");
+    expect(posRow.base_score).toBe(0.6);
+    expect(posRow.personalization_delta).toBe(0.35);
+    expect(posRow.category_match_score).toBe(0.8);
+    expect(posRow.price_zscore_to_user).toBe(0);
+    expect(posRow.user_profile_json).toContain("Asics");
+    expect(ctxOut.content).not.toContain("raw-user-999");
+    expect(ctxOut.content).not.toContain("13900002222");
+
+    const csvOut = await service.exportClusterSamples(TENANT_ID, cluster.cluster_id, {
+      format: "csv",
+      include_user_context: true,
+    });
+    expect(csvOut.content.split("\n")[0]).toContain("user_profile_json,");
+    expect(csvOut.content.split("\n")[0]).toContain("price_zscore_to_user");
+  });
+
 });

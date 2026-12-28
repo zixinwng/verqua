@@ -168,3 +168,29 @@ Ready-to-apply rules: `GET /v1/experiments/metrics/guardrail-templates/personali
 Badcase detail shows de-identified persona tags and rank-delta highlights, with **在沙箱按此画像复现** navigating to `/rules/sandbox?persona_context=...`. Sandbox pre-fills `user_context` (with a dismissible banner) and runs `builtin_lightweight` preview.
 
 New root causes `personalization_overfit` and `cold_start_degradation` are supported by attribution validation, `CATEGORY_RECOMMENDATIONS` (concrete `min_base_score_ratio`/`blend_weight` guardrail adjustments for overfit) and LLM attribution prompt. Routing: `personalization_overfit → rules`, `cold_start_degradation → model` (both in `trackForRootCause` and Autopilot `classifyTriageTrack`, avoiding fallback to `rules`).
+
+## 11. External ranking personalization passthrough (PERS-04, Change 3)
+
+`ranking_endpoints` adds `supports_personalization` (boolean, default `false`) and `profile_fields_json` (string array JSON, default `'[]'`), surfaced on DTOs and `GET /v1/rules/delivery/ranking/endpoints/active` (plus `profile_fields` array) as `supports_personalization` / `profile_fields`. Both fields participate in `computeRankingEndpointsEtag` (alongside `transform_config`), so endpoint edits invalidate gateway/RulePilot cached delivery.
+
+In the endpoint registration/edit dialog (`RankingEndpointOrOnnxDialog`) toggle **支持个性化画像透传** and optionally enter a comma-separated profile allowlist:
+
+- `supports_personalization = false`: `user_context.profile`, `realtime_events` and `extra` are stripped before HTTP scoring requests; non-PII context fields (`user_id`/`user_id_hash`/`session_id`/`device`/`locale`/`market`/`cohort`) are kept.
+- `supports_personalization = true` with non-empty `profile_fields`: `profile` is filtered to only whitelisted keys plus `source` (`preferred_categories`, `preferred_brands`, `price_band`, `tags`, `custom_features`, `interaction_count`, `cohort`); `realtime_events` and base context pass through.
+- `supports_personalization = true` with empty `profile_fields`: full `profile` is sent (empty allowlist = all profile fields, matching `feature_fields` semantics). Unspecified `supports_personalization` on direct in-process provider calls keeps legacy pass-through.
+- Protocol branches: default and custom `request_query_path`/`request_candidates_path` payloads carry filtered `user_context` (custom path previously dropped it). `cohere_compatible` and `triton_v2` only include context when `supports_personalization` is explicitly `true` (`user_context` for Cohere, `parameters.user_context_json` for Triton v2) so generic Cohere/Triton contracts never change.
+
+## 12. De-identified training and cluster sample export (Change 3)
+
+Cross features come from `computeUserItemCrossFeatures(profile, item)` (`@verqua/shared`): `brand_match_score` and `category_match_score` are matched preference weights in `[0,1]` (`0` on miss/unknown), and `price_zscore_to_user` is `(price - median) / scale` (scale from IQR `p75-p25`/1.349, else `(max-min)/4`, else 20% of median, min 1; `null` when unknown).
+
+- Ranking dataset export `POST /v1/platform/projects/:projectId/ranking/datasets/export` accepts `include_user_context: true` (default `false`, existing JSONL fields and Parquet schema unchanged). When enabled, rows add `user_id_hash` (SHA-256 hex hash only — raw `unit_id` is hashed and `props.user_id_hash` re-hashed/idempotent), `cohort`, `user_profile_json`, `recent_clicks_json`, `base_score`, `personalization_delta` and the three cross features. Profiles are loaded from `tel_user_profiles` via `getTelemetryUserProfile` (batched, up to 2,000 unique users). Parquet export writes matching `BYTE_ARRAY (utf8)` and `DOUBLE` columns; because the zero-dependency Parquet writer uses `REPETITION_REQUIRED`, absent strings serialize as `""` and absent numbers as `0` (JSONL preserves `null`).
+- Cluster sample export `GET /v1/cases/clusters/:id/exports/samples` (and `exportClusterSamples`) accepts `include_user_context=true` (default `false`). JSONL and CSV add the same nine fields derived from the case's sanitized `user_context_snapshot` and `personalization_trace` — raw `user_id`, phone and email never appear.
+
+## 13. Three-track model sandbox and MCP tools (Change 3)
+
+`POST /v1/rules/sandbox/personalization-compare` supports `mode: "models"` with required `external_endpoint_slug` (`422` if missing). It returns columns `["generic", "external", "builtin"]` under the same `user_context`: `generic` runs the base pipeline with `rerank` stages removed (pure generic order), `external` adds the external rerank provider slug with `personalization_mode: "external_model"`, and `builtin` adds `builtin_lightweight`. The sandbox **多画像对照** dialog exposes this mode as **三轨模型对比** with an external slug input.
+
+New read-only aggregate endpoint: `GET /v1/personalization/projects/:projectId/status` (and `/api`) returns mode, blend/guardrail thresholds, provider total/active counts and `profile_stats` (`known`, `total_profiles`, `profile_coverage`, `cold_start_ratio`, `updated_at`).
+
+MCP now exposes **37 tools** (`packages/mcp/SKILL.md`): `get_personalization_status` (`read`), `list_eval_personas` (`read`), `generate_eval_personas` (`write_confirm`) and `preview_personalized_serp` (`read`). `preview_personalized_serp` resolves `persona_id` from the persona library (or uses inline `profile`/`user_id_hash`) and returns a compact `{ baseline, personalized, moved_count, profile_status }` summary without raw `stage_traces`. The built-in AI assistant auto-registers the three L0 tools as auto-executing and `generate_eval_personas` as an L1 `needsApproval` tool, with input caps and field-projected outputs in `assistant/tool-output.ts`.

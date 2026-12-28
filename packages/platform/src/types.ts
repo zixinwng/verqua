@@ -361,6 +361,8 @@ export interface RankingEndpointRow {
   timeout_ms: number;
   failure_policy: string;
   feature_fields_json: string;
+  supports_personalization?: number | boolean;
+  profile_fields_json?: string;
   transform_config_json: string;
   bound_model_id: string | null;
   bound_version_id: string | null;

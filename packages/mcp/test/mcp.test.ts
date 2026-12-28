@@ -451,9 +451,9 @@ describe("verqua-mcp server", () => {
     expect(responses[2]).toMatchObject({ error: { code: -32700 } });
   });
 
-  it("assigns riskLevel metadata across all 33 tools (22 read, 10 write_confirm, 1 restricted)", () => {
-    expect(MCP_TOOLS).toHaveLength(33);
-    expect(TOOL_DEFINITIONS).toHaveLength(33);
+  it("assigns riskLevel metadata across all 37 tools (25 read, 11 write_confirm, 1 restricted)", () => {
+    expect(MCP_TOOLS).toHaveLength(37);
+    expect(TOOL_DEFINITIONS).toHaveLength(37);
     expect(TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual([...MCP_TOOLS]);
 
     const expected: Record<McpToolRiskLevel, string[]> = {
@@ -480,6 +480,9 @@ describe("verqua-mcp server", () => {
         "get_ai_answer_resolution_metrics",
         "list_ai_answer_versions",
         "compare_ai_answer_sandbox",
+        "get_personalization_status",
+        "list_eval_personas",
+        "preview_personalized_serp",
       ],
       write_confirm: [
         "create_eval_round",
@@ -492,6 +495,7 @@ describe("verqua-mcp server", () => {
         "create_experiment",
         "start_ranking_training",
         "run_ai_answer_eval_round",
+        "generate_eval_personas",
       ],
       restricted: ["conclude_experiment"],
     };
@@ -506,8 +510,8 @@ describe("verqua-mcp server", () => {
       actual[def.riskLevel].push(def.name);
     }
 
-    expect(actual.read).toHaveLength(22);
-    expect(actual.write_confirm).toHaveLength(10);
+    expect(actual.read).toHaveLength(25);
+    expect(actual.write_confirm).toHaveLength(11);
     expect(actual.restricted).toHaveLength(1);
     expect(actual.read.sort()).toEqual(expected.read.sort());
     expect(actual.write_confirm.sort()).toEqual(expected.write_confirm.sort());
@@ -665,4 +669,106 @@ describe("verqua-mcp server", () => {
     expect(source).not.toMatch(/\bprocess\b/);
     expect(source).not.toMatch(/^#!/);
   });
+
+  it("dispatches the 4 personalization tools and compacts preview_personalized_serp output", async () => {
+    const { server, calls } = makeServer((url, init) => {
+      if (url.includes("/personalization/projects/prj_1/status")) {
+        return { project_id: "prj_1", mode: "builtin_lightweight", profile_stats: { known: false } };
+      }
+      if (url.includes("/eval/projects/prj_1/personas") && (!init?.method || init.method === "GET")) {
+        return {
+          items: [
+            {
+              id: "per_1",
+              name: "Asics Runner",
+              cohort: "active",
+              profile: { source: "request_inline", preferred_brands: [{ key: "Asics", weight: 1 }] },
+            },
+          ],
+        };
+      }
+      if (url.includes("/eval/projects/prj_1/personas/generate")) {
+        return { items: [{ id: "per_new", name: "Generated" }] };
+      }
+      if (url.endsWith("/rules/sandbox/personalization-compare")) {
+        return {
+          mode: "strategy",
+          columns: [
+            {
+              key: "baseline",
+              items: [
+                { item_id: "nike_1", title: "Nike", rank: 1, score: 9 },
+                { item_id: "asics_1", title: "Asics", rank: 2, score: 8 },
+              ],
+              stage_traces: [{ huge: "trace".repeat(500) }],
+            },
+            {
+              key: "candidate",
+              profile_status: "hit",
+              items: [
+                { item_id: "asics_1", title: "Asics", rank: 1, score: 9 },
+                { item_id: "nike_1", title: "Nike", rank: 2, score: 8 },
+              ],
+              personalization_items: [
+                { item_id: "asics_1", base_rank: 2, rank_delta: 1, personalization_delta: 1.2, personalization_reasons: ["brand_match"] },
+              ],
+              stage_traces: [{ huge: "trace".repeat(500) }],
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    const status = await server.callTool("get_personalization_status", { project_id: "prj_1" });
+    expect(status).toMatchObject({ mode: "builtin_lightweight" });
+    expect(calls[0]).toMatchObject({
+      url: "https://api.verqua.test/v1/personalization/projects/prj_1/status",
+      method: "GET",
+    });
+
+    await server.callTool("list_eval_personas", { project_id: "prj_1", cohort: "active", source: "manual" });
+    expect(calls[1]).toMatchObject({
+      url: "https://api.verqua.test/v1/eval/projects/prj_1/personas?source=manual&cohort=active",
+      method: "GET",
+    });
+
+    await server.callTool("generate_eval_personas", { project_id: "prj_1", count: 6 });
+    expect(calls[2]).toMatchObject({
+      url: "https://api.verqua.test/v1/eval/projects/prj_1/personas/generate",
+      method: "POST",
+      body: { count: 6 },
+    });
+
+    const preview = (await server.callTool("preview_personalized_serp", {
+      project_id: "prj_1",
+      query: "跑鞋",
+      persona_id: "per_1",
+      blend_weight: 0.8,
+    })) as Record<string, unknown>;
+    const compareCall = calls[calls.length - 1]!;
+    expect(compareCall.url).toBe("https://api.verqua.test/v1/rules/sandbox/personalization-compare");
+    expect(compareCall.method).toBe("POST");
+    expect(compareCall.body).toMatchObject({
+      project_id: "prj_1",
+      query: "跑鞋",
+      mode: "strategy",
+      user_context: { cohort: "active", profile: { source: "request_inline", preferred_brands: [{ key: "Asics", weight: 1 }] } },
+    });
+    expect(preview).toEqual({
+      query: "跑鞋",
+      profile_status: "hit",
+      baseline: [
+        { item_id: "nike_1", title: "Nike", rank: 1 },
+        { item_id: "asics_1", title: "Asics", rank: 2 },
+      ],
+      personalized: [
+        { item_id: "asics_1", title: "Asics", rank: 1, base_rank: 2, rank_delta: 1, personalization_delta: 1.2, reasons: ["brand_match"] },
+        { item_id: "nike_1", title: "Nike", rank: 2, base_rank: 1, rank_delta: -1, personalization_delta: null, reasons: [] },
+      ],
+      moved_count: 2,
+    });
+    expect(JSON.stringify(preview)).not.toContain("stage_traces");
+  });
+
 });

@@ -26,6 +26,8 @@ export interface RankingEndpoint {
   timeout_ms: number;
   failure_policy: "fail_open" | "required";
   feature_fields: string[];
+  supports_personalization?: boolean;
+  profile_fields?: string[];
   transform_config: Record<string, unknown>;
   bound_model_id: string | null;
   bound_version_id: string | null;
@@ -187,6 +189,8 @@ export const rankingApi = {
       timeout_ms?: number;
       failure_policy?: "fail_open" | "required";
       feature_fields?: string[];
+      supports_personalization?: boolean;
+      profile_fields?: string[];
       transform_config?: Record<string, unknown>;
       bound_model_id?: string | null;
       bound_version_id?: string | null;
@@ -209,6 +213,8 @@ export const rankingApi = {
       timeout_ms: number;
       failure_policy: "fail_open" | "required";
       feature_fields: string[];
+      supports_personalization?: boolean;
+      profile_fields?: string[];
       transform_config: Record<string, unknown>;
       bound_model_id: string | null;
       bound_version_id: string | null;

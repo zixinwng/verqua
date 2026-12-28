@@ -327,6 +327,8 @@ export function registerRankingRoutes(
             : 150;
         const failurePolicy = body.failure_policy === "required" ? "required" : "fail_open";
         const featureFields = parseFeatureFields(body.feature_fields);
+        const supportsPers = body.supports_personalization === true;
+        const profileFields = body.profile_fields !== undefined ? parseFeatureFields(body.profile_fields) : [];
         const transformConfig = isRecord(body.transform_config) ? body.transform_config : {};
         const status = body.status === "inactive" ? "inactive" : "active";
         const boundModelId =
@@ -344,9 +346,10 @@ export function registerRankingRoutes(
           `INSERT INTO ranking_endpoints
              (id, tenant_id, project_id, name, slug, stage_kind, provider_mode, endpoint_url,
               encrypted_auth_header, timeout_ms, failure_policy, feature_fields_json,
+              supports_personalization, profile_fields_json,
               transform_config_json, bound_model_id, bound_version_id, status,
               last_health_status, last_latency_ms, last_checked_at, created_by, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)`,
           [
             id,
             tenant.id,
@@ -360,6 +363,8 @@ export function registerRankingRoutes(
             timeoutMs,
             failurePolicy,
             JSON.stringify(featureFields),
+            supportsPers ? 1 : 0,
+            JSON.stringify(profileFields),
             JSON.stringify(transformConfig),
             boundModelId,
             boundVersionId,
@@ -435,6 +440,18 @@ export function registerRankingRoutes(
           body.feature_fields !== undefined
             ? JSON.stringify(parseFeatureFields(body.feature_fields))
             : row.feature_fields_json;
+        const supportsPers =
+          body.supports_personalization !== undefined
+            ? body.supports_personalization === true
+              ? 1
+              : 0
+            : row.supports_personalization === true || row.supports_personalization === 1
+              ? 1
+              : 0;
+        const profileFieldsJson =
+          body.profile_fields !== undefined
+            ? JSON.stringify(parseFeatureFields(body.profile_fields))
+            : (row.profile_fields_json ?? "[]");
         const transformConfigJson =
           body.transform_config !== undefined && isRecord(body.transform_config)
             ? JSON.stringify(body.transform_config)
@@ -460,6 +477,7 @@ export function registerRankingRoutes(
            SET name = ?, stage_kind = ?, provider_mode = ?, endpoint_url = ?,
                encrypted_auth_header = ?, timeout_ms = ?, failure_policy = ?,
                feature_fields_json = ?, transform_config_json = ?,
+               supports_personalization = ?, profile_fields_json = ?,
                bound_model_id = ?, bound_version_id = ?, status = ?, updated_at = ?
            WHERE id = ? AND tenant_id = ?`,
           [
@@ -472,6 +490,8 @@ export function registerRankingRoutes(
             failurePolicy,
             featureFieldsJson,
             transformConfigJson,
+            supportsPers,
+            profileFieldsJson,
             boundModelId,
             boundVersionId,
             status,
@@ -1003,6 +1023,7 @@ export function registerRankingRoutes(
           positionDebiasing: body.position_debiasing !== false,
           includeGoldLabels: body.include_gold_labels !== false,
           clusterId: typeof body.cluster_id === "string" ? body.cluster_id : null,
+          includeUserContext: body.include_user_context === true,
           now: now(),
         });
         return c.json({
@@ -1050,7 +1071,9 @@ export function registerRankingRoutes(
         }
 
         if (format === "parquet") {
-          const bytes = serializeDatasetParquet(dataset.rows);
+          const bytes = serializeDatasetParquet(dataset.rows, {
+            includeUserContext: body.include_user_context === true,
+          });
           const arrayBuf = bytes.buffer.slice(
             bytes.byteOffset,
             bytes.byteOffset + bytes.byteLength,

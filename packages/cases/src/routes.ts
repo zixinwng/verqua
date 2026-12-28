@@ -695,6 +695,9 @@ export function createCasesRoutes(deps: CasesRoutesDeps): Hono<PlatformEnv> {
     const result = await service.exportClusterSamples(tenantIdOf(c), c.req.param("id"), {
       ...(c.req.query("format") ? { format: c.req.query("format")! } : {}),
       ...(c.req.query("project_id") ? { projectKey: c.req.query("project_id")! } : {}),
+      ...(c.req.query("include_user_context") === "true" || c.req.query("include_user_context") === "1"
+        ? { include_user_context: true }
+        : {}),
     });
     return c.json(result);
   });

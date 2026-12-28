@@ -134,6 +134,46 @@ export function registerPersonalizationRoutes(
       }
     });
 
+    app.get(`${base}/projects/:projectId/status`, auth, moduleGuard, async (c) => {
+      const g = await guardProject(c, c.req.param("projectId"), false);
+      if ("response" in g) return g.response;
+      try {
+        const settings = await getPersonalizationSettings(deps.db, g.tenantId, g.project.id);
+        const stats = await getUserProfileStats(deps.db, {
+          tenantId: g.tenantId,
+          projectId: g.project.id,
+          now: deps.now ? deps.now() : new Date(),
+        });
+        const providers = await listProfileProviders(deps.db, g.tenantId, g.project.id);
+        return c.json({
+          project_id: g.project.id,
+          mode: settings.mode,
+          personalization_mode: settings.mode,
+          blend_weight: settings.config.blend_weight,
+          min_base_score_ratio: settings.config.min_base_score_ratio,
+          max_rank_boost: settings.config.max_rank_boost,
+          exact_intent_guard: settings.config.exact_intent_guard,
+          builtin_enabled: settings.builtin_enabled,
+          active_provider_id: settings.active_provider_id,
+          providers: {
+            total: providers.length,
+            active: providers.filter((p) => p.status === "active").length,
+          },
+          profile_stats: {
+            known: stats.known,
+            total_profiles: stats.total_profiles,
+            profile_coverage: stats.profile_coverage,
+            cold_start_ratio: stats.cold_start_ratio,
+            updated_at: stats.updated_at,
+          },
+          source: "personalization_settings",
+          updated_at: settings.updated_at,
+        });
+      } catch (err) {
+        return handleError(err, c);
+      }
+    });
+
     app.put(`${base}/projects/:projectId/settings`, auth, moduleGuard, async (c) => {
       const g = await guardProject(c, c.req.param("projectId"), true);
       if ("response" in g) return g.response;

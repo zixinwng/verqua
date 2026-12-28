@@ -7,6 +7,7 @@ import {
   ElMessage,
   ElOption,
   ElSelect,
+  ElSwitch,
   ElTabPane,
   ElTabs,
 } from "element-plus";
@@ -51,6 +52,8 @@ const epAuthHeader = ref("");
 const epTimeoutMs = ref(150);
 const epFailurePolicy = ref<"fail_open" | "required">("fail_open");
 const epFeaturesText = ref("sales_30d,ctr_7d,cvr_7d,price");
+const epSupportsPersonalization = ref(false);
+const epProfileFieldsText = ref("");
 const epTransformJson = ref("{}");
 const epBoundModelId = ref("");
 const epBoundVersionId = ref("");
@@ -82,6 +85,8 @@ watch(
       epTimeoutMs.value = ep.timeout_ms;
       epFailurePolicy.value = ep.failure_policy;
       epFeaturesText.value = ep.feature_fields.join(",");
+      epSupportsPersonalization.value = ep.supports_personalization === true;
+      epProfileFieldsText.value = (ep.profile_fields ?? []).join(",");
       epTransformJson.value = JSON.stringify(ep.transform_config ?? {}, null, 2);
       epBoundModelId.value = ep.bound_model_id ?? "";
       epBoundVersionId.value = ep.bound_version_id ?? "";
@@ -97,6 +102,8 @@ watch(
       epTimeoutMs.value = 150;
       epFailurePolicy.value = "fail_open";
       epFeaturesText.value = "sales_30d,ctr_7d,cvr_7d,price";
+      epSupportsPersonalization.value = false;
+      epProfileFieldsText.value = "";
       epTransformJson.value = "{}";
       epBoundModelId.value = props.initialModelId ?? "";
       epBoundVersionId.value = "";
@@ -234,6 +241,8 @@ async function submitEndpoint() {
         timeout_ms: epTimeoutMs.value,
         failure_policy: epFailurePolicy.value,
         feature_fields: features,
+        supports_personalization: epSupportsPersonalization.value,
+        profile_fields: epProfileFieldsText.value.split(",").map((s) => s.trim()).filter(Boolean),
         transform_config: transform,
         bound_model_id: epBoundModelId.value || null,
         bound_version_id: epBoundVersionId.value || null,
@@ -249,6 +258,8 @@ async function submitEndpoint() {
         timeout_ms: epTimeoutMs.value,
         failure_policy: epFailurePolicy.value,
         feature_fields: features,
+        supports_personalization: epSupportsPersonalization.value,
+        profile_fields: epProfileFieldsText.value.split(",").map((s) => s.trim()).filter(Boolean),
         transform_config: transform,
         bound_model_id: epBoundModelId.value || null,
         bound_version_id: epBoundVersionId.value || null,
@@ -420,6 +431,23 @@ async function submitOnnx() {
           <ElInput
             v-model="epFeaturesText"
             :placeholder="t('rankingModels.registerDialog.featureFieldsPlaceholder')"
+          />
+        </label>
+
+        <div class="sl-field form-row" data-test="endpoint-personalization-field">
+          <span class="sl-field__label">{{ t("rankingModels.registerDialog.supportsPersonalization") }}</span>
+          <div class="sl-inline sl-wrap">
+            <ElSwitch v-model="epSupportsPersonalization" data-test="endpoint-supports-personalization-switch" />
+            <span class="sl-field__hint">{{ t("rankingModels.registerDialog.supportsPersonalizationHint") }}</span>
+          </div>
+        </div>
+
+        <label v-if="epSupportsPersonalization" class="sl-field form-row">
+          <span class="sl-field__label">{{ t("rankingModels.registerDialog.profileFields") }}</span>
+          <ElInput
+            v-model="epProfileFieldsText"
+            :placeholder="t('rankingModels.registerDialog.profileFieldsPlaceholder')"
+            data-test="endpoint-profile-fields-input"
           />
         </label>
 

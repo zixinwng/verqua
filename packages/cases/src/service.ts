@@ -673,7 +673,7 @@ export class CasesService {
   exportClusterSamples(
     tenantId: string,
     clusterId: string,
-    options: { format?: string; projectKey?: string } = {},
+    options: { format?: string; projectKey?: string; include_user_context?: boolean } = {},
   ) {
     return exportClusterSamples(this.runtime, tenantId, clusterId, options);
   }

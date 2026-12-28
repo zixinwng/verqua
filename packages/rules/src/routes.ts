@@ -1547,7 +1547,7 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     const body = await readJson(c);
     const query = typeof body.query === "string" ? body.query : "";
     if (!query.trim()) throw new RulesError(422, "invalid_params", "query is required");
-    const mode = body.mode === "strategy" ? "strategy" : "personas";
+    const mode = body.mode === "strategy" ? "strategy" : body.mode === "models" ? "models" : "personas";
     const rawPersonas = Array.isArray(body.personas) ? body.personas : [];
     if (mode === "personas" && (rawPersonas.length < 1 || rawPersonas.length > 4)) {
       throw new RulesError(422, "invalid_params", "personas must contain between 1 and 4 items");
@@ -1593,7 +1593,72 @@ export function createRulesRoutes(deps: RulesRoutesDeps): Hono<PlatformEnv> {
     };
 
     const columnDefs: CompareColumnDef[] = [];
-    if (mode === "strategy") {
+    if (mode === "models") {
+      const externalSlug =
+        typeof body.external_endpoint_slug === "string" ? body.external_endpoint_slug.trim() : "";
+      if (!externalSlug) {
+        throw new RulesError(422, "invalid_params", "external_endpoint_slug is required for models mode");
+      }
+      let personaCtx: Record<string, unknown> = isRecord(body.user_context)
+        ? { ...body.user_context }
+        : isRecord(body.persona)
+          ? personaToUserContext(body.persona)
+          : rawPersonas.length > 0 && isRecord(rawPersonas[0])
+            ? personaToUserContext(rawPersonas[0]!)
+            : { device: "desktop" };
+      const hashToLoad =
+        typeof body.user_id_hash === "string" && body.user_id_hash.trim()
+          ? body.user_id_hash.trim()
+          : typeof personaCtx.user_id_hash === "string"
+            ? (personaCtx.user_id_hash as string)
+            : null;
+      if (!personaCtx.profile && hashToLoad && deps.loadSandboxUserProfile && context.projectId) {
+        const loaded = await deps.loadSandboxUserProfile(tenantId, context.projectId, hashToLoad).catch(() => null);
+        if (loaded) {
+          personaCtx = {
+            ...personaCtx,
+            profile: loaded.profile,
+            ...(loaded.profile.cohort ? { cohort: loaded.profile.cohort } : {}),
+            ...(loaded.realtime_events ? { realtime_events: loaded.realtime_events } : {}),
+          };
+        }
+      }
+      const basePers = isRecord(body.personalization) ? { ...body.personalization } : {};
+      const genericPipeline = disablePersonalizationInPipeline(context.pipeline);
+      genericPipeline.stages = genericPipeline.stages.filter((st) => st.kind !== "rerank");
+      const externalPers: Record<string, unknown> = {
+        ...basePers,
+        personalization_mode: "external_model",
+        external_endpoint_slug: externalSlug,
+      };
+      const builtinPers: Record<string, unknown> = {
+        ...basePers,
+        personalization_mode: "builtin_lightweight",
+      };
+      delete builtinPers.external_endpoint_slug;
+      columnDefs.push(
+        {
+          key: "generic",
+          label: "Generic Rank",
+          userContext: personaCtx,
+          pipeline: genericPipeline,
+        },
+        {
+          key: "external",
+          label: `External (${externalSlug})`,
+          userContext: personaCtx,
+          personalization: externalPers,
+          pipeline: genericPipeline,
+        },
+        {
+          key: "builtin",
+          label: "Builtin Lightweight",
+          userContext: personaCtx,
+          personalization: builtinPers,
+          pipeline: genericPipeline,
+        },
+      );
+    } else if (mode === "strategy") {
       let personaCtx: Record<string, unknown> = isRecord(body.user_context)
         ? { ...body.user_context }
         : isRecord(body.persona)

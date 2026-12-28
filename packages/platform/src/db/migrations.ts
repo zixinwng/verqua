@@ -1250,6 +1250,18 @@ CREATE TABLE IF NOT EXISTS "personalization_settings" (
 CREATE UNIQUE INDEX IF NOT EXISTS "personalization_settings_project_unique" ON "personalization_settings" ("tenant_id", "project_id");
 `;
 
+export const RANKING_PERSONALIZATION_MIGRATION_ID = "0004_ranking_personalization";
+
+export const SQLITE_0004_RANKING_PERSONALIZATION_SQL = `ALTER TABLE "ranking_endpoints" ADD COLUMN "supports_personalization" integer NOT NULL DEFAULT 0;
+--> statement-breakpoint
+ALTER TABLE "ranking_endpoints" ADD COLUMN "profile_fields_json" text NOT NULL DEFAULT '[]';
+`;
+
+export const PG_0004_RANKING_PERSONALIZATION_SQL = `ALTER TABLE "ranking_endpoints" ADD COLUMN IF NOT EXISTS "supports_personalization" boolean NOT NULL DEFAULT false;
+--> statement-breakpoint
+ALTER TABLE "ranking_endpoints" ADD COLUMN IF NOT EXISTS "profile_fields_json" text NOT NULL DEFAULT '[]';
+`;
+
 export const PLATFORM_MIGRATIONS: readonly MigrationStep[] = [
   {
     id: BASELINE_MIGRATION_ID,
@@ -1268,6 +1280,13 @@ export const PLATFORM_MIGRATIONS: readonly MigrationStep[] = [
     sql: {
       sqlite: SQLITE_0003_PERSONALIZATION_SQL,
       pg: PG_0003_PERSONALIZATION_SQL,
+    },
+  },
+  {
+    id: RANKING_PERSONALIZATION_MIGRATION_ID,
+    sql: {
+      sqlite: SQLITE_0004_RANKING_PERSONALIZATION_SQL,
+      pg: PG_0004_RANKING_PERSONALIZATION_SQL,
     },
   },
 ];

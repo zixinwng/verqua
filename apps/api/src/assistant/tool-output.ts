@@ -78,6 +78,12 @@ export function normalizeToolInput(
     case "preview_sandbox":
       args.top_k = clampInt(args.top_k, 5, 1, 10);
       break;
+    case "generate_eval_personas":
+      args.count = clampInt(args.count, 8, 5, 10);
+      break;
+    case "preview_personalized_serp":
+      args.top_k = clampInt(args.top_k, 8, 1, 10);
+      break;
   }
   return args;
 }
@@ -813,6 +819,21 @@ export function compactToolOutput(
         break;
       case "preview_sandbox":
         projected = projectPreviewSandbox(rawOutput);
+        break;
+      case "get_personalization_status":
+      case "preview_personalized_serp":
+        projected = rawOutput;
+        break;
+      case "list_eval_personas":
+      case "generate_eval_personas":
+        projected = projectListItems(rawOutput, [
+          "id",
+          "name",
+          "description",
+          "cohort",
+          "source",
+          "profile",
+        ]);
         break;
       case "get_ai_answer_resolution_metrics":
       case "compare_ai_answer_sandbox":

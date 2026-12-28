@@ -4302,7 +4302,7 @@ export interface PersonalizationCompareColumn {
 }
 
 export interface PersonalizationCompareResult {
-  mode: "strategy" | "personas";
+  mode: "strategy" | "personas" | "models";
   query: string;
   baseline_key: string;
   columns: PersonalizationCompareColumn[];

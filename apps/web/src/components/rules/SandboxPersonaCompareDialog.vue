@@ -36,8 +36,9 @@ interface PersonaDraft {
   payload: Record<string, unknown>;
 }
 
-const compareMode = ref<"personas" | "strategy">("personas");
-const queryInput = ref("");
+const compareMode = ref<"personas" | "strategy" | "models">("personas");
+const externalSlug = ref("");
+const queryInput = ref(props.query ?? "");
 const selectedPreset = ref("asics");
 const customBrand = ref("");
 const hashInput = ref("");
@@ -161,6 +162,7 @@ function movementFor(col: PersonalizationCompareColumn, itemId: string) {
 async function runCompare() {
   if (!queryInput.value.trim()) return;
   if (compareMode.value === "personas" && personas.value.length === 0) return;
+  if (compareMode.value === "models" && !externalSlug.value.trim()) return;
   running.value = true;
   try {
     const firstPayload = (personas.value[0]?.payload ?? presetEntry("asics").payload) as Record<string, unknown>;
@@ -174,6 +176,7 @@ async function runCompare() {
         blend_weight: 0.65,
         exact_intent_guard: false,
       },
+      ...(compareMode.value === "models" ? { external_endpoint_slug: externalSlug.value.trim() } : {}),
       ...(compareMode.value === "personas"
         ? { personas: personas.value.map((entry) => entry.payload) }
         : {
@@ -220,7 +223,18 @@ const displayQuery = computed(() => queryInput.value || props.query || "");
           <ElRadioGroup v-model="compareMode" data-test="compare-mode-radio">
             <ElRadioButton value="personas">{{ t("personalization.sandbox.modePersonas") }}</ElRadioButton>
             <ElRadioButton value="strategy">{{ t("personalization.sandbox.modeStrategy") }}</ElRadioButton>
+            <ElRadioButton value="models">{{ t("personalization.sandbox.modeModels") }}</ElRadioButton>
           </ElRadioGroup>
+        </div>
+
+        <div v-if="compareMode === 'models'" class="pcd-row" data-test="compare-models-options">
+          <span class="pcd-label">{{ t('personalization.sandbox.externalSlugLabel') }}</span>
+          <ElInput
+            v-model="externalSlug"
+            :placeholder="t('personalization.sandbox.externalSlugPlaceholder')"
+            class="pcd-hash-input"
+            data-test="compare-external-slug-input"
+          />
         </div>
 
         <div class="pcd-row pcd-row--wrap">
@@ -263,6 +277,7 @@ const displayQuery = computed(() => queryInput.value || props.query || "");
           <ElButton
             type="primary"
             :loading="running"
+            :disabled="compareMode === 'models' && !externalSlug.trim()"
             class="pcd-run-btn"
             data-test="run-persona-compare"
             @click="runCompare"

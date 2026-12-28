@@ -117,6 +117,8 @@ export interface RankingEndpointDto {
   timeout_ms: number;
   failure_policy: "fail_open" | "required";
   feature_fields: string[];
+  supports_personalization: boolean;
+  profile_fields: string[];
   transform_config: Record<string, unknown>;
   bound_model_id: string | null;
   bound_version_id: string | null;
@@ -204,6 +206,14 @@ export function serializeEndpoint(row: RankingEndpointRow): RankingEndpointDto {
     feature_fields: Array.isArray(features)
       ? features.filter((f): f is string => typeof f === "string" && f.trim() !== "")
       : [],
+    supports_personalization:
+      row.supports_personalization === true || row.supports_personalization === 1,
+    profile_fields: (() => {
+      const rawPf = safeJsonParse<unknown>(row.profile_fields_json ?? "[]", []);
+      return Array.isArray(rawPf)
+        ? rawPf.filter((f): f is string => typeof f === "string" && f.trim() !== "")
+        : [];
+    })(),
     transform_config:
       transform && typeof transform === "object" && !Array.isArray(transform)
         ? (transform as Record<string, unknown>)
@@ -314,6 +324,8 @@ export async function decryptEndpointRow(
     timeout_ms: dto.timeout_ms,
     failure_policy: dto.failure_policy,
     feature_fields: dto.feature_fields,
+    supports_personalization: dto.supports_personalization,
+    profile_fields: dto.profile_fields,
     transform_config: dto.transform_config,
     model_version: modelVersion ?? null,
   };
@@ -366,6 +378,9 @@ export async function computeRankingEndpointsEtag(
         timeout_ms: e.timeout_ms,
         failure_policy: e.failure_policy,
         feature_fields: e.feature_fields,
+        supports_personalization: e.supports_personalization ?? false,
+        profile_fields: e.profile_fields ?? [],
+        transform_config: e.transform_config ?? {},
         model_version: e.model_version,
       })),
     ),

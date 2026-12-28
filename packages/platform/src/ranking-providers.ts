@@ -47,6 +47,8 @@ export function buildRankingProviderConfig(
     timeoutMs: endpoint.timeout_ms,
     providerMode: endpoint.provider_mode,
     ...(endpoint.feature_fields.length > 0 ? { featureFields: endpoint.feature_fields } : {}),
+    supportsPersonalization: endpoint.supports_personalization === true,
+    profileFields: endpoint.profile_fields ?? [],
     ...(endpoint.model_version ? { modelVersion: endpoint.model_version } : {}),
     ...(endpoint.transform_config
       ? { transformConfig: endpoint.transform_config as RankingTransformConfig }

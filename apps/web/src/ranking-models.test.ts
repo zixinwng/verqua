@@ -499,4 +499,52 @@ describe("ranking models console & closed-loop UI", () => {
     expect(chips.text()).toContain("ctr: 0.180");
     expect(chips.text()).toContain("cvr: 0.050");
   });
+  it("endpoint dialog sends supports_personalization and profile_fields whitelist on create", async () => {
+    const endpointBodies: Array<Record<string, unknown>> = [];
+    installFetchMock((url, init) => {
+      const method = init.method ?? "GET";
+      if (url.includes("/ranking/models")) return { body: { items: [] } };
+      if (url.includes("/ranking/endpoints") && method === "POST") {
+        endpointBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return { body: { item: { id: "re_new" } }, status: 201 };
+      }
+      if (url.includes("/connectors")) return { body: { items: [] } };
+      return defaultMockHandler(url);
+    });
+    const i18n = createI18n({
+      legacy: false,
+      locale: "zh-CN",
+      messages: { "zh-CN": zhCN, "en-US": enUS },
+    });
+    const wrapper = mount(RankingEndpointOrOnnxDialog, {
+      global: { plugins: [i18n] },
+      props: { modelValue: true, projectId: "proj_demo_main" },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const root = wrapper.find('[data-test="endpoint-name-input"]');
+    await (root.element.tagName === "INPUT" ? root : root.find("input")).setValue("Personalized Rerank");
+    const urlRoot = wrapper.find('[data-test="endpoint-url-input"]');
+    await (urlRoot.element.tagName === "INPUT" ? urlRoot : urlRoot.find("input")).setValue("https://pers.example.com/v1/score");
+
+    const sw = wrapper.find('[data-test="endpoint-supports-personalization-switch"]');
+    expect(sw.exists()).toBe(true);
+    await sw.trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="endpoint-profile-fields-input"]').exists()).toBe(true);
+    const pfRoot = wrapper.find('[data-test="endpoint-profile-fields-input"]');
+    await (pfRoot.element.tagName === "INPUT" ? pfRoot : pfRoot.find("input")).setValue("preferred_brands,price_band");
+    await flushPromises();
+
+    await wrapper.find('[data-test="save-endpoint-btn"]').trigger("click");
+    await flushPromises();
+    expect(endpointBodies).toHaveLength(1);
+    expect(endpointBodies[0]).toMatchObject({
+      supports_personalization: true,
+      profile_fields: ["preferred_brands", "price_band"],
+    });
+    wrapper.unmount();
+  });
+
+
 });

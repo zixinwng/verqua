@@ -663,4 +663,164 @@ describe("ranking endpoints, models, datasets, training jobs & sandbox replay", 
       await api.close();
     }
   });
+
+  it("carries supports_personalization and profile_fields through DTO, delivery, ETag and RulePilotClient", async () => {
+    const { api, headers, project } = await setup();
+    try {
+      const createRes = await api.app.request(
+        `/v1/platform/projects/${project.id}/ranking/endpoints`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            name: "Pers Rerank",
+            slug: "pers-rerank-v1",
+            stage_kind: "rerank",
+            provider_mode: "external_http",
+            endpoint_url: "https://pers-ranker.example.com/score",
+            supports_personalization: true,
+            profile_fields: ["preferred_brands", "price_band"],
+          }),
+        },
+      );
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as {
+        item?: { id: string; supports_personalization: boolean; profile_fields: string[] };
+        id?: string;
+      };
+      const dto = created.item ?? (created as unknown as { id: string; supports_personalization: boolean; profile_fields: string[] });
+      expect(dto.supports_personalization).toBe(true);
+      expect(dto.profile_fields).toEqual(["preferred_brands", "price_band"]);
+      const endpointId = dto.id;
+
+      const deliv1 = await api.app.request(
+        `/v1/rules/delivery/ranking/endpoints/active?project_id=${project.id}`,
+        { headers },
+      );
+      expect(deliv1.status).toBe(200);
+      const etag1 = deliv1.headers.get("etag");
+      const d1 = (await deliv1.json()) as { endpoints: Array<{ slug: string; supports_personalization?: boolean; profile_fields?: string[] }> };
+      const entry = d1.endpoints.find((e) => e.slug === "pers-rerank-v1");
+      expect(entry?.supports_personalization).toBe(true);
+      expect(entry?.profile_fields).toEqual(["preferred_brands", "price_band"]);
+
+      const patchRes = await api.app.request(`/v1/platform/ranking/endpoints/${endpointId}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ supports_personalization: false }),
+      });
+      expect(patchRes.status).toBe(200);
+
+      const deliv2 = await api.app.request(
+        `/v1/rules/delivery/ranking/endpoints/active?project_id=${project.id}`,
+        { headers },
+      );
+      const etag2 = deliv2.headers.get("etag");
+      expect(etag2).toBeTruthy();
+      expect(etag2).not.toBe(etag1);
+
+      const { createRulePilotClient } = await import("@verqua/runtime");
+      const client = createRulePilotClient({
+        baseUrl: "http://verqua.test",
+        apiBasePath: "/v1/rules/delivery",
+        deliveryToken: "test-token",
+        projectId: project.id,
+        startPolling: false,
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const u = new URL(String(input));
+          return api.app.request(`${u.pathname}${u.search}`, {
+            method: init?.method ?? "GET",
+            headers: { ...(init?.headers as Record<string, string> | undefined), ...headers },
+          });
+        }) as never,
+      });
+      const fetched = await client.getActiveRankingEndpoints(true);
+      const fEntry = fetched?.find((e) => e.slug === "pers-rerank-v1");
+      expect(fEntry?.supports_personalization).toBe(false);
+      expect(fEntry?.profile_fields).toEqual(["preferred_brands", "price_band"]);
+    } finally {
+      await api.close();
+    }
+  });
+
+
+  it("exports user context and cross features only when includeUserContext is enabled", async () => {
+    const { api, seeded, project } = await setup();
+    try {
+      const nowIso = new Date().toISOString();
+      await api.db.run(
+        `INSERT INTO tel_events (id, tenant_id, project_id, event_id, event_name, occurred_at, received_at, unit_id, query, query_hash, trace_id, rank, item_id, dwell_ms, value, props_json, context_json, sample_weight, source)
+         VALUES ('ep1', ?, ?, 'ev_p1', 'impression', ?, ?, 'raw-user-42', '跑鞋', 'qh_shoe', 'trc_shoe', 1, 'sku_shoe', NULL, NULL, '{"brand":"Asics","category":"running_shoes","price":600,"base_score":2.5,"personalization_delta":0.4,"phone":"13800001111"}', '{"device":"mobile","cohort":"active"}', 1, 'sdk')`,
+        [seeded.tenantId, project.id, nowIso, nowIso],
+      );
+      const { buildRankingDataset, serializeDatasetParquet, serializeDatasetJsonl } = await import("../src/ranking/datasets.js");
+      const { computeUserIdHash, computeUserItemCrossFeatures } = await import("@verqua/shared");
+      void computeUserItemCrossFeatures;
+      const hash = computeUserIdHash("raw-user-42");
+
+      const baseDs = await buildRankingDataset(api.db, {
+        tenantId: seeded.tenantId,
+        projectId: project.id,
+        days: 7,
+      });
+      expect(baseDs.rows).toHaveLength(1);
+      expect("user_profile_json" in baseDs.rows[0]!).toBe(false);
+      expect("brand_match_score" in baseDs.rows[0]!).toBe(false);
+
+      const profile = {
+        source: "telemetry_builtin" as const,
+        preferred_brands: [{ key: "Asics", weight: 1 }],
+        preferred_categories: [{ key: "running_shoes", weight: 0.8 }],
+        price_band: { min: 400, max: 800, median: 600 },
+        tags: [],
+      };
+      const ds = await buildRankingDataset(api.db, {
+        tenantId: seeded.tenantId,
+        projectId: project.id,
+        days: 7,
+        includeUserContext: true,
+        loadUserProfiles: async () =>
+          new Map([
+            [
+              hash,
+              {
+                user_id_hash: hash,
+                cohort: "active" as const,
+                interaction_count: 5,
+                profile,
+                recent_interactions: [
+                  { item_id: "sku_shoe", category: "running_shoes", brand: "Asics", price: 600, event: "click", ts: nowIso },
+                ],
+                purchased_item_ids: [],
+                last_event_at: nowIso,
+                updated_at: nowIso,
+              },
+            ],
+          ]),
+      });
+      const row = ds.rows[0]!;
+      expect(row.user_id_hash).toBe(hash);
+      expect(row.user_id_hash).not.toBe("raw-user-42");
+      expect(row.cohort).toBe("active");
+      expect(row.base_score).toBe(2.5);
+      expect(row.personalization_delta).toBe(0.4);
+      expect(row.brand_match_score).toBe(1);
+      expect(row.category_match_score).toBe(0.8);
+      expect(row.price_zscore_to_user).toBe(0);
+      expect(row.user_profile_json).toContain("Asics");
+      expect(row.recent_clicks_json).toContain("sku_shoe");
+      expect(serializeDatasetJsonl(ds.rows)).not.toContain("13800001111");
+
+      const pqDefault = serializeDatasetParquet(baseDs.rows);
+      const pqCtx = serializeDatasetParquet(ds.rows, { includeUserContext: true });
+      expect(Buffer.from(pqDefault).includes(Buffer.from("brand_match_score"))).toBe(false);
+      expect(Buffer.from(pqCtx).includes(Buffer.from("brand_match_score"))).toBe(true);
+      expect(Buffer.from(pqCtx).includes(Buffer.from("user_profile_json"))).toBe(true);
+      expect(new TextDecoder().decode(pqCtx.slice(0, 4))).toBe("PAR1");
+      expect(new TextDecoder().decode(pqCtx.slice(-4))).toBe("PAR1");
+    } finally {
+      await api.close();
+    }
+  });
+
 });

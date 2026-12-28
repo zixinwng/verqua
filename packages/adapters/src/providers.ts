@@ -10,6 +10,7 @@ import type {
   RankingProviderMode,
   RerankProvider,
 } from "@verqua/runtime";
+import { filterUserContextForRankingEndpoint } from "@verqua/runtime";
 import { AdapterError } from "./errors.js";
 import { resolvePath } from "./paths.js";
 import { isRecord, requestJson } from "./protocol.js";
@@ -32,6 +33,8 @@ export interface HttpProviderConfig {
   fetch?: FetchLike;
   providerMode?: RankingProviderMode;
   featureFields?: string[];
+  supportsPersonalization?: boolean;
+  profileFields?: string[];
   modelVersion?: string;
   projectId?: string;
   transformConfig?: RankingTransformConfig;
@@ -118,6 +121,10 @@ function buildScoringPayload(
       ? config.featureFields
       : input.feature_fields;
   const mode = config.providerMode ?? "verqua_ranker";
+  const userContext = filterUserContextForRankingEndpoint(input.user_context, {
+    supports_personalization: config.supportsPersonalization,
+    profile_fields: config.profileFields,
+  });
 
   if (mode === "cohere_compatible") {
     return {
@@ -127,6 +134,7 @@ function buildScoringPayload(
       ...(config.modelVersion || input.model_version
         ? { model: config.modelVersion ?? input.model_version }
         : {}),
+      ...(config.supportsPersonalization && userContext ? { user_context: userContext } : {}),
     };
   }
 
@@ -169,6 +177,9 @@ function buildScoringPayload(
         model_name: modelName,
         ...(input.top_n !== undefined ? { top_n: input.top_n } : {}),
         ...(input.params ?? {}),
+        ...(config.supportsPersonalization && userContext
+          ? { user_context_json: JSON.stringify(userContext) }
+          : {}),
       },
     };
   }
@@ -182,6 +193,7 @@ function buildScoringPayload(
       [candidatesPath || "candidates"]: candidates,
       ...(input.top_n !== undefined ? { top_n: input.top_n } : {}),
       params: input.params,
+      ...(userContext ? { user_context: userContext } : {}),
     };
     return custom;
   }
@@ -200,7 +212,7 @@ function buildScoringPayload(
     candidates,
     ...(input.top_n !== undefined ? { top_n: input.top_n } : {}),
     params: input.params,
-    ...(input.user_context ? { user_context: input.user_context } : {}),
+    ...(userContext ? { user_context: userContext } : {}),
   };
   return payload;
 }

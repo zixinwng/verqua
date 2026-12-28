@@ -263,4 +263,43 @@ describe("personalization API", () => {
     expect(ids.indexOf("personalize")).toBeGreaterThan(ids.indexOf("baseline_rank"));
     expect(ids.indexOf("personalize")).toBeLessThan(ids.indexOf("finalize_rules"));
   });
+
+  it("serves GET /status aggregate and bridges personalization MCP tools with L0/L1 risk levels", async () => {
+    const { api, seeded, headers, project } = await setup();
+    try {
+      const res = await api.app.request(`/v1/personalization/projects/${project.id}/status`, { headers });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, any>;
+      expect(body.project_id).toBe(project.id);
+      expect(typeof body.mode).toBe("string");
+      expect(typeof body.blend_weight).toBe("number");
+      expect(body.providers).toMatchObject({ total: 0, active: 0 });
+      expect(body.profile_stats.known).toBe(false);
+      expect(body.profile_stats.profile_coverage).toBeNull();
+
+      const { createVerquaAgentTools } = await import("../src/assistant/mcp-bridge.js");
+      const { compactToolOutput, normalizeToolInput } = await import("../src/assistant/tool-output.js");
+      const tools = createVerquaAgentTools({
+        app: api.app,
+        token: seeded.token,
+        projectId: project.id,
+      }) as Record<string, { needsApproval?: boolean } | undefined>;
+      for (const name of ["get_personalization_status", "list_eval_personas", "preview_personalized_serp"]) {
+        expect(tools[name]).toBeTruthy();
+        expect(tools[name]?.needsApproval).toBeUndefined();
+      }
+      expect(tools.generate_eval_personas).toBeTruthy();
+      expect(tools.generate_eval_personas?.needsApproval).toBe(true);
+
+      expect(normalizeToolInput("generate_eval_personas", { count: 50 })).toMatchObject({ count: 10 });
+      expect(normalizeToolInput("preview_personalized_serp", {})).toMatchObject({ top_k: 8 });
+      const projected = compactToolOutput("generate_eval_personas", {
+        items: [{ id: "p1", name: "A", phone: "138", profile: { tags: [] } }],
+      }) as { items: Array<Record<string, unknown>> };
+      expect(projected.items[0]).toEqual({ id: "p1", name: "A", profile: { tags: [] } });
+    } finally {
+      await api.close();
+    }
+  });
+
 });

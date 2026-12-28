@@ -527,6 +527,10 @@ export function createRulePilotClient(options: RulePilotClientOptions): RulePilo
           feature_fields: Array.isArray(entry.feature_fields)
             ? entry.feature_fields.filter((f): f is string => typeof f === "string" && f.trim() !== "")
             : [],
+          supports_personalization: entry.supports_personalization === true,
+          profile_fields: Array.isArray(entry.profile_fields)
+            ? entry.profile_fields.filter((f): f is string => typeof f === "string" && f.trim() !== "")
+            : [],
           ...(entry.transform_config &&
           typeof entry.transform_config === "object" &&
           !Array.isArray(entry.transform_config)

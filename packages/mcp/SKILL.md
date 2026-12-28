@@ -53,7 +53,7 @@ MCP Server 协议版本为 `2024-11-05`，支持 `initialize`、`ping`、`tools/
 }
 ```
 
-## 3. 工具清单（共 33 个）
+## 3. 工具清单（共 37 个）
 
 项目作用域工具均接受可选 `project_id`（项目 id 或 slug）；不传时由 API 按租户默认项目解析。
 
@@ -76,6 +76,15 @@ MCP Server 协议版本为 `2024-11-05`，支持 `initialize`、`ping`、`tools/
 | `create_eval_round` | 创建离线评测轮次（必填 `project_id`、`name`；支持 `mode`/`source_mode`/`query_set_id`/`queries`/`env`/`top_k`/`reuse_gold_labels`/`config`） | `POST /v1/eval/projects/:id/rounds` |
 | `create_regression_gate` | 创建离线回归门禁 | `POST /v1/eval/projects/:id/gates` |
 | `get_regression_gate` | 查询离线回归门禁结果 | `GET /v1/eval/gates/:id` |
+
+### 搜索个性化（Personalization）
+
+| 工具 | 风险等级 | 作用 | API |
+| --- | --- | --- | --- |
+| `get_personalization_status` | read（L0） | 读取项目个性化模式、混合权重/护栏阈值、画像 Provider 数量与脱敏画像覆盖率/冷启占比（`profile_stats.known` 表示是否有画像数据） | `GET /v1/personalization/projects/:id/status` |
+| `list_eval_personas` | read（L0） | 列出项目测试画像库中的 Persona（可选 `source`/`cohort` 过滤） | `GET /v1/eval/projects/:id/personas` |
+| `generate_eval_personas` | write_confirm（L1，需确认） | 生成并保存测试画像（默认 8 个，范围 5–10；有 LLM 用 LLM，否则用确定性原型模板） | `POST /v1/eval/projects/:id/personas/generate` |
+| `preview_personalized_serp` | read（L0） | 给定 `query` 及可选 `profile`/`persona_id`/`user_id_hash`/`blend_weight`/`top_k` 预览基线与内置个性化重排对比，返回精简 Top-K 与位次变化/原因（不含完整 trace） | `POST /v1/rules/sandbox/personalization-compare` |
 
 ### Badcase 治理与遥测指标
 

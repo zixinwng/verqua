@@ -185,6 +185,8 @@ export interface DeliveredRankingEndpoint {
   timeout_ms: number;
   failure_policy: "fail_open" | "required";
   feature_fields: string[];
+  supports_personalization?: boolean;
+  profile_fields?: string[];
   transform_config?: Record<string, unknown>;
   model_version?: string | null;
 }

@@ -2668,7 +2668,8 @@ export const personalizationApi = {
   personalizationCompare(body: {
     project_id?: string;
     query: string;
-    mode: "strategy" | "personas";
+    mode: "strategy" | "personas" | "models";
+    external_endpoint_slug?: string;
     top_k?: number;
     ruleset_id?: string;
     rules?: RuleInputBody[];

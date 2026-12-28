@@ -41,6 +41,7 @@ describe("dual-dialect migrations", () => {
       "0001_init",
       "0002_search_api_keys",
       "0003_personalization",
+      "0004_ranking_personalization",
     ]);
     expect(splitMigrationStatements(SQLITE_BASELINE_SQL).length).toBeGreaterThan(15);
   });
@@ -110,6 +111,7 @@ describe("dual-dialect migrations", () => {
       "platform:0001_init",
       "platform:0002_search_api_keys",
       "platform:0003_personalization",
+      "platform:0004_ranking_personalization",
     ]);
 
     const project = await db.get<{ id: string; gateway_public_url: string | null }>(
@@ -139,6 +141,7 @@ describe("dual-dialect migrations", () => {
       "platform:0001_init",
       "platform:0002_search_api_keys",
       "platform:0003_personalization",
+      "platform:0004_ranking_personalization",
     ]);
     await db.close();
   });

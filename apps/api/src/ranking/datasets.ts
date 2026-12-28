@@ -1,4 +1,10 @@
 import type { PlatformDatabase } from "@verqua/platform";
+import {
+  computeUserIdHash,
+  computeUserItemCrossFeatures,
+  type UserProfileV1,
+} from "@verqua/shared";
+import { getTelemetryUserProfile, type TelemetryUserProfileSnapshot } from "@verqua/telemetry";
 import { writeParquetTable, type ParquetColumnSpec } from "./parquet.js";
 
 export type RankingObjectivePreset =
@@ -27,6 +33,8 @@ export interface BuildRankingDatasetOptions {
   clusterId?: string | null;
   limit?: number;
   now?: Date;
+  includeUserContext?: boolean;
+  loadUserProfiles?: DatasetProfileLoader;
 }
 
 export interface RankingDatasetRow {
@@ -43,7 +51,20 @@ export interface RankingDatasetRow {
   gold_grade: number;
   label: number;
   features: Record<string, unknown>;
+  user_id_hash?: string | null;
+  cohort?: string | null;
+  user_profile_json?: string | null;
+  recent_clicks_json?: string | null;
+  base_score?: number | null;
+  personalization_delta?: number | null;
+  brand_match_score?: number | null;
+  category_match_score?: number | null;
+  price_zscore_to_user?: number | null;
 }
+
+export type DatasetProfileLoader = (
+  userIdHashes: string[],
+) => Promise<Map<string, TelemetryUserProfileSnapshot>>;
 
 export interface RankingDatasetWarning {
   code: string;
@@ -292,6 +313,14 @@ export async function buildRankingDataset(
     dwell_ms: number;
     gold_grade: number;
     features: Record<string, unknown>;
+    unit_id: string;
+    user_id_hash: string | null;
+    brand: string | null;
+    category: string | null;
+    price: number | null;
+    base_score: number | null;
+    personalization_delta: number | null;
+    cohort: string | null;
   }
 
   const buckets = new Map<string, Bucket>();
@@ -321,6 +350,14 @@ export async function buildRankingDataset(
         dwell_ms: 0,
         gold_grade: -1,
         features: {},
+        unit_id: ev.unit_id ?? "",
+        user_id_hash: null,
+        brand: null,
+        category: null,
+        price: null,
+        base_score: null,
+        personalization_delta: null,
+        cohort: null,
       };
       buckets.set(key, bucket);
     }
@@ -351,6 +388,28 @@ export async function buildRankingDataset(
 
     const props = safeJsonRecord(ev.props_json);
     const context = safeJsonRecord(ev.context_json);
+    if (!bucket.user_id_hash) {
+      const rawHash = props.user_id_hash ?? context.user_id_hash;
+      if (typeof rawHash === "string" && rawHash.trim()) {
+        bucket.user_id_hash = computeUserIdHash(rawHash);
+      } else if (ev.unit_id) {
+        bucket.user_id_hash = computeUserIdHash(ev.unit_id);
+      }
+    }
+    const strProp = (...vals: unknown[]): string | null => {
+      for (const v of vals) if (typeof v === "string" && v.trim()) return v;
+      return null;
+    };
+    const numProp = (...vals: unknown[]): number | null => {
+      for (const v of vals) if (typeof v === "number" && Number.isFinite(v)) return v;
+      return null;
+    };
+    bucket.brand = strProp(props.brand, bucket.brand);
+    bucket.category = strProp(props.category, bucket.category);
+    bucket.price = numProp(props.price, bucket.price);
+    bucket.base_score = numProp(props.base_score, props.score, bucket.base_score);
+    bucket.personalization_delta = numProp(props.personalization_delta, bucket.personalization_delta);
+    bucket.cohort = strProp(context.cohort, props.cohort, bucket.cohort);
     const extracted = extractCandidateFeatures(props, context, mappedFields);
     for (const [k, v] of Object.entries(extracted)) {
       bucket.features[k] = v;
@@ -431,6 +490,14 @@ export async function buildRankingDataset(
             dwell_ms: 0,
             gold_grade: grade,
             features,
+            unit_id: "",
+            user_id_hash: null,
+            brand: null,
+            category: gold.category ?? null,
+            price: typeof priceFeature === "number" && Number.isFinite(priceFeature) ? priceFeature : null,
+            base_score: null,
+            personalization_delta: null,
+            cohort: null,
           });
         }
         goldLabelCount += 1;
@@ -447,6 +514,38 @@ export async function buildRankingDataset(
   let withRank = 0;
   let withAnyFeature = 0;
   let positiveCount = 0;
+
+  const profileMap = new Map<string, TelemetryUserProfileSnapshot>();
+  if (options.includeUserContext) {
+    const hashes = new Set<string>();
+    for (const b of buckets.values()) {
+      const h = b.user_id_hash ?? (b.unit_id ? computeUserIdHash(b.unit_id) : null);
+      if (h) hashes.add(h);
+      if (hashes.size >= 2000) break;
+    }
+    const hashList = [...hashes];
+    if (options.loadUserProfiles) {
+      const loaded = await options.loadUserProfiles(hashList);
+      for (const [k, v] of loaded) profileMap.set(k, v);
+    } else {
+      for (let i = 0; i < hashList.length; i += 32) {
+        const chunk = hashList.slice(i, i + 32);
+        const results = await Promise.all(
+          chunk.map((userIdHash) =>
+            getTelemetryUserProfile(db, {
+              tenantId: options.tenantId,
+              projectId: options.projectId,
+              userIdHash,
+              now,
+            }).catch(() => null),
+          ),
+        );
+        results.forEach((snap, idx) => {
+          if (snap) profileMap.set(hashList[i + idx]!, snap);
+        });
+      }
+    }
+  }
 
   for (const b of buckets.values()) {
     if (b.impressed || b.has_rank) impressionCount += 1;
@@ -467,7 +566,7 @@ export async function buildRankingDataset(
     });
     if (label > 0) positiveCount += 1;
 
-    rows.push({
+    const row: RankingDatasetRow = {
       query: b.query,
       query_hash: b.query_hash,
       trace_id: b.trace_id,
@@ -481,7 +580,31 @@ export async function buildRankingDataset(
       gold_grade: b.gold_grade,
       label,
       features: b.features,
-    });
+    };
+    if (options.includeUserContext) {
+      const userHash = b.user_id_hash ?? (b.unit_id ? computeUserIdHash(b.unit_id) : null);
+      const snap = userHash ? profileMap.get(userHash) : undefined;
+      const profile = snap?.profile ?? null;
+      const cross = computeUserItemCrossFeatures(profile, {
+        brand: b.brand ?? (typeof b.features.brand === "string" ? b.features.brand : null),
+        category: b.category ?? (typeof b.features.category === "string" ? b.features.category : null),
+        price: b.price,
+      });
+      const recentSource = snap?.recent_interactions ?? [];
+      const recentClicks = recentSource.filter((r) => r.event === "click").slice(0, 5);
+      row.user_id_hash = userHash;
+      row.cohort = snap?.cohort ?? b.cohort ?? null;
+      row.user_profile_json = profile ? JSON.stringify(profile) : null;
+      row.recent_clicks_json = snap
+        ? JSON.stringify(recentClicks.length > 0 ? recentClicks : recentSource.slice(0, 5))
+        : null;
+      row.base_score = b.base_score;
+      row.personalization_delta = b.personalization_delta;
+      row.brand_match_score = cross.brand_match_score;
+      row.category_match_score = cross.category_match_score;
+      row.price_zscore_to_user = cross.price_zscore_to_user;
+    }
+    rows.push(row);
   }
 
   const totalRows = rows.length;
@@ -565,9 +688,28 @@ const DATASET_PARQUET_COLUMNS: ParquetColumnSpec[] = [
   { name: "features_json", type: "BYTE_ARRAY", utf8: true },
 ];
 
-export function serializeDatasetParquet(rows: RankingDatasetRow[]): Uint8Array {
+const DATASET_PARQUET_USER_CONTEXT_COLUMNS: ParquetColumnSpec[] = [
+  { name: "user_id_hash", type: "BYTE_ARRAY", utf8: true },
+  { name: "cohort", type: "BYTE_ARRAY", utf8: true },
+  { name: "user_profile_json", type: "BYTE_ARRAY", utf8: true },
+  { name: "recent_clicks_json", type: "BYTE_ARRAY", utf8: true },
+  { name: "base_score", type: "DOUBLE" },
+  { name: "personalization_delta", type: "DOUBLE" },
+  { name: "brand_match_score", type: "DOUBLE" },
+  { name: "category_match_score", type: "DOUBLE" },
+  { name: "price_zscore_to_user", type: "DOUBLE" },
+];
+
+export function serializeDatasetParquet(
+  rows: RankingDatasetRow[],
+  options: { includeUserContext?: boolean } = {},
+): Uint8Array {
+  const withContext = options.includeUserContext === true;
+  const columns = withContext
+    ? [...DATASET_PARQUET_COLUMNS, ...DATASET_PARQUET_USER_CONTEXT_COLUMNS]
+    : DATASET_PARQUET_COLUMNS;
   return writeParquetTable(
-    DATASET_PARQUET_COLUMNS,
+    columns,
     rows.map((row) => ({
       query: row.query,
       query_hash: row.query_hash,
@@ -582,6 +724,19 @@ export function serializeDatasetParquet(rows: RankingDatasetRow[]): Uint8Array {
       gold_grade: row.gold_grade,
       label: row.label,
       features_json: JSON.stringify(row.features),
+      ...(withContext
+        ? {
+            user_id_hash: row.user_id_hash ?? "",
+            cohort: row.cohort ?? "",
+            user_profile_json: row.user_profile_json ?? "",
+            recent_clicks_json: row.recent_clicks_json ?? "",
+            base_score: row.base_score ?? 0,
+            personalization_delta: row.personalization_delta ?? 0,
+            brand_match_score: row.brand_match_score ?? 0,
+            category_match_score: row.category_match_score ?? 0,
+            price_zscore_to_user: row.price_zscore_to_user ?? 0,
+          }
+        : {}),
     })),
   );
 }

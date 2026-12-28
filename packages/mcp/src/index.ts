@@ -38,6 +38,10 @@ export const MCP_TOOLS = [
   "list_ai_answer_versions",
   "compare_ai_answer_sandbox",
   "run_ai_answer_eval_round",
+  "get_personalization_status",
+  "list_eval_personas",
+  "generate_eval_personas",
+  "preview_personalized_serp",
 ] as const;
 
 export type McpToolName = (typeof MCP_TOOLS)[number];
@@ -971,6 +975,72 @@ export const TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["project_id"],
     },
   },
+  {
+    name: "get_personalization_status",
+    riskLevel: "read",
+    description:
+      "Read search personalization mode, guardrail thresholds, profile provider counts and de-identified profile coverage stats (GET /v1/personalization/projects/:id/status).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string", description: "Project id or slug." },
+      },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "list_eval_personas",
+    riskLevel: "read",
+    description:
+      "List project test Personas for personalized offline evaluation (GET /v1/eval/projects/:id/personas). Read-only query.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string" },
+        source: {
+          type: "string",
+          enum: ["manual", "ai_generated", "telemetry_sampled"],
+          description: "Optional Persona source filter.",
+        },
+        cohort: { type: "string", description: "Optional cohort filter (cold_start/warm/active)." },
+      },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "generate_eval_personas",
+    riskLevel: "write_confirm",
+    description:
+      "Generate and persist 5-10 typical test Personas (via LLM when configured, otherwise archetype templates). Requires user confirmation (POST /v1/eval/projects/:id/personas/generate).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string" },
+        count: { type: "number", minimum: 5, maximum: 10, description: "Number of Personas to generate (5-10)." },
+      },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "preview_personalized_serp",
+    riskLevel: "read",
+    description:
+      "Preview baseline vs built-in personalized SERP for a query and Persona profile/hash, returning compact Top-10 items with rank deltas and reasons.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string" },
+        query: { type: "string" },
+        persona_id: { type: "string", description: "Optional eval Persona id from list_eval_personas." },
+        profile: { type: "object", description: "Optional inline UserProfileV1 (preferred_brands/preferred_categories/price_band)." },
+        user_id_hash: { type: "string", description: "Optional hashed user id for builtin profile lookup." },
+        cohort: { type: "string", description: "Optional user cohort (cold_start/warm/active)." },
+        blend_weight: { type: "number", minimum: 0, maximum: 1, description: "Personalization blend weight (default 0.65)." },
+        top_k: { type: "number", minimum: 1, maximum: 20, description: "Number of top items to return (default 10)." },
+      },
+      required: ["project_id", "query"],
+    },
+  },
 ];
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -1304,6 +1374,156 @@ export function createMcpServer(options: VerquaMcpOptions): McpServer {
           `/ai-answer/projects/${encodeURIComponent(projectId)}/eval/rounds`,
           { body },
         );
+      }
+      case "get_personalization_status": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        return client.request(
+          "GET",
+          `/personalization/projects/${encodeURIComponent(projectId)}/status`,
+        );
+      }
+      case "list_eval_personas": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const params = new URLSearchParams();
+        const source = optionalString(args, "source");
+        const cohort = optionalString(args, "cohort");
+        if (source) params.set("source", source);
+        if (cohort) params.set("cohort", cohort);
+        const qs = params.toString();
+        return client.request(
+          "GET",
+          `/eval/projects/${encodeURIComponent(projectId)}/personas${qs ? `?${qs}` : ""}`,
+        );
+      }
+      case "generate_eval_personas": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const body: Record<string, unknown> = {};
+        if (typeof args.count === "number" && Number.isFinite(args.count)) {
+          body.count = Math.max(5, Math.min(10, Math.round(args.count)));
+        }
+        return client.request(
+          "POST",
+          `/eval/projects/${encodeURIComponent(projectId)}/personas/generate`,
+          { body },
+        );
+      }
+      case "preview_personalized_serp": {
+        const projectId = requiredString(args, "project_id", "projectId");
+        const query = requiredString(args, "query");
+        const personaId = optionalString(args, "persona_id", "personaId");
+        const inlineProfile = asRecord(args.profile);
+        let profile: Record<string, unknown> | null = Object.keys(inlineProfile).length > 0 ? inlineProfile : null;
+        let cohort = optionalString(args, "cohort") ?? null;
+        let realtimeEvents = Array.isArray(args.realtime_events) ? args.realtime_events : null;
+        const userIdHash = optionalString(args, "user_id_hash", "userIdHash");
+
+        if (personaId && !profile) {
+          const listRes = (await client.request(
+            "GET",
+            `/eval/projects/${encodeURIComponent(projectId)}/personas`,
+          )) as { items?: Array<Record<string, unknown>> };
+          const found = (listRes.items ?? []).find((item) => item.id === personaId);
+          if (!found) {
+            throw new McpToolError("persona_not_found", `Persona not found: ${personaId}`);
+          }
+          if (!profile && found.profile && typeof found.profile === "object") {
+            profile = found.profile as Record<string, unknown>;
+          }
+          if (!cohort && typeof found.cohort === "string") cohort = found.cohort;
+          if (!realtimeEvents && Array.isArray(found.realtime_events)) {
+            realtimeEvents = found.realtime_events;
+          }
+        }
+
+        const userContext: Record<string, unknown> = {
+          ...(cohort ? { cohort } : {}),
+          ...(userIdHash ? { user_id_hash: userIdHash } : {}),
+          ...(profile ? { profile } : {}),
+          ...(realtimeEvents ? { realtime_events: realtimeEvents } : {}),
+        };
+        const topK =
+          typeof args.top_k === "number" && Number.isFinite(args.top_k)
+            ? Math.max(1, Math.min(20, Math.round(args.top_k)))
+            : 10;
+        const blendWeight =
+          typeof args.blend_weight === "number" && Number.isFinite(args.blend_weight)
+            ? Math.max(0, Math.min(1, args.blend_weight))
+            : 0.65;
+
+        const compare = (await client.request("POST", "/rules/sandbox/personalization-compare", {
+          body: {
+            project_id: projectId,
+            query,
+            mode: "strategy",
+            top_k: topK,
+            user_context: Object.keys(userContext).length > 0 ? userContext : { device: "desktop" },
+            personalization: {
+              personalization_mode: "builtin_lightweight",
+              blend_weight: blendWeight,
+            },
+          },
+        })) as {
+          columns?: Array<{
+            key?: string;
+            items?: Array<{ item_id: string; title?: string; rank?: number; score?: number }>;
+            personalization_items?: Array<Record<string, unknown>>;
+            profile_status?: string;
+          }>;
+        };
+
+        const columns = compare.columns ?? [];
+        const baselineCol = columns.find((c) => c.key === "baseline") ?? columns[0];
+        const candidateCol = columns.find((c) => c.key === "candidate") ?? columns[1] ?? columns[0];
+        const baselineItems = baselineCol?.items ?? [];
+        const baseRankById = new Map<string, number>();
+        baselineItems.forEach((item, idx) => {
+          baseRankById.set(item.item_id, typeof item.rank === "number" ? item.rank : idx + 1);
+        });
+        const pTraceById = new Map<string, Record<string, unknown>>();
+        for (const entry of candidateCol?.personalization_items ?? []) {
+          if (entry && typeof entry.item_id === "string") pTraceById.set(entry.item_id, entry);
+        }
+
+        const baseline = baselineItems.slice(0, topK).map((item) => ({
+          item_id: item.item_id,
+          title: item.title ?? "",
+          rank: item.rank ?? baseRankById.get(item.item_id) ?? 0,
+        }));
+        let movedCount = 0;
+        const personalized = (candidateCol?.items ?? []).slice(0, topK).map((item) => {
+          const trace = pTraceById.get(item.item_id);
+          const finalRank = typeof item.rank === "number" ? item.rank : 0;
+          const baseRank =
+            trace && typeof trace.base_rank === "number"
+              ? trace.base_rank
+              : (baseRankById.get(item.item_id) ?? finalRank);
+          const rankDelta =
+            trace && typeof trace.rank_delta === "number"
+              ? trace.rank_delta
+              : baseRank - finalRank;
+          if (rankDelta !== 0) movedCount += 1;
+          const reasons = Array.isArray(trace?.personalization_reasons)
+            ? (trace!.personalization_reasons as unknown[]).filter((r): r is string => typeof r === "string").slice(0, 3)
+            : [];
+          return {
+            item_id: item.item_id,
+            title: item.title ?? "",
+            rank: finalRank,
+            base_rank: baseRank,
+            rank_delta: rankDelta,
+            personalization_delta:
+              trace && typeof trace.personalization_delta === "number" ? trace.personalization_delta : null,
+            reasons,
+          };
+        });
+
+        return {
+          query,
+          profile_status: candidateCol?.profile_status ?? null,
+          baseline,
+          personalized,
+          moved_count: movedCount,
+        };
       }
     }
     throw new McpToolError("unknown_tool", `Unknown tool: ${name}`);

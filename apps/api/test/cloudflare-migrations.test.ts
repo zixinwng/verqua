@@ -33,6 +33,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       "platform:0001_init",
       "platform:0002_search_api_keys",
       "platform:0003_personalization",
+      "platform:0004_ranking_personalization",
       "telemetry:0001_init",
       "telemetry:0002_tel_events_perf_indexes",
       "telemetry:0003_tel_user_profiles",
@@ -58,7 +59,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       const ledger = await db.all<{ id: string }>(
         `SELECT "id" FROM "${MIGRATIONS_TABLE}" ORDER BY "id"`,
       );
-      expect(ledger).toHaveLength(13);
+      expect(ledger).toHaveLength(14);
 
       const second = buildCloudflareMigrationPlan(
         ALL_PACKAGE_MIGRATIONS,
@@ -72,7 +73,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       expect(second.needsLedgerTable).toBe(false);
       expect(second.pendingStepIds).toEqual([]);
       expect(second.adoptedBaselineIds).toEqual([]);
-      expect(second.skippedStepIds).toHaveLength(13);
+      expect(second.skippedStepIds).toHaveLength(14);
     } finally {
       await db.close();
     }
@@ -102,11 +103,12 @@ describe("Cloudflare D1 incremental migration planner", () => {
         appliedIds: new Set(),
         existingTables,
       });
-      expect(alterTables).toEqual([
+      expect([...alterTables].sort()).toEqual([
         "case_items",
         "eval_items",
         "eval_judgments",
         "projects",
+        "ranking_endpoints",
       ]);
 
       const plan = buildCloudflareMigrationPlan(
@@ -131,6 +133,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
       expect(plan.pendingStepIds).toEqual([
         "platform:0002_search_api_keys",
         "platform:0003_personalization",
+        "platform:0004_ranking_personalization",
         "telemetry:0002_tel_events_perf_indexes",
         "telemetry:0003_tel_user_profiles",
         "eval:0002_eval_personas",
@@ -181,6 +184,7 @@ describe("Cloudflare D1 incremental migration planner", () => {
     expect(plan.pendingStepIds).toEqual([
       "platform:0002_search_api_keys",
       "platform:0003_personalization",
+      "platform:0004_ranking_personalization",
       "telemetry:0002_tel_events_perf_indexes",
       "telemetry:0003_tel_user_profiles",
       "eval:0002_eval_personas",

@@ -1,8 +1,14 @@
 import { createSampledQuerySet, randomId } from "@verqua/platform";
 import {
   CASES_ROUTING_TICKET_UPDATED_EVENT,
+  computeUserItemCrossFeatures,
   type CasesRoutingTicketUpdatedEventPayload,
+  type UserProfileV1,
 } from "@verqua/shared";
+import {
+  buildSanitizedPersonalizationTrace,
+  buildSanitizedUserSnapshot,
+} from "./personalization-snapshot.js";
 import type { ClusterRootCauseCategory } from "./db/schema.shared.js";
 import { getClusterRow } from "./clustering.js";
 import { CasesError } from "./errors.js";
@@ -1093,7 +1099,7 @@ export async function exportClusterSamples(
   runtime: CasesRuntime,
   tenantId: string,
   clusterId: string,
-  options: { format?: string; projectKey?: string } = {},
+  options: { format?: string; projectKey?: string; include_user_context?: boolean } = {},
 ): Promise<{ filename: string; format: "jsonl" | "csv"; content: string; row_count: number }> {
   const format = options.format ?? "jsonl";
   if (format !== "jsonl" && format !== "csv") {
@@ -1200,6 +1206,72 @@ export async function exportClusterSamples(
       });
     }
   }
+  const USER_CONTEXT_EXPORT_FIELDS = [
+    "user_id_hash",
+    "cohort",
+    "user_profile_json",
+    "recent_clicks_json",
+    "base_score",
+    "personalization_delta",
+    "brand_match_score",
+    "category_match_score",
+    "price_zscore_to_user",
+  ];
+  if (options.include_user_context) {
+    const caseMap = new Map<string, CaseItemRow>();
+    for (const m of members) {
+      if (m.id) caseMap.set(m.id, m);
+    }
+    for (const row of rows) {
+      const member = caseMap.get(String(row.case_id));
+      let snapshot: Record<string, unknown> | null = null;
+      if (member?.user_context_snapshot_json) {
+        try {
+          snapshot = buildSanitizedUserSnapshot(JSON.parse(member.user_context_snapshot_json));
+        } catch {
+          snapshot = null;
+        }
+      }
+      let traceList: Array<Record<string, unknown>> | null = null;
+      if (member?.personalization_trace_json) {
+        try {
+          traceList = buildSanitizedPersonalizationTrace(JSON.parse(member.personalization_trace_json));
+        } catch {
+          traceList = null;
+        }
+      }
+      const traceEntry = traceList?.find((t) => t.item_id === row.item_id) ?? traceList?.[0];
+      const profile =
+        snapshot && snapshot.profile && typeof snapshot.profile === "object"
+          ? (snapshot.profile as UserProfileV1)
+          : null;
+      const cross = computeUserItemCrossFeatures(profile, {
+        category: typeof row.category === "string" ? row.category : null,
+        price: typeof row.price === "number" ? row.price : null,
+      });
+      const rtEvents = Array.isArray(snapshot?.realtime_events)
+        ? (snapshot!.realtime_events as Array<Record<string, unknown>>)
+        : [];
+      const clicks = rtEvents.filter((e) => e.event === "click").slice(0, 5);
+      row.user_id_hash = (snapshot?.user_id_hash as string | undefined) ?? null;
+      row.cohort = (snapshot?.cohort as string | undefined) ?? profile?.cohort ?? null;
+      row.user_profile_json = profile ? JSON.stringify(profile) : null;
+      row.recent_clicks_json = clicks.length > 0 ? JSON.stringify(clicks) : null;
+      row.base_score =
+        typeof traceEntry?.base_score === "number"
+          ? traceEntry.base_score
+          : typeof row.score === "number"
+            ? row.score
+            : null;
+      row.personalization_delta =
+        typeof traceEntry?.personalization_delta === "number"
+          ? traceEntry.personalization_delta
+          : null;
+      row.brand_match_score = cross.brand_match_score;
+      row.category_match_score = cross.category_match_score;
+      row.price_zscore_to_user = cross.price_zscore_to_user;
+    }
+  }
   if (format === "jsonl") {
     const content = rows.map((row) => JSON.stringify(row)).join("\n");
     return {
@@ -1225,6 +1297,7 @@ export async function exportClusterSamples(
     "price",
     "grade",
     "affected_pv",
+    ...(options.include_user_context ? USER_CONTEXT_EXPORT_FIELDS : []),
   ];
   const lines = [headers.join(",")];
   for (const row of rows) {

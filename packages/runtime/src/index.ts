@@ -206,3 +206,4 @@ export {
   type UserProfileResolver,
   type UserProfileResolverDeps,
 } from "./personalization/profile-resolver.js";
+export { filterUserContextForRankingEndpoint } from "./personalization/context-filter.js";
